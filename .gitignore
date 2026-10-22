@@ -130,3 +130,5 @@ benchmarks/code-explorer/repos/
 # SHA keys
 seltraco 
 seltraco.pub
+# Generated E2E test artifacts
+e2e-web/artifacts/
