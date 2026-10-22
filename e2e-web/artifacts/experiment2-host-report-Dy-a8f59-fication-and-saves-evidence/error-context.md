@@ -1,0 +1,301 @@
+# Page snapshot
+
+```yaml
+- generic [active] [ref=e1]:
+  - generic [ref=e3]:
+    - generic [ref=e4]:
+      - generic [ref=e5]:
+        - img "Seltra" [ref=e6]
+        - button "Manage EchoForm Host Evidence 1792662216406" [ref=e7] [cursor=pointer]:
+          - generic [ref=e8]: EH
+          - generic [ref=e9]: EchoForm Host Evidence 1792662216406
+      - generic [ref=e14]:
+        - generic [ref=e15]: EH
+        - button "EchoForm Host Evidence 1792662216406 New Chat" [ref=e16]:
+          - generic [ref=e17]:
+            - generic [ref=e18]: EchoForm Host Evidence 1792662216406
+            - generic [ref=e19]: New Chat
+        - 'button "Close tab: New Chat" [ref=e20]':
+          - img [ref=e21]
+    - generic [ref=e26]:
+      - generic [ref=e29]:
+        - button "Toggle Menu" [ref=e30] [cursor=pointer]:
+          - img [ref=e31]
+          - generic [ref=e32]: Toggle Menu
+        - list [ref=e35]:
+          - listitem [ref=e36]:
+            - link "Apps" [ref=e37] [cursor=pointer]:
+              - /url: /
+              - img [ref=e39]
+              - generic: Apps
+          - listitem [ref=e42]:
+            - link "Settings" [ref=e43] [cursor=pointer]:
+              - /url: /settings
+              - img [ref=e45]
+              - generic: Settings
+          - listitem [ref=e48]:
+            - link "Library" [ref=e49] [cursor=pointer]:
+              - /url: /library
+              - img [ref=e51]
+              - generic: Library
+          - listitem [ref=e53]:
+            - link "Templates" [ref=e54] [cursor=pointer]:
+              - /url: /templates
+              - img [ref=e56]
+              - generic: Templates
+          - listitem [ref=e61]:
+            - link "Plugins" [ref=e62] [cursor=pointer]:
+              - /url: /plugins
+              - img [ref=e64]
+              - generic: Plugins
+      - list [ref=e69]:
+        - listitem [ref=e70]:
+          - button "Help" [ref=e71]:
+            - img [ref=e73]
+            - generic: Help
+    - generic [ref=e78]:
+      - generic [ref=e81]:
+        - generic [ref=e83]:
+          - generic [ref=e84]:
+            - button "New Chat" [ref=e85]:
+              - img
+              - generic [ref=e86]: New Chat
+            - button "Version 2" [ref=e87] [cursor=pointer]:
+              - img
+              - text: Version 2
+          - generic [ref=e88]:
+            - button "Toggle terminal" [ref=e89] [cursor=pointer]:
+              - img [ref=e90]
+            - button [ref=e93] [cursor=pointer]:
+              - img [ref=e94]
+        - generic [ref=e99]:
+          - generic [ref=e103]:
+            - generic [ref=e104]:
+              - generic [ref=e109]:
+                - button "Restore to this point" [ref=e110]:
+                  - img [ref=e111]
+                - paragraph [ref=e115]: tc=local-agent/experiment4-host-run Run the Phase 4 browser verification spec e2e-tests/experiment2-visual.spec.ts. The DesignSpec requires route /. The host must capture the desktop, tablet, and mobile screenshots and write its VerificationReport. Return the verification result when the tool finishes.
+                - generic [ref=e117]:
+                  - button "Copy prompt" [ref=e118]:
+                    - img [ref=e119]
+                  - button "Edit prompt" [ref=e122]:
+                    - img [ref=e123]
+              - generic [ref=e129]:
+                - generic [ref=e130]:
+                  - generic [ref=e131]:
+                    - button "Warning Test run couldn't complete" [ref=e132] [cursor=pointer]:
+                      - generic [ref=e133]:
+                        - img [ref=e135]
+                        - generic [ref=e137]:
+                          - generic [ref=e138]: Warning
+                          - generic [ref=e139]: Test run couldn't complete
+                          - img [ref=e141]
+                    - paragraph [ref=e143]: The host browser verification report has been recorded.
+                  - generic [ref=e144]:
+                    - button "Copy" [ref=e145] [cursor=pointer]:
+                      - img [ref=e146]
+                    - generic [ref=e150]:
+                      - img [ref=e151]
+                      - generic [ref=e154]: "@cf/moonshotai/kimi-k2.7-code"
+                - generic [ref=e155]:
+                  - img [ref=e157]
+                  - generic [ref=e160]:
+                    - img [ref=e161]
+                    - generic [ref=e163]: "Version 2:"
+                    - generic "(7 files changed)" [ref=e164]
+            - generic [ref=e167]:
+              - generic [ref=e168]:
+                - text: Modified files
+                - generic [ref=e169]: (7)
+              - generic [ref=e170]:
+                - button "M .gitignore +3" [ref=e171] [cursor=pointer]:
+                  - generic "modified" [ref=e172]: M
+                  - generic [ref=e173]: .gitignore
+                  - generic [ref=e175]: "+3"
+                - button "A e2e-tests/experiment2-visual.spec.ts +58" [ref=e176] [cursor=pointer]:
+                  - generic "added" [ref=e177]: A
+                  - generic [ref=e178]: e2e-tests/experiment2-visual.spec.ts
+                  - generic [ref=e180]: "+58"
+                - button "M index.html +1 -1" [ref=e181] [cursor=pointer]:
+                  - generic "modified" [ref=e182]: M
+                  - generic [ref=e183]: index.html
+                  - generic [ref=e184]:
+                    - generic [ref=e185]: "+1"
+                    - generic [ref=e186]: "-1"
+                - button "M package.json +3 -1" [ref=e187] [cursor=pointer]:
+                  - generic "modified" [ref=e188]: M
+                  - generic [ref=e189]: package.json
+                  - generic [ref=e190]:
+                    - generic [ref=e191]: "+3"
+                    - generic [ref=e192]: "-1"
+                - button "A playwright-dyad.config.ts +29" [ref=e193] [cursor=pointer]:
+                  - generic "added" [ref=e194]: A
+                  - generic [ref=e195]: playwright-dyad.config.ts
+                  - generic [ref=e197]: "+29"
+                - button "M pnpm-lock.yaml +4288 -4266" [ref=e198] [cursor=pointer]:
+                  - generic "modified" [ref=e199]: M
+                  - generic [ref=e200]: pnpm-lock.yaml
+                  - generic [ref=e201]:
+                    - generic [ref=e202]: "+4288"
+                    - generic [ref=e203]: "-4266"
+                - button "M src/pages/Index.tsx +257 -11" [ref=e204] [cursor=pointer]:
+                  - generic "modified" [ref=e205]: M
+                  - generic [ref=e206]: src/pages/Index.tsx
+                  - generic [ref=e207]:
+                    - generic [ref=e208]: "+257"
+                    - generic [ref=e209]: "-11"
+              - generic [ref=e210]:
+                - button "Undo" [ref=e211] [cursor=pointer]:
+                  - img
+                  - text: Undo
+                - button "Retry" [ref=e212] [cursor=pointer]:
+                  - img
+                  - text: Retry
+          - generic [ref=e214]:
+            - generic [ref=e215]:
+              - generic [ref=e216]:
+                - textbox [ref=e217]:
+                  - paragraph [ref=e218]
+                - generic: Ask Seltra to build...
+              - button "Voice to text" [ref=e219] [cursor=pointer]:
+                - img [ref=e220]
+              - button "Send message" [disabled] [ref=e223]:
+                - img [ref=e224]
+            - generic [ref=e226]:
+              - generic [ref=e228]:
+                - generic [ref=e229]:
+                  - 'combobox "Chat mode: Seltra Agent" [ref=e230] [cursor=pointer]':
+                    - generic [ref=e232]:
+                      - img
+                      - text: Seltra Agent
+                  - textbox [ref=e233]: local-agent
+                - button "Seltra Builder" [ref=e234] [cursor=pointer]:
+                  - generic [ref=e235]: Seltra Builder
+              - button [ref=e236] [cursor=pointer]:
+                - img [ref=e237]
+      - separator [ref=e238]
+      - generic [ref=e240]:
+        - generic [ref=e244]:
+          - generic [ref=e245]:
+            - generic [ref=e246]:
+              - button "Preview" [pressed] [ref=e247] [cursor=pointer]:
+                - generic [ref=e249]:
+                  - img [ref=e250]
+                  - generic [ref=e253]: Preview
+              - button "Code" [ref=e254] [cursor=pointer]:
+                - generic [ref=e255]:
+                  - img [ref=e256]
+                  - generic [ref=e259]: Code
+              - button "Publish" [ref=e260] [cursor=pointer]:
+                - generic [ref=e261]:
+                  - img [ref=e262]
+                  - generic [ref=e265]: Publish
+              - button "Configure" [ref=e266] [cursor=pointer]:
+                - generic [ref=e267]:
+                  - img [ref=e268]
+                  - generic [ref=e270]: Configure
+              - button "Problems" [ref=e271] [cursor=pointer]:
+                - generic [ref=e272]:
+                  - img [ref=e273]
+                  - generic [ref=e275]: Problems
+              - button "Security" [ref=e276] [cursor=pointer]:
+                - generic [ref=e277]:
+                  - img [ref=e278]
+                  - generic [ref=e280]: Security
+              - button "More options" [ref=e281] [cursor=pointer]:
+                - img [ref=e282]
+            - button "Hide chat" [ref=e287] [cursor=pointer]:
+              - img [ref=e288]
+          - generic [ref=e294]:
+            - generic [ref=e295]:
+              - group "Preview editing tools" [ref=e296]:
+                - button "Select component" [ref=e297]:
+                  - img [ref=e298]
+                - button "Activate annotator" [ref=e304]:
+                  - img [ref=e305]
+                - button "Record test" [ref=e307]:
+                  - img [ref=e308]
+              - generic [ref=e312]:
+                - button "Navigate back" [ref=e313]:
+                  - img [ref=e314]
+                - button "Navigate forward" [disabled] [ref=e316]:
+                  - img [ref=e317]
+              - button [ref=e319]:
+                - img [ref=e320]
+              - generic [ref=e323]:
+                - generic "http://app-1.localhost:8081/?preview_token=eyJhbGciOiJIUzI1NiJ9.eyJ3b3Jrc3BhY2VJZCI6IjI4NzQ2NDQwMTk0NCIsImxhYmVsIjoiYXBwLTEiLCJwdXJwb3NlIjoicHJldmlldyIsImp0aSI6ImZlZTRjMWRkLTM1YmQtNGRlMC1hYWZjLTJkYzdjYzc2ZDc5MSIsImlhdCI6MTc5MjY2MjM1MywiZXhwIjoxNzkyNjYyNjUzfQ.aefm8Ni3rolMAiaLc63qZ8FgqRJZexWZFDKqVzN6dNQ" [ref=e324]: app-1.localhost:8081
+                - generic [ref=e325]:
+                  - textbox "Preview path" [ref=e326]: /?preview_token=eyJhbGciOiJIUzI1NiJ9.eyJ3b3Jrc3BhY2VJZCI6IjI4NzQ2NDQwMTk0NCIsImxhYmVsIjoiYXBwLTEiLCJwdXJwb3NlIjoicHJldmlldyIsImp0aSI6ImZlZTRjMWRkLTM1YmQtNGRlMC1hYWZjLTJkYzdjYzc2ZDc5MSIsImlhdCI6MTc5MjY2MjM1MywiZXhwIjoxNzkyNjYyNjUzfQ.aefm8Ni3rolMAiaLc63qZ8FgqRJZexWZFDKqVzN6dNQ
+                  - button "Show detected routes" [ref=e327]:
+                    - img [ref=e328]
+                - button "Refresh preview" [ref=e330]:
+                  - img [ref=e331]
+              - generic [ref=e336]:
+                - button "Restart" [ref=e337]:
+                  - img [ref=e338]
+                - button "More options" [ref=e340]:
+                  - img [ref=e341]
+            - iframe [ref=e347]:
+              - generic [active] [ref=f2e1]:
+                - generic [ref=f2e2]:
+                  - region "Notifications (F8)":
+                    - list
+                  - region "Notifications alt+T"
+                  - main [ref=f2e3]:
+                    - generic [ref=f2e4]:
+                      - generic [ref=f2e6]:
+                        - img [ref=f2e8]
+                        - generic [ref=f2e10]:
+                          - heading "EchoForm" [level=1] [ref=f2e11]
+                          - paragraph [ref=f2e12]: We'd love to hear from you.
+                      - generic [ref=f2e14]:
+                        - generic [ref=f2e15]:
+                          - text: Name
+                          - textbox "Name" [ref=f2e16]:
+                            - /placeholder: Your name
+                        - generic [ref=f2e17]:
+                          - text: Email
+                          - textbox "Email" [ref=f2e18]:
+                            - /placeholder: you@example.com
+                        - group "Rating" [ref=f2e19]:
+                          - generic [ref=f2e20]: Rating
+                          - radiogroup "Rating" [ref=f2e21]:
+                            - generic [ref=f2e22] [cursor=pointer]:
+                              - radio "1 out of 5 stars" [ref=f2e23]
+                              - img [ref=f2e24]
+                              - generic [ref=f2e26]: 1 out of 5 stars
+                            - generic [ref=f2e27] [cursor=pointer]:
+                              - radio "2 out of 5 stars" [ref=f2e28]
+                              - img [ref=f2e29]
+                              - generic [ref=f2e31]: 2 out of 5 stars
+                            - generic [ref=f2e32] [cursor=pointer]:
+                              - radio "3 out of 5 stars" [ref=f2e33]
+                              - img [ref=f2e34]
+                              - generic [ref=f2e36]: 3 out of 5 stars
+                            - generic [ref=f2e37] [cursor=pointer]:
+                              - radio "4 out of 5 stars" [ref=f2e38]
+                              - img [ref=f2e39]
+                              - generic [ref=f2e41]: 4 out of 5 stars
+                            - generic [ref=f2e42] [cursor=pointer]:
+                              - radio "5 out of 5 stars" [ref=f2e43]
+                              - img [ref=f2e44]
+                              - generic [ref=f2e46]: 5 out of 5 stars
+                        - generic [ref=f2e47]:
+                          - text: Message
+                          - textbox "Message" [ref=f2e48]:
+                            - /placeholder: Tell us what’s on your mind...
+                        - button "Send feedback" [ref=f2e49] [cursor=pointer]
+                - group "Built with Seltra" [ref=f2e50]:
+                  - generic [ref=f2e51]: Built with Seltra
+                  - button "Dismiss Built with Seltra" [ref=f2e52] [cursor=pointer]:
+                    - generic [ref=f2e53]: ×
+        - generic [ref=e348] [cursor=pointer]:
+          - img [ref=e349]
+          - generic [ref=e350]:
+            - generic [ref=e351]: System Messages
+            - generic [ref=e352]: "[200] GET http://app-1.localhost:8081/seltra-mark.png (56ms)"
+          - img [ref=e353]
+    - region "Notifications alt+T"
+  - listbox "Typeahead menu"
+  - generic [ref=e355]: Send message
+```
