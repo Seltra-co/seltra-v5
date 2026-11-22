@@ -1,5 +1,13 @@
 # v5-core runtime image for the Cloudflare Sandbox (Step 3A). Built from the staged context produced by
 # .github/workflows/deploy-sandbox-gateway.yml; see edge/sandbox-gateway/README.md.
+# Native modules (node-pty, better-sqlite3, ssh2, cpu-features, dugite, ripgrep) are compiled in this stage, on the
+# same Debian release as the runtime stage. Compiling them on the CI runner links against the runner's newer glibc
+# (GLIBC_2.42 on ubuntu-latest) and fails to load here (proven in CI run 5).
+FROM node:24-bookworm AS native
+WORKDIR /build
+COPY runtime-native/package.json runtime-native/package-lock.json ./
+RUN npm ci --no-audit --no-fund --foreground-scripts && find node_modules/node-pty -name pty.node | sort
+
 FROM node:24-bookworm-slim
 ARG BUILD_SHA
 ENV BUILD_SHA=$BUILD_SHA
@@ -15,6 +23,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends git procps ripg
 RUN printf '%s\n' "$BUILD_SHA" > /opt/dyad/BUILD_SHA
 COPY package.json package-lock.json ./
 COPY node_modules ./node_modules
+# Overlay the natives built for this image's glibc on top of the staged production node_modules.
+COPY --from=native /build/node_modules/ ./node_modules/
 RUN echo '== node-pty binaries after COPY node_modules' && find node_modules/node-pty -name '*.node' | sort
 # Browser QA: the agent installs @playwright/test into the generated app and downloads Chromium on first use
 # (src/ipc/utils/playwright_bootstrap.ts). The image only supplies Chromium's OS libraries and a writable

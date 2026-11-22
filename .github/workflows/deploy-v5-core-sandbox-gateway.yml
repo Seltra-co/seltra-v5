@@ -73,6 +73,8 @@ jobs:
           cp package.json package-lock.json "$image/"
           # Dereference local file: package links so the image has a self-contained node_modules.
           cp -aL node_modules "$image/node_modules"
+          mkdir -p "$image/runtime-native"
+          cp runtime/native/package.json runtime/native/package-lock.json "$image/runtime-native/"
           cp -a drizzle "$image/drizzle"
           cp -a worker "$image/worker"
           cp -a scaffold "$image/scaffold"
