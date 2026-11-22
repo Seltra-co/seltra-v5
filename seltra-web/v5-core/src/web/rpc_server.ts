@@ -471,7 +471,16 @@ export function createRpcServer(
   });
 
   const host = options.host ?? "127.0.0.1";
-  if (host !== "127.0.0.1" && host !== "::1" && host !== "localhost") {
+  // A runtime inside a Cloudflare Sandbox is reached from outside its container by the sandbox Worker, so it
+  // must listen on all interfaces there. That is allowed only for the isolated web runtime (the container's
+  // only exposure is the signed Worker, and every RPC still needs the bearer secret).
+  const isolatedWebRuntime = process.env.DYAD_WEB_RUNTIME === "1";
+  if (
+    host !== "127.0.0.1" &&
+    host !== "::1" &&
+    host !== "localhost" &&
+    !(isolatedWebRuntime && host === "0.0.0.0")
+  ) {
     throw new Error("RPC server may bind only to loopback");
   }
   server.listen(options.port ?? 0, host);

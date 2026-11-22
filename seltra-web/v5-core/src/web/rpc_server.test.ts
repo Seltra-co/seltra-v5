@@ -270,6 +270,23 @@ describe("web RPC server", () => {
     });
   });
 
+  it("lets only the isolated web runtime listen on all interfaces (Cloudflare Sandbox)", async () => {
+    const original = process.env.DYAD_WEB_RUNTIME;
+    try {
+      delete process.env.DYAD_WEB_RUNTIME;
+      expect(() => createRpcServer({ secret: "s", host: "0.0.0.0" })).toThrow(/loopback/);
+      process.env.DYAD_WEB_RUNTIME = "1";
+      // Any other non-loopback address stays forbidden, even for the web runtime.
+      expect(() => createRpcServer({ secret: "s", host: "10.1.2.3" })).toThrow(/loopback/);
+      const rpc = createRpcServer({ secret: "s", host: "0.0.0.0", port: 0 });
+      await new Promise<void>((resolve) => rpc.server.once("listening", resolve));
+      await rpc.close();
+    } finally {
+      if (original === undefined) delete process.env.DYAD_WEB_RUNTIME;
+      else process.env.DYAD_WEB_RUNTIME = original;
+    }
+  });
+
   it("stops waiting at the channel timeout and binds only to loopback", async () => {
     ipcMain.handle("get-app", () => new Promise(() => undefined));
     expect(() =>
