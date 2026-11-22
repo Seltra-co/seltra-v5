@@ -1,0 +1,124 @@
+name: Deploy Cloudflare sandbox gateway (v5-core runtime)
+
+# Step 3A. Building and deploying the image changes the Cloudflare account, so it runs only for the
+# dedicated ci/v5-core-sandbox-gateway/** branches or by hand. The Worker is the existing dev gateway.
+on:
+  # Pushing a branch named ci/v5-core-sandbox-gateway/<anything> deploys it (a workflow can only be
+  # dispatched by hand once it exists on the default branch).
+  push:
+    branches:
+      - "ci/v5-core-sandbox-gateway/**"
+  workflow_dispatch:
+    inputs:
+      worker_name:
+        description: Worker to deploy (the dev gateway for v5-core)
+        type: string
+        default: seltra-sandbox-gateway-dev
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: seltra-web/v5-core
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      SIGNING_SECRET: ${{ secrets.SANDBOX_GATEWAY_SIGNING_SECRET_DEV }}
+      WORKER_NAME: ${{ inputs.worker_name || 'seltra-sandbox-gateway-dev' }}
+      BUILD_SHA: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: seltra-web/v5-core/package-lock.json
+      - name: Validate deployment secrets (names only)
+        shell: bash
+        run: |
+          test -n "$CLOUDFLARE_API_TOKEN" || { echo "Missing secret CLOUDFLARE_API_TOKEN"; exit 1; }
+          test -n "$CLOUDFLARE_ACCOUNT_ID" || { echo "Missing secret CLOUDFLARE_ACCOUNT_ID"; exit 1; }
+          test -n "$SIGNING_SECRET" || { echo "Missing secret SANDBOX_GATEWAY_SIGNING_SECRET_DEV"; exit 1; }
+          test "${#SIGNING_SECRET}" -ge 32 || { echo "Signing secret must be at least 32 characters"; exit 1; }
+      - name: Test the Worker and the gateway provider
+        shell: bash
+        run: |
+          bash scripts/npm-ci-retry.sh
+          npm --prefix edge/sandbox-gateway ci --no-audit --no-fund
+          npm --prefix edge/sandbox-gateway test
+      - name: Build runtime bundle and stage the Linux image context
+        shell: bash
+        run: |
+          (cd scaffold && npx --yes pnpm@9.15.9 install --frozen-lockfile)
+          test -x scaffold/node_modules/.bin/vite
+          node scripts/build-runtime.mjs
+          npm prune --omit=dev --no-audit --no-fund
+          npm ci --prefix runtime/native --no-audit --no-fund --foreground-scripts
+          npm rebuild --prefix runtime/native --no-audit --no-fund --foreground-scripts
+          echo "== native binaries after rebuild (runtime/native)"
+          find runtime/native/node_modules -name '*.node' -not -path '*/obj*' | sort
+          cp -a runtime/native/node_modules/. node_modules/
+          echo "== native binaries in node_modules after copy"
+          find node_modules/node-pty node_modules/better-sqlite3 -name '*.node' | sort
+          node edge/sandbox-gateway/scripts/prune-runtime-image.mjs node_modules
+          echo "== node-pty binaries after prune"; find node_modules/node-pty -name '*.node' | sort
+          image=edge/sandbox-gateway/image
+          mkdir -p "$image/dist/runtime" "$image/assets/icon"
+          cp package.json package-lock.json "$image/"
+          # Dereference local file: package links so the image has a self-contained node_modules.
+          cp -aL node_modules "$image/node_modules"
+          cp -a drizzle "$image/drizzle"
+          cp -a worker "$image/worker"
+          cp -a scaffold "$image/scaffold"
+          cp assets/icon/seltra-mark.png "$image/assets/icon/seltra-mark.png"
+          cp dist/runtime/runtime_main.js "$image/dist/runtime/runtime_main.js"
+          echo "== node-pty binaries in the staged image context"; find "$image/node_modules/node-pty" -name '*.node' | sort
+          du -sh "$image"
+      - name: Build Linux amd64 image
+        working-directory: seltra-web/v5-core/edge/sandbox-gateway/image
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build --platform linux/amd64 --build-arg BUILD_SHA="$BUILD_SHA" -t seltra-sandbox-runtime:ci .
+          docker image ls seltra-sandbox-runtime:ci --format 'image={{.Repository}} size={{.Size}}'
+      - name: In-image boot, native modules, scaffold and preview checks
+        working-directory: seltra-web/v5-core/edge/sandbox-gateway/image
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm --platform linux/amd64 --entrypoint node seltra-sandbox-runtime:ci -e "console.log(process.platform, process.arch); for (const m of ['better-sqlite3','node-pty','ssh2','@vscode/ripgrep','dugite']) { require(m); console.log('native-module-ok',m) }"
+          docker run -d --name seltra-sandbox-runtime-ci --platform linux/amd64 -p 8788:8788 \
+            -e RUNTIME_RPC_SECRET=ci-runtime-secret -e RUNTIME_SECRETS_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
+            -e DYAD_WORKSPACE_ID=0123456789abcdef -e DYAD_WEB_RUNTIME_ENTRY=1 seltra-sandbox-runtime:ci
+          ready=0
+          for attempt in $(seq 1 90); do
+            if curl --fail --silent http://127.0.0.1:8788/__ready >/dev/null; then ready=1; break; fi
+            if ! docker inspect -f '{{.State.Running}}' seltra-sandbox-runtime-ci | grep -q true; then break; fi
+            sleep 1
+          done
+          if [ "$ready" != 1 ]; then docker logs seltra-sandbox-runtime-ci 2>&1 | tail -n 160; exit 1; fi
+          docker exec seltra-sandbox-runtime-ci git --version
+          docker exec seltra-sandbox-runtime-ci node -e "const fs=require('node:fs');for (const p of ['/opt/dyad/worker/proxy_server.js','/opt/dyad/scaffold/package.json','/opt/dyad/scaffold/node_modules/.bin/vite','/opt/dyad/assets/icon/seltra-mark.png']) if(!fs.existsSync(p)) throw Error('missing '+p); console.log('image-files-ok')"
+      - name: Stop smoke container
+        if: always()
+        run: docker rm -f seltra-sandbox-runtime-ci >/dev/null 2>&1 || true
+      - name: Validate Worker bundle and Wrangler configuration
+        working-directory: seltra-web/v5-core/edge/sandbox-gateway
+        run: npx --yes wrangler@4.161.0 deploy --dry-run --config wrangler.jsonc --name "$WORKER_NAME"
+      - name: Set container build SHA
+        working-directory: seltra-web/v5-core/edge/sandbox-gateway
+        run: |
+          node -e 'const fs=require("node:fs");const p="wrangler.jsonc";const c=JSON.parse(fs.readFileSync(p,"utf8"));const image=c.containers?.find(x=>x.class_name==="WorkspaceSandbox")?.images?.base;if(!image)throw new Error("WorkspaceSandbox base image config missing");image.build_vars={...image.build_vars,BUILD_SHA:process.env.BUILD_SHA};fs.writeFileSync(p,JSON.stringify(c,null,2)+"\n")'
+      - name: Deploy Worker and container image
+        working-directory: seltra-web/v5-core/edge/sandbox-gateway
+        run: npx --yes wrangler@4.161.0 deploy --config wrangler.jsonc --name "$WORKER_NAME"
+      - name: Set the gateway signing secret
+        working-directory: seltra-web/v5-core/edge/sandbox-gateway
+        shell: bash
+        run: printf '%s' "$SIGNING_SECRET" | npx --yes wrangler@4.161.0 secret put SANDBOX_GATEWAY_SIGNING_SECRET --config wrangler.jsonc --name "$WORKER_NAME"

@@ -15,10 +15,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends git procps ripg
 RUN printf '%s\n' "$BUILD_SHA" > /opt/dyad/BUILD_SHA
 COPY package.json package-lock.json ./
 COPY node_modules ./node_modules
+RUN echo '== node-pty binaries after COPY node_modules' && find node_modules/node-pty -name '*.node' | sort
 # Browser QA: the agent installs @playwright/test into the generated app and downloads Chromium on first use
 # (src/ipc/utils/playwright_bootstrap.ts). The image only supplies Chromium's OS libraries and a writable
 # browser cache. v5-core has no playwright-core dependency to bake the browser itself (verify in Step 3A).
 RUN npx --yes playwright-core@1.52.0 install-deps chromium && mkdir -p /ms-playwright && chown -R dyad:dyad /ms-playwright
+RUN echo '== node-pty binaries after install-deps' && find node_modules/node-pty -name '*.node' | sort
 COPY bootstrap.mjs ./bootstrap.mjs
 COPY dist/runtime/runtime_main.js ./dist/runtime/runtime_main.js
 COPY --chown=dyad:dyad worker ./worker
