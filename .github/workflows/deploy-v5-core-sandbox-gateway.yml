@@ -33,6 +33,12 @@ jobs:
       WORKER_NAME: ${{ inputs.worker_name || 'seltra-sandbox-gateway-dev' }}
       BUILD_SHA: ${{ github.sha }}
     steps:
+      - name: Free runner disk space (the image is about 3 GB and Wrangler builds it again)
+        working-directory: .
+        shell: bash
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost || true
+          df -h / | tail -1
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
@@ -119,9 +125,13 @@ jobs:
       - name: Stop smoke container
         if: always()
         run: docker rm -f seltra-sandbox-runtime-ci >/dev/null 2>&1 || true
-      - name: Validate Worker bundle and Wrangler configuration
-        working-directory: seltra-web/v5-core/edge/sandbox-gateway
-        run: npx --yes wrangler@4.161.0 deploy --dry-run --config wrangler.jsonc --name "$WORKER_NAME"
+      - name: Free Docker disk before Wrangler builds the image for deploy
+        working-directory: .
+        shell: bash
+        run: |
+          docker system prune -af --volumes >/dev/null 2>&1 || true
+          docker builder prune -af >/dev/null 2>&1 || true
+          df -h / | tail -1
       - name: Set container build SHA
         working-directory: seltra-web/v5-core/edge/sandbox-gateway
         run: |
