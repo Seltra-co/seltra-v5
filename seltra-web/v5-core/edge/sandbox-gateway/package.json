@@ -1,0 +1,12 @@
+{
+  "name": "seltra-sandbox-gateway",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "ws": "^8.19.0"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "smoke:dev": "node scripts/dev-smoke.mjs"
+  }
+}
