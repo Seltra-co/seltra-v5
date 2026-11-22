@@ -1,6 +1,10 @@
 //server/src/main.ts
 import "reflect-metadata";
-import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import {
+  createHash,
+  randomUUID,
+  timingSafeEqual,
+} from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import {
@@ -15,6 +19,7 @@ import httpProxy from "http-proxy";
 import { SignJWT, jwtVerify } from "jose";
 import { GatewayModule } from "./app.module.js";
 import { loadConfig, type GatewayConfig } from "./config.js";
+import { corsHeadersForOrigin } from "./cors_headers.js";
 import {
   FileControlStore,
   type ControlStore,
@@ -31,6 +36,24 @@ import {
   parseFigmaFileUrl,
   retrieveFigmaReference,
 } from "../../src/web/figma_reference.js";
+import {
+  SeltraBackendClient,
+  SeltraBackendError,
+  type SeltraSessionClaims,
+} from "./seltra_backend_client.js";
+import {
+  TenantRuntimeError,
+  TenantRuntimeSupervisor,
+  type TenantRuntime,
+} from "./tenant_runtime_supervisor.js";
+import {
+  createExecutionProvider,
+  type ExecutionIntent,
+} from "./execution_provider.js";
+import {
+  PreviewProbeError,
+  probeRegisteredPreview,
+} from "./preview_probe.js";
 
 const encoder = new TextEncoder();
 const COOKIE_NAME = "seltra_session";
@@ -38,9 +61,24 @@ const MAX_RPC_BODY_BYTES = 1024 * 1024;
 const MAX_MODEL_BODY_BYTES = 10 * 1024 * 1024;
 const FAILURE_WINDOW_MS = 60_000;
 
-type SessionClaims = { sub: string; email: string; workspaceId: string };
+type SessionClaims = {
+  sub: string;
+  email: string;
+  workspaceId: string;
+  creditWorkspaceId?: string;
+  coreWorkspaceKey?: string;
+  storeSlug?: string;
+  plan?: string;
+  authType?: "local" | "seltra";
+};
 type PreviewClaims = {
   workspaceId: string;
+  sub?: string;
+  email?: string;
+  creditWorkspaceId?: string;
+  coreWorkspaceKey?: string;
+  storeSlug?: string;
+  plan?: string;
   label: string;
   purpose: "preview" | "preview_session";
   exp: number;
@@ -51,7 +89,13 @@ type BudgetState = {
   runs: Map<string, UsageBucket>;
   day: UsageBucket;
 };
-type EventSession = { userId: string; browser: WebSocket; runtime: WebSocket };
+type EventSession = {
+  userId: string;
+  workspaceId: string;
+  browser: WebSocket;
+  runtime: WebSocket;
+  tenantRuntime?: TenantRuntime;
+};
 
 class HttpError extends Error {
   constructor(
@@ -67,6 +111,41 @@ function safeEqual(left: string, right: string): boolean {
   const a = createHash("sha256").update(left).digest();
   const b = createHash("sha256").update(right).digest();
   return timingSafeEqual(a, b);
+}
+
+function hasSeltraIdentity(
+  claims: SessionClaims,
+): claims is SessionClaims & SeltraSessionClaims {
+  return (
+    claims.authType === "seltra" &&
+    typeof claims.coreWorkspaceKey === "string" &&
+    typeof claims.storeSlug === "string" &&
+    typeof claims.plan === "string"
+  );
+}
+
+function creditRoleForGateway(
+  role: string,
+): "reasoning" | "default" | "fast" | "vision" | "image" {
+  if (role === "planner" || role === "reasoning") return "reasoning";
+  if (role === "fast") return "fast";
+  if (role === "vision") return "vision";
+  if (role === "image") return "image";
+  return "default";
+}
+
+function usageReservationId(
+  tenantId: string,
+  request: IncomingMessage,
+): string {
+  const key = request.headers["idempotency-key"];
+  if (typeof key !== "string" || !key || key.length > 256)
+    return randomUUID();
+  const digest = createHash("sha256").update(`${tenantId}\0${key}`).digest();
+  digest[6] = (digest[6] & 0x0f) | 0x40;
+  digest[8] = (digest[8] & 0x3f) | 0x80;
+  const value = digest.subarray(0, 16).toString("hex");
+  return `${value.slice(0, 8)}-${value.slice(8, 12)}-${value.slice(12, 16)}-${value.slice(16, 20)}-${value.slice(20)}`;
 }
 
 function cookies(request: IncomingMessage): Map<string, string> {
@@ -378,8 +457,92 @@ async function main(): Promise<void> {
     );
   }
   const modelToken = config.WORKSPACE_MODEL_TOKEN;
+  const runtimeRoot = path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    "../..",
+  );
+  const seltraBackend =
+    config.CORE_TOKEN_SECRET &&
+    config.CORE_SERVICE_SECRET &&
+    config.NEST_INTERNAL_URL
+      ? new SeltraBackendClient({
+          tokenSecret: config.CORE_TOKEN_SECRET,
+          serviceSecret: config.CORE_SERVICE_SECRET,
+          internalUrl: config.NEST_INTERNAL_URL,
+        })
+      : undefined;
+  // Step 3A: where tenant runtimes execute. `host` (default) is the original disk/child-process path;
+  // `cloudflare` runs each tenant runtime in a Cloudflare Sandbox behind the signed gateway Worker.
+  const executionProvider = createExecutionProvider(process.env);
+  await executionProvider.assertReady();
+  console.info(
+    JSON.stringify({
+      event: "execution_provider_ready",
+      provider: executionProvider.mode,
+    }),
+  );
+  const tenantRuntimes = seltraBackend
+    ? new TenantRuntimeSupervisor({
+        root: runtimeRoot,
+        dataRoot: path.resolve(config.WORKSPACE_ROOT),
+        gatewayPort: config.GATEWAY_PORT,
+        maxActive: config.MAX_ACTIVE_WORKSPACES,
+        idleMs: config.WORKSPACE_IDLE_TTL_SECONDS * 1000,
+        env: process.env,
+        executionProvider,
+      })
+    : undefined;
+  const localClaims: SessionClaims = {
+    sub: "dev-admin",
+    email: config.GATEWAY_ADMIN_EMAIL,
+    workspaceId: workspace.workspaceId,
+    authType: "local",
+  };
+  const runtimeFor = async (
+    claims: SessionClaims,
+    intent: ExecutionIntent = "user_send",
+  ): Promise<{
+    baseUrl: string;
+    rpcSecret: string;
+    modelToken: string;
+    tenantRuntime?: TenantRuntime;
+  }> => {
+    if (claims.authType !== "seltra") {
+      return {
+        baseUrl: runtimeBase,
+        rpcSecret: config.RUNTIME_RPC_SECRET,
+        modelToken,
+      };
+    }
+    if (!seltraBackend || !tenantRuntimes || !hasSeltraIdentity(claims)) {
+      throw new HttpError(
+        503,
+        "SELTRA_INTEGRATION_UNAVAILABLE",
+        "Seltra Core integration is not configured.",
+      );
+    }
+    await seltraBackend.assertEntitlement(claims);
+    try {
+      const tenantRuntime = await tenantRuntimes.get(claims, intent);
+      return { ...tenantRuntime, tenantRuntime };
+    } catch (error) {
+      if (error instanceof TenantRuntimeError)
+        throw new HttpError(error.status, error.code, error.message);
+      throw error;
+    }
+  };
+  /** Signed-gateway headers for a call to a remote (sandbox) runtime; empty for local runtimes. */
+  const sandboxHeaders = (
+    runtime: { tenantRuntime?: TenantRuntime },
+    method: string,
+    url: string,
+  ): Record<string, string> =>
+    runtime.tenantRuntime?.remote?.signUrl(method, url) ?? {};
   const failedLogins = new Map<string, number[]>();
-  const sessionOwners = new Map<string, string>();
+  const sessionOwners = new Map<
+    string,
+    { userId: string; workspaceId: string }
+  >();
   const eventSessions = new Set<EventSession>();
   const budgetStates = new Map<string, BudgetState>();
   const breakerRegistry = createBreakerRegistry({
@@ -432,7 +595,7 @@ async function main(): Promise<void> {
           response.removeHeader("X-Frame-Options");
           response.setHeader(
             "Content-Security-Policy",
-            `frame-ancestors 'self' ${primaryOrigin}; default-src 'none'; script-src 'unsafe-inline'`,
+            `frame-ancestors 'self' ${[...config.allowedOrigins].join(" ")}; default-src 'none'; script-src 'unsafe-inline'`,
           );
           response.setHeader("Cache-Control", "no-store");
           const host = (request.headers.host ?? "").split(":")[0].toLowerCase();
@@ -444,7 +607,12 @@ async function main(): Promise<void> {
             request.headers.accept?.includes("text/html") ||
             request.headers["sec-fetch-dest"] === "iframe" ||
             request.headers["sec-fetch-dest"] === "document";
-          if (isNavigation && /^app-[1-9]\d{0,14}$/.test(label)) {
+          if (
+            isNavigation &&
+            /^(?:app-[1-9]\d{0,14}|ws-[a-f0-9]{12}-app-[1-9]\d{0,14})$/.test(
+              label,
+            )
+          ) {
             const message = JSON.stringify({
               type: "seltra:preview-auth-expired",
               label,
@@ -519,6 +687,29 @@ async function main(): Promise<void> {
   async function authenticate(
     request: IncomingMessage,
   ): Promise<SessionClaims | null> {
+    const authorization = request.headers.authorization;
+    const bearer =
+      typeof authorization === "string"
+        ? authorization.match(/^Bearer\s+(.+)$/i)?.[1]?.trim()
+        : undefined;
+    if (bearer) {
+      if (!seltraBackend)
+        throw new HttpError(
+          503,
+          "SELTRA_INTEGRATION_UNAVAILABLE",
+          "Seltra Core integration is not configured.",
+        );
+      try {
+        return {
+          ...(await seltraBackend.authenticate(bearer)),
+          authType: "seltra",
+        };
+      } catch (error) {
+        if (error instanceof SeltraBackendError)
+          throw new HttpError(error.status, error.code, error.message);
+        throw error;
+      }
+    }
     const token = cookies(request).get(COOKIE_NAME);
     if (!token) return null;
     try {
@@ -531,7 +722,7 @@ async function main(): Promise<void> {
         typeof verified.payload.workspaceId !== "string"
       )
         return null;
-      return verified.payload as SessionClaims;
+      return { ...(verified.payload as SessionClaims), authType: "local" };
     } catch {
       return null;
     }
@@ -561,9 +752,28 @@ async function main(): Promise<void> {
     );
   }
 
-  async function issuePreviewToken(label: string): Promise<string> {
+  function previewIdentityClaims(claims: SessionClaims) {
+    return {
+      workspaceId: claims.workspaceId,
+      sub: claims.sub,
+      email: claims.email,
+      ...(claims.creditWorkspaceId
+        ? { creditWorkspaceId: claims.creditWorkspaceId }
+        : {}),
+      ...(claims.coreWorkspaceKey
+        ? { coreWorkspaceKey: claims.coreWorkspaceKey }
+        : {}),
+      ...(claims.storeSlug ? { storeSlug: claims.storeSlug } : {}),
+      ...(claims.plan ? { plan: claims.plan } : {}),
+    };
+  }
+
+  async function issuePreviewToken(
+    label: string,
+    claims: SessionClaims = localClaims,
+  ): Promise<string> {
     return new SignJWT({
-      workspaceId: workspace.workspaceId,
+      ...previewIdentityClaims(claims),
       label,
       purpose: "preview",
     })
@@ -574,9 +784,12 @@ async function main(): Promise<void> {
       .sign(jwtSecret);
   }
 
-  async function issuePreviewSessionToken(label: string): Promise<string> {
+  async function issuePreviewSessionToken(
+    label: string,
+    claims: SessionClaims = localClaims,
+  ): Promise<string> {
     return new SignJWT({
-      workspaceId: workspace.workspaceId,
+      ...previewIdentityClaims(claims),
       label,
       purpose: "preview_session",
     })
@@ -591,19 +804,26 @@ async function main(): Promise<void> {
     return (
       "seltra_preview=" +
       encodeURIComponent(token) +
-      "; Path=/; HttpOnly; SameSite=Lax; Max-Age=" +
-      config.PREVIEW_SESSION_TTL_SECONDS +
-      (config.previewScheme === "https" ? "; Secure" : "")
+      // The preview is embedded in the builder (a different site), so the session cookie must
+      // be allowed in a cross-site frame: SameSite=None (which requires Secure; browsers accept
+      // Secure cookies on localhost over http).
+      "; Path=/; HttpOnly; SameSite=None; Secure; Max-Age=" +
+      config.PREVIEW_SESSION_TTL_SECONDS
     );
   }
 
-  async function rewriteWithPreviewTokens<T>(payload: T): Promise<T> {
+  async function rewriteWithPreviewTokens<T>(
+    payload: T,
+    claims: SessionClaims = localClaims,
+  ): Promise<T> {
+    const tenantScoped = claims.authType === "seltra";
     const rewritten = rewritePreviewUrls(
       payload,
-      workspace.workspaceId,
+      tenantScoped ? claims.coreWorkspaceKey : claims.workspaceId,
       config.PREVIEW_BASE_DOMAIN,
       config.previewScheme,
       config.previewPort === undefined ? undefined : String(config.previewPort),
+      tenantScoped,
     );
     const visit = async (value: unknown, key?: string): Promise<unknown> => {
       if (
@@ -616,18 +836,20 @@ async function main(): Promise<void> {
       ) {
         try {
           const url = new URL(value);
-          if (
-            url.hostname.startsWith("app-") &&
-            url.hostname.endsWith("." + config.PREVIEW_BASE_DOMAIN)
-          ) {
+          if (url.hostname.endsWith("." + config.PREVIEW_BASE_DOMAIN)) {
             const label = url.hostname.slice(
               0,
               -("." + config.PREVIEW_BASE_DOMAIN).length,
             );
-            url.searchParams.set(
-              "preview_token",
-              await issuePreviewToken(label),
-            );
+            if (
+              /^(?:app-[1-9]\d{0,14}|ws-[a-f0-9]{12}-app-[1-9]\d{0,14})$/.test(
+                label,
+              )
+            )
+              url.searchParams.set(
+                "preview_token",
+                await issuePreviewToken(label, claims),
+              );
             return url.toString();
           }
         } catch {
@@ -651,14 +873,48 @@ async function main(): Promise<void> {
     return (await visit(rewritten)) as T;
   }
 
-  async function resolvePreviewPort(label: string): Promise<number> {
-    if (!/^app-[1-9]\d{0,14}$/.test(label))
+  type PreviewUpstream =
+    | { kind: "local"; port: number; host: string }
+    | {
+        kind: "remote";
+        origin: string;
+        pathPrefix: string;
+        sign: (method: string, url: string) => Record<string, string>;
+      };
+
+  async function resolvePreviewPort(
+    label: string,
+    claims: SessionClaims,
+  ): Promise<PreviewUpstream> {
+    const tenantMatch = label.match(
+      /^ws-([a-f0-9]{12})-app-([1-9]\d{0,14})$/,
+    );
+    const localMatch = label.match(/^app-([1-9]\d{0,14})$/);
+    if (
+      (claims.authType === "seltra" &&
+        (!tenantMatch || tenantMatch[1] !== claims.coreWorkspaceKey)) ||
+      (claims.authType !== "seltra" && !localMatch)
+    )
       throw new HttpError(404, "PREVIEW_NOT_FOUND", "Preview not found.");
-    const appId = Number(label.slice(4));
+    const appId = Number(tenantMatch?.[2] ?? localMatch?.[1]);
+    const runtime = await runtimeFor(claims, "preview_open");
+    const remote = runtime.tenantRuntime?.remote;
+    if (remote) {
+      // The sandbox Worker resolves and validates the app's dev-server port itself
+      // (`/preview/<appId>` -> runtime `internal/preview-target`), so the gateway forwards the
+      // request to the signed preview route instead of a local port.
+      const target = new URL(remote.previewBaseUrl(appId));
+      return {
+        kind: "remote",
+        origin: target.origin,
+        pathPrefix: target.pathname,
+        sign: remote.signUrl,
+      };
+    }
     const response = await fetch(
-      runtimeBase + "/internal/preview-target/" + appId,
+      runtime.baseUrl + "/internal/preview-target/" + appId,
       {
-        headers: { authorization: "Bearer " + config.RUNTIME_RPC_SECRET },
+        headers: { authorization: "Bearer " + runtime.rpcSecret },
         signal: AbortSignal.timeout(3_000),
       },
     );
@@ -668,6 +924,7 @@ async function main(): Promise<void> {
       appId?: unknown;
       port?: unknown;
       host?: unknown;
+      hostname?: unknown;
     };
     if (
       target.appId !== appId ||
@@ -684,7 +941,15 @@ async function main(): Promise<void> {
         "Preview target failed gateway validation.",
       );
     }
-    return target.port;
+    // The app proxy answers 421 unless the Host header equals its own preview origin
+    // (`app-<id>.localhost:<port>`). Tenant labels (`ws-<key>-app-<id>`) are not that
+    // origin, so forward the hostname the runtime reports for the proxy.
+    const hostname =
+      typeof target.hostname === "string" &&
+      /^(?:app-[1-9]\d{0,14}\.localhost|localhost|127\.0\.0\.1)$/.test(target.hostname)
+        ? target.hostname
+        : `${label}.localhost`;
+    return { kind: "local", port: target.port, host: `${hostname}:${target.port}` };
   }
 
   async function validPreviewToken(
@@ -698,9 +963,14 @@ async function main(): Promise<void> {
         algorithms: ["HS256"],
       });
       const claims = verified.payload as unknown as PreviewClaims;
+      const tenantLabelMatches =
+        typeof claims.coreWorkspaceKey === "string" &&
+        label.startsWith(`ws-${claims.coreWorkspaceKey}-app-`);
       if (
         !purposes.includes(claims.purpose) ||
-        claims.workspaceId !== workspace.workspaceId ||
+        (claims.coreWorkspaceKey
+          ? !tenantLabelMatches
+          : claims.workspaceId !== workspace.workspaceId) ||
         claims.label !== label ||
         typeof claims.exp !== "number"
       )
@@ -711,27 +981,69 @@ async function main(): Promise<void> {
     }
   }
 
+  async function previewIdentity(
+    claims: PreviewClaims,
+  ): Promise<SessionClaims | null> {
+    if (claims.coreWorkspaceKey) {
+      if (
+        typeof claims.sub !== "string" ||
+        typeof claims.email !== "string" ||
+        typeof claims.coreWorkspaceKey !== "string" ||
+        typeof claims.storeSlug !== "string" ||
+        typeof claims.plan !== "string" ||
+        !seltraBackend
+      )
+        return null;
+      const identity: SeltraSessionClaims & { authType: "seltra" } = {
+        sub: claims.sub,
+        email: claims.email,
+        workspaceId: claims.workspaceId,
+        creditWorkspaceId: claims.creditWorkspaceId,
+        coreWorkspaceKey: claims.coreWorkspaceKey,
+        storeSlug: claims.storeSlug,
+        plan: claims.plan,
+        authType: "seltra" as const,
+      };
+      try {
+        await seltraBackend.assertEntitlement(identity);
+      } catch (error) {
+        if (error instanceof SeltraBackendError)
+          throw new HttpError(error.status, error.code, error.message);
+        throw error;
+      }
+      return identity;
+    }
+    return claims.workspaceId === workspace.workspaceId ? localClaims : null;
+  }
+
   async function validatePreviewAccess(
     request: IncomingMessage,
     response: ServerResponse,
     label: string,
-  ): Promise<boolean> {
+  ): Promise<SessionClaims | null> {
+    // Local-dev shortcut for single-workspace previews (`app-<id>`). Tenant previews
+    // (`ws-<key>-app-<id>`) need their signed token so the request carries tenant claims;
+    // returning local claims for them made the gateway answer PREVIEW_NOT_FOUND.
     if (
       config.NODE_ENV !== "production" &&
       (config.GATEWAY_HOST === "127.0.0.1" ||
-        config.GATEWAY_HOST === "localhost")
+        config.GATEWAY_HOST === "localhost") &&
+      /^app-[1-9]\d{0,14}$/.test(label)
     )
-      return true;
+      return localClaims;
     const url = new URL(request.url ?? "/", "http://gateway.invalid");
     const queryToken = url.searchParams.get("preview_token") ?? undefined;
     const queryClaims = await validPreviewToken(queryToken, label, ["preview"]);
     if (queryClaims) {
-      const sessionToken = await issuePreviewSessionToken(label);
+      const identity = await previewIdentity(queryClaims);
+      if (!identity) return null;
+      const sessionToken = await issuePreviewSessionToken(label, identity);
       url.searchParams.delete("preview_token");
       response.setHeader("Set-Cookie", previewCookie(sessionToken));
+      response.removeHeader("X-Frame-Options");
       response.writeHead(302, { location: url.pathname + url.search });
       response.end();
-      return false;
+      return null;
     }
 
     const cookieToken = cookies(request).get("seltra_preview");
@@ -739,7 +1051,9 @@ async function main(): Promise<void> {
       "preview",
       "preview_session",
     ]);
-    if (!cookieClaims) return false;
+    if (!cookieClaims) return null;
+    const identity = await previewIdentity(cookieClaims);
+    if (!identity) return null;
 
     if (url.searchParams.has("preview_token")) {
       url.searchParams.delete("preview_token");
@@ -752,10 +1066,10 @@ async function main(): Promise<void> {
     ) {
       previewCookieRefreshes.set(
         request,
-        previewCookie(await issuePreviewSessionToken(label)),
+        previewCookie(await issuePreviewSessionToken(label, identity)),
       );
     }
-    return true;
+    return identity;
   }
 
   function budgetState(workspaceId: string): BudgetState {
@@ -832,7 +1146,36 @@ async function main(): Promise<void> {
   ): Promise<void> {
     const bearer =
       request.headers.authorization?.match(/^Bearer (.+)$/)?.[1] ?? "";
-    if (!bearer || !safeEqual(bearer, modelToken)) {
+    let modelClaims = localClaims;
+    if (seltraBackend) {
+      const tenantRuntime = bearer
+        ? tenantRuntimes?.getByModelToken(bearer)
+        : undefined;
+      if (!tenantRuntime) {
+        console.warn(
+          JSON.stringify({
+            event: "workspace_model_token_rejected",
+            reason: bearer ? "TOKEN_MISMATCH" : "TOKEN_MISSING",
+            path: request.url,
+          }),
+        );
+        throw new HttpError(
+          401,
+          "UNAUTHORIZED",
+          "Invalid workspace model token.",
+        );
+      }
+      modelClaims = { ...tenantRuntime.claims, authType: "seltra" };
+      try {
+        await seltraBackend.assertEntitlement(tenantRuntime.claims);
+      } catch (error) {
+        if (error instanceof SeltraBackendError) {
+          openAiError(response, error.status, error.code, error.message);
+          return;
+        }
+        throw error;
+      }
+    } else if (!bearer || !safeEqual(bearer, modelToken)) {
       console.warn(
         JSON.stringify({
           event: "workspace_model_token_rejected",
@@ -924,7 +1267,7 @@ async function main(): Promise<void> {
         : mapping.maxOutputTokens;
     body.max_tokens = Math.min(requestedOutputCap, availableOutputTokens);
 
-    const claimsWorkspace = workspace.workspaceId;
+    const claimsWorkspace = modelClaims.workspaceId;
     const runIdHeader = request.headers["x-seltra-run-id"];
     const explicitRunId =
       typeof runIdHeader === "string" && runIdHeader.length <= 128
@@ -991,6 +1334,77 @@ async function main(): Promise<void> {
         "Seltra run wall-clock limit exceeded.",
       );
       return;
+    }
+    let usageReservation:
+      | {
+          reservationId: string;
+          tenantId: string;
+          workspaceId: string;
+          userId: string;
+          runId: string;
+          role: "reasoning" | "default" | "fast" | "vision" | "image";
+          maxTokensIn: number;
+          maxTokensOut: number;
+        }
+      | undefined;
+    if (modelClaims.authType === "seltra" && seltraBackend) {
+      usageReservation = {
+        reservationId: usageReservationId(modelClaims.workspaceId, request),
+        tenantId: modelClaims.workspaceId,
+        workspaceId: modelClaims.creditWorkspaceId ?? modelClaims.workspaceId,
+        userId: modelClaims.sub,
+        runId,
+        role: creditRoleForGateway(mapping.role),
+        maxTokensIn: inputTokensEstimate + contextSafetyMargin,
+        maxTokensOut: Number(body.max_tokens),
+      };
+      try {
+        await seltraBackend.reserveUsage(usageReservation);
+      } catch (error) {
+        if (!(error instanceof SeltraBackendError) || error.status >= 500) {
+          try {
+            await seltraBackend.settleUsage({
+              reservationId: usageReservation.reservationId,
+              tenantId: usageReservation.tenantId,
+              workspaceId: usageReservation.workspaceId,
+              userId: usageReservation.userId,
+              role: usageReservation.role,
+              tokensIn: 0,
+              tokensOut: 0,
+              ok: false,
+            });
+          } catch (releaseError) {
+            console.error(
+              JSON.stringify({
+                event: "usage_reservation_release_pending",
+                reservationId: usageReservation.reservationId,
+                workspaceId: usageReservation.tenantId,
+                code:
+                  releaseError instanceof SeltraBackendError
+                    ? releaseError.code
+                    : "USAGE_RELEASE_UNAVAILABLE",
+              }),
+            );
+          }
+        }
+        const status =
+          error instanceof SeltraBackendError && error.status < 500
+            ? error.status
+            : 503;
+        const code =
+          error instanceof SeltraBackendError
+            ? error.code
+            : "USAGE_RESERVATION_UNAVAILABLE";
+        openAiError(
+          response,
+          status,
+          code,
+          status === 402
+            ? "Your Seltra account has insufficient credits for this request."
+            : "Usage could not be reserved, so the model request was not sent. Please retry.",
+        );
+        return;
+      }
     }
     const statefulBucket = bucket;
     bucket.requests++;
@@ -1298,6 +1712,37 @@ async function main(): Promise<void> {
         estimated,
         createdAt: new Date().toISOString(),
       };
+      if (usageReservation && seltraBackend) {
+        try {
+          await seltraBackend.settleUsage({
+            reservationId: usageReservation.reservationId,
+            tenantId: usageReservation.tenantId,
+            workspaceId: usageReservation.workspaceId,
+            userId: usageReservation.userId,
+            role: usageReservation.role,
+            tokensIn: inputTokens,
+            tokensOut: outputTokens,
+            ok: succeeded,
+          });
+        } catch (error) {
+          console.error(
+            JSON.stringify({
+              event: "usage_settlement_pending",
+              reservationId: usageReservation.reservationId,
+              workspaceId: usageReservation.tenantId,
+              runId,
+              code:
+                error instanceof SeltraBackendError
+                  ? error.code
+                  : "USAGE_SETTLEMENT_UNAVAILABLE",
+              status:
+                error instanceof SeltraBackendError
+                  ? error.status
+                  : undefined,
+            }),
+          );
+        }
+      }
       await store.appendUsage(usage).catch(() => undefined);
     }
   }
@@ -1307,17 +1752,39 @@ async function main(): Promise<void> {
     response: ServerResponse,
   ): Promise<void> {
     const url = new URL(request.url ?? "/", "http://gateway.invalid");
+    const isPrimaryHost = primaryHost(request, config);
+    if (isPrimaryHost) {
+      const corsHeaders = corsHeadersForOrigin(
+        request.headers.origin,
+        config.allowedOrigins,
+      );
+      if (corsHeaders) {
+        for (const [name, value] of Object.entries(corsHeaders))
+          response.setHeader(name, value);
+      }
+      if (request.method === "OPTIONS") {
+        checkOrigin(request);
+        response.writeHead(204);
+        response.end();
+        return;
+      }
+    }
     if (request.method === "GET" && url.pathname === "/healthz") {
       sendJson(response, 200, { ok: true });
       return;
     }
-    if (!primaryHost(request, config)) {
+    if (!isPrimaryHost) {
       const host = (request.headers.host ?? "").split(":")[0].toLowerCase();
       const suffix = "." + config.PREVIEW_BASE_DOMAIN.toLowerCase();
       if (!host.endsWith(suffix))
         throw new HttpError(404, "NOT_FOUND", "Not found.");
       const label = host.slice(0, -suffix.length);
-      if (!(await validatePreviewAccess(request, response, label))) {
+      const previewSession = await validatePreviewAccess(
+        request,
+        response,
+        label,
+      );
+      if (!previewSession) {
         if (response.writableEnded) return;
         throw new HttpError(
           401,
@@ -1325,15 +1792,27 @@ async function main(): Promise<void> {
           "Preview access token is missing or expired.",
         );
       }
-      const port = await resolvePreviewPort(label);
-      // previewProxy.web(request, response, {
-      //   target: "http://127.0.0.1:" + port,
-      //   headers: { host: `${label}.${config.PREVIEW_BASE_DOMAIN}:${port}` },
-      //   proxyTimeout: 120_000,
-      // });
+      const upstream = await resolvePreviewPort(label, previewSession);
+      if (upstream.kind === "remote") {
+        // Rewrite onto the signed sandbox preview route; sign the final path + query.
+        request.url =
+          upstream.pathPrefix +
+          ((request.url ?? "/").startsWith("/") ? request.url : "/" + request.url);
+        previewProxy.web(request, response, {
+          target: upstream.origin,
+          changeOrigin: true,
+          secure: true,
+          headers: upstream.sign(
+            request.method ?? "GET",
+            upstream.origin + request.url,
+          ),
+          proxyTimeout: 120_000,
+        });
+        return;
+      }
       previewProxy.web(request, response, {
-        target: "http://127.0.0.1:" + port,
-        headers: { host: `${label}.localhost:${port}` },
+        target: "http://127.0.0.1:" + upstream.port,
+        headers: { host: upstream.host },
         proxyTimeout: 120_000,
       });
       return;
@@ -1471,7 +1950,10 @@ async function main(): Promise<void> {
       if (url.pathname === "/api/auth/me" && request.method === "GET") {
         sendJson(response, 200, {
           user: { id: claims.sub, email: claims.email },
-          workspace,
+          workspace:
+            claims.authType === "seltra"
+              ? { workspaceId: claims.workspaceId, userId: claims.sub }
+              : workspace,
         });
         return;
       }
@@ -1481,6 +1963,48 @@ async function main(): Promise<void> {
       }
       if (request.method !== "GET" && request.method !== "HEAD")
         checkOrigin(request);
+      if (url.pathname === "/api/preview/probe" && request.method === "POST") {
+        let body: { appId?: unknown };
+        try {
+          body = JSON.parse(
+            (await readBody(request, 8 * 1024)).toString("utf8"),
+          ) as { appId?: unknown };
+        } catch (error) {
+          if (error instanceof HttpError) throw error;
+          throw new HttpError(
+            400,
+            "INVALID_PREVIEW_PROBE",
+            "Preview probe requires a JSON body with an app ID.",
+          );
+        }
+        if (
+          typeof body.appId !== "number" ||
+          !Number.isSafeInteger(body.appId) ||
+          body.appId <= 0
+        )
+          throw new HttpError(
+            400,
+            "INVALID_PREVIEW_PROBE",
+            "Preview probe requires a valid app ID.",
+          );
+        const runtime = await runtimeFor(claims);
+        try {
+          sendJson(
+            response,
+            200,
+            await probeRegisteredPreview(
+              runtime,
+              body.appId,
+              config.GATEWAY_PORT,
+            ),
+          );
+        } catch (error) {
+          if (error instanceof PreviewProbeError)
+            throw new HttpError(error.status, error.code, error.message);
+          throw error;
+        }
+        return;
+      }
       if (url.pathname === "/api/figma/import" && request.method === "POST") {
         if (!config.FIGMA_ACCESS_TOKEN?.trim())
           throw new HttpError(
@@ -1541,6 +2065,8 @@ async function main(): Promise<void> {
             JSON.stringify({
               time: new Date().toISOString(),
               userId: claims.sub,
+              workspaceId: claims.workspaceId,
+              traceId: request.headers["x-seltra-run-id"],
               channel,
               status: logStatus,
               durationMs: Date.now() - requestStartedAt,
@@ -1555,9 +2081,15 @@ async function main(): Promise<void> {
           );
         logStatus = 403;
         const runtimeSessionId = request.headers["x-runtime-session"];
+        const sessionOwner =
+          typeof runtimeSessionId === "string"
+            ? sessionOwners.get(runtimeSessionId)
+            : undefined;
         if (
           typeof runtimeSessionId !== "string" ||
-          sessionOwners.get(runtimeSessionId) !== claims.sub
+          !sessionOwner ||
+          sessionOwner.userId !== claims.sub ||
+          sessionOwner.workspaceId !== claims.workspaceId
         )
           throw new HttpError(
             403,
@@ -1565,24 +2097,40 @@ async function main(): Promise<void> {
             "Runtime session does not belong to this user.",
           );
         const body = await readBody(request, MAX_RPC_BODY_BYTES);
+        const runtimeTarget = await runtimeFor(claims);
         const abort = new AbortController();
         request.once("aborted", () => abort.abort());
         response.once("close", () => {
           if (!response.writableEnded) abort.abort();
         });
-        const upstream = await fetch(
-          runtimeBase + "/rpc/" + encodeURIComponent(channel),
-          {
+        const callRuntime = (target: typeof runtimeTarget) => {
+          const rpcUrl =
+            target.baseUrl + "/rpc/" + encodeURIComponent(channel);
+          return fetch(rpcUrl, {
             method: "POST",
             headers: {
-              authorization: "Bearer " + config.RUNTIME_RPC_SECRET,
+              authorization: "Bearer " + target.rpcSecret,
               "content-type": "application/json",
               "x-runtime-session": runtimeSessionId,
+              ...sandboxHeaders(target, "POST", rpcUrl),
             },
             body: new Uint8Array(body),
             signal: abort.signal,
-          },
-        );
+          });
+        };
+        let upstream = await callRuntime(runtimeTarget);
+        if (upstream.status === 503 && runtimeTarget.tenantRuntime?.remote) {
+          // The sandbox went to sleep (or is still waking). Allocation is idempotent on the Worker,
+          // so ask again once; the retry reaches the same workspace, never a second one.
+          const waking = (await upstream.clone().json().catch(() => null)) as {
+            code?: unknown;
+          } | null;
+          if (waking?.code === "RUNTIME_WAKING") {
+            tenantRuntimes?.revive(runtimeTarget.tenantRuntime);
+            const revived = await runtimeFor(claims, "user_send");
+            upstream = await callRuntime(revived);
+          }
+        }
         let result: unknown;
         try {
           result = JSON.parse(await upstream.text());
@@ -1595,7 +2143,7 @@ async function main(): Promise<void> {
             },
           };
         }
-        const rewritten = await rewriteWithPreviewTokens(result);
+        const rewritten = await rewriteWithPreviewTokens(result, claims);
         logStatus = upstream.status;
         sendJson(response, upstream.status, rewritten);
         return;
@@ -1690,12 +2238,11 @@ async function main(): Promise<void> {
                 "Preview origin is not allowed.",
               );
           }
+          let previewSession = localClaims;
           if (
             config.NODE_ENV === "production" &&
-            !(
-              config.GATEWAY_HOST === "127.0.0.1" ||
-              config.GATEWAY_HOST === "localhost"
-            )
+            config.GATEWAY_HOST !== "127.0.0.1" &&
+            config.GATEWAY_HOST !== "localhost"
           ) {
             const queryToken =
               url.searchParams.get("preview_token") ?? undefined;
@@ -1709,33 +2256,44 @@ async function main(): Promise<void> {
                   "preview",
                   "preview_session",
                 ]);
-            if (!queryClaims && !cookieClaims)
+            const previewClaims = queryClaims ?? cookieClaims;
+            if (!previewClaims)
               throw new HttpError(
                 401,
                 "PREVIEW_TOKEN_REQUIRED",
                 "Preview token required.",
               );
+            const identity = await previewIdentity(previewClaims);
+            if (!identity)
+              throw new HttpError(
+                401,
+                "PREVIEW_TOKEN_REQUIRED",
+                "Preview token is invalid or expired.",
+              );
+            previewSession = identity;
             if (url.searchParams.has("preview_token")) {
               url.searchParams.delete("preview_token");
               request.url = url.pathname + url.search;
             }
           }
-          const port = await resolvePreviewPort(label);
-          // const internalPreviewOrigin =
-          //   "http://" + label + "." + config.PREVIEW_BASE_DOMAIN + ":" + port;
-          // previewProxy.ws(request, socket, head, {
-          //   target: "http://127.0.0.1:" + port,
-          //   headers: {
-          //     host: `${label}.${config.PREVIEW_BASE_DOMAIN}:${port}`,
-          //     origin: internalPreviewOrigin,
-          //   },
-          // });
-          const internalPreviewOrigin =
-            "http://" + label + ".localhost:" + port;
+          const upstream = await resolvePreviewPort(label, previewSession);
+          if (upstream.kind === "remote") {
+            request.url =
+              upstream.pathPrefix +
+              ((request.url ?? "/").startsWith("/") ? request.url : "/" + request.url);
+            previewProxy.ws(request, socket, head, {
+              target: upstream.origin,
+              changeOrigin: true,
+              secure: true,
+              headers: upstream.sign("GET", upstream.origin + request.url),
+            });
+            return;
+          }
+          const internalPreviewOrigin = "http://" + upstream.host;
           previewProxy.ws(request, socket, head, {
-            target: "http://127.0.0.1:" + port,
+            target: "http://127.0.0.1:" + upstream.port,
             headers: {
-              host: `${label}.localhost:${port}`,
+              host,
               origin: internalPreviewOrigin,
             },
           });
@@ -1744,20 +2302,75 @@ async function main(): Promise<void> {
         if (url.pathname !== "/api/events")
           throw new HttpError(404, "NOT_FOUND", "Not found.");
         checkOrigin(request);
-        const claims = await authenticate(request);
+        const ticket = url.searchParams.get("ticket");
+        let claims: SessionClaims | null;
+        if (ticket) {
+          if (ticket.length > 4096 || !seltraBackend)
+            throw new HttpError(
+              401,
+              "WS_TICKET_INVALID",
+              "Websocket ticket is invalid or expired.",
+            );
+          try {
+            const redeemed = await seltraBackend.redeemWsTicket(ticket);
+            claims = { ...redeemed.claims, authType: "seltra" };
+          } catch (error) {
+            if (error instanceof SeltraBackendError)
+              throw new HttpError(
+                error.status >= 500 ? 503 : error.status,
+                error.code,
+                error.message,
+              );
+            throw error;
+          }
+          url.searchParams.delete("ticket");
+          request.url = url.pathname + url.search;
+        } else {
+          claims = await authenticate(request);
+        }
         if (!claims)
           throw new HttpError(
             401,
             "UNAUTHORIZED",
             "Authentication is required.",
           );
+        const runtimeTarget = await runtimeFor(claims);
+        const tenantRuntime = runtimeTarget.tenantRuntime;
+        if (tenantRuntime) tenantRuntimes?.retain(tenantRuntime);
+        const runId = url.searchParams.get("runId");
+        const traceId =
+          runId && /^[a-f0-9-]{36}$/i.test(runId) ? runId : undefined;
+        console.info(
+          JSON.stringify({
+            event: "core_project_phase",
+            projectId: claims.workspaceId,
+            ...(traceId ? { traceId } : {}),
+            phase: "websocket identity verified",
+            at: new Date().toISOString(),
+          }),
+        );
         wss.handleUpgrade(request, socket, head, (browser) => {
-          const eventsUrl = new URL(runtimeBase + "/events");
+          const eventsUrl = new URL(runtimeTarget.baseUrl + "/events");
+          // Sign while the URL is still http(s): the Worker verifies method + path + query.
+          const eventsSignature = sandboxHeaders(
+            runtimeTarget,
+            "GET",
+            eventsUrl.toString(),
+          );
           eventsUrl.protocol = eventsUrl.protocol === "https:" ? "wss:" : "ws:";
           const runtime = new WebSocket(eventsUrl, {
-            headers: { authorization: "Bearer " + config.RUNTIME_RPC_SECRET },
+            headers: {
+              authorization: "Bearer " + runtimeTarget.rpcSecret,
+              ...eventsSignature,
+            },
           });
-          const pair: EventSession = { userId: claims.sub, browser, runtime };
+          const pair: EventSession = {
+            userId: claims.sub,
+            workspaceId: claims.workspaceId,
+            browser,
+            runtime,
+            tenantRuntime,
+          };
           eventSessions.add(pair);
           const openedAt = Date.now();
           let runtimeSessionId: string | undefined;
@@ -1792,6 +2405,8 @@ async function main(): Promise<void> {
               runtime.close(forwardedCode, reason.slice(0, 120));
             if (runtimeSessionId) sessionOwners.delete(runtimeSessionId);
             eventSessions.delete(pair);
+            if (pair.tenantRuntime)
+              tenantRuntimes?.release(pair.tenantRuntime);
           };
           runtime.on("message", (data, isBinary) => {
             const size = isBinary
@@ -1830,10 +2445,13 @@ async function main(): Promise<void> {
                         typeof frame.payload?.id === "string"
                       ) {
                         runtimeSessionId = frame.payload.id;
-                        sessionOwners.set(runtimeSessionId, claims.sub);
+                        sessionOwners.set(runtimeSessionId, {
+                          userId: claims.sub,
+                          workspaceId: claims.workspaceId,
+                        });
                       }
                       outgoing = JSON.stringify(
-                        await rewriteWithPreviewTokens(frame),
+                        await rewriteWithPreviewTokens(frame, claims),
                       );
                     } catch {
                       /* forward opaque engine events unchanged */
@@ -1883,7 +2501,11 @@ async function main(): Promise<void> {
               ? "Unauthorized"
               : status === 403
                 ? "Forbidden"
-                : "Not Found") +
+                : status === 429
+                  ? "Too Many Requests"
+                  : status >= 500
+                    ? "Service Unavailable"
+                    : "Not Found") +
             "\r\nConnection: close\r\n\r\n",
         );
         socket.destroy();
@@ -1897,6 +2519,10 @@ async function main(): Promise<void> {
       pair.runtime.close(1001, "Gateway shutting down");
     }
     previewProxy.close();
+    void tenantRuntimes?.closeAll().catch((error) => {
+      console.error("Could not stop tenant runtimes cleanly.", error);
+      process.exitCode = 1;
+    });
     void prismaClient?.$disconnect();
     void nest.close();
   }

@@ -13,6 +13,7 @@ export function rewritePreviewUrls<T>(
   baseDomain = process.env.PREVIEW_BASE_DOMAIN,
   scheme = process.env.PREVIEW_PUBLIC_SCHEME ?? "https",
   port = process.env.PREVIEW_PUBLIC_PORT,
+  tenantScoped = false,
 ): T {
   if (!workspaceId || !baseDomain || (scheme !== "http" && scheme !== "https")) return value;
   if (
@@ -24,9 +25,35 @@ export function rewritePreviewUrls<T>(
       try {
         const url = new URL(item);
         const match = url.hostname.match(/^app-(\d+)\.localhost$/i);
-        if (url.protocol === "http:" && (url.hostname === "localhost" || url.hostname === "127.0.0.1" || match)) {
-          const id = match?.[1] ?? (Number.isSafeInteger(appId) ? appId : undefined);
-          const label = id === undefined ? workspaceId : `app-${id}`;
+        const existingTenantPreview = tenantScoped
+          ? url.hostname.match(/^ws-([a-f0-9]{12})-app-(\d+)\./i)
+          : null;
+        const publicBaseHost = url.hostname
+          .toLowerCase()
+          .endsWith(`.${baseDomain.toLowerCase()}`);
+        const normalizedExistingPreview =
+          tenantScoped && publicBaseHost
+            ? existingTenantPreview?.[2]
+            : undefined;
+        if (
+          normalizedExistingPreview !== undefined ||
+          (url.protocol === "http:" &&
+            (url.hostname === "localhost" ||
+              url.hostname === "127.0.0.1" ||
+              match))
+        ) {
+          const id =
+            normalizedExistingPreview ??
+            match?.[1] ??
+            (Number.isSafeInteger(appId) ? appId : undefined);
+          const label =
+            id === undefined
+              ? tenantScoped
+                ? `ws-${workspaceId}`
+                : workspaceId
+              : tenantScoped
+                ? `ws-${workspaceId}-app-${id}`
+                : `app-${id}`;
           url.protocol = `${scheme}:`;
           url.hostname = `${label}.${baseDomain}`;
           url.port = scheme === "https" ? "" : (port ?? "");

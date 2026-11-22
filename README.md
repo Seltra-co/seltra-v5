@@ -31,6 +31,8 @@ npm run web:dev
 
 Set the gateway administrator credentials and the model provider values you have in `.env.web`, then run the command again and open `http://localhost:8080`. Keep credentials and API keys in your local environment file; never commit them.
 
+For the integrated Seltra frontend, Backend, and v5-core development stack, run `npm run web:dev` from the workspace root. That launcher starts v5-core and forwards only `CORE_TOKEN_SECRET`, `CORE_SERVICE_SECRET`, and `NEST_INTERNAL_URL` from `backend/.env`; it does not copy the Backend `DATABASE_URL` into v5-core. Explicit Core secret values must match the Backend. Running v5-core directly remains a standalone mode unless all three integration values are configured.
+
 Additional web runtime commands:
 
 ```sh

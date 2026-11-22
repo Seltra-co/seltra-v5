@@ -63,6 +63,7 @@ export function transition(
             themeMode: event.job.themeMode,
             targetAppId: event.job.targetAppId,
             targetAppName: event.job.targetAppName,
+            assetSlot: event.job.assetSlot,
             source: event.job.source,
           },
         },
@@ -227,7 +228,7 @@ export function transition(
         requestId: current.requestId,
         activeInvocationRef: null,
       };
-      const { fileName, appId, appName } = event.result;
+      const { fileName, appId, appName, publicAssetPath } = event.result;
       return replace(
         state,
         index,
@@ -244,7 +245,12 @@ export function transition(
             outcome: {
               kind: "succeeded",
               jobId: current.job.id,
-              result: { fileName, appId, appName },
+              result: {
+                fileName,
+                appId,
+                appName,
+                ...(publicAssetPath ? { publicAssetPath } : {}),
+              },
             },
           },
         ],
@@ -341,6 +347,7 @@ function sameJob(
     left.themeMode === right.themeMode &&
     left.targetAppId === right.targetAppId &&
     left.targetAppName === right.targetAppName &&
+    left.assetSlot === right.assetSlot &&
     left.source === right.source
   );
 }

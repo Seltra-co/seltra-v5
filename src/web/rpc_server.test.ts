@@ -4,6 +4,7 @@ import { request as httpRequest } from "node:http";
 import { ipcMain, resetForTesting } from "./electron-shim";
 import {
   createRpcServer,
+  formatWebSocketFrameLog,
   isAllowedMachineChannel,
   rewritePreviewUrls,
 } from "./rpc_server";
@@ -199,6 +200,74 @@ describe("web RPC server", () => {
     expect(disabled.status).toBe(403);
     events.close();
     await rpc.close();
+  });
+
+  it("accepts event query parameters on the events websocket", async () => {
+    ipcMain.handle("get-app", (event) => {
+      event.sender.send("chat:response:chunk", { chatId: 1, text: "hello" });
+      return { id: 1 };
+    });
+    const rpc = createRpcServer({ secret: "trace-secret", port: 0 });
+    await new Promise<void>((resolve) => rpc.server.once("listening", resolve));
+    const address = rpc.address();
+    if (!address || typeof address === "string")
+      throw new Error("No TCP address");
+
+    const base = `http://127.0.0.1:${address.port}`;
+    const auth = { authorization: "Bearer trace-secret" };
+    const events = new WebSocket(
+      `ws://127.0.0.1:${address.port}/events?ticket=fixture&runId=trace-123`,
+      { headers: auth },
+    );
+    const frames: Array<{ channel: string; payload: unknown }> = [];
+    events.on("message", (raw) => frames.push(JSON.parse(raw.toString())));
+
+    try {
+      await new Promise<void>((resolve) => events.once("open", resolve));
+      await vi.waitFor(() => expect(frames[0]?.channel).toBe("web:session"));
+      const sessionId = (frames[0].payload as { id: string }).id;
+      await post(
+        `${base}/rpc/get-app`,
+        {
+          ...auth,
+          "content-type": "application/json",
+          "x-runtime-session": sessionId,
+        },
+        JSON.stringify({ args: [1] }),
+      );
+      await vi.waitFor(() =>
+        expect(
+          frames.some((frame) => frame.channel === "chat:response:chunk"),
+        ).toBe(true),
+      );
+    } finally {
+      events.close();
+      await rpc.close();
+    }
+  });
+
+  it("formats bounded trace-correlated frame log records", () => {
+    const serialized = JSON.stringify({
+      channel: "chat:response:chunk",
+      payload: "x".repeat(250),
+    });
+    const record = JSON.parse(
+      formatWebSocketFrameLog(
+        "trace-123",
+        "chat:response:chunk",
+        serialized,
+        "2026-01-01T00:00:00.000Z",
+      ),
+    );
+
+    expect(record).toEqual({
+      event: "websocket_frame_sent",
+      traceId: "trace-123",
+      channel: "chat:response:chunk",
+      bytes: Buffer.byteLength(serialized),
+      timestamp: "2026-01-01T00:00:00.000Z",
+      preview: serialized.slice(0, 200),
+    });
   });
 
   it("stops waiting at the channel timeout and binds only to loopback", async () => {

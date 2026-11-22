@@ -6,6 +6,7 @@ import {
   type ServerResponse,
 } from "node:http";
 import { WebSocketServer, type WebSocket } from "ws";
+import log from "electron-log";
 import {
   VALID_INVOKE_CHANNELS,
   VALID_SEND_CHANNELS,
@@ -31,12 +32,29 @@ export type RunningRpcServer = {
 };
 
 const abandonedInvocations = new Map<string, { channel: string; at: number }>();
+const logger = log.scope("web-rpc");
 
 export function getAbandonedRpcInvocations() {
   return [...abandonedInvocations.values()];
 }
 
 export { rewritePreviewUrls };
+
+export function formatWebSocketFrameLog(
+  traceId: string,
+  channel: string,
+  serialized: string,
+  timestamp = new Date().toISOString(),
+): string {
+  return JSON.stringify({
+    event: "websocket_frame_sent",
+    traceId,
+    channel,
+    bytes: Buffer.byteLength(serialized),
+    timestamp,
+    preview: serialized.slice(0, 200),
+  });
+}
 
 function isAllowed(channel: string): boolean {
   const known =
@@ -167,7 +185,14 @@ export function createRpcServer(
           });
           return;
         }
-        sendJson(response, 200, { appId, host: "127.0.0.1", port });
+        // `hostname` is the Host the app proxy accepts (it answers 421 to
+        // other hosts); the gateway probe must send it.
+        sendJson(response, 200, {
+          appId,
+          host: "127.0.0.1",
+          port,
+          hostname: preview.hostname,
+        });
       } catch {
         sendJson(response, 404, {
           ok: false,
@@ -363,12 +388,27 @@ export function createRpcServer(
   });
 
   const websocketServer = new WebSocketServer({ noServer: true });
-  websocketServer.on("connection", (socket) => {
+  websocketServer.on("connection", (socket, request) => {
     sockets.add(socket);
     const id = randomUUID();
     const openedAt = Date.now();
+    const requestUrl = new URL(request.url ?? "/", "http://localhost");
+    const traceId = requestUrl.searchParams.get("runId") ?? "unknown";
     const activeChatIds = new Set<number>();
     chatsBySession.set(id, activeChatIds);
+    const sendFrame = (channel: string, payload: unknown) => {
+      if (socket.readyState !== socket.OPEN) return;
+      const serialized = JSON.stringify({
+        channel,
+        payload: rewritePreviewUrls(payload),
+      });
+      if (process.env.NODE_ENV === "development") {
+        logger.info(
+          formatWebSocketFrameLog(traceId, channel, serialized),
+        );
+      }
+      socket.send(serialized);
+    };
     sessions.set(id, {
       id,
       send: (channel, payload) => {
@@ -381,10 +421,7 @@ export function createRpcServer(
         ) {
           activeChatIds.delete((payload as { chatId: number }).chatId);
         }
-        if (socket.readyState === socket.OPEN)
-          socket.send(
-            JSON.stringify({ channel, payload: rewritePreviewUrls(payload) }),
-          );
+        sendFrame(channel, payload);
       },
       close: () => {
         for (const chatId of activeChatIds) {
@@ -399,7 +436,7 @@ export function createRpcServer(
         chatsBySession.delete(id);
       },
     });
-    socket.send(JSON.stringify({ channel: "web:session", payload: { id } }));
+    sendFrame("web:session", { id });
     socket.once("close", (code, reason) => {
       console.info(
         JSON.stringify({
@@ -422,7 +459,8 @@ export function createRpcServer(
     });
   });
   server.on("upgrade", (request, socket, head) => {
-    if (request.url !== "/events" || !authorized(request, secret)) {
+    const requestPath = new URL(request.url ?? "/", "http://localhost").pathname;
+    if (requestPath !== "/events" || !authorized(request, secret)) {
       socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
       socket.destroy();
       return;

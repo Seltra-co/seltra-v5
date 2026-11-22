@@ -196,6 +196,27 @@ async function getAppOrThrow(appId: number) {
 }
 
 export function registerMediaHandlers() {
+  createTypedHandler(mediaContracts.getMediaFileData, async (_, params) => {
+    const app = await getAppOrThrow(params.appId);
+    // getMediaFilePath rejects unsafe names and unsupported extensions and
+    // confines the path to this app's media directory.
+    const filePath = getMediaFilePath(getDyadAppPath(app.path), params.fileName);
+    const stat = await fs.promises.stat(filePath).catch(() => null);
+    if (!stat?.isFile()) {
+      throw new DyadError("Media file not found", DyadErrorKind.NotFound);
+    }
+    if (stat.size > 8 * 1024 * 1024) {
+      throw new DyadError(
+        "Media file is too large to preview",
+        DyadErrorKind.Validation,
+      );
+    }
+    return {
+      mimeType: getMimeType(path.extname(params.fileName).toLowerCase()),
+      base64: (await fs.promises.readFile(filePath)).toString("base64"),
+    };
+  });
+
   createTypedHandler(mediaContracts.listAllMedia, async () => {
     const allApps = await db.select().from(apps);
     const appResults = await Promise.all(

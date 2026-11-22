@@ -120,6 +120,36 @@ import { estimateTokens } from "@/ipc/utils/token_utils";
 
 const logger = log.scope("local_agent_tools");
 
+/**
+ * Returns a per-invocation view of the turn's AgentContext that overrides only
+ * the given callbacks. Every other read AND write goes to the shared `ctx`.
+ *
+ * A shallow copy (`{ ...ctx, ...callbacks }`) must not be used here: tools
+ * record turn state by assigning to ctx (e.g. planning_questionnaire sets
+ * appBlueprintQuestionnaireCompleted, file tools set isSharedModulesChanged,
+ * run_pre_commit updates its counters). On a copy those writes are silently
+ * lost, so later tools in the same turn see stale state.
+ */
+export function withInvocationCallbacks(
+  ctx: AgentContext,
+  callbacks: Pick<AgentContext, "onXmlStream" | "onXmlComplete">,
+): AgentContext {
+  return new Proxy(ctx, {
+    get(target, property, receiver) {
+      if (property === "onXmlStream") return callbacks.onXmlStream;
+      if (property === "onXmlComplete") return callbacks.onXmlComplete;
+      return Reflect.get(target, property, receiver);
+    },
+    set(target, property, value) {
+      // The per-invocation callbacks are fixed; never leak them onto the turn ctx.
+      if (property === "onXmlStream" || property === "onXmlComplete") {
+        return true;
+      }
+      return Reflect.set(target, property, value);
+    },
+  });
+}
+
 function recordStreamingToolActivity(
   ctx: AgentContext,
   activity: Parameters<NonNullable<AgentContext["onToolActivity"]>>[0],
@@ -217,6 +247,26 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
 
 export type AgentToolName = (typeof TOOL_DEFINITIONS)[number]["name"];
 
+const CORE_OWNED_UI_TOOLS = new Set<AgentToolName>([
+  "planning_questionnaire",
+  "write_app_blueprint",
+  "update_todos",
+  "write_plan",
+  "set_chat_summary",
+]);
+const REQUIRED_PLANNING_TOOLS = new Set<AgentToolName>([
+  "planning_questionnaire",
+  "write_app_blueprint",
+]);
+
+export function resolveAgentToolConsent(
+  toolName: AgentToolName,
+  storedConsent?: AgentToolConsent,
+): AgentToolConsent {
+  if (CORE_OWNED_UI_TOOLS.has(toolName)) return getDefaultConsent(toolName);
+  return storedConsent ?? getDefaultConsent(toolName);
+}
+
 function getAgentToolConsentSettings(
   toolName: AgentToolName,
   consent: AgentToolConsent,
@@ -260,11 +310,10 @@ export function shouldAutoApproveAgentTool(params: {
 
 export function getAgentToolConsent(toolName: AgentToolName): AgentToolConsent {
   const settings = readSettings();
-  const stored = settings.agentToolConsents?.[toolName];
-  if (stored) {
-    return stored;
-  }
-  return getDefaultConsent(toolName);
+  return resolveAgentToolConsent(
+    toolName,
+    settings.agentToolConsents?.[toolName],
+  );
 }
 
 export function setAgentToolConsent(
@@ -285,11 +334,10 @@ export function getAllAgentToolConsents(): Record<
   // Start with defaults, override with stored values
   for (const tool of TOOL_DEFINITIONS) {
     const storedConsent = stored[tool.name];
-    if (storedConsent) {
-      result[tool.name] = storedConsent;
-    } else {
-      result[tool.name] = getDefaultConsent(tool.name as AgentToolName);
-    }
+    result[tool.name] = resolveAgentToolConsent(
+      tool.name as AgentToolName,
+      storedConsent,
+    );
   }
 
   return result as Record<AgentToolName, AgentToolConsent>;
@@ -351,8 +399,27 @@ export async function requireAgentToolConsent(
     subagent: params.subagent,
     classifier: "none",
   });
+  const deadlineAt = userInputRegistry
+    .getPending()
+    .find((pending) => pending.descriptor.requestId === requestId)?.deadlineAt;
   const response = await userInputRegistry.park(requestId, params.abortSignal);
-  return response?.kind === "agent-consent" && response.decision !== "decline";
+  if (response?.kind === "agent-consent") {
+    return response.decision !== "decline";
+  }
+  if (params.abortSignal?.aborted) return false;
+  if (REQUIRED_PLANNING_TOOLS.has(params.toolName)) {
+    const outcome =
+      deadlineAt !== undefined &&
+      deadlineAt !== null &&
+      Date.now() >= deadlineAt
+        ? "timed out waiting for a responder"
+        : "had no responder";
+    throw new DyadError(
+      `Required planning tool "${params.toolName}" ${outcome}.`,
+      DyadErrorKind.UserCancelled,
+    );
+  }
+  return false;
 }
 
 // ============================================================================
@@ -888,8 +955,7 @@ export function buildAgentToolSet(
         let executionStarted = false;
         const invocationCtx =
           toolCallId && ctx.onToolActivity
-            ? {
-                ...ctx,
+            ? withInvocationCallbacks(ctx, {
                 onXmlStream: (xml: string) => {
                   presentationXml = xml;
                   recordStreamingToolActivity(ctx, {
@@ -908,7 +974,7 @@ export function buildAgentToolSet(
                     presentationXml: xml,
                   });
                 },
-              }
+              })
             : ctx;
         try {
           // The SDK is not the authority for validation: MCP and sandbox
@@ -934,17 +1000,6 @@ export function buildAgentToolSet(
             args,
             invocationCtx,
           );
-
-          if (toolCallId && invocationCtx.onToolActivity) {
-            presentationXml = tool.buildXml?.(processedArgs, false) ?? "";
-            await invocationCtx.onToolActivity({
-              toolCallId,
-              toolName: tool.name,
-              status: "pending",
-              presentationXml,
-              inputJson: processedArgs,
-            });
-          }
 
           // Reject tools that cannot pass the blueprint gate before asking
           // the user for consent. Consent may wait indefinitely, but this
@@ -983,6 +1038,16 @@ export function buildAgentToolSet(
                 "This agent run was cancelled.",
                 DyadErrorKind.UserCancelled,
               );
+            }
+            if (toolCallId && invocationCtx.onToolActivity) {
+              presentationXml = tool.buildXml?.(processedArgs, false) ?? "";
+              await invocationCtx.onToolActivity({
+                toolCallId,
+                toolName: tool.name,
+                status: "pending",
+                presentationXml,
+                inputJson: processedArgs,
+              });
             }
             // Track file edit tool usage before execution to capture all attempts
             // (including failures) for retry/fallback telemetry
@@ -1053,7 +1118,12 @@ export function buildAgentToolSet(
               presentationXml: errorXml,
               inputJson:
                 typeof args === "object" && args !== null ? args : undefined,
-              error: errorDetails,
+              error: getToolErrorSummary(error)
+                .replace(/https?:\/\/[^\s)]+/gi, "[url]")
+                .replace(/\bBearer\s+[^\s]+/gi, "Bearer [redacted]")
+                .replace(/\b((?:[A-Za-z0-9_-]*token|secret|api[_-]?key|authorization))\s*[:=]\s*[^,\s&]+/gi, "$1=[redacted]")
+                .replace(/[\r\n\u0000-\u001f]+/g, " ").slice(0, 300),
+              errorName: error instanceof Error ? error.name.slice(0, 80) : "UnknownError",
             });
           }
           throw error;

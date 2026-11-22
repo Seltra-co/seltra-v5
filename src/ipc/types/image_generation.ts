@@ -39,6 +39,7 @@ export const ImageGenerationResultViewSchema = z
     fileName: z.string(),
     appId: z.number(),
     appName: z.string(),
+    publicAssetPath: z.string().optional(),
   })
   .strict();
 
@@ -135,6 +136,17 @@ export const imageGenerationContracts = {
     channel: "image-generation:wait-for-operation",
     input: z.object({ requestId: z.string().min(1) }).strict(),
     output: ImageGenerationOperationOutcomeSchema,
+  }),
+  saveBlueprintImage: defineContract({
+    channel: "image-generation:save-blueprint-image",
+    input: z.object({
+      targetAppId: z.number().int().positive(),
+      assetSlot: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/i),
+      prompt: z.string().min(1).max(2000),
+      mimeType: z.enum(["image/jpeg", "image/png", "image/webp"]),
+      base64: z.string().min(1).max(2_800_000),
+    }).strict(),
+    output: ImageGenerationResultViewSchema,
   }),
 } as const;
 

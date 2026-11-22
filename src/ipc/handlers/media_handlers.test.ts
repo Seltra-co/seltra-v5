@@ -91,3 +91,68 @@ describe("media move recording admission", () => {
     ).toBe(true);
   });
 });
+
+describe("get-media-file-data", () => {
+  let harness: HandlerTestHarness;
+  let tempRoot: string;
+
+  beforeEach(() => {
+    tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "dyad-media-data-"));
+    harness = setupHandlerTestHarness();
+    registerMediaHandlers();
+  });
+
+  afterEach(() => {
+    harness.dispose();
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  });
+
+  function seedApp() {
+    const appPath = path.join(tempRoot, "app");
+    const mediaPath = path.join(appPath, DYAD_MEDIA_DIR_NAME);
+    fs.mkdirSync(mediaPath, { recursive: true });
+    fs.writeFileSync(path.join(mediaPath, "generated_logo_1.png"), "png-bytes");
+    fs.writeFileSync(path.join(appPath, "secret.png"), "outside-media");
+    const [app] = harness.db
+      .insert(apps)
+      .values([{ name: "App", path: appPath }])
+      .returning()
+      .all();
+    return app;
+  }
+
+  it("returns the base64 data and MIME type of a generated media file", async () => {
+    // Regression for Step 2 run 10: the web builder called this channel and
+    // got HTTP 500 because v5-core did not define it.
+    const app = seedApp();
+    await expect(
+      harness.invokeHandler("get-media-file-data", {
+        appId: app.id,
+        fileName: "generated_logo_1.png",
+      }),
+    ).resolves.toEqual({
+      mimeType: "image/png",
+      base64: Buffer.from("png-bytes").toString("base64"),
+    });
+  });
+
+  it("refuses paths outside the app's media directory", async () => {
+    const app = seedApp();
+    await expect(
+      harness.invokeHandler("get-media-file-data", {
+        appId: app.id,
+        fileName: "../../secret.png",
+      }),
+    ).rejects.toBeDefined();
+  });
+
+  it("reports a missing media file as not found", async () => {
+    const app = seedApp();
+    await expect(
+      harness.invokeHandler("get-media-file-data", {
+        appId: app.id,
+        fileName: "missing.png",
+      }),
+    ).rejects.toMatchObject({ kind: DyadErrorKind.NotFound });
+  });
+});

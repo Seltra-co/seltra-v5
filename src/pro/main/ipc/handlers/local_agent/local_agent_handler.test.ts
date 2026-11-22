@@ -4657,18 +4657,28 @@ describe("handleLocalAgentStream", () => {
     });
   });
 
-  describe("Synthetic planning_questionnaire reflection", () => {
-    it("injects a non-persisted reflection message after invalid planning_questionnaire input", async () => {
+  describe("Synthetic planning_questionnaire recovery", () => {
+    it("reflects the exact validator error and emits a terminal Core error after a second invalid call", async () => {
       // Arrange
-      const { event } = createFakeEvent();
-      mockSettings = buildTestSettings({ enableDyadPro: true });
-      mockChatData = buildTestChat({
+      const { event, getMessagesByChannel } = createFakeEvent();
+      mockSettings = Object.assign(
+        buildTestSettings({ enableDyadPro: true }),
+        { enableAppBlueprint: true },
+      );
+      const chat = buildTestChat({
         messages: [{ id: 1, role: "user", content: "Help me plan this app" }],
+      });
+      mockChatData = Object.assign(chat, {
+        app: { ...chat.app, needsAppBlueprint: true },
       });
 
       const invalidQuestionnaireInput = {
         title: "Project Requirements",
-        questions: [{}],
+        questions: [{
+          type: "radio",
+          question: "Which style?",
+          options: ["Minimal", "Colorful", "Dark", "Classic"],
+        }],
       };
 
       let secondStepPreparedMessages: any[] | undefined;
@@ -4696,7 +4706,7 @@ describe("handleLocalAgentStream", () => {
                   toolCallId: "call_plan_q",
                   input: invalidQuestionnaireInput,
                   error:
-                    "Invalid input for tool planning_questionnaire: questions[0].question is required",
+                    "Invalid input for tool planning_questionnaire: Type validation failed: too_big; maximum 3 options on questions[0].options",
                 },
               ],
               usage: { totalTokens: 1234 },
@@ -4723,6 +4733,27 @@ describe("handleLocalAgentStream", () => {
             })) ?? { messages: secondStepMessages };
 
             secondStepPreparedMessages = preparedSecondStep.messages;
+            await options.onStepFinish?.({
+              content: [
+                {
+                  type: "tool-error",
+                  toolName: "planning_questionnaire",
+                  toolCallId: "call_plan_q_retry",
+                  input: invalidQuestionnaireInput,
+                  error:
+                    "Invalid input for tool planning_questionnaire: Type validation failed: too_big; maximum 3 options on questions[0].options",
+                },
+              ],
+              usage: { totalTokens: 1234 },
+              toolCalls: [
+                {
+                  type: "tool-call",
+                  toolName: "planning_questionnaire",
+                  toolCallId: "call_plan_q_retry",
+                  input: invalidQuestionnaireInput,
+                },
+              ],
+            });
             yield {
               type: "text-delta",
               text: "I fixed the questionnaire call.",
@@ -4764,25 +4795,127 @@ describe("handleLocalAgentStream", () => {
             (part: any) =>
               part.type === "text" &&
               typeof part.text === "string" &&
-              part.text.includes(
-                "planning_questionnaire tool call had a format error",
-              ),
+              part.text.includes("Call planning_questionnaire again") &&
+              part.text.includes("at most 3 options") &&
+              part.text.includes("Correct only the offending question(s)") &&
+              part.text.includes("Type validation failed: too_big; maximum 3 options on questions[0].options"),
           ),
       );
       expect(reflectionMessage).toBeDefined();
+      expect(getMessagesByChannel("chat:response:error")).toHaveLength(1);
+      expect(getMessagesByChannel("chat:response:error")[0].args[0]).toMatchObject({
+        error: expect.stringContaining("planning_questionnaire failed validation after 2 attempts"),
+      });
+      expect(getMessagesByChannel("chat:response:error")[0].args[0]).toMatchObject({
+        error: expect.stringContaining("Type validation failed: too_big; maximum 3 options on questions[0].options"),
+      });
 
-      const aiMessagesUpdate = dbOperations.updates.find(
-        (u) => u.data.aiMessagesJson !== undefined,
-      );
-      expect(aiMessagesUpdate).toBeDefined();
-      const persistedAiMessages = JSON.stringify(
-        (aiMessagesUpdate!.data.aiMessagesJson as { messages: unknown[] })
-          .messages,
-      );
+      const persistedAiMessages = dbOperations.updates
+        .filter((u) => u.data.aiMessagesJson !== undefined)
+        .map((u) => JSON.stringify(u.data.aiMessagesJson))
+        .join("\n");
       expect(persistedAiMessages).not.toContain(
-        "planning_questionnaire tool call had a format error",
+        "planning_questionnaire failed validation",
       );
     });
+  });
+
+  describe("Required planning-tool consent failures", () => {
+    it.each([
+      {
+        outcome: "denied",
+        error: "User denied permission for planning_questionnaire",
+      },
+      {
+        outcome: "timed out",
+        error:
+          'Required planning tool "planning_questionnaire" timed out waiting for a responder.',
+      },
+      {
+        outcome: "no responder",
+        error: 'Required planning tool "planning_questionnaire" had no responder.',
+      },
+    ])(
+      "ends the turn when planning_questionnaire is $outcome",
+      async ({ outcome, error }) => {
+        const { event, getMessagesByChannel } = createFakeEvent();
+        mockSettings = Object.assign(
+          buildTestSettings({ enableDyadPro: true }),
+          { enableAppBlueprint: true },
+        );
+        const chat = buildTestChat({
+          messages: [{ id: 1, role: "user", content: "Build an app" }],
+        });
+        mockChatData = Object.assign(chat, {
+          app: { ...chat.app, needsAppBlueprint: true },
+        });
+
+        let nextModelStepStarted = false;
+        let blueprintToolCalls = 0;
+        mockStreamTextImpl = (options) => ({
+          fullStream: (async function* () {
+            await options.onStepFinish?.({
+              content: [
+                {
+                  type: "tool-error",
+                  toolName: "planning_questionnaire",
+                  toolCallId: "planning-consent-call",
+                  error,
+                },
+              ],
+              response: { modelId: "test-model" },
+              usage: { totalTokens: 100 },
+              toolCalls: [
+                {
+                  type: "tool-call",
+                  toolName: "planning_questionnaire",
+                  toolCallId: "planning-consent-call",
+                  input: { questions: [] },
+                },
+              ],
+              toolResults: [],
+            });
+
+            const planningFailureStop = options.stopWhen?.[4];
+            if (
+              typeof planningFailureStop !== "function" ||
+              !planningFailureStop()
+            ) {
+              nextModelStepStarted = true;
+              blueprintToolCalls++;
+            }
+            yield { type: "text-delta", text: "should not continue" };
+          })(),
+          response: Promise.resolve({
+            messages: [
+              {
+                role: "assistant",
+                content: [{ type: "text", text: "should not continue" }],
+              },
+            ],
+          }),
+          steps: Promise.resolve([{ toolCalls: [{}] }]),
+        });
+
+        await handleLocalAgentStream(
+          event,
+          { chatId: 1, prompt: "Build an app" },
+          new AbortController(),
+          {
+            placeholderMessageId: 10,
+            systemPrompt: "You are helpful",
+            dyadRequestId,
+          },
+        );
+
+        expect(nextModelStepStarted).toBe(false);
+        expect(blueprintToolCalls).toBe(0);
+        expect(getMessagesByChannel("chat:response:error")).toHaveLength(1);
+        expect(
+          getMessagesByChannel("chat:response:error")[0].args[0],
+        ).toMatchObject({ error: expect.stringContaining(error) });
+      },
+    );
   });
 
   describe("Todo follow-up", () => {

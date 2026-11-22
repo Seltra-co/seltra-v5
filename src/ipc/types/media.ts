@@ -45,6 +45,16 @@ export const DeleteMediaFileParamsSchema = z.object({
   fileName: z.string(),
 });
 
+export const GetMediaFileDataParamsSchema = z.object({
+  appId: z.number(),
+  fileName: z.string(),
+});
+
+export const MediaFileDataSchema = z.object({
+  mimeType: z.string(),
+  base64: z.string(),
+});
+
 export const OpenMediaFileParamsSchema = z.object({
   appId: z.number(),
   fileName: z.string(),
@@ -61,6 +71,14 @@ export const MoveMediaFileParamsSchema = z.object({
 // =============================================================================
 
 export const mediaContracts = {
+  // Read-only data for an app's generated media (used by the web builder to
+  // show generated-visual thumbnails).
+  getMediaFileData: defineContract({
+    channel: "get-media-file-data",
+    input: GetMediaFileDataParamsSchema,
+    output: MediaFileDataSchema,
+  }),
+
   listAllMedia: defineContract({
     channel: "list-all-media",
     input: z.void(),

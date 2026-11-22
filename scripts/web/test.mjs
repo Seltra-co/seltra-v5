@@ -20,6 +20,14 @@ const gatewayTest = spawnSync(
 );
 if (gatewayTest.error) throw gatewayTest.error;
 if (gatewayTest.status !== 0) process.exit(gatewayTest.status ?? 1);
+const seltraIntegration = spawnSync(
+  process.execPath,
+  ["--test", path.join(root, "scripts/web/test-seltra.mjs")],
+  { cwd: root, stdio: "inherit" },
+);
+if (seltraIntegration.error) throw seltraIntegration.error;
+if (seltraIntegration.status !== 0)
+  process.exit(seltraIntegration.status ?? 1);
 const vitest = path.join(root, "node_modules/vitest/vitest.mjs");
 const files = [
   "src/web/workspace_path.test.ts",

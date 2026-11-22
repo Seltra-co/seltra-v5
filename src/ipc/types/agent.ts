@@ -32,6 +32,31 @@ export const AgentTodosUpdateSchema = z.object({
 
 export type AgentTodosUpdatePayload = z.infer<typeof AgentTodosUpdateSchema>;
 
+/** Safe, structured activity from the Local Agent stream for Builder clients. */
+export const AgentRunActivitySchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("tool.started"),
+    chatId: z.number(),
+    toolCallId: z.string().max(160),
+    name: z.string().max(120),
+    target: z.string().max(240).optional(),
+  }),
+  z.object({
+    type: z.literal("tool.finished"),
+    chatId: z.number(),
+    toolCallId: z.string().max(160),
+    name: z.string().max(120),
+    target: z.string().max(240).optional(),
+    state: z.enum(["ok", "error", "aborted"]),
+    output: z.string().max(500).optional(),
+    error: z.string().max(500).optional(),
+    errorName: z.string().max(80).optional(),
+  }),
+  z.object({ type: z.literal("heartbeat"), chatId: z.number() }),
+]);
+
+export type AgentRunActivityPayload = z.infer<typeof AgentRunActivitySchema>;
+
 /**
  * Schema for problem item (from tsc).
  * Matches the Problem interface in shared/tsc_types.ts
@@ -327,6 +352,11 @@ export const agentEvents = {
   todosUpdate: defineEvent({
     channel: "agent-tool:todos-update",
     payload: AgentTodosUpdateSchema,
+  }),
+
+  runActivity: defineEvent({
+    channel: "agent-tool:run-activity",
+    payload: AgentRunActivitySchema,
   }),
 
   /**

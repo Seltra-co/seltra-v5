@@ -5,7 +5,7 @@ import {
 import { db } from "../../db";
 import { apps } from "../../db/schema";
 import { getDyadAppPath } from "../../paths/paths";
-import { DYAD_MEDIA_DIR_NAME } from "../utils/media_path_utils";
+import { getDyadMediaDir } from "../utils/media_path_utils";
 import { safeJoin } from "../utils/path_utils";
 import {
   appOperationCoordinator,
@@ -18,12 +18,13 @@ import fs from "node:fs";
 import path from "node:path";
 import log from "electron-log";
 import { DyadError, DyadErrorKind, isDyadError } from "@/errors/dyad_error";
-import { getDyadEngineBaseUrl } from "../utils/dyad_engine_url";
+import { getSeltraEngineBaseUrl } from "../utils/seltra_engine_url";
 import { ensureDyadGitignored } from "../handlers/gitignoreUtils";
 
 const logger = log.scope("image_generation_service");
 
 const IMAGE_GENERATION_TIMEOUT_MS = 120_000;
+const BLUEPRINT_IMAGE_GENERATION_TIMEOUT_MS = 60_000;
 /** Named once: the early refusal and the save-time refusal must read alike. */
 const IMAGE_SAVE_ACTION = "save a generated image";
 const MAX_IMAGE_SIZE = 50 * 1024 * 1024; // 50 MB
@@ -33,6 +34,7 @@ export interface GenerateImageInput {
   prompt: string;
   themeMode: ImageThemeMode;
   targetAppId: number;
+  assetSlot?: string;
 }
 
 interface ActiveGeneration {
@@ -43,6 +45,13 @@ interface ActiveGeneration {
 
 function throwIfGenerationCancelled(signal: AbortSignal): void {
   if (signal.aborted) {
+    if (signal.reason instanceof Error && signal.reason.name === "TimeoutError") {
+      throw new DyadError(
+        "Image generation timed out. Please try again.",
+        DyadErrorKind.External,
+        { cause: signal.reason },
+      );
+    }
     throw new DyadError(
       "Image generation cancelled.",
       DyadErrorKind.UserCancelled,
@@ -50,14 +59,54 @@ function throwIfGenerationCancelled(signal: AbortSignal): void {
   }
 }
 
+function generatedImageExtension(bytes: Buffer): "png" | "jpg" | "webp" | null {
+  if (bytes.length >= 8 && bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return "png";
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "jpg";
+  if (
+    bytes.length >= 12 &&
+    bytes.toString("ascii", 0, 4) === "RIFF" &&
+    bytes.toString("ascii", 8, 12) === "WEBP"
+  ) return "webp";
+  return null;
+}
+
 function getHttpErrorKind(status: number): DyadErrorKind {
   if (status === 401 || status === 403) {
     return DyadErrorKind.Auth;
+  }
+  if (status === 402) {
+    return DyadErrorKind.Precondition;
   }
   if (status === 429) {
     return DyadErrorKind.RateLimited;
   }
   return DyadErrorKind.External;
+}
+
+function imageFailureCode(status: number): string {
+  if (status === 402) return "OUT_OF_CREDITS";
+  if (status === 403) return "CREDIT_IDENTITY_REQUIRED";
+  if (status === 429) return "RATE_LIMITED";
+  if (status === 502) return "image_providers_failed";
+  if (status === 504) return "UPSTREAM_TIMEOUT";
+  return `IMAGE_HTTP_${status}`;
+}
+
+async function imageHttpFailure(response: Response): Promise<{ code: string; message: string }> {
+  const fallbackCode = imageFailureCode(response.status);
+  const fallbackMessage = `Seltra image generation failed (HTTP ${response.status}).`;
+  const body = await response.json().catch(() => null) as {
+    code?: unknown;
+    message?: unknown;
+    error?: { code?: unknown; message?: unknown };
+  } | null;
+  const code = typeof body?.error?.code === "string"
+    ? body.error.code
+    : typeof body?.code === "string" ? body.code : fallbackCode;
+  const message = typeof body?.error?.message === "string"
+    ? body.error.message
+    : typeof body?.message === "string" ? body.message : fallbackMessage;
+  return { code, message: message.slice(0, 500) };
 }
 
 const THEME_SYSTEM_PROMPTS: Record<ImageThemeMode, string | null> = {
@@ -78,6 +127,9 @@ export class ImageGenerationService {
 
   generate(params: GenerateImageInput) {
     this.assertAcceptingGenerations(params.targetAppId);
+    if (params.assetSlot && !/^[a-z0-9][a-z0-9-]{0,63}$/i.test(params.assetSlot)) {
+      throw new DyadError("Invalid blueprint photo slot.", DyadErrorKind.Validation);
+    }
     // Before the recording refusal below: a cancellation that arrived first is
     // what happened to this request, and reporting it as blocked by a recording
     // would both misname it and leave its tombstone behind until eviction.
@@ -140,16 +192,97 @@ export class ImageGenerationService {
     }
   }
 
+  async saveBlueprintImage(input: {
+    targetAppId: number
+    assetSlot: string
+    prompt: string
+    mimeType: "image/jpeg" | "image/png" | "image/webp"
+    base64: string
+  }) {
+    if (!/^[a-z0-9][a-z0-9-]{0,63}$/i.test(input.assetSlot) || input.prompt.length > 2000) {
+      throw new DyadError("Invalid blueprint image.", DyadErrorKind.Validation)
+    }
+    const imageBuffer = Buffer.from(input.base64, "base64")
+    if (imageBuffer.toString("base64") !== input.base64 || imageBuffer.byteLength < 20 * 1024 || imageBuffer.byteLength > 2 * 1024 * 1024) {
+      throw new DyadError("Stock image data is invalid or outside the supported size.", DyadErrorKind.Validation)
+    }
+    const extension = generatedImageExtension(imageBuffer)
+    const expectedMime = extension === "jpg" ? "image/jpeg" : extension ? `image/${extension}` : undefined
+    if (!extension || input.mimeType !== expectedMime) {
+      throw new DyadError("Stock image format does not match its raster bytes.", DyadErrorKind.Validation)
+    }
+    const controller = new AbortController()
+    return appOperationCoordinator.run(
+      {
+        appId: input.targetAppId,
+        operation: "save-generated-image",
+        resources: [readAppResource("app-path"), "media", "repository"],
+        refuseWhenRecording: IMAGE_SAVE_ACTION,
+      },
+      async () => {
+        const app = await db.query.apps.findFirst({ where: eq(apps.id, input.targetAppId) })
+        if (!app) throw new DyadError("Target app not found", DyadErrorKind.NotFound)
+        const appPath = getDyadAppPath(app.path)
+        await ensureDyadGitignored(appPath)
+        const timestamp = Date.now()
+        const sanitizedPrompt = input.prompt.slice(0, 30).replace(/[^a-zA-Z0-9]/g, "_").replace(/_+/g, "_").replace(/^_|_$/g, "").toLowerCase() || "stock_image"
+        const fileName = `generated_${sanitizedPrompt}_${timestamp}.${extension}`
+        const mediaDir = getDyadMediaDir(appPath)
+        const filePath = safeJoin(mediaDir, fileName)
+        const assetsDirectory = safeJoin(appPath, "public", "assets")
+        const assetName = `${input.assetSlot}.${extension}`
+        const assetPath = safeJoin(assetsDirectory, assetName)
+        const tempMediaPath = safeJoin(mediaDir, `.${fileName}.tmp`)
+        const tempAssetPath = safeJoin(assetsDirectory, `.${assetName}.${timestamp}.tmp`)
+        await fs.promises.mkdir(path.dirname(filePath), { recursive: true })
+        await fs.promises.mkdir(assetsDirectory, { recursive: true })
+        try {
+          await fs.promises.writeFile(tempMediaPath, imageBuffer, { signal: controller.signal })
+          await fs.promises.writeFile(tempAssetPath, imageBuffer, { signal: controller.signal })
+          await fs.promises.rename(tempMediaPath, filePath)
+          await fs.promises.rename(tempAssetPath, assetPath)
+          const savedAsset = await fs.promises.stat(assetPath)
+          if (!savedAsset.isFile() || savedAsset.size !== imageBuffer.byteLength) {
+            throw new DyadError("Stock image was not written completely to public assets.", DyadErrorKind.External)
+          }
+        } catch (error) {
+          await Promise.allSettled([
+            fs.promises.rm(tempMediaPath, { force: true }),
+            fs.promises.rm(tempAssetPath, { force: true }),
+            fs.promises.rm(filePath, { force: true }),
+            fs.promises.rm(assetPath, { force: true }),
+          ])
+          throw error
+        }
+        return {
+          fileName,
+          filePath,
+          appPath: app.path,
+          appId: app.id,
+          appName: app.name,
+          publicAssetPath: `public/assets/${assetName}`,
+        }
+      },
+    )
+  }
+
   private async execute(
     params: GenerateImageInput,
     controller: AbortController,
   ) {
+    const timeoutMs = params.assetSlot ? BLUEPRINT_IMAGE_GENERATION_TIMEOUT_MS : IMAGE_GENERATION_TIMEOUT_MS;
     const settings = readSettings();
-    const apiKey = settings.providerSettings?.auto?.apiKey?.value;
+    const webRuntime = process.env.DYAD_WEB_RUNTIME === "1";
+    const apiKey = webRuntime
+      ? process.env.SELTRA_ENGINE_API_KEY?.trim()
+      : process.env.SELTRA_ENGINE_API_KEY ??
+        (process.env.SELTRA_ENGINE_URL ? undefined : (settings.providerSettings?.auto as { apiKey?: { value?: string } } | undefined)?.apiKey?.value);
 
     if (!apiKey) {
       throw new DyadError(
-        "Dyad Pro API key is required for image generation",
+        webRuntime
+          ? "Seltra Engine API key is required for image generation"
+          : "Seltra engine API key is required for image generation",
         DyadErrorKind.Auth,
       );
     }
@@ -162,33 +295,46 @@ export class ImageGenerationService {
     }
 
     const systemPrompt = THEME_SYSTEM_PROMPTS[params.themeMode];
-    const fullPrompt = systemPrompt
+    const fullPrompt = params.assetSlot
+      ? params.prompt
+      : systemPrompt
       ? `${systemPrompt}\n\n${params.prompt}`
       : params.prompt;
 
     const requestId = params.requestId;
     const timeoutId = setTimeout(
-      () => controller.abort(),
-      IMAGE_GENERATION_TIMEOUT_MS,
+      () => controller.abort(new DOMException("Image generation timed out.", "TimeoutError")),
+      timeoutMs,
     );
 
     let response: Response;
     try {
-      response = await fetch(`${getDyadEngineBaseUrl()}/images/generations`, {
+      response = await fetch(`${getSeltraEngineBaseUrl()}/images/generations`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${apiKey}`,
-          "X-Dyad-Request-Id": requestId,
+          "X-Request-ID": requestId,
+          ...(process.env.SELTRA_ENGINE_CREDIT_IDENTITY?.trim()
+            ? { "x-seltra-credit-identity": process.env.SELTRA_ENGINE_CREDIT_IDENTITY.trim() }
+            : {}),
         },
         body: JSON.stringify({
           prompt: fullPrompt,
-          model: "dyad/image-gen",
+          model: "seltra/image-gen",
         }),
         signal: controller.signal,
       });
     } catch (error) {
+      clearTimeout(timeoutId);
       if (error instanceof Error && error.name === "AbortError") {
+        if (controller.signal.reason instanceof Error && controller.signal.reason.name === "TimeoutError") {
+          throw new DyadError(
+            "Image generation timed out. Please try again.",
+            DyadErrorKind.External,
+            { cause: error },
+          );
+        }
         throw new DyadError(
           "Image generation cancelled or timed out.",
           DyadErrorKind.UserCancelled,
@@ -198,103 +344,110 @@ export class ImageGenerationService {
         "Failed to connect to image generation service.",
         DyadErrorKind.External,
       );
-    } finally {
-      clearTimeout(timeoutId);
     }
 
-    if (!response.ok) {
-      // Only log status code and request ID — never log response body
-      // as it may echo back request details including credentials
-      logger.error(
-        `Image generation API error: HTTP ${response.status} (request: ${requestId})`,
-      );
-      throw new DyadError(
-        `Image generation failed (HTTP ${response.status}). Please try again.`,
-        getHttpErrorKind(response.status),
-      );
-    }
-
-    const rawData = await response.json();
-    const parsed = ImageGenerationApiResponseSchema.safeParse(rawData);
-    if (!parsed.success) {
-      logger.error("Invalid image generation response:", parsed.error);
-      throw new DyadError(
-        "Invalid response from image generation service",
-        DyadErrorKind.External,
-      );
-    }
-
-    const imageData = parsed.data.data[0];
-    if (!imageData?.b64_json && !imageData?.url) {
-      throw new DyadError(
-        "No image data returned from generation service",
-        DyadErrorKind.External,
-      );
-    }
-
-    // Prepare image data before acquiring lock (network I/O outside lock)
     let imageBuffer: Buffer;
-    if (imageData.b64_json) {
-      imageBuffer = Buffer.from(imageData.b64_json, "base64");
-      if (imageBuffer.byteLength > MAX_IMAGE_SIZE) {
+    try {
+      if (!response.ok) {
+        // Only log status code and request ID — never log response body
+        // as it may echo back request details including credentials
+        logger.error(
+          `Image generation API error: HTTP ${response.status} (request: ${requestId})`,
+        );
+        const failure = await imageHttpFailure(response);
         throw new DyadError(
-          "Decoded image exceeds maximum allowed size",
-          DyadErrorKind.Validation,
+          `${failure.code}: ${failure.message}`,
+          getHttpErrorKind(response.status),
         );
       }
-    } else if (imageData.url) {
-      const imageUrl = new URL(imageData.url);
-      if (imageUrl.protocol !== "https:") {
-        throw new DyadError("Image URL must use HTTPS", DyadErrorKind.External);
+
+      const rawData = await response.json();
+      const parsed = ImageGenerationApiResponseSchema.safeParse(rawData);
+      if (!parsed.success) {
+        logger.error("Invalid image generation response:", parsed.error);
+        throw new DyadError(
+          "Invalid response from image generation service",
+          DyadErrorKind.External,
+        );
       }
-      const downloadTimeoutSignal = AbortSignal.timeout(
-        IMAGE_GENERATION_TIMEOUT_MS,
-      );
-      try {
-        const imgResponse = await fetch(imageData.url, {
-          signal: AbortSignal.any([controller.signal, downloadTimeoutSignal]),
-        });
-        if (!imgResponse.ok) {
+
+      const imageData = parsed.data.data[0];
+      if (!imageData?.b64_json && !imageData?.url) {
+        throw new DyadError(
+          "No image data returned from generation service",
+          DyadErrorKind.External,
+        );
+      }
+
+      // Prepare image data before acquiring lock (network I/O outside lock)
+      if (imageData.b64_json) {
+        imageBuffer = Buffer.from(imageData.b64_json, "base64");
+        if (imageBuffer.byteLength > MAX_IMAGE_SIZE) {
           throw new DyadError(
-            `Failed to download image: ${imgResponse.status} ${imgResponse.statusText}`,
-            getHttpErrorKind(imgResponse.status),
-          );
-        }
-        const arrayBuffer = await imgResponse.arrayBuffer();
-        if (arrayBuffer.byteLength > MAX_IMAGE_SIZE) {
-          throw new DyadError(
-            "Downloaded image exceeds maximum allowed size",
+            "Decoded image exceeds maximum allowed size",
             DyadErrorKind.Validation,
           );
         }
-        imageBuffer = Buffer.from(arrayBuffer);
-      } catch (dlError) {
-        throwIfGenerationCancelled(controller.signal);
-        if (downloadTimeoutSignal.aborted) {
+      } else if (imageData.url) {
+        const imageUrl = new URL(imageData.url);
+        if (imageUrl.protocol !== "https:") {
+          throw new DyadError("Image URL must use HTTPS", DyadErrorKind.External);
+        }
+        const downloadTimeoutSignal = AbortSignal.timeout(timeoutMs);
+        try {
+          const imgResponse = await fetch(imageData.url, {
+            signal: AbortSignal.any([controller.signal, downloadTimeoutSignal]),
+          });
+          if (!imgResponse.ok) {
+            throw new DyadError(
+              `Failed to download image: ${imgResponse.status} ${imgResponse.statusText}`,
+              getHttpErrorKind(imgResponse.status),
+            );
+          }
+          const arrayBuffer = await imgResponse.arrayBuffer();
+          if (arrayBuffer.byteLength > MAX_IMAGE_SIZE) {
+            throw new DyadError(
+              "Downloaded image exceeds maximum allowed size",
+              DyadErrorKind.Validation,
+            );
+          }
+          imageBuffer = Buffer.from(arrayBuffer);
+        } catch (dlError) {
+          throwIfGenerationCancelled(controller.signal);
+          if (downloadTimeoutSignal.aborted) {
+            throw new DyadError(
+              "Image download timed out. Please try again.",
+              DyadErrorKind.External,
+              { cause: dlError },
+            );
+          }
+          if (isDyadError(dlError)) {
+            throw dlError;
+          }
           throw new DyadError(
-            "Image download timed out. Please try again.",
+            "Failed to download generated image.",
             DyadErrorKind.External,
             { cause: dlError },
           );
         }
-        if (isDyadError(dlError)) {
-          throw dlError;
-        }
+      } else {
         throw new DyadError(
-          "Failed to download generated image.",
+          "Unexpected image response format",
           DyadErrorKind.External,
-          { cause: dlError },
         );
       }
-    } else {
-      throw new DyadError(
-        "Unexpected image response format",
-        DyadErrorKind.External,
-      );
+    } finally {
+      clearTimeout(timeoutId);
     }
 
     throwIfGenerationCancelled(controller.signal);
-
+    const imageExtension = generatedImageExtension(imageBuffer);
+    if (!imageExtension) {
+      throw new DyadError(
+        "Image provider returned invalid raster data; only PNG, JPEG, or WebP images can be saved.",
+        DyadErrorKind.External,
+      );
+    }
     // Save to app's media folder under lock (consistent with media CRUD handlers)
     const savedImage = await appOperationCoordinator.run(
       {
@@ -316,7 +469,7 @@ export class ImageGenerationService {
         }
         const resolvedAppPath = getDyadAppPath(currentApp.path);
         await ensureDyadGitignored(resolvedAppPath);
-        const mediaDir = path.join(resolvedAppPath, DYAD_MEDIA_DIR_NAME);
+        const mediaDir = getDyadMediaDir(resolvedAppPath);
         await fs.promises.mkdir(mediaDir, { recursive: true });
 
         const timestamp = Date.now();
@@ -327,12 +480,13 @@ export class ImageGenerationService {
             .replace(/_+/g, "_")
             .replace(/^_|_$/g, "")
             .toLowerCase() || "image";
-        const fileName = `generated_${sanitizedPrompt}_${timestamp}.png`;
+        const fileName = `generated_${sanitizedPrompt}_${timestamp}.${imageExtension}`;
         const filePath = safeJoin(mediaDir, fileName);
         const tempFilePath = safeJoin(mediaDir, `.${fileName}.tmp`);
 
         throwIfGenerationCancelled(controller.signal);
         let finalized = false;
+        let finalizedAsset = false;
         try {
           await fs.promises.writeFile(tempFilePath, imageBuffer, {
             signal: controller.signal,
@@ -341,10 +495,36 @@ export class ImageGenerationService {
           await fs.promises.rename(tempFilePath, filePath);
           finalized = true;
           throwIfGenerationCancelled(controller.signal);
+          let publicAssetPath: string | undefined;
+          if (params.assetSlot) {
+            const assetsDir = safeJoin(resolvedAppPath, "public", "assets");
+            await fs.promises.mkdir(assetsDir, { recursive: true });
+            const assetName = `${params.assetSlot}.${imageExtension}`;
+            const assetPath = safeJoin(assetsDir, assetName);
+            const assetTempPath = safeJoin(assetsDir, `.${assetName}.${timestamp}.tmp`);
+            await fs.promises.copyFile(filePath, assetTempPath);
+            await fs.promises.rename(assetTempPath, assetPath);
+            finalizedAsset = true;
+            const savedAsset = await fs.promises.stat(assetPath);
+            if (!savedAsset.isFile() || savedAsset.size !== imageBuffer.byteLength) {
+              throw new DyadError("Generated image was not written completely to public assets.", DyadErrorKind.External);
+            }
+            publicAssetPath = `public/assets/${assetName}`;
+          }
+          logger.log(`Generated image saved to app assets: ${fileName}`);
+          return {
+            fileName,
+            filePath,
+            appPath: currentApp.path,
+            appId: currentApp.id,
+            appName: currentApp.name,
+            ...(publicAssetPath ? { publicAssetPath } : {}),
+          };
         } catch (error) {
           const cleanupOperations = [
             fs.promises.rm(tempFilePath, { force: true }),
           ];
+          if (finalizedAsset) cleanupOperations.push(fs.promises.rm(safeJoin(resolvedAppPath, "public", "assets", `${params.assetSlot}.${imageExtension}`), { force: true }));
           if (finalized && controller.signal.aborted) {
             cleanupOperations.push(fs.promises.rm(filePath, { force: true }));
           }
@@ -353,14 +533,6 @@ export class ImageGenerationService {
           throw error;
         }
 
-        logger.log(`Generated image saved: ${filePath}`);
-        return {
-          fileName,
-          filePath,
-          appPath: currentApp.path,
-          appId: currentApp.id,
-          appName: currentApp.name,
-        };
       },
     );
 

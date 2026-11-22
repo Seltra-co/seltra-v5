@@ -87,7 +87,10 @@ import {
 } from "./processors/file_operations";
 import { storeDbTimestampAtCurrentVersion } from "@/ipc/utils/neon_timestamp_utils";
 import { getAiMessagesJsonIfWithinLimit } from "@/ipc/utils/ai_messages_utils";
-import { deleteAppBlueprintForChat } from "@/ipc/handlers/app_blueprint_handlers";
+import {
+  deleteAppBlueprintForChat,
+  getAppBlueprintForChat,
+} from "@/ipc/handlers/app_blueprint_handlers";
 import {
   normalizeModelSelection,
   resolveDefaultModelSelection,
@@ -108,6 +111,8 @@ import {
 import { buildImplementerFailureReport } from "./subagents/subagent_failure_reporting";
 import { isImplementerSubagentEnabled } from "@/lib/autoSidekick";
 import { COMPLETED_PLANNING_QUESTIONNAIRE_RESULT_PREFIX } from "./tools/planning_questionnaire";
+import { isTerminalPlanningConsentFailure } from "./planning_consent_failure";
+import { recoverPlanningQuestionnaireValidationError } from "./questionnaire_recovery";
 
 import type {
   ChatStreamParams,
@@ -947,8 +952,33 @@ export async function handleLocalAgentStream(
   let rootMutationOwner: MutationActivityOwner | undefined;
   let claudeRuntime: ClaudeCodeModel | undefined;
   const stallWatchdog = startTurnStallWatchdog(req.chatId);
+  let runActivityHeartbeat: NodeJS.Timeout | undefined;
+  const emittedToolActivityIds = new Set<string>();
+  const sanitizeToolError = (value: string | undefined) => (value || "Tool execution failed.")
+    .replace(/https?:\/\/[^\s)]+/gi, "[url]")
+    .replace(/\bBearer\s+[^\s]+/gi, "Bearer [redacted]")
+    .replace(/\b((?:[A-Za-z0-9_-]*token|secret|api[_-]?key|authorization))\s*[:=]\s*[^,\s&]+/gi, "$1=[redacted]")
+    .replace(/[\r\n\u0000-\u001f]+/g, " ")
+    .slice(0, 300);
+  const emitRunActivity = (payload: {
+    type: "tool.started" | "tool.finished" | "heartbeat";
+    chatId: number;
+    toolCallId?: string;
+    name?: string;
+    target?: string;
+    state?: "ok" | "error" | "aborted";
+    output?: string;
+    error?: string;
+    errorName?: string;
+  }) => {
+    broadcastToRegisteredWindows(event.sender, "agent-tool:run-activity", payload);
+  };
 
   try {
+    runActivityHeartbeat = setInterval(() => {
+      emitRunActivity({ type: "heartbeat", chatId: req.chatId });
+    }, 15_000);
+    runActivityHeartbeat.unref?.();
     stallWatchdog.setPhase("creating model client");
     // Get model client
     const { modelClient, runtimeModel, isEngineEnabled } = await getModelClient(
@@ -1148,6 +1178,43 @@ export async function handleLocalAgentStream(
           todos,
         });
       },
+      onToolActivity: async (activity) => {
+        const targetValue = activity.inputJson?.path ?? activity.inputJson?.filePath ?? activity.inputJson?.file_path;
+        const target = typeof targetValue === "string"
+          ? targetValue.replace(/[\\\u0000-\u001f]/g, "/").slice(0, 240)
+          : undefined;
+        if (activity.status === "pending") {
+          if (emittedToolActivityIds.has(activity.toolCallId)) return;
+          emittedToolActivityIds.add(activity.toolCallId);
+          emitRunActivity({
+            type: "tool.started",
+            chatId: req.chatId,
+            toolCallId: activity.toolCallId,
+            name: activity.toolName,
+            ...(target ? { target } : {}),
+          });
+          return;
+        }
+        const state = activity.status === "completed"
+          ? "ok"
+          : activity.status === "aborted"
+            ? "aborted"
+            : "error";
+        emitRunActivity({
+          type: "tool.finished",
+          chatId: req.chatId,
+          toolCallId: activity.toolCallId,
+          name: activity.toolName,
+          ...(target ? { target } : {}),
+          state,
+          ...(state === "error" ? {
+            error: sanitizeToolError(activity.error),
+            errorName: (activity.errorName || "ToolError").replace(/[^a-zA-Z0-9_.-]/g, "").slice(0, 80),
+          } : {}),
+          ...(state === "ok" ? { output: "Completed successfully." } : {}),
+        });
+        emittedToolActivityIds.delete(activity.toolCallId);
+      },
       onWarningMessage: (message) => {
         warningMessages.push(message);
       },
@@ -1344,7 +1411,9 @@ export async function handleLocalAgentStream(
     // there are still incomplete todos, we append a reminder and do another pass.
     const maxTodoFollowUpLoops = 1;
     let todoFollowUpLoops = 0;
-    let hasInjectedPlanningQuestionnaireReflection = false;
+    let planningQuestionnaireValidationAttempts = 0;
+    let terminalQuestionnaireError: string | null = null;
+    let terminalPlanningConsentError: string | null = null;
     let currentMessageHistory = messageHistory;
     // These messages never enter the DB transcript used by compaction.
     // Keep Explorer evidence and active follow-up instructions in live history.
@@ -1493,6 +1562,8 @@ export async function handleLocalAgentStream(
               // approval may rename the app folder, so the renderer starts a
               // fresh turn with a refreshed ctx.
               () => shouldStopAfterAppBlueprintWrite(ctx),
+              () => terminalQuestionnaireError !== null,
+              () => terminalPlanningConsentError !== null,
               // In plan mode, also stop after writing a plan or exiting plan mode.
               ...(planModeOnly
                 ? [
@@ -1683,24 +1754,62 @@ export async function handleLocalAgentStream(
                     : {}),
                 })
                 .where(eq(messages.id, placeholderMessageId));
-              if (!hasInjectedPlanningQuestionnaireReflection) {
-                const questionnaireError =
-                  getPlanningQuestionnaireErrorFromStep(step);
-                if (questionnaireError) {
+              const questionnaireErrors =
+                getPlanningQuestionnaireErrorsFromStep(step);
+              if (questionnaireErrors.length > 0) {
+                for (const questionnaireError of questionnaireErrors) {
+                  const recovery = recoverPlanningQuestionnaireValidationError(
+                    planningQuestionnaireValidationAttempts,
+                    questionnaireError,
+                    buildOptions.enableAppBlueprint === true &&
+                      !ctx.appBlueprintQuestionnaireCompleted &&
+                      !getAppBlueprintForChat(ctx.chatId),
+                  );
+                  planningQuestionnaireValidationAttempts = recovery.attempts;
+                  if ("terminalError" in recovery) {
+                    terminalQuestionnaireError = recovery.terminalError;
+                    logger.error(terminalQuestionnaireError);
+                    break;
+                  }
                   pendingUserMessages.push([
                     {
                       type: "text",
-                      text: buildPlanningQuestionnaireReflectionMessage(
-                        questionnaireError,
-                        planModeOnly,
-                      ),
+                      text: recovery.reflectionMessage,
                     },
                   ]);
-                  hasInjectedPlanningQuestionnaireReflection = true;
                   logger.info(
                     `Injected synthetic planning_questionnaire reflection message for chat ${req.chatId}`,
                   );
                 }
+              }
+              const planningConsentFailure = (step.content ?? []).find(
+                (part) => {
+                  if (
+                    part.type !== "tool-error" ||
+                    !["planning_questionnaire", "write_app_blueprint"].includes(
+                      part.toolName,
+                    ) ||
+                    !("error" in part)
+                  ) {
+                    return false;
+                  }
+                  const message =
+                    typeof part.error === "string"
+                      ? part.error
+                      : getErrorMessageWithDetails(part.error);
+                  return isTerminalPlanningConsentFailure(part.toolName, message);
+                },
+              );
+              if (planningConsentFailure && !terminalPlanningConsentError) {
+                const failureError =
+                  "error" in planningConsentFailure
+                    ? planningConsentFailure.error
+                    : undefined;
+                terminalPlanningConsentError =
+                  typeof failureError === "string"
+                    ? failureError
+                    : getErrorMessageWithDetails(failureError);
+                logger.error(terminalPlanningConsentError);
               }
 
               if (
@@ -2029,6 +2138,19 @@ export async function handleLocalAgentStream(
             sendChunk(fullResponse);
           }
           activeRetryReplayEvents = null;
+
+          if (terminalQuestionnaireError) {
+            throw new DyadError(
+              terminalQuestionnaireError,
+              DyadErrorKind.Validation,
+            );
+          }
+          if (terminalPlanningConsentError) {
+            throw new DyadError(
+              terminalPlanningConsentError,
+              DyadErrorKind.UserCancelled,
+            );
+          }
 
           if (abortController.signal.aborted) {
             break;
@@ -2573,6 +2695,7 @@ export async function handleLocalAgentStream(
     });
     return false; // Error - don't consume quota
   } finally {
+    if (runActivityHeartbeat) clearInterval(runActivityHeartbeat);
     if (process.env.SELTRA_ORCHESTRATION_ENABLED === "1") {
       logExperimentRunEvent({
         runId: dyadRequestId,
@@ -2860,20 +2983,22 @@ function sendResponseChunk(
   }
 }
 
-function getPlanningQuestionnaireErrorFromStep(step: {
+function getPlanningQuestionnaireErrorsFromStep(step: {
   content?: unknown;
-}): string | null {
+}): string[] {
   if (!Array.isArray(step.content)) {
-    return null;
+    return [];
   }
 
+  const errors: string[] = [];
   for (const part of step.content) {
     if (!isRecord(part) || part.toolName !== PLANNING_QUESTIONNAIRE_TOOL_NAME) {
       continue;
     }
 
     if (part.type === "tool-error") {
-      return typeof part.error === "string" ? part.error : "Unknown tool error";
+      errors.push(getErrorMessage(part.error));
+      continue;
     }
 
     if (
@@ -2881,23 +3006,11 @@ function getPlanningQuestionnaireErrorFromStep(step: {
       typeof part.output === "string" &&
       part.output.startsWith("Error:")
     ) {
-      return part.output;
+      errors.push(part.output);
     }
   }
 
-  return null;
-}
-
-function buildPlanningQuestionnaireReflectionMessage(
-  errorDetail?: string,
-  planModeOnly?: boolean,
-): string {
-  const base = "Your planning_questionnaire tool call had a format error.";
-  const detail = errorDetail ? ` The error was: ${errorDetail}` : "";
-  if (planModeOnly) {
-    return `[System]${base}${detail} Review the tool's input schema, fix the issue, and re-call planning_questionnaire with correct arguments.`;
-  }
-  return `[System]${base}${detail} Skip the questionnaire step and proceed directly to the planning phase.`;
+  return errors;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

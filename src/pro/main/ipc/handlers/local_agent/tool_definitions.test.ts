@@ -6,6 +6,7 @@ import {
   buildAgentToolSet,
   estimateAgentToolTokens,
   estimateBuildModeToolTokens,
+  resolveAgentToolConsent,
   TOOL_DEFINITIONS,
 } from "./tool_definitions";
 
@@ -152,6 +153,19 @@ describe("Build mode tool profile", () => {
 });
 
 describe("discovery versus invocation availability", () => {
+  it.each([
+    "planning_questionnaire",
+    "write_app_blueprint",
+    "update_todos",
+    "write_plan",
+    "set_chat_summary",
+  ] as const)(
+    "does not let stored consent settings block Core-owned UI tool %s",
+    (toolName) => {
+      expect(resolveAgentToolConsent(toolName, "ask")).toBe("always");
+    },
+  );
+
   it("keeps operationally unavailable pre-commit calls invocable but enforces read-only boundaries", () => {
     const tool = TOOL_DEFINITIONS.find(
       (tool) => tool.name === "run_pre_commit",

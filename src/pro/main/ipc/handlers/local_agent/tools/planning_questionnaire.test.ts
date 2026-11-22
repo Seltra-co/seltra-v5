@@ -42,3 +42,52 @@ it.each([false, true])(
     );
   },
 );
+
+it("accepts up to three options and rejects four-option choices", async () => {
+  const threeOptions = {
+    questions: [
+      {
+        type: "radio" as const,
+        question: "Which style?",
+        options: ["Minimal", "Colorful", "Dark"],
+      },
+    ],
+  };
+  const fourOptions = {
+    questions: [
+      {
+        type: "radio",
+        question: "Which style?",
+        options: ["Minimal", "Colorful", "Dark", "Classic"],
+      },
+    ],
+  };
+
+  expect(planningQuestionnaireTool.inputSchema.safeParse(threeOptions).success)
+    .toBe(true);
+  expect(planningQuestionnaireTool.inputSchema.safeParse(fourOptions).success)
+    .toBe(false);
+
+  vi.clearAllMocks();
+  mocks.park.mockResolvedValue({
+    kind: "questionnaire",
+    answers: { q_1: "Dark" },
+  });
+  const ctx = {
+    chatId: 7,
+    onXmlComplete: vi.fn(),
+    appBlueprintQuestionnaireCompleted: false,
+  } as unknown as AgentContext;
+  await planningQuestionnaireTool.execute(threeOptions, ctx);
+  expect(mocks.request).toHaveBeenCalledWith(
+    expect.objectContaining({
+      kind: "questionnaire",
+      questions: [
+        expect.objectContaining({ options: threeOptions.questions[0].options }),
+      ],
+    }),
+    expect.any(String),
+  );
+  expect(mocks.request).toHaveBeenCalledOnce()
+  expect(ctx.appBlueprintQuestionnaireCompleted).toBe(true)
+});

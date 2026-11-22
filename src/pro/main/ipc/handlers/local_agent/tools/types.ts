@@ -241,6 +241,7 @@ export interface AgentContext {
     inputJson?: Record<string, unknown>;
     outputText?: string;
     error?: string;
+    errorName?: string;
   }) => Promise<void>;
   /**
    * Re-read this turn's assistant message from the DB and adopt it as the

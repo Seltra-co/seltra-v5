@@ -689,7 +689,7 @@ try {
     throw new Error("Oversized prompts need a readable Seltra context error.");
   events.close();
   console.log(
-    "Gateway integration PASS: auth, preview handoff/session renewal and 401 framing, HTTP/WebSocket proxy, app-run preview rewriting, channel policy, WebSocket frame preservation, and provider error handling.",
+    "Gateway integration PASS: local auth, preview handoff/session renewal and 401 framing, HTTP/WebSocket proxy, app-run preview rewriting, channel policy, WebSocket frame preservation, and provider error handling.",
   );
 } finally {
   if (

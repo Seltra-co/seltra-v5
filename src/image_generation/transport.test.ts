@@ -70,4 +70,23 @@ describe("image generation transport", () => {
       }).success,
     ).toBe(false);
   });
+
+  it("accepts the builder blueprint image-generation SUBMIT payload", () => {
+    const payload = {
+      type: "SUBMIT",
+      requestId: "request-blueprint-1",
+      operationId: "operation-blueprint-1",
+      job: {
+        id: "job-blueprint-1",
+        startedAt: 1,
+        prompt: "A studio photograph of a ceramic vase",
+        themeMode: "plain",
+        targetAppId: 7,
+        targetAppName: "App",
+        assetSlot: "hero",
+        source: "chat",
+      },
+    };
+    expect(ImageGenerationIntentEventSchema.safeParse(payload).success).toBe(true);
+  });
 });

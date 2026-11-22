@@ -1,4 +1,6 @@
 import { z } from "zod";
+import os from "node:os";
+import path from "node:path";
 
 const optionalPort = z.preprocess((value) => {
   if (value === undefined || value === "") return undefined;
@@ -14,6 +16,23 @@ const schema = z.object({
   GATEWAY_ADMIN_PASSWORD: z.string().min(1),
   RUNTIME_RPC_URL: z.string().url(),
   RUNTIME_RPC_SECRET: z.string().min(1),
+  CORE_TOKEN_SECRET: z.preprocess(
+    (value) => (value === "" ? undefined : value),
+    z.string().min(32).optional(),
+  ),
+  CORE_SERVICE_SECRET: z.preprocess(
+    (value) => (value === "" ? undefined : value),
+    z.string().min(32).optional(),
+  ),
+  NEST_INTERNAL_URL: z.preprocess(
+    (value) => (value === "" ? undefined : value),
+    z.string().url().optional(),
+  ),
+  WORKSPACE_ROOT: z
+    .string()
+    .default(path.join(os.tmpdir(), "seltra-v5-core-workspaces")),
+  MAX_ACTIVE_WORKSPACES: z.coerce.number().int().positive().default(4),
+  WORKSPACE_IDLE_TTL_SECONDS: z.coerce.number().int().positive().default(1800),
   GATEWAY_ALLOWED_ORIGINS: z.string().default("http://localhost:8080"),
   PREVIEW_BASE_DOMAIN: z.string().default("localhost"),
   PREVIEW_PUBLIC_SCHEME: z.enum(["http", "https"]).optional(),
@@ -147,6 +166,16 @@ export function loadConfig(
     );
   }
   const value = parsed.data;
+  const seltraIntegrationConfigured = [
+    value.CORE_TOKEN_SECRET,
+    value.CORE_SERVICE_SECRET,
+    value.NEST_INTERNAL_URL,
+  ].filter(Boolean).length;
+  if (seltraIntegrationConfigured !== 0 && seltraIntegrationConfigured !== 3) {
+    throw new Error(
+      "Seltra integration requires CORE_TOKEN_SECRET, CORE_SERVICE_SECRET, and NEST_INTERNAL_URL.",
+    );
+  }
   const modelBaseUrl =
     value.MODEL_BASE_URL ??
     (value.MODEL_ACCOUNT_ID

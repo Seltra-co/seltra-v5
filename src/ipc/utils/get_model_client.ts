@@ -1,3 +1,4 @@
+//seltra-web/v5-core/src/ipc/utils/get_model_client.ts
 import { withAnthropicPreservedThinking } from "./anthropic_preserved_thinking";
 import type { ExternalModelAdmission } from "../services/external_model_admission";
 import {

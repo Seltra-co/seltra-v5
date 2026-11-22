@@ -496,6 +496,14 @@ try {
     GATEWAY_ADMIN_EMAIL: config.GATEWAY_ADMIN_EMAIL,
     GATEWAY_ADMIN_PASSWORD: config.GATEWAY_ADMIN_PASSWORD,
     GATEWAY_JWT_SECRET: secrets.GATEWAY_JWT_SECRET,
+    CORE_TOKEN_SECRET: config.CORE_TOKEN_SECRET || "",
+    CORE_SERVICE_SECRET: config.CORE_SERVICE_SECRET || "",
+    NEST_INTERNAL_URL: config.NEST_INTERNAL_URL || "",
+    WORKSPACE_ROOT:
+      config.WORKSPACE_ROOT || path.join(stateDir, "tenant-workspaces"),
+    MAX_ACTIVE_WORKSPACES: config.MAX_ACTIVE_WORKSPACES || "4",
+    WORKSPACE_IDLE_TTL_SECONDS:
+      config.WORKSPACE_IDLE_TTL_SECONDS || "1800",
     GATEWAY_WORKSPACE_ID: secrets.GATEWAY_WORKSPACE_ID,
     GATEWAY_WS_BUFFER_LIMIT: config.GATEWAY_WS_BUFFER_LIMIT || "4194304",
     RUNTIME_RPC_URL: "http://127.0.0.1:" + runtimePort,
@@ -601,7 +609,7 @@ try {
 } catch (error) {
   console.error(
     (error instanceof Error ? error.message : String(error)).replace(
-      /(?:MODEL_API_KEY|GATEWAY_ADMIN_PASSWORD|FIGMA_ACCESS_TOKEN)=[^\s]+/g,
+      /(?:MODEL_API_KEY|GATEWAY_ADMIN_PASSWORD|FIGMA_ACCESS_TOKEN|CORE_TOKEN_SECRET|CORE_SERVICE_SECRET|GATEWAY_JWT_SECRET|RUNTIME_RPC_SECRET|WORKSPACE_MODEL_TOKEN)=[^\s]+/g,
       "secret=[redacted]",
     ),
   );
@@ -616,7 +624,7 @@ try {
             .slice(-60)
             .join("\n")
             .replace(
-              /(?:MODEL_API_KEY|GATEWAY_ADMIN_PASSWORD|WEB_SEARCH_API_KEY|FIGMA_ACCESS_TOKEN)[=:]\s*\S+/g,
+              /(?:MODEL_API_KEY|GATEWAY_ADMIN_PASSWORD|WEB_SEARCH_API_KEY|FIGMA_ACCESS_TOKEN|CORE_TOKEN_SECRET|CORE_SERVICE_SECRET|GATEWAY_JWT_SECRET|RUNTIME_RPC_SECRET|WORKSPACE_MODEL_TOKEN)[=:]\s*\S+/g,
               "secret=[redacted]",
             ),
       );
