@@ -56,9 +56,13 @@ jobs:
           test -x scaffold/node_modules/.bin/vite
           node scripts/build-runtime.mjs
           npm prune --omit=dev --no-audit --no-fund
-          npm ci --prefix runtime/native --no-audit --no-fund
-          npm rebuild --prefix runtime/native --no-audit --no-fund
+          npm ci --prefix runtime/native --no-audit --no-fund --foreground-scripts
+          npm rebuild --prefix runtime/native --no-audit --no-fund --foreground-scripts
+          echo "== native binaries after rebuild (runtime/native)"
+          find runtime/native/node_modules -name '*.node' -not -path '*/obj*' | sort
           cp -a runtime/native/node_modules/. node_modules/
+          echo "== native binaries in node_modules after copy"
+          find node_modules/node-pty node_modules/better-sqlite3 -name '*.node' | sort
           node edge/sandbox-gateway/scripts/prune-runtime-image.mjs node_modules
           image=edge/sandbox-gateway/image
           mkdir -p "$image/dist/runtime" "$image/assets/icon"
