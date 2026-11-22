@@ -67,6 +67,8 @@ jobs:
           echo "== native binaries in node_modules after copy"
           find node_modules/node-pty node_modules/better-sqlite3 -name '*.node' | sort
           node edge/sandbox-gateway/scripts/prune-runtime-image.mjs node_modules
+          # Fail fast if the bundle needs a package that production node_modules does not have.
+          node scripts/verify-runtime-requires.mjs
           echo "== node-pty binaries after prune"; find node_modules/node-pty -name '*.node' | sort
           image=edge/sandbox-gateway/image
           mkdir -p "$image/dist/runtime" "$image/assets/icon"
