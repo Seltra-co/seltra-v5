@@ -18,6 +18,7 @@ import { runningApps } from "../ipc/utils/process_manager";
 import { closeWebSession, ipcMain, type WebSession } from "./electron-shim";
 import path from "node:path";
 import { db } from "../db";
+import { isIpcInvokeEnvelope } from "../ipc/contracts/core";
 
 export type RpcServerOptions = {
   secret?: string;
@@ -218,15 +219,43 @@ export function createRpcServer(
           });
           return;
         }
-        const registered = (await ipcMain.invoke(
+        const raw = await ipcMain.invoke(
           "import-app",
           [{ path: folder, appName: body.name.trim(), skipCopy: true }],
           {
             session: { id: "internal-register", send: () => undefined },
             signal: new AbortController().signal,
           },
-        )) as { appId: number; chatId: number };
-        sendJson(response, 200, { ok: true, appId: registered.appId });
+        );
+        // Real handlers answer with an envelope, and report their errors inside it rather than
+        // throwing, so a failure (for example a duplicate name) must be read from the envelope.
+        let value: unknown = raw;
+        if (isIpcInvokeEnvelope(raw)) {
+          if (!raw.ok) {
+            const conflict = String(raw.error.kind ?? "").toLowerCase() === "conflict";
+            sendJson(response, conflict ? 409 : 500, {
+              ok: false,
+              error: {
+                code: raw.error.code ?? (conflict ? "APP_EXISTS" : "REGISTER_FAILED"),
+                message: String(raw.error.message).slice(0, 200),
+              },
+            });
+            return;
+          }
+          value = raw.value;
+        }
+        const appId = (value as { appId?: unknown } | null)?.appId;
+        if (typeof appId !== "number" || !Number.isInteger(appId)) {
+          sendJson(response, 500, {
+            ok: false,
+            error: {
+              code: "REGISTER_FAILED",
+              message: "The runtime did not return an app id.",
+            },
+          });
+          return;
+        }
+        sendJson(response, 200, { ok: true, appId });
       } catch (error) {
         sendJson(response, 500, {
           ok: false,

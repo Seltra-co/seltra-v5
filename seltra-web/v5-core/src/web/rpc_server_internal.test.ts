@@ -16,6 +16,11 @@ vi.mock("../db", () => ({
 import { request as httpRequest } from "node:http";
 import { ipcMain, resetForTesting } from "./electron-shim";
 import { createRpcServer } from "./rpc_server";
+import {
+  createIpcErrorEnvelope,
+  createIpcSuccessEnvelope,
+} from "../ipc/contracts/core";
+import { DyadError, DyadErrorKind } from "../errors/dyad_error";
 
 function call(
   base: string,
@@ -86,9 +91,10 @@ describe("internal app routes", () => {
     const root = path.resolve("/workspace-test/apps");
     process.env.DYAD_APPS_DIR = root;
     const invoked: unknown[] = [];
+    // Real handlers answer with an envelope, like the one safe_handle produces.
     ipcMain.handle("import-app", (_event, params) => {
       invoked.push(params);
-      return { appId: 7, chatId: 9 };
+      return createIpcSuccessEnvelope({ appId: 7, chatId: 9 });
     });
     const t = await start();
     const folder = path.join(root, "beeju-service");
@@ -98,6 +104,36 @@ describe("internal app routes", () => {
     });
     expect(result.json).toEqual({ ok: true, appId: 7 });
     expect(invoked).toEqual([{ path: folder, appName: "BeeJu Service", skipCopy: true }]);
+    await t.rpc.close();
+  });
+
+  it("reports a handler error envelope (duplicate name) as an error, not as success", async () => {
+    process.env.DYAD_APPS_DIR = path.resolve("/workspace-test/apps");
+    ipcMain.handle("import-app", () =>
+      createIpcErrorEnvelope(
+        new DyadError("An app with this name already exists", DyadErrorKind.Conflict),
+      ),
+    );
+    const t = await start();
+    const result = await call(t.base, "POST", "/internal/apps/register", t.auth, {
+      path: path.join(path.resolve("/workspace-test/apps"), "dup"),
+      name: "Dup",
+    });
+    expect(result.status).toBe(409);
+    expect(result.json.ok).toBe(false);
+    expect(result.json.error.message).toContain("already exists");
+    await t.rpc.close();
+  });
+
+  it("does not report success when the runtime returns no app id", async () => {
+    process.env.DYAD_APPS_DIR = path.resolve("/workspace-test/apps");
+    ipcMain.handle("import-app", () => createIpcSuccessEnvelope({}));
+    const t = await start();
+    const result = await call(t.base, "POST", "/internal/apps/register", t.auth, {
+      path: path.join(path.resolve("/workspace-test/apps"), "x"),
+      name: "X",
+    });
+    expect(result.status).toBe(500);
     await t.rpc.close();
   });
 
