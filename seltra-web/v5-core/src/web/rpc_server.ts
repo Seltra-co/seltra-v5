@@ -23,6 +23,15 @@ export type RpcServerOptions = {
   port?: number;
   defaultTimeoutMs?: number;
   channelTimeouts?: Record<string, number>;
+  /**
+   * How long a session whose events socket dropped is kept alive (with its running chats and a
+   * numbered in-memory event buffer) so a reconnecting socket can resume it. 0 keeps the original
+   * behaviour: a closed socket cancels the session's chats. Defaults to
+   * WEB_RUNTIME_SESSION_GRACE_MS, or 10 minutes inside the sandbox (RUNTIME_RPC_HOST=0.0.0.0).
+   */
+  sessionGraceMs?: number;
+  /** Upper bound on how long a detached session with a still-running chat is kept. */
+  maxDetachedMs?: number;
 };
 
 export type RunningRpcServer = {
@@ -30,6 +39,21 @@ export type RunningRpcServer = {
   address: () => ReturnType<Server["address"]>;
   close: () => Promise<void>;
 };
+
+type EventSessionState = {
+  id: string;
+  traceId: string;
+  socket: WebSocket | null;
+  activeChatIds: Set<number>;
+  buffer: Array<{ seq: number; data: string }>;
+  bufferBytes: number;
+  nextSeq: number;
+  detachedAt?: number;
+  graceTimer?: NodeJS.Timeout;
+};
+
+const MAX_BUFFERED_FRAMES = 5_000;
+const MAX_BUFFERED_BYTES = 16 * 1024 * 1024;
 
 const abandonedInvocations = new Map<string, { channel: string; at: number }>();
 const logger = log.scope("web-rpc");
@@ -134,6 +158,16 @@ export function createRpcServer(
   const sockets = new Set<WebSocket>();
   const sessions = new Map<string, WebSession>();
   const chatsBySession = new Map<string, Set<number>>();
+  const graceMs = Math.max(
+    0,
+    options.sessionGraceMs ??
+      Number(
+        process.env.WEB_RUNTIME_SESSION_GRACE_MS ??
+          (process.env.RUNTIME_RPC_HOST === "0.0.0.0" ? 600_000 : 0),
+      ),
+  );
+  const maxDetachedMs = options.maxDetachedMs ?? 30 * 60_000;
+  const states = new Map<string, EventSessionState>();
   const server = createServer(async (request, response) => {
     if (!authorized(request, secret)) {
       sendJson(response, 401, {
@@ -388,27 +422,104 @@ export function createRpcServer(
   });
 
   const websocketServer = new WebSocketServer({ noServer: true });
-  websocketServer.on("connection", (socket, request) => {
-    sockets.add(socket);
-    const id = randomUUID();
-    const openedAt = Date.now();
-    const requestUrl = new URL(request.url ?? "/", "http://localhost");
-    const traceId = requestUrl.searchParams.get("runId") ?? "unknown";
+  const finalizeSession = (state: EventSessionState) => {
+    if (state.graceTimer) clearTimeout(state.graceTimer);
+    state.graceTimer = undefined;
+    const session = sessions.get(state.id);
+    for (const chatId of state.activeChatIds) {
+      if (!session) break;
+      void ipcMain
+        .invoke("chat:cancel", [chatId], {
+          session,
+          signal: new AbortController().signal,
+        })
+        .catch(() => undefined);
+    }
+    state.activeChatIds.clear();
+    chatsBySession.delete(state.id);
+    if (session) {
+      closeWebSession(session);
+      session.close?.();
+    }
+    sessions.delete(state.id);
+    states.delete(state.id);
+    state.buffer.length = 0;
+    state.bufferBytes = 0;
+  };
+
+  const armGraceTimer = (state: EventSessionState) => {
+    if (state.graceTimer) clearTimeout(state.graceTimer);
+    state.graceTimer = setTimeout(() => {
+      state.graceTimer = undefined;
+      if (state.socket) return;
+      const detachedFor = Date.now() - (state.detachedAt ?? Date.now());
+      // A chat that is still running is not abandoned just because nobody is watching: let the
+      // build finish (it is already paid for) up to a hard ceiling.
+      if (state.activeChatIds.size > 0 && detachedFor < maxDetachedMs) {
+        armGraceTimer(state);
+        return;
+      }
+      console.info(
+        JSON.stringify({
+          event: "session_expired",
+          sessionId: state.id,
+          detachedMs: detachedFor,
+          activeChats: state.activeChatIds.size,
+        }),
+      );
+      finalizeSession(state);
+    }, graceMs);
+    state.graceTimer.unref?.();
+  };
+
+  const sendFrame = (
+    state: EventSessionState,
+    channel: string,
+    payload: unknown,
+  ) => {
+    // The numbered buffer exists only where sessions can be resumed; host mode is unchanged.
+    const seq = graceMs > 0 ? state.nextSeq++ : undefined;
+    const serialized = JSON.stringify({
+      channel,
+      payload: rewritePreviewUrls(payload),
+      ...(seq !== undefined ? { seq } : {}),
+    });
+    if (seq !== undefined) {
+      state.buffer.push({ seq, data: serialized });
+      state.bufferBytes += serialized.length;
+      while (
+        state.buffer.length > MAX_BUFFERED_FRAMES ||
+        state.bufferBytes > MAX_BUFFERED_BYTES
+      ) {
+        const dropped = state.buffer.shift();
+        if (!dropped) break;
+        state.bufferBytes -= dropped.data.length;
+      }
+    }
+    const socket = state.socket;
+    if (!socket || socket.readyState !== socket.OPEN) return;
+    if (process.env.NODE_ENV === "development") {
+      logger.info(formatWebSocketFrameLog(state.traceId, channel, serialized));
+    }
+    socket.send(serialized);
+  };
+
+  const createSessionState = (
+    id: string,
+    traceId: string,
+  ): EventSessionState => {
     const activeChatIds = new Set<number>();
     chatsBySession.set(id, activeChatIds);
-    const sendFrame = (channel: string, payload: unknown) => {
-      if (socket.readyState !== socket.OPEN) return;
-      const serialized = JSON.stringify({
-        channel,
-        payload: rewritePreviewUrls(payload),
-      });
-      if (process.env.NODE_ENV === "development") {
-        logger.info(
-          formatWebSocketFrameLog(traceId, channel, serialized),
-        );
-      }
-      socket.send(serialized);
+    const state: EventSessionState = {
+      id,
+      traceId,
+      socket: null,
+      activeChatIds,
+      buffer: [],
+      bufferBytes: 0,
+      nextSeq: 1,
     };
+    states.set(id, state);
     sessions.set(id, {
       id,
       send: (channel, payload) => {
@@ -421,22 +532,60 @@ export function createRpcServer(
         ) {
           activeChatIds.delete((payload as { chatId: number }).chatId);
         }
-        sendFrame(channel, payload);
+        sendFrame(state, channel, payload);
       },
       close: () => {
-        for (const chatId of activeChatIds) {
-          void ipcMain
-            .invoke("chat:cancel", [chatId], {
-              session: sessions.get(id)!,
-              signal: new AbortController().signal,
-            })
-            .catch(() => undefined);
-        }
-        activeChatIds.clear();
-        chatsBySession.delete(id);
+        // Chats are cancelled by finalizeSession; nothing else to release here.
       },
     });
-    sendFrame("web:session", { id });
+    return state;
+  };
+
+  websocketServer.on("connection", (socket, request) => {
+    sockets.add(socket);
+    const openedAt = Date.now();
+    const requestUrl = new URL(request.url ?? "/", "http://localhost");
+    const traceId = requestUrl.searchParams.get("runId") ?? "unknown";
+    const resumeId = requestUrl.searchParams.get("resume");
+    const resumeAfter = Number(requestUrl.searchParams.get("after") ?? 0) || 0;
+    const existing =
+      graceMs > 0 && resumeId ? states.get(resumeId) : undefined;
+    const state = existing ?? createSessionState(randomUUID(), traceId);
+    if (existing) {
+      // Resume: stop the grace countdown and take the session over from whatever socket (if any)
+      // still holds it. The old socket's close handler sees it no longer owns the session.
+      if (state.graceTimer) clearTimeout(state.graceTimer);
+      state.graceTimer = undefined;
+      state.detachedAt = undefined;
+      state.traceId = traceId;
+      const previous = state.socket;
+      state.socket = null;
+      if (previous && previous.readyState === previous.OPEN)
+        previous.close(1000, "Superseded by a resumed session");
+    }
+    state.socket = socket;
+    const id = state.id;
+    // Same id on resume, so RPCs already carrying x-runtime-session keep working.
+    socket.send(JSON.stringify({ channel: "web:session", payload: { id } }));
+    if (existing) {
+      let replayed = 0;
+      for (const frame of state.buffer) {
+        if (frame.seq <= resumeAfter) continue;
+        if (socket.readyState !== socket.OPEN) break;
+        socket.send(frame.data);
+        replayed += 1;
+      }
+      console.info(
+        JSON.stringify({
+          event: "session_resumed",
+          sessionId: id,
+          after: resumeAfter,
+          replayed,
+          oldestBuffered: state.buffer[0]?.seq ?? null,
+          activeChats: state.activeChatIds.size,
+        }),
+      );
+    }
     socket.once("close", (code, reason) => {
       console.info(
         JSON.stringify({
@@ -447,15 +596,27 @@ export function createRpcServer(
           reason: reason.toString().slice(0, 120),
           sessionAgeMs: Date.now() - openedAt,
           bufferedBytes: socket.bufferedAmount,
+          superseded: state.socket !== socket,
         }),
       );
       sockets.delete(socket);
-      const session = sessions.get(id);
-      if (session) {
-        closeWebSession(session);
-        session.close?.();
+      if (state.socket !== socket) return;
+      state.socket = null;
+      if (graceMs > 0 && state.activeChatIds.size > 0) {
+        // Keep the running chat: a dropped connection must not throw away a paid-for build.
+        state.detachedAt = Date.now();
+        console.info(
+          JSON.stringify({
+            event: "session_detached",
+            sessionId: id,
+            graceMs,
+            activeChats: state.activeChatIds.size,
+          }),
+        );
+        armGraceTimer(state);
+        return;
       }
-      sessions.delete(id);
+      finalizeSession(state);
     });
   });
   server.on("upgrade", (request, socket, head) => {
@@ -489,6 +650,9 @@ export function createRpcServer(
     address: () => server.address(),
     close: () =>
       new Promise((resolve, reject) => {
+        for (const state of states.values()) {
+          if (state.graceTimer) clearTimeout(state.graceTimer);
+        }
         for (const socket of sockets) socket.close();
         websocketServer.close();
         server.close((error) => (error ? reject(error) : resolve()));

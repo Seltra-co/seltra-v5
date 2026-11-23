@@ -544,6 +544,20 @@ async function main(): Promise<void> {
     { userId: string; workspaceId: string }
   >();
   const eventSessions = new Set<EventSession>();
+  // A sandbox runtime keeps a session (and its running chat) alive for a while after its events
+  // socket drops. Remember it per user and workspace so the browser's next socket resumes that
+  // session, and replays what it missed, instead of starting a new one. In memory only: no polling,
+  // no keepalive and no database traffic.
+  const RESUME_WINDOW_MS = 10 * 60_000;
+  const resumableSessions = new Map<
+    string,
+    {
+      runtimeSessionId: string;
+      lastSeq: number;
+      expiresAt: number;
+      timer: NodeJS.Timeout;
+    }
+  >();
   const budgetStates = new Map<string, BudgetState>();
   const breakerRegistry = createBreakerRegistry({
     failureThreshold: 3,
@@ -2380,6 +2394,22 @@ async function main(): Promise<void> {
         );
         wss.handleUpgrade(request, socket, head, (browser) => {
           const eventsUrl = new URL(runtimeTarget.baseUrl + "/events");
+          const resumeKey = claims.sub + ":" + claims.workspaceId;
+          const resumable = tenantRuntime?.remote
+            ? resumableSessions.get(resumeKey)
+            : undefined;
+          let lastForwardedSeq = 0;
+          if (resumable && resumable.expiresAt > Date.now()) {
+            lastForwardedSeq = resumable.lastSeq;
+            eventsUrl.searchParams.set("resume", resumable.runtimeSessionId);
+            eventsUrl.searchParams.set("after", String(resumable.lastSeq));
+            console.info(
+              JSON.stringify({
+                event: "websocket_resume_requested",
+                after: resumable.lastSeq,
+              }),
+            );
+          }
           // Sign while the URL is still http(s): the Worker verifies method + path + query.
           const eventsSignature = sandboxHeaders(
             runtimeTarget,
@@ -2432,7 +2462,33 @@ async function main(): Promise<void> {
               browser.close(forwardedCode, reason.slice(0, 120));
             if (runtime.readyState < WebSocket.CLOSING)
               runtime.close(forwardedCode, reason.slice(0, 120));
-            if (runtimeSessionId) sessionOwners.delete(runtimeSessionId);
+            if (runtimeSessionId) {
+              if (tenantRuntime?.remote) {
+                // Keep the RPC session valid and resumable for the window; the runtime decides
+                // whether there is anything worth keeping (a running chat).
+                const keptId = runtimeSessionId;
+                const previous = resumableSessions.get(resumeKey);
+                if (previous) {
+                  clearTimeout(previous.timer);
+                  if (previous.runtimeSessionId !== keptId)
+                    sessionOwners.delete(previous.runtimeSessionId);
+                }
+                const timer = setTimeout(() => {
+                  if (resumableSessions.get(resumeKey)?.runtimeSessionId === keptId)
+                    resumableSessions.delete(resumeKey);
+                  sessionOwners.delete(keptId);
+                }, RESUME_WINDOW_MS);
+                timer.unref?.();
+                resumableSessions.set(resumeKey, {
+                  runtimeSessionId: keptId,
+                  lastSeq: lastForwardedSeq,
+                  expiresAt: Date.now() + RESUME_WINDOW_MS,
+                  timer,
+                });
+              } else {
+                sessionOwners.delete(runtimeSessionId);
+              }
+            }
             eventSessions.delete(pair);
             if (pair.tenantRuntime)
               tenantRuntimes?.release(pair.tenantRuntime);
@@ -2463,12 +2519,15 @@ async function main(): Promise<void> {
                         ? Buffer.concat(data)
                         : Buffer.from(data)
                     : data.toString();
+                  let frameSeq: number | undefined;
                   if (!isBinary) {
                     try {
                       const frame = JSON.parse(data.toString()) as {
                         channel?: string;
                         payload?: { id?: unknown };
+                        seq?: unknown;
                       };
+                      if (typeof frame.seq === "number") frameSeq = frame.seq;
                       if (
                         frame.channel === "web:session" &&
                         typeof frame.payload?.id === "string"
@@ -2486,8 +2545,11 @@ async function main(): Promise<void> {
                       /* forward opaque engine events unchanged */
                     }
                   }
-                  if (browser.readyState === WebSocket.OPEN)
+                  if (browser.readyState === WebSocket.OPEN) {
                     browser.send(outgoing, { binary: isBinary });
+                    if (frameSeq !== undefined)
+                      lastForwardedSeq = Math.max(lastForwardedSeq, frameSeq);
+                  }
                 } finally {
                   queuedRuntimeBytes = Math.max(0, queuedRuntimeBytes - size);
                 }
