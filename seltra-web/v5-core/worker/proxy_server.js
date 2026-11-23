@@ -491,6 +491,7 @@ const server = http.createServer((clientReq, clientRes) => {
 
   /* Copy request headers but rewrite Host / Origin / Referer */
   const headers = { ...clientReq.headers, host: target.host, ...fixedHeaders };
+  delete headers["x-seltra-preview-host"];
   if (headers.origin) headers.origin = target.origin;
   if (headers.referer) {
     try {
@@ -616,6 +617,7 @@ server.on("upgrade", (req, socket, _head) => {
 
   const isTLS = target.protocol === "https:";
   const headers = { ...req.headers, host: target.host, ...fixedHeaders };
+  delete headers["x-seltra-preview-host"];
   if (headers.origin) headers.origin = target.origin;
 
   const upReq = (isTLS ? https : http).request({
@@ -690,9 +692,17 @@ listenWithFallback(LISTEN_PORT, FALLBACK_PORT_START, MAX_PORT_ATTEMPTS);
 function hasPreviewAuthority(req) {
   // Never forward cookies received through localhost, another app's name, or
   // a conflicting absolute-form request target.
+  // The sandbox Worker cannot set Host on a container fetch, so it forwards the preview authority in
+  // x-seltra-preview-host. Honored only where the proxy listens beyond loopback (the sandbox).
+  const expectedAuthority = previewOrigin && new URL(previewOrigin).host;
+  const forwardedAuthority =
+    LISTEN_HOST === "0.0.0.0"
+      ? req.headers["x-seltra-preview-host"]?.toLowerCase()
+      : undefined;
   if (
     !previewOrigin ||
-    req.headers.host?.toLowerCase() !== new URL(previewOrigin).host
+    (req.headers.host?.toLowerCase() !== expectedAuthority &&
+      forwardedAuthority !== expectedAuthority)
   ) {
     return false;
   }
