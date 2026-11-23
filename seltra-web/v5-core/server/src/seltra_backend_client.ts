@@ -339,6 +339,55 @@ export class SeltraBackendClient {
     this.entitlementCache.set(entry.workspaceId, entry);
   }
 
+  /** Where an app's source is saved (private GitHub repository) and the last confirmed push. */
+  async repositoryInfo(input: {
+    userId: string;
+    workspaceKey: string;
+    coreAppId: number;
+  }): Promise<{
+    name: string;
+    coreAppId: number;
+    githubRepoFullName: string | null;
+    githubDefaultBranch: string;
+    lastPushedSha: string | null;
+    corePath?: string | null;
+  }> {
+    return this.request("publish/repository-info", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  }
+
+  async repositorySaved(input: {
+    userId: string;
+    workspaceKey: string;
+    coreAppId: number;
+    githubRepoId: string;
+    githubRepoFullName: string;
+    githubRepoVisibility: "private";
+    githubDefaultBranch: string;
+  }): Promise<void> {
+    await this.request("publish/repository-saved", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  }
+
+  /** `lastPushedSha` only advances for a COMPLETE push that GitHub has confirmed. */
+  async pushResult(input: {
+    userId: string;
+    workspaceKey: string;
+    coreAppId: number;
+    sha?: string;
+    kind: "COMPLETE" | "INTERRUPTED";
+    error?: string;
+  }): Promise<void> {
+    await this.request("github/push-result", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  }
+
   private async request<T>(
     route: string,
     init: { method: "GET" | "POST"; body?: string },

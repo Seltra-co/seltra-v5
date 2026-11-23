@@ -1,0 +1,294 @@
+import type { GithubApp } from "./github_app.js";
+import {
+  SandboxGitError,
+  restoreSource,
+  saveSource,
+  type SandboxRun,
+} from "./sandbox_git.js";
+
+export type RuntimeApp = { id: number; name: string; path: string };
+
+export type RepositoryInfo = {
+  name: string;
+  coreAppId: number;
+  githubRepoFullName: string | null;
+  githubDefaultBranch: string;
+  lastPushedSha: string | null;
+  corePath?: string | null;
+};
+
+export type DurabilityBackend = {
+  repositoryInfo(input: {
+    userId: string;
+    workspaceKey: string;
+    coreAppId: number;
+  }): Promise<RepositoryInfo>;
+  repositorySaved(input: {
+    userId: string;
+    workspaceKey: string;
+    coreAppId: number;
+    githubRepoId: string;
+    githubRepoFullName: string;
+    githubRepoVisibility: "private";
+    githubDefaultBranch: string;
+  }): Promise<void>;
+  pushResult(input: {
+    userId: string;
+    workspaceKey: string;
+    coreAppId: number;
+    sha?: string;
+    kind: "COMPLETE" | "INTERRUPTED";
+    error?: string;
+  }): Promise<void>;
+};
+
+export type DurabilityTarget = {
+  workspaceKey: string;
+  userId: string;
+  listApps: () => Promise<RuntimeApp[]>;
+  registerApp: (input: { path: string; name: string }) => Promise<{ appId: number }>;
+};
+
+export type DurabilityDeps = {
+  github: GithubApp;
+  runFor: (workspaceKey: string) => SandboxRun;
+  backend: DurabilityBackend;
+  author: { name: string; email: string };
+  log?: (record: Record<string, unknown>) => void;
+  /** Injectable for tests. */
+  sleep?: (ms: number) => Promise<void>;
+};
+
+export type SaveOutcome = {
+  appId: number;
+  status: "saved" | "unchanged";
+  sha: string;
+  repo: string;
+};
+
+const NON_RETRYABLE = new Set([
+  "SECRET_FILE_TRACKED",
+  "SOURCE_DIVERGED",
+  "GITHUB_REPOSITORY_NOT_PRIVATE",
+  "GITHUB_REPOSITORY_NAME_INVALID",
+  "APP_PATH_FORBIDDEN",
+  "BRANCH_INVALID",
+]);
+const RETRY_DELAYS_MS = [10_000, 30_000, 90_000];
+const FOLDER = /^[A-Za-z0-9][A-Za-z0-9._-]{0,100}$/;
+
+function code(error: unknown): string {
+  return typeof (error as { code?: unknown })?.code === "string"
+    ? (error as { code: string }).code
+    : "SAVE_FAILED";
+}
+
+function slug(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60);
+}
+
+/**
+ * Build once, keep it durable. Saves the generated app to a private GitHub repository from inside
+ * the sandbox, and restores it into a fresh sandbox, with no model call in either direction.
+ * Event driven: nothing here runs on a timer except the one debounce and the bounded retry of a
+ * failed save.
+ */
+export class Durability {
+  private readonly timers = new Map<string, NodeJS.Timeout>();
+  private readonly running = new Map<string, Promise<void>>();
+  private readonly rerun = new Set<string>();
+  private readonly sleep: (ms: number) => Promise<void>;
+
+  constructor(private readonly deps: DurabilityDeps) {
+    this.sleep =
+      deps.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+  }
+
+  private log(record: Record<string, unknown>): void {
+    (this.deps.log ?? ((r) => console.info(JSON.stringify(r))))(record);
+  }
+
+  /**
+   * Called when a build turn ends. Coalesces bursts (several turn-end events close together become
+   * one save) and never runs two saves for the same workspace at once.
+   */
+  scheduleSave(target: DurabilityTarget, debounceMs = 5_000): void {
+    const key = target.workspaceKey;
+    const existing = this.timers.get(key);
+    if (existing) clearTimeout(existing);
+    const timer = setTimeout(() => {
+      this.timers.delete(key);
+      if (this.running.has(key)) {
+        this.rerun.add(key);
+        return;
+      }
+      this.start(target);
+    }, debounceMs);
+    timer.unref?.();
+    this.timers.set(key, timer);
+  }
+
+  private start(target: DurabilityTarget): void {
+    const key = target.workspaceKey;
+    const job = this.saveWithRetry(target)
+      .catch(() => undefined)
+      .finally(() => {
+        this.running.delete(key);
+        if (this.rerun.delete(key)) this.start(target);
+      });
+    this.running.set(key, job);
+  }
+
+  /** Test and shutdown hook: resolves when no save is pending or running. */
+  async idle(): Promise<void> {
+    while (this.timers.size || this.running.size)
+      await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+
+  private async saveWithRetry(target: DurabilityTarget): Promise<void> {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        await this.saveNow(target);
+        return;
+      } catch (error) {
+        const failure = code(error);
+        const retry = !NON_RETRYABLE.has(failure) && attempt < RETRY_DELAYS_MS.length;
+        this.log({
+          event: "durability_save_failed",
+          workspace: target.workspaceKey,
+          code: failure,
+          attempt: attempt + 1,
+          willRetry: retry,
+          message: error instanceof Error ? error.message.slice(0, 240) : "unknown",
+        });
+        if (!retry) throw error;
+        await this.sleep(RETRY_DELAYS_MS[attempt]);
+      }
+    }
+  }
+
+  async saveNow(target: DurabilityTarget): Promise<SaveOutcome[]> {
+    const startedAt = Date.now();
+    const apps = await target.listApps();
+    const outcomes: SaveOutcome[] = [];
+    for (const app of apps) {
+      const common = {
+        userId: target.userId,
+        workspaceKey: target.workspaceKey,
+        coreAppId: app.id,
+      };
+      let info = await this.deps.backend.repositoryInfo(common);
+      let fullName = info.githubRepoFullName;
+      let branch = info.githubDefaultBranch || "main";
+      if (!fullName) {
+        const repo = await this.deps.github.ensureRepo(
+          this.deps.github.repoName(target.workspaceKey, app.id),
+        );
+        await this.deps.backend.repositorySaved({
+          ...common,
+          githubRepoId: repo.id,
+          githubRepoFullName: repo.fullName,
+          githubRepoVisibility: "private",
+          githubDefaultBranch: repo.defaultBranch,
+        });
+        fullName = repo.fullName;
+        branch = repo.defaultBranch;
+        info = { ...info, githubRepoFullName: fullName, githubDefaultBranch: branch };
+      }
+      const repoName = fullName.split("/")[1];
+      const token = await this.deps.github.installationToken(repoName);
+      try {
+        const result = await saveSource(this.deps.runFor(target.workspaceKey), {
+          appDir: `/workspace/apps/${app.path.replace(/^\/workspace\/apps\//, "")}`,
+          repoFullName: fullName,
+          branch,
+          token,
+          author: this.deps.author,
+          message: `Seltra save point\n\nSeltra-App: ${app.id}`,
+        });
+        const unchanged = !result.changed && result.sha === info.lastPushedSha;
+        if (!unchanged)
+          await this.deps.backend.pushResult({ ...common, sha: result.sha, kind: "COMPLETE" });
+        outcomes.push({
+          appId: app.id,
+          status: unchanged ? "unchanged" : "saved",
+          sha: result.sha,
+          repo: fullName,
+        });
+      } catch (error) {
+        await this.deps.backend
+          .pushResult({ ...common, kind: "INTERRUPTED", error: code(error) })
+          .catch(() => undefined);
+        throw error;
+      } finally {
+        await this.deps.github.revoke(token);
+      }
+    }
+    this.log({
+      event: "durability_save",
+      workspace: target.workspaceKey,
+      apps: outcomes.map((o) => ({ id: o.appId, status: o.status, sha: o.sha.slice(0, 12) })),
+      durationMs: Date.now() - startedAt,
+    });
+    return outcomes;
+  }
+
+  /**
+   * Fills an empty sandbox from the saved repository. A sandbox that already has an app is left
+   * alone, and a project that was never saved is not an error.
+   */
+  async restoreIfNeeded(
+    target: DurabilityTarget,
+    knownAppId = 1,
+  ): Promise<"restored" | "skipped" | "nothing_saved"> {
+    const startedAt = Date.now();
+    const existing = await target.listApps();
+    if (existing.length > 0) return "skipped";
+    let info: RepositoryInfo;
+    try {
+      info = await this.deps.backend.repositoryInfo({
+        userId: target.userId,
+        workspaceKey: target.workspaceKey,
+        coreAppId: knownAppId,
+      });
+    } catch (error) {
+      const status = (error as { status?: unknown })?.status;
+      if (status === 404 || status === 403) return "nothing_saved";
+      throw error;
+    }
+    if (!info.githubRepoFullName || !info.lastPushedSha) return "nothing_saved";
+    const folder = [info.corePath, slug(info.name), `app-${info.coreAppId}`].find(
+      (candidate): candidate is string => typeof candidate === "string" && FOLDER.test(candidate),
+    )!;
+    const destination = `/workspace/apps/${folder}`;
+    const token = await this.deps.github.installationToken(
+      info.githubRepoFullName.split("/")[1],
+    );
+    try {
+      await restoreSource(this.deps.runFor(target.workspaceKey), {
+        repoFullName: info.githubRepoFullName,
+        sha: info.lastPushedSha,
+        branch: info.githubDefaultBranch || "main",
+        destination,
+        token,
+      });
+    } finally {
+      await this.deps.github.revoke(token);
+    }
+    const registered = await target.registerApp({ path: destination, name: info.name });
+    this.log({
+      event: "durability_restore",
+      workspace: target.workspaceKey,
+      sha: info.lastPushedSha.slice(0, 12),
+      appId: registered.appId,
+      durationMs: Date.now() - startedAt,
+    });
+    return "restored";
+  }
+}
+
+export { SandboxGitError };

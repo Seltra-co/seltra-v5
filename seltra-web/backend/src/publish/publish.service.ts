@@ -497,6 +497,7 @@ export class PublishService implements OnModuleInit {
       tenantAppId: app.id,
       tenantId: app.tenantId,
       coreAppId: app.coreAppId,
+      corePath: app.corePath,
       name: app.name,
       slug: app.tenant.slug,
       githubRepoId: app.githubRepoId,

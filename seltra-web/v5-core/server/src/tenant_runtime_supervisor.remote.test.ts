@@ -70,6 +70,7 @@ function fakeProvider(overrides: Partial<WorkspaceExecutionProvider> = {}) {
 function supervisor(
   provider: WorkspaceExecutionProvider,
   env: Record<string, string | undefined> = {},
+  extra: Partial<ConstructorParameters<typeof TenantRuntimeSupervisor>[0]> = {},
 ) {
   return new TenantRuntimeSupervisor({
     root: dataRoot,
@@ -87,6 +88,7 @@ function supervisor(
       ...env,
     } as NodeJS.ProcessEnv,
     executionProvider: provider,
+    ...extra,
   });
 }
 
@@ -185,5 +187,34 @@ describe("TenantRuntimeSupervisor with the Cloudflare provider", () => {
     const started = Date.now();
     await sup.closeAll();
     expect(Date.now() - started).toBeLessThan(1_000);
+  });
+});
+
+describe("onRemoteReady hook", () => {
+  it("runs once when a sandbox is allocated, before the runtime is handed out", async () => {
+    const { provider } = fakeProvider();
+    const seen: string[] = [];
+    const sup = supervisor(provider, {}, {
+      onRemoteReady: async (runtime) => {
+        seen.push(runtime.workspaceKey);
+      },
+    });
+    const first = await sup.get(claims, "user_send");
+    const second = await sup.get(claims, "user_send");
+    expect(first).toBe(second);
+    expect(seen).toEqual([claims.coreWorkspaceKey]);
+    await sup.closeAll();
+  });
+
+  it("never blocks the runtime when the hook fails", async () => {
+    const { provider } = fakeProvider();
+    const sup = supervisor(provider, {}, {
+      onRemoteReady: async () => {
+        throw new Error("github unavailable");
+      },
+    });
+    const runtime = await sup.get(claims, "user_send");
+    expect(runtime.remote).toBeDefined();
+    await sup.closeAll();
   });
 });

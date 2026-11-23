@@ -311,6 +311,52 @@ export class CloudflareSandboxProvider implements WorkspaceExecutionProvider {
     throw new Error(`Gateway workspace destroy failed (${lastStatus || "network"}).`);
   }
 
+  /**
+   * Runs a command inside the workspace's sandbox through the signed exec route. The Worker takes
+   * only argv and cwd (no environment), so callers must not put long-lived secrets in argv.
+   */
+  async exec(
+    workspaceKey: string,
+    argv: string[],
+    options: { cwd?: string; timeoutMs?: number } = {},
+  ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+    if (!WORKSPACE_KEY.test(workspaceKey))
+      throw new SandboxGatewayError(
+        403,
+        "WORKSPACE_FORBIDDEN",
+        "Cloudflare sandbox exec requires a valid workspace key.",
+      );
+    const cwd = options.cwd ?? "/workspace";
+    if (cwd !== "/workspace" && !cwd.startsWith("/workspace/"))
+      throw new SandboxGatewayError(
+        403,
+        "WORKSPACE_FORBIDDEN",
+        "Cloudflare sandbox exec must run inside /workspace.",
+      );
+    const response = await this.send(
+      `/v1/workspaces/${workspaceKey}/exec`,
+      "POST",
+      JSON.stringify({ argv, cwd }),
+      options.timeoutMs ?? 120_000,
+    );
+    if (!response.ok)
+      throw new SandboxGatewayError(
+        503,
+        "SANDBOX_EXEC_FAILED",
+        `Cloudflare sandbox exec failed (${response.status}).`,
+      );
+    const body = (await response.json().catch(() => ({}))) as {
+      exitCode?: unknown;
+      stdout?: unknown;
+      stderr?: unknown;
+    };
+    return {
+      exitCode: Number.isInteger(body.exitCode) ? (body.exitCode as number) : -1,
+      stdout: typeof body.stdout === "string" ? body.stdout : "",
+      stderr: typeof body.stderr === "string" ? body.stderr : "",
+    };
+  }
+
   async listWorkspaces(): Promise<
     Array<{ workspaceKey: string; createdAt: number; lastSeenAt: number }>
   > {

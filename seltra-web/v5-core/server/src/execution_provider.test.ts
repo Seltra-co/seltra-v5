@@ -289,3 +289,35 @@ describe("createExecutionProvider", () => {
     expect(() => createExecutionProvider({ EXECUTION_PROVIDER: "docker" } as NodeJS.ProcessEnv)).toThrow(/host or cloudflare/);
   });
 });
+
+describe("sandbox exec", () => {
+  it("posts a signed argv and cwd to the exec route and returns the result", async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    const fetchImpl = vi.fn(async (url: string, init: RequestInit) => {
+      calls.push({ url, init });
+      return new Response(JSON.stringify({ exitCode: 0, stdout: "hi\n", stderr: "" }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const result = await provider(fetchImpl).exec(KEY, ["echo", "hi"], { cwd: "/workspace/apps/x" });
+    expect(result).toEqual({ exitCode: 0, stdout: "hi\n", stderr: "" });
+    expect(calls[0].url).toBe(`https://gateway.example.workers.dev/v1/workspaces/${KEY}/exec`);
+    expect(JSON.parse(calls[0].init.body as string)).toEqual({ argv: ["echo", "hi"], cwd: "/workspace/apps/x" });
+    expect((calls[0].init.headers as Record<string, string>)["x-sandbox-signature"]).toBeTruthy();
+  });
+
+  it("refuses a bad workspace key or a working directory outside /workspace without calling out", async () => {
+    const fetchImpl = vi.fn() as unknown as typeof fetch;
+    await expect(provider(fetchImpl).exec("../x", ["ls"])).rejects.toMatchObject({ code: "WORKSPACE_FORBIDDEN" });
+    await expect(provider(fetchImpl).exec(KEY, ["ls"], { cwd: "/etc" })).rejects.toMatchObject({ code: "WORKSPACE_FORBIDDEN" });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("turns a failed exec call into an explicit error instead of an empty success", async () => {
+    const fetchImpl = vi.fn(async () => new Response("{}", { status: 409 })) as unknown as typeof fetch;
+    await expect(provider(fetchImpl).exec(KEY, ["ls"])).rejects.toMatchObject({ code: "SANDBOX_EXEC_FAILED" });
+  });
+
+  it("reports a missing exit code as failure, never as success", async () => {
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ stdout: "x" }), { status: 200 })) as unknown as typeof fetch;
+    expect((await provider(fetchImpl).exec(KEY, ["ls"])).exitCode).toBe(-1);
+  });
+});

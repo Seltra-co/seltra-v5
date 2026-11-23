@@ -65,7 +65,16 @@ type Options = {
   env: NodeJS.ProcessEnv;
   /** Defaults to the original disk/child-process execution. */
   executionProvider?: WorkspaceExecutionProvider;
+  /**
+   * Called once after a sandbox has been allocated and before the runtime is handed out, e.g. to
+   * restore the saved application source into a fresh (empty) sandbox. A failure is logged and
+   * never blocks the runtime.
+   */
+  onRemoteReady?: (runtime: TenantRuntime) => Promise<void>;
 };
+
+/** Upper bound for the restore hook so a slow GitHub clone cannot hold a request open forever. */
+const REMOTE_READY_HOOK_TIMEOUT_MS = 120_000;
 
 const STARTUP_TIMEOUT_MS = 60_000;
 /** Sandbox allocation (container start + runtime bootstrap) is slower than a local spawn. */
@@ -677,6 +686,23 @@ export class TenantRuntimeSupervisor {
       remote,
     };
     this.runtimes.set(claims.workspaceId, runtime);
+    if (this.options.onRemoteReady) {
+      const hookStartedAt = Date.now();
+      await withDeadline(
+        "sandbox_ready_hook",
+        REMOTE_READY_HOOK_TIMEOUT_MS,
+        this.options.onRemoteReady(runtime),
+      ).catch((error: unknown) => {
+        console.warn(
+          JSON.stringify({
+            event: "sandbox_ready_hook_failed",
+            workspaceId: claims.workspaceId,
+            durationMs: Date.now() - hookStartedAt,
+            message: error instanceof Error ? error.message.slice(0, 200) : "unknown",
+          }),
+        );
+      });
+    }
     console.info(
       JSON.stringify({
         event: "tenant_runtime_ready",

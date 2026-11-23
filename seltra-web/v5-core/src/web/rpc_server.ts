@@ -16,6 +16,8 @@ import { guardRpcPathArguments } from "./rpc_path_guard";
 import { rewritePreviewUrls } from "./preview_urls";
 import { runningApps } from "../ipc/utils/process_manager";
 import { closeWebSession, ipcMain, type WebSession } from "./electron-shim";
+import path from "node:path";
+import { db } from "../db";
 
 export type RpcServerOptions = {
   secret?: string;
@@ -174,6 +176,66 @@ export function createRpcServer(
         ok: false,
         error: { code: "UNAUTHORIZED", message: "Unauthorized" },
       });
+      return;
+    }
+    // Internal, secret-authenticated routes used by the gateway to save and restore an app.
+    if (request.method === "GET" && request.url === "/internal/apps") {
+      try {
+        const rows = await db.query.apps.findMany({
+          columns: { id: true, name: true, path: true },
+        });
+        sendJson(response, 200, { ok: true, apps: rows });
+      } catch {
+        sendJson(response, 500, {
+          ok: false,
+          error: { code: "APPS_UNAVAILABLE", message: "Could not list apps." },
+        });
+      }
+      return;
+    }
+    if (request.method === "POST" && request.url === "/internal/apps/register") {
+      try {
+        const body = (await readBody(request)) as {
+          path?: unknown;
+          name?: unknown;
+        };
+        const appsRoot = process.env.DYAD_APPS_DIR
+          ? path.resolve(process.env.DYAD_APPS_DIR)
+          : undefined;
+        const folder =
+          typeof body.path === "string" ? path.resolve(body.path) : undefined;
+        // Only a direct child of the runtime's own apps directory can be registered.
+        if (
+          !appsRoot ||
+          !folder ||
+          path.dirname(folder) !== appsRoot ||
+          typeof body.name !== "string" ||
+          !body.name.trim()
+        ) {
+          sendJson(response, 400, {
+            ok: false,
+            error: { code: "INVALID_REQUEST", message: "Invalid app registration." },
+          });
+          return;
+        }
+        const registered = (await ipcMain.invoke(
+          "import-app",
+          [{ path: folder, appName: body.name.trim(), skipCopy: true }],
+          {
+            session: { id: "internal-register", send: () => undefined },
+            signal: new AbortController().signal,
+          },
+        )) as { appId: number; chatId: number };
+        sendJson(response, 200, { ok: true, appId: registered.appId });
+      } catch (error) {
+        sendJson(response, 500, {
+          ok: false,
+          error: {
+            code: "REGISTER_FAILED",
+            message: String((error as Error)?.message ?? error).slice(0, 200),
+          },
+        });
+      }
       return;
     }
     const previewTarget = request.url?.match(

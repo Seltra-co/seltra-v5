@@ -54,6 +54,7 @@ import {
   PreviewProbeError,
   probeRegisteredPreview,
 } from "./preview_probe.js";
+import { createGatewayDurability } from "./durability/gateway.js";
 
 const encoder = new TextEncoder();
 const COOKIE_NAME = "seltra_session";
@@ -481,6 +482,13 @@ async function main(): Promise<void> {
       provider: executionProvider.mode,
     }),
   );
+  // Build once, keep it durable: save a finished build to a private GitHub repository from inside
+  // the sandbox, and restore it into a fresh sandbox, with no model call in either direction.
+  const durability = createGatewayDurability({
+    env: process.env,
+    provider: executionProvider,
+    backend: seltraBackend,
+  });
   const tenantRuntimes = seltraBackend
     ? new TenantRuntimeSupervisor({
         root: runtimeRoot,
@@ -490,6 +498,9 @@ async function main(): Promise<void> {
         idleMs: config.WORKSPACE_IDLE_TTL_SECONDS * 1000,
         env: process.env,
         executionProvider,
+        ...(durability
+          ? { onRemoteReady: (runtime) => durability.restore(runtime) }
+          : {}),
       })
     : undefined;
   const localClaims: SessionClaims = {
@@ -2528,6 +2539,13 @@ async function main(): Promise<void> {
                         seq?: unknown;
                       };
                       if (typeof frame.seq === "number") frameSeq = frame.seq;
+                      // A build turn finished: save the app once (debounced, never blocks the frame).
+                      if (
+                        frame.channel === "chat:response:end" &&
+                        tenantRuntime?.remote &&
+                        durability
+                      )
+                        durability.scheduleSave(tenantRuntime);
                       if (
                         frame.channel === "web:session" &&
                         typeof frame.payload?.id === "string"
