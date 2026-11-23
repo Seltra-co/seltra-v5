@@ -441,12 +441,14 @@ export class WorkspaceSandbox extends DurableObject {
       const targetResponse = await container.getTcpPort(8787).fetch(`http://container/internal/preview-target/${appId}`, { headers: { authorization: `Bearer ${env?.RUNTIME_RPC_SECRET ?? ""}` } });
       if (!targetResponse.ok) return new Response("Preview not found", { status: 404 });
       const target = await targetResponse.json();
-      const validPreviewHost = target.previewHost === "localhost" || target.previewHost === `app-${appId}.localhost`;
+      // v5-core's runtime names the field `hostname`; /core's runtime named it `previewHost`. Accept both.
+      const previewHostName = target.hostname ?? target.previewHost;
+      const validPreviewHost = previewHostName === "localhost" || previewHostName === `app-${appId}.localhost`;
       if (target.appId !== Number(appId) || target.host !== "127.0.0.1" || !validPreviewHost || !Number.isInteger(target.port) || target.port < 1024 || target.port > 65535) return json({ code: "PREVIEW_INVALID" }, 502);
       const previewPath = "/" + suffix.join("/") + new URL(request.url).search;
       // Container fetch owns Host; attach the preview authority before constructing its immutable request.
       const previewRequest = proxyRequest(`http://container${previewPath}`, request, bytes, {
-        previewHost: `${target.previewHost}:${target.port}`,
+        previewHost: `${previewHostName}:${target.port}`,
         websocketUpgrade: request.headers.get("upgrade")?.toLowerCase() === "websocket",
       });
       try {
@@ -464,7 +466,7 @@ export class WorkspaceSandbox extends DurableObject {
       const targetResponse = await container.getTcpPort(8787).fetch(`http://container/internal/preview-target/${appId}`, { headers: { authorization: `Bearer ${env.RUNTIME_RPC_SECRET ?? ""}` } });
       if (!targetResponse.ok) return json({ targetStatus: targetResponse.status, mapping: null });
       const target = await targetResponse.json();
-      return json({ targetStatus: targetResponse.status, mapping: { host: target.host, hostname: target.previewHost, port: target.port, path: `/${suffix.join("/")}` } });
+      return json({ targetStatus: targetResponse.status, mapping: { host: target.host, hostname: target.hostname ?? target.previewHost, port: target.port, path: `/${suffix.join("/")}` } });
     }
     return json({ code: "NOT_FOUND" }, 404);
   }

@@ -52,7 +52,7 @@ async function createHarness() {
             headers: request instanceof Request ? request.headers : new Headers(),
             body,
           });
-          if (requestUrl.pathname === "/internal/preview-target/7") return Response.json({ appId: 7, host: "127.0.0.1", previewHost: "app-7.localhost", port: 43127 });
+          if (requestUrl.pathname === "/internal/preview-target/7") return Response.json({ appId: 7, host: "127.0.0.1", hostname: "app-7.localhost", port: 43127 });
           if (port === 43127 && request instanceof Request && request.headers.get("upgrade")?.toLowerCase() === "websocket") return upgradeResponse;
           if (port === 43127) return new Response("preview-mapped-ok", { status: 200 });
           return Response.json({ ok: true, result: { apps: [] } });
