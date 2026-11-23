@@ -1,0 +1,60 @@
+{
+  "gate": "step-2-seltra-integration",
+  "run": "8-diagnostic",
+  "countsTowardGate": false,
+  "purpose": "Phase A.7 live verification of the evidence.md session/tenant failure on a clean stack, plus first Core-stream observation. Not a gate run.",
+  "commit": { "root": "17855b1 (dirty)", "v5-core": "667fb8b (dirty)" },
+  "journeyMode": "claude-in-chrome (owner-approved deviation from VS Code integrated browser; VS Code 'Sharing with Agent' exposes tools to Copilot only, not Claude Code)",
+  "headlessOrExternalBrowserUsed": false,
+  "browser": {
+    "toolsUsed": ["tabs_context_mcp", "navigate", "computer(screenshot/click/type/wait/zoom)", "find", "read_page", "get_page_text", "read_network_requests", "read_console_messages"],
+    "authentication": "Owner's existing Chrome session on localhost:3000; agent did not handle credentials",
+    "pollingIntervalMs": 10000,
+    "clockSource": "agent shell UTC (date -u) + Core runtime log timestamps",
+    "screenshots": "inline-only (not saved to disk)",
+    "limitations": ["Chrome network tool did not list direct Core requests to 127.0.0.1:8080; Core activity taken from Core runtime log"]
+  },
+  "environment": {
+    "listeners": { "3000": "next (node)", "3001": "nest backend (node)", "8080": "v5-core gateway (node)" },
+    "feToBackend": "NEXT_PUBLIC_API_BASE_URL -> http://localhost:3001 (same-origin /api/v5 proxy)",
+    "feToCore": "NEXT_PUBLIC_CORE_URL -> http://localhost:8080",
+    "backendDb": "remote Neon (value not recorded)",
+    "coreStateDir": "DYAD_WEB_STATE_DIR set (short root)",
+    "publishEnabled": false,
+    "model": "custom::seltra/@cf/deepseek-ai/deepseek-v4.1-flash-1017 (from Core runtime log)"
+  },
+  "ids": {
+    "projectId": "badbf988-1bfd-47d1-b2dd-dfc99ee2066a",
+    "runId": "ec1fffdf-7e71-48b3-a935-f54350e6fb28",
+    "conversationId": "6ee5c1e9-f8ae-4f73-bc80-f815b8106d4e",
+    "coreAppId": 1,
+    "coreChatId": 1,
+    "questionnaireRequestIds": ["b4b08c78-1138-48d9-ba0f-14de430c57f4", "8cadff6c-b141-43f1-ae15-b25ebaaaeb81"]
+  },
+  "promptSubmittedAt": "2026-11-21T10:22:33Z",
+  "questionnaireAnswers": {
+    "conversionPath": "Request a quote / book a consultation (lead form, no payment)",
+    "catalogServices": ["Website design & development", "Branding & logo design", "SEO, hosting & maintenance"],
+    "accounts": "Lightweight demo accounts: sign in, saved requests/orders, profile",
+    "visualPersonality": "Friendly & warm - honey/amber accents, rounded shapes, approachable",
+    "trustContent": ["Ghana-specific trust cues", "Portfolio / past work examples", "Client testimonials & service packages with prices"]
+  },
+  "observations": [
+    { "at": "2026-11-21T10:22:39Z", "what": "Integration path all succeeded: core-workspace 201, builder/session 201, POST /runs 201, active-run 200, notifications?tenantId 200, ws-ticket 201, run events POST 200, snapshot/SSE 200. No 401/403/404.", "source": "browser network tool" },
+    { "at": "2026-11-21T10:24:42.633Z", "what": "planning_questionnaire presented 5 questions", "source": "Core runtime log" },
+    { "at": "2026-11-21T10:27:00Z", "what": "Answers submitted through UI", "source": "agent clock" },
+    { "at": "2026-11-21T10:27:06.978Z", "what": "toolOutcome planning_questionnaire:completed; model reasoning uses the answers", "source": "Core runtime log + Core sqlite messages.content (read-only)" },
+    { "at": "2026-11-21T10:27:20.954Z", "what": "toolOutcome write_app_blueprint:step_error - DyadError 'The initial app blueprint requires a successfully completed planning_questionnaire...' in the SAME turn", "source": "Core runtime log + UI tool card" },
+    { "at": "2026-11-21T10:27:31.012Z", "what": "Agent re-presented the questionnaire (loop). Run left waiting on questionnaire; not answered.", "source": "Core runtime log + UI" }
+  ],
+  "firstDivergence": {
+    "observation": "planning_questionnaire returned answers but write_app_blueprint saw appBlueprintQuestionnaireCompleted=false in the same turn",
+    "cause": "buildAgentToolSet executed tools with a shallow copy `{ ...ctx, onXmlStream, onXmlComplete }` whenever ctx.onToolActivity and a toolCallId are present; tools' writes to ctx (appBlueprintQuestionnaireCompleted, isSharedModulesChanged, pre-commit counters, fileMutationCount, ...) landed on the copy and were lost. The copy branch exists in HEAD; it became active once the working tree's local_agent_handler.ts started passing onToolActivity.",
+    "source": "seltra-web/v5-core/src/pro/main/ipc/handlers/local_agent/tool_definitions.ts (invocationCtx in buildAgentToolSet); tools/planning_questionnaire.ts:176; tools/write_app_blueprint.ts:212-219",
+    "confidence": "proven"
+  },
+  "fix": "withInvocationCallbacks(): Proxy that overrides only onXmlStream/onXmlComplete and forwards all other reads/writes to the shared ctx. Regression test: tool_invocation_context.test.ts (2 passed); related suites 32/32 passed; npm run ts clean.",
+  "previewChecks": { "desktop": "not-run", "mobile": "not-run", "navigation": "not-run", "serviceDetail": "not-run", "contactOrCheckout": "not-run" },
+  "result": "FAIL (diagnostic; first divergence found and fixed; requires Core restart and fresh runs)",
+  "retained": "Project badbf988 / run ec1fffdf and Core tenant state retained for evidence; not cleaned."
+}

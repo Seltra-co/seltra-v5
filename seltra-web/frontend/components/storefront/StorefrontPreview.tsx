@@ -8,7 +8,8 @@ import type { StoreManifest } from './sections/types'
 export type StoreData = {
   id?: string; name: string; slug: string; businessType?: string; targetAudience?: string
   country?: string | null
-  preferences?: { region?: string; language?: string; dismissedAnnouncements?: string[] } | null
+  preferences?: { region?: string; language?: string; dismissedAnnouncements?: string[]; disabledConnectors?: string[] } | null
+  paymentProviders?: Array<{ provider: string }>
   payoutMethod?: string | null; payoutProvider?: string | null; payoutProviderCode?: string | null
   payoutAccount?: string | null; payoutAccountName?: string | null; payoutValidatedAt?: string | null
   heroTitle?: string; heroSubtitle?: string

@@ -1468,6 +1468,7 @@ export async function handleLocalAgentStream(
 
         try {
           stallWatchdog.setPhase("waiting for model response");
+          let liveBenchStepNumber = 0;
           const streamResult = streamText({
             output: fastTextOutput(),
             model: modelClient.model,
@@ -1520,6 +1521,7 @@ export async function handleLocalAgentStream(
             // doesn't persist dynamically injected messages in its internal state.
             // We track the insertion index so messages appear at the same position each step.
             prepareStep: async (options) => {
+              liveBenchStepNumber = options.stepNumber;
               let stepOptions = options;
 
               if (
@@ -1665,9 +1667,49 @@ export async function handleLocalAgentStream(
                 };
               }
 
+              if (process.env.SELTRA_LIVE_BENCH === "1") {
+                logger.info(
+                  `[live-bench] ${JSON.stringify({
+                    event: "model_call_started",
+                    at: new Date().toISOString(),
+                    step: options.stepNumber,
+                    model: `${selectedModel.provider}/${selectedModel.name}`,
+                    toolsSent: Object.keys(allTools).sort(),
+                    stepLimit: maxToolCallSteps,
+                    systemPromptLength: systemPrompt.length,
+                  })}`,
+                );
+              }
               return result;
             },
+            onChunk: ({ chunk }) => {
+              if (
+                process.env.SELTRA_LIVE_BENCH === "1" &&
+                chunk.type === "tool-call"
+              ) {
+                logger.info(
+                  `[live-bench] ${JSON.stringify({
+                    event: "tool_call_started",
+                    at: new Date().toISOString(),
+                    step: liveBenchStepNumber,
+                    toolName: chunk.toolName,
+                    toolCallId: chunk.toolCallId,
+                  })}`,
+                );
+              }
+            },
             onStepFinish: async (step) => {
+              if (process.env.SELTRA_LIVE_BENCH === "1") {
+                logger.info(
+                  `[live-bench] ${JSON.stringify({
+                    event: "model_call_finished",
+                    at: new Date().toISOString(),
+                    step: liveBenchStepNumber,
+                    finishReason: step.finishReason,
+                    toolCalls: step.toolCalls.map((toolCall) => toolCall.toolName),
+                  })}`,
+                );
+              }
               if (process.env.SELTRA_ORCHESTRATION_ENABLED === "1") {
                 const errorCount = (step.content ?? []).filter(
                   (part) => part.type === "tool-error",

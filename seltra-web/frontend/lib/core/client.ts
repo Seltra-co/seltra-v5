@@ -53,16 +53,6 @@ function isRetryableWorkspaceSyncError(error: unknown): boolean {
     || (error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name))
 }
 
-async function responseFailure(response: Response, message: string) {
-  const result = await response.json().catch(() => ({})) as { code?: unknown; error?: { code?: unknown } }
-  const code = typeof result.code === 'string'
-    ? result.code
-    : typeof result.error?.code === 'string'
-      ? result.error.code
-      : undefined
-  return Object.assign(new Error(message), { status: response.status, ...(code ? { code } : {}) })
-}
-
 function unwrapCoreIpcEnvelope<T>(value: unknown): T {
   if (!value || typeof value !== 'object' || (value as { __dyadIpcEnvelope?: unknown }).__dyadIpcEnvelope !== 'dyad-ipc-envelope-v1') {
     return value as T
@@ -125,14 +115,18 @@ export class CoreClient {
   async invoke<T>(channel: string, args: unknown[] = [], runtimeSession?: string): Promise<T> {
     let session = await this.currentSession()
     const body = JSON.stringify({ args, undefinedArgs: args.flatMap((arg, i) => arg === undefined ? [i] : []) })
-    const send = () => fetch(`${this.baseUrl}/api/rpc/${encodeURIComponent(channel)}`, {
-      method: 'POST', headers: {
-        authorization: `Bearer ${session.coreToken}`,
-        'content-type': 'application/json',
-        'x-seltra-run-id': this.traceId,
-        ...(runtimeSession ? { 'x-runtime-session': runtimeSession } : {}),
-      }, body,
-    })
+    const send = () => {
+      return fetch(`${this.baseUrl}/api/rpc/${encodeURIComponent(channel)}`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${session.coreToken}`,
+          'content-type': 'application/json',
+          'x-seltra-run-id': this.traceId,
+          ...(runtimeSession ? { 'x-runtime-session': runtimeSession } : {}),
+        },
+        body,
+      })
+    }
     // Retry only idempotent operations. A dispatch reuses its messageId, so a
     // lost response replays the same actor command rather than duplicating it.
     const retryable = RETRYABLE_RPC_CHANNELS.has(channel)
@@ -148,14 +142,21 @@ export class CoreClient {
     }
     if (!response) throw new Error('Builder request did not return a response.')
     if (response.status === 401) {
+      const coreFailure = await response.clone().json().catch(() => ({})) as { error?: unknown }
+      if (!coreFailure.error) {
+        const result = await response.json().catch(() => ({})) as { statusCode?: unknown }
+        if (result.statusCode === 401) {
+          throw Object.assign(new Error('Your Seltra session has expired. Sign in again.'), { status: 401 })
+        }
+      }
       session = await this.refreshSession()
       this.coreSessionValue = session
       this.coreSessionToken = session.coreToken
       this.coreSessionExpiresAt = Date.now() + Math.max(1, session.expiresIn) * 1_000
       response = await send()
     }
-    const result = await response.json().catch(() => ({})) as { ok?: boolean; result?: T; error?: { message?: string; code?: string } }
-    if (!response.ok || !result.ok) throw Object.assign(new Error(result.error?.message || 'Builder request failed.'), { code: result.error?.code, status: response.status })
+    const result = await response.json().catch(() => ({})) as { ok?: boolean; result?: T; message?: string; error?: { message?: string; code?: string } }
+    if (!response.ok || !result.ok) throw Object.assign(new Error(result.error?.message || result.message || 'Builder request failed.'), { code: result.error?.code, status: response.status })
     // Core's Electron IPC boundary wraps invoke results in a success/error
     // envelope. Its own web bridge unwraps that envelope before returning to
     // the renderer; Seltra talks to the gateway directly and must do the same
@@ -170,21 +171,11 @@ export class CoreClient {
       headers: { authorization: `Bearer ${session.coreToken}`, 'content-type': 'application/json' },
       body: JSON.stringify({ appId }),
       cache: 'no-store',
+      signal: AbortSignal.timeout(6_000),
     })
     const result = await response.json().catch(() => ({})) as { ready?: unknown; status?: unknown; previewUrl?: unknown; error?: { message?: string } }
     if (!response.ok || typeof result.ready !== 'boolean' || typeof result.status !== 'number') throw new Error(result.error?.message || 'Could not verify the app preview.')
     return { ready: result.ready, status: result.status, ...(typeof result.previewUrl === 'string' ? { previewUrl: result.previewUrl } : {}) }
-  }
-
-  async prewarm(intent: 'user_send' | 'user_approve' | 'restore' = 'user_send'): Promise<void> {
-    const session = await this.currentSession()
-    const response = await fetch(`${this.baseUrl}/api/workspace/prewarm`, {
-      method: 'POST',
-      headers: { authorization: `Bearer ${session.coreToken}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ intent }),
-      cache: 'no-store',
-    })
-    if (!response.ok) throw await responseFailure(response, 'Core workspace prewarm failed.')
   }
 
   async syncNow(runId?: string): Promise<{ ok: true; verified: true }> {

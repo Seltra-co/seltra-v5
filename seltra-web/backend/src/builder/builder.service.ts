@@ -1,6 +1,7 @@
 // seltra-web/backend/src/builder/builder.service.ts
-import { ForbiddenException, Injectable, Logger, NotFoundException, UnauthorizedException } from '@nestjs/common'
+import { ForbiddenException, HttpException, Injectable, Logger, NotFoundException, UnauthorizedException } from '@nestjs/common'
 import { JwtService } from '@nestjs/jwt'
+import { Cron } from '@nestjs/schedule'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { prisma } from '../db'
 import { Prisma } from '@prisma/client'
@@ -8,6 +9,7 @@ import { resolveUserIdFromAuthorization } from '../auth/resolve-user'
 import { planLimits } from '../common/plan-limits'
 import { CreditsService } from '../credits/credits.service'
 import { creditAllowanceForPlan, nextUtcCreditReset } from '../common/credit-plan'
+import type { ModelRole } from '../ai/model-router'
 import { provisionEngineKey } from '../engine/engine-key'
 import { deterministicPromptIntent, resolvePromptIntent } from './prompt-intent'
 import { sourceStockImage } from './stock-image'
@@ -35,10 +37,20 @@ function redactedErrorStack(error: unknown) {
     .replace(/((?:token|secret|password|authorization|api[_-]?key)\s*[=:]\s*)[^\s,;]+/gi, '$1[redacted]')
 }
 
+type TenantSessionLookup = {
+  id: string
+  ownerId: string | null
+  status: string
+  slug: string
+  coreWorkspaceKey: string | null
+  creditWorkspaceId: string | null
+  owner: { plan: string; email: string; deletedAt: Date | null } | null
+}
+
 @Injectable()
 export class BuilderService {
   private readonly logger = new Logger(BuilderService.name)
-  private readonly redeemedTickets = new Map<string, number>()
+  private readonly tenantLookupCache = new Map<string, { expiresAt: number; value: TenantSessionLookup }>()
   private wsTicketIssuedCount = 0
   private wsTicketFailureCount = 0
   constructor(private readonly jwt: JwtService, private readonly credits: CreditsService) {}
@@ -54,6 +66,30 @@ export class BuilderService {
     return !run || ['completed', 'failed', 'stopped', 'interrupted'].includes(run.state)
   }
 
+  private async findTenantSession(tenantId: string): Promise<TenantSessionLookup | null> {
+    const now = Date.now()
+    const cached = this.tenantLookupCache.get(tenantId)
+    if (cached && cached.expiresAt > now) return cached.value
+    if (cached) this.tenantLookupCache.delete(tenantId)
+
+    const tenant = await prisma.tenant.findUnique({
+      where: { id: tenantId },
+      select: { id: true, ownerId: true, status: true, slug: true, coreWorkspaceKey: true, creditWorkspaceId: true, owner: { select: { plan: true, email: true, deletedAt: true } } },
+    })
+    if (!tenant) return null
+    if (this.tenantLookupCache.size >= 256) {
+      const oldest = this.tenantLookupCache.keys().next().value
+      if (oldest) this.tenantLookupCache.delete(oldest)
+    }
+    this.tenantLookupCache.set(tenantId, { expiresAt: now + 1_000, value: tenant })
+    return tenant
+  }
+
+  private async findOwnedTenantSession(tenantId: string, userId: string): Promise<TenantSessionLookup | null> {
+    const tenant = await this.findTenantSession(tenantId)
+    return tenant?.ownerId === userId ? tenant : null
+  }
+
   private async measureSessionStage<T>(projectId: string, requestId: string, stage: string, work: () => Promise<T>): Promise<T> {
     const startedAt = Date.now()
     try { return await work() }
@@ -66,36 +102,39 @@ export class BuilderService {
     this.logger.log(JSON.stringify({ event: 'core_project_phase', requestId, projectId: tenantId, phase: 'project session request', at: new Date(requestStartedAt).toISOString() }))
     const userId = await this.measureSessionStage(tenantId, requestId, 'authorization', () => resolveUserIdFromAuthorization(authorization, this.jwt))
     if (!userId) throw new ForbiddenException('Authentication is required to start a builder session.')
-    const tenant = await this.measureSessionStage(tenantId, requestId, 'tenant lookup', () => prisma.tenant.findFirst({
-      where: { id: tenantId, ownerId: userId },
-      include: { owner: { select: { plan: true, email: true } } },
-    }))
-    if (!tenant) throw new NotFoundException('Workspace not found.')
+    const tenant = await this.measureSessionStage(tenantId, requestId, 'tenant lookup', () => this.findOwnedTenantSession(tenantId, userId))
+    if (!tenant) {
+      // Operator diagnostics only: the client always gets the same 404 so it
+      // cannot probe which project IDs exist. No user identifiers are logged.
+      const exists = Boolean(await this.findTenantSession(tenantId))
+      this.logger.warn(JSON.stringify({ event: 'core_project_session_rejected', requestId, projectId: tenantId, stage: 'tenant lookup', reason: exists ? 'owner_mismatch' : 'missing' }))
+      throw new NotFoundException('Workspace not found.')
+    }
     if (tenant.status !== 'active') throw new ForbiddenException('This workspace is not active.')
     const plan = tenant.owner?.plan ?? 'free'
-    const creditAccount = await this.measureSessionStage(tenantId, requestId, 'credit snapshot', () => this.credits.getAccountSnapshot(userId, plan))
-
-    let coreWorkspaceKey = tenant.coreWorkspaceKey
-    if (!coreWorkspaceKey) {
-      // Stable short path/hostname key. Retry only on the extremely unlikely
-      // unique collision; the tenant UUID remains the signed workspace id.
-      await this.measureSessionStage(tenantId, requestId, 'workspace key allocation', async () => {
-      for (let attempt = 0; attempt < 4 && !coreWorkspaceKey; attempt += 1) {
-        const candidate = randomBytes(9).toString('hex').slice(0, 12)
-        const result = await prisma.tenant.updateMany({
-          where: { id: tenant.id, coreWorkspaceKey: null },
-          data: { coreWorkspaceKey: candidate },
-        })
-        if (result.count) coreWorkspaceKey = candidate
-        else coreWorkspaceKey = (await prisma.tenant.findUnique({ where: { id: tenant.id }, select: { coreWorkspaceKey: true } }))?.coreWorkspaceKey ?? null
-      }
-      })
-      if (!coreWorkspaceKey) throw new Error('Could not allocate a workspace key')
-    }
+    const [creditAccount, coreWorkspaceKey] = await Promise.all([
+      this.measureSessionStage(tenantId, requestId, 'credit snapshot', () => this.credits.getAccountSnapshot(userId, plan)),
+      this.measureSessionStage(tenantId, requestId, 'workspace key allocation', async () => {
+        let coreWorkspaceKey = tenant.coreWorkspaceKey
+        if (coreWorkspaceKey) return coreWorkspaceKey
+        // The tenant UUID remains the signed workspace id if a short key collides.
+        for (let attempt = 0; attempt < 4 && !coreWorkspaceKey; attempt += 1) {
+          const candidate = randomBytes(9).toString('hex').slice(0, 12)
+          const result = await prisma.tenant.updateMany({
+            where: { id: tenant.id, coreWorkspaceKey: null },
+            data: { coreWorkspaceKey: candidate },
+          })
+          if (result.count) coreWorkspaceKey = candidate
+          else coreWorkspaceKey = (await prisma.tenant.findUnique({ where: { id: tenant.id }, select: { coreWorkspaceKey: true } }))?.coreWorkspaceKey ?? null
+        }
+        if (!coreWorkspaceKey) throw new Error('Could not allocate a workspace key')
+        return coreWorkspaceKey
+      }),
+    ])
 
     const used = Math.max(0, creditAccount.windowAllowance - Math.min(creditAccount.balance, creditAccount.windowAllowance))
     const coreToken = await this.measureSessionStage(tenantId, requestId, 'core token signing', () => this.jwt.signAsync(
-      { workspaceId: tenant.id, creditWorkspaceId: userId, coreWorkspaceKey: coreWorkspaceKey!, storeSlug: tenant.slug, plan, email: tenant.owner?.email ?? '', jti: randomUUID() },
+      { workspaceId: tenant.id, creditWorkspaceId: userId, coreWorkspaceKey, storeSlug: tenant.slug, plan, email: tenant.owner?.email ?? '', jti: randomUUID() },
       { secret: this.coreSecret(), algorithm: 'HS256', issuer: 'seltra-api', audience: 'seltra-core', subject: userId!, expiresIn: '10m' },
     ))
     const response = {
@@ -103,7 +142,7 @@ export class BuilderService {
       expiresIn: 600,
       workspaceId: tenant.id,
       creditWorkspaceId: userId,
-      coreWorkspaceKey: coreWorkspaceKey!,
+      coreWorkspaceKey,
       storeSlug: tenant.slug,
       plan,
       limits: { ...planLimits(plan), aiCredits: { used, limit: creditAccount.windowAllowance, balance: creditAccount.balance, resetsAt: nextUtcCreditReset().toISOString() } },
@@ -160,10 +199,7 @@ export class BuilderService {
       const userId = await resolveUserIdFromAuthorization(authorization, this.jwt)
       if (!userId) throw new ForbiddenException('Authentication is required to start a builder session.')
       // A still-valid Core JWT must not mint tickets after its tenant was deleted or access revoked.
-      const tenant = await prisma.tenant.findFirst({
-        where: { id: tenantId, ownerId: userId, status: 'active' },
-        select: { id: true, status: true, coreWorkspaceKey: true },
-      })
+      const tenant = await this.findOwnedTenantSession(tenantId, userId)
       if (!tenant || tenant.status !== 'active') throw new ForbiddenException('You do not have access to this workspace.')
 
       const session = coreToken
@@ -175,10 +211,14 @@ export class BuilderService {
             return { workspaceId: claims.workspaceId }
           })
         : await this.createSession(authorization, tenantId)
+      const jti = randomUUID()
       const ticket = await this.jwt.signAsync(
-        { workspaceId: session.workspaceId, jti: randomUUID() },
+        { workspaceId: session.workspaceId, jti },
         { secret: this.coreSecret(), algorithm: 'HS256', issuer: 'seltra-api', audience: 'seltra-core-ws', subject: session.workspaceId, expiresIn: '30s' },
       )
+      await prisma.coreWsTicket.create({
+        data: { jti, tenantId: session.workspaceId, expiresAt: new Date(Date.now() + 30_000) },
+      })
       this.wsTicketIssuedCount += 1
       this.logger.log(JSON.stringify({ event: 'core_project_phase', projectId: tenantId, ...(traceId ? { traceId } : {}), phase: 'ticket issued', at: new Date().toISOString(), durationMs: Date.now() - startedAt, reusedCoreSession: Boolean(coreToken), issuedCount: this.wsTicketIssuedCount, failedCount: this.wsTicketFailureCount }))
       return { ticket, expiresIn: 30 }
@@ -194,18 +234,33 @@ export class BuilderService {
       const payload = await this.jwt.verifyAsync<{ workspaceId: string; jti: string }>(ticket, {
         secret: this.coreSecret(), algorithms: ['HS256'], issuer: 'seltra-api', audience: 'seltra-core-ws',
       })
-      if (!payload.workspaceId || !payload.jti || this.redeemedTickets.has(payload.jti)) throw new UnauthorizedException('Invalid websocket ticket.')
-      const now = Date.now()
-      for (const [id, expiry] of this.redeemedTickets) if (expiry <= now) this.redeemedTickets.delete(id)
-      this.redeemedTickets.set(payload.jti, (payload as typeof payload & { exp: number }).exp * 1000)
+      if (!payload.workspaceId || !payload.jti) throw new UnauthorizedException('Invalid websocket ticket.')
+      const claimedTickets = await prisma.$queryRaw<Array<{ tenantId: string }>>(Prisma.sql`
+        UPDATE "core_ws_tickets"
+        SET "usedAt" = NOW()
+        WHERE "jti" = ${payload.jti}
+          AND "tenantId" = ${payload.workspaceId}
+          AND "usedAt" IS NULL
+          AND "expiresAt" > NOW()
+        RETURNING "tenantId"
+      `)
+      if (claimedTickets.length !== 1 || claimedTickets[0].tenantId !== payload.workspaceId) {
+        throw new UnauthorizedException('Invalid websocket ticket.')
+      }
       const entitlement = await this.entitlement(payload.workspaceId)
       if (!entitlement.active) throw new ForbiddenException('Workspace access is inactive.')
-      const engineApiKey = await provisionEngineKey(payload.workspaceId)
+      const engineApiKey = 'engineApiKey' in entitlement ? entitlement.engineApiKey : undefined
+      if (!engineApiKey) throw new Error('Active workspace entitlement did not include an Engine key.')
       return { workspaceId: payload.workspaceId, creditWorkspaceId: entitlement.creditWorkspaceId, userId: entitlement.userId, coreWorkspaceKey: entitlement.coreWorkspaceKey, storeSlug: entitlement.storeSlug, email: entitlement.email, plan: entitlement.plan, engineApiKey }
     } catch (error) {
       if (error instanceof UnauthorizedException || error instanceof ForbiddenException) throw error
       throw new UnauthorizedException('Invalid websocket ticket.')
     }
+  }
+
+  @Cron('0 * * * *')
+  async removeExpiredWsTickets() {
+    await prisma.coreWsTicket.deleteMany({ where: { expiresAt: { lt: new Date() } } })
   }
 
   async syncApp(input: { tenantId: string; coreAppId: number; name: string; corePath?: string; status: string; previewUrl?: string; publishedUrl?: string; lastCommitSha?: string; version?: number }) {
@@ -257,7 +312,7 @@ export class BuilderService {
         ...(input.workspaceInstanceId ? { workspaceInstanceId: input.workspaceInstanceId } : {}),
         ...(input.runId ? { lastRunId: input.runId } : {}),
         ...(eventType === 'app.build.completed' ? { lastBuildAt: new Date() } : {}),
-        ...(failure ? { errorCode: input.errorCode?.slice(0, 100) || 'BUILD_FAILED', errorDetail: input.errorDetail?.slice(0, 4000) || 'The build failed.' } : input.status && input.status !== 'failed' ? { errorCode: null, errorDetail: null } : {}),
+        ...(failure ? { errorCode: input.errorCode?.slice(0, 100) || 'BUILD_FAILED', errorDetail: input.errorDetail?.slice(0, 2_000) || 'The build failed.' } : input.status && input.status !== 'failed' ? { errorCode: null, errorDetail: null } : {}),
         ...(input.blueprint ? { blueprint: input.blueprint as Prisma.InputJsonObject } : {}),
         ...(input.approved ? { blueprintApprovedAt: new Date() } : {}),
       },
@@ -270,7 +325,7 @@ export class BuilderService {
         ...(input.workspaceInstanceId ? { workspaceInstanceId: input.workspaceInstanceId } : {}),
         ...(input.runId ? { lastRunId: input.runId } : {}),
         ...(eventType === 'app.build.completed' ? { lastBuildAt: new Date() } : {}),
-        ...(failure ? { errorCode: input.errorCode?.slice(0, 100) || 'BUILD_FAILED', errorDetail: input.errorDetail?.slice(0, 4000) || 'The build failed.' } : input.status && input.status !== 'failed' ? { errorCode: null, errorDetail: null } : {}),
+        ...(failure ? { errorCode: input.errorCode?.slice(0, 100) || 'BUILD_FAILED', errorDetail: input.errorDetail?.slice(0, 2_000) || 'The build failed.' } : input.status && input.status !== 'failed' ? { errorCode: null, errorDetail: null } : {}),
         ...(input.blueprint ? { blueprint: input.blueprint as Prisma.InputJsonObject } : {}),
         ...(input.approved ? { blueprintApprovedAt: new Date() } : {}),
       },
@@ -396,7 +451,14 @@ export class BuilderService {
     if (!tenant) throw new NotFoundException('Stock image request is invalid.')
     const app = await prisma.tenantApp.findUnique({ where: { tenantId_coreAppId: { tenantId, coreAppId } }, select: { id: true } })
     if (!app) throw new NotFoundException('Stock image request is invalid.')
-    const image = await sourceStockImage(prompt)
+    let image: Awaited<ReturnType<typeof sourceStockImage>>
+    try {
+      image = await sourceStockImage(prompt)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Stock image sourcing is unavailable.'
+      const code = message.includes('No stock image provider is configured.') ? 'not_configured' : 'stock_upstream_failed'
+      throw new HttpException({ code, message }, 503)
+    }
     return {
       base64: image.bytes.toString('base64'),
       mimeType: image.mimeType,
@@ -405,8 +467,24 @@ export class BuilderService {
     }
   }
 
-  async syncWorkspaceFiles(input: { tenantId: string; workspaceId?: string; coreAppId?: number; runId?: string; files: Array<{ path: string; content: string }> }) {
+  async syncWorkspaceFiles(input: { tenantId: string; workspaceId?: string; coreAppId?: number; runId?: string; files: Array<{ path: string; content: string }>; scaffoldFiles?: Array<{ path: string; sha256: string }>; deletePaths?: string[] }) {
     const batchSize = 4
+    if (!input.tenantId || !Array.isArray(input.files) || (input.scaffoldFiles !== undefined && !Array.isArray(input.scaffoldFiles)) || (input.deletePaths !== undefined && !Array.isArray(input.deletePaths))) {
+      throw new ForbiddenException('Workspace file sync request is invalid.')
+    }
+    const scaffoldManifest = new Map<string, string>()
+    for (const file of input.scaffoldFiles ?? []) {
+      if (!file || typeof file.path !== 'string' || !file.path || file.path.startsWith('/') || /^[A-Za-z]:/.test(file.path) || file.path.split(/[\\/]/).some((part) => !part || part === '..') || typeof file.sha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(file.sha256)) {
+        throw new ForbiddenException('Workspace scaffold manifest contains an invalid entry.')
+      }
+      scaffoldManifest.set(file.path.replaceAll('\\', '/'), file.sha256.toLowerCase())
+    }
+    const deletePaths = [...new Set((input.deletePaths ?? []).map((filePath) => {
+      if (typeof filePath !== 'string' || !filePath || filePath.startsWith('/') || /^[A-Za-z]:/.test(filePath) || filePath.split(/[\\/]/).some((part) => !part || part === '..')) {
+        throw new ForbiddenException('Workspace file deletion contains an invalid path.')
+      }
+      return filePath.replaceAll('\\', '/')
+    }))]
     const textFiles = input.files.filter((file) => !file.content.includes('\0'))
     const activeRun = input.runId
       ? await prisma.run.findFirst({ where: { id: input.runId, projectId: input.tenantId, ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}) } })
@@ -457,6 +535,10 @@ export class BuilderService {
         manifestChanges.set(normalizedPath, contentHash)
       }))
     }
+    if (deletePaths.length) {
+      const deleted = await prisma.projectFile.deleteMany({ where: { projectId: input.tenantId, path: { in: deletePaths } } })
+      if (deleted.count) for (const filePath of deletePaths) manifestChanges.set(filePath, 'deleted')
+    }
     const terminal = runId ? await this.runIsTerminal(runId) : true
     if (runId) {
       if (manifestChanges.size && !terminal) {
@@ -479,15 +561,16 @@ export class BuilderService {
         })
       }
       const files = await prisma.projectFile.findMany({ where: { projectId: input.tenantId }, select: { path: true, contentHash: true } })
-      const manifest = Object.fromEntries(files.map((file) => [file.path, file.contentHash]))
+      const manifest = new Map(files.map((file) => [file.path.replaceAll('\\', '/'), file.contentHash]))
+      for (const [filePath, hash] of scaffoldManifest) if (!manifest.has(filePath)) manifest.set(filePath, hash)
       const apps = await prisma.tenantApp.findMany({ where: { tenantId: input.tenantId }, select: { id: true, coreAppId: true, corePath: true, name: true } })
       for (const app of apps) {
         const root = appManifestRoot(app)
         if (!root) continue
         const prefix = `${root}/`
-        const appFiles = Object.fromEntries(Object.entries(manifest)
-          .filter(([path]) => path.startsWith(prefix))
-          .map(([path, hash]) => [path.slice(prefix.length), hash]))
+        const appFiles = Object.fromEntries([...manifest]
+          .filter(([filePath]) => filePath.startsWith(prefix))
+          .map(([filePath, hash]) => [filePath.slice(prefix.length), hash]))
         if (Object.keys(appFiles).length) {
           await prisma.tenantApp.update({ where: { id: app.id }, data: { appManifest: { coreAppId: app.coreAppId, appName: app.name, files: appFiles, updatedAt: new Date().toISOString() } } })
         }
@@ -500,7 +583,7 @@ export class BuilderService {
             runId,
             label: manifestChanges.size ? `Workspace sync · ${manifestChanges.size} changed file(s)` : 'Workspace checkpoint',
             kind: 'auto',
-            manifest,
+            manifest: Object.fromEntries(manifest),
           },
         })
       }
@@ -508,14 +591,24 @@ export class BuilderService {
     return { synced: textFiles.length, changed: manifestChanges.size, snapshotted: Boolean(manifestChanges.size && runId && !terminal) }
   }
 
-  async verifyWorkspaceFiles(input: { tenantId: string; files: Array<{ path: string; sha256: string }> }) {
-    if (!input.tenantId || !Array.isArray(input.files) || input.files.length > 10_000) throw new ForbiddenException('Workspace file listing is invalid.')
+  async verifyWorkspaceFiles(input: { tenantId: string; files: Array<{ path: string; sha256: string }>; scaffoldFiles?: Array<{ path: string; sha256: string }> }) {
+    if (!input.tenantId || !Array.isArray(input.files) || input.files.length > 10_000 || (input.scaffoldFiles && (!Array.isArray(input.scaffoldFiles) || input.scaffoldFiles.length > 10_000))) throw new ForbiddenException('Workspace file listing is invalid.')
     const workspace = new Map<string, string>()
     for (const file of input.files) {
-      if (!file || typeof file.path !== 'string' || file.path.startsWith('/') || file.path.split(/[\\/]/).includes('..') || typeof file.sha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(file.sha256)) {
+      if (!file || typeof file.path !== 'string' || !file.path || file.path.startsWith('/') || /^[A-Za-z]:/.test(file.path) || file.path.split(/[\\/]/).some((part) => !part || part === '..') || typeof file.sha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(file.sha256)) {
         throw new ForbiddenException('Workspace file listing contains an invalid entry.')
       }
       workspace.set(file.path.replaceAll('\\', '/'), file.sha256.toLowerCase())
+    }
+    const scaffoldManifest = new Map<string, string>()
+    for (const file of input.scaffoldFiles ?? []) {
+      if (!file || typeof file.path !== 'string' || !file.path || file.path.startsWith('/') || /^[A-Za-z]:/.test(file.path) || file.path.split(/[\\/]/).some((part) => !part || part === '..') || typeof file.sha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(file.sha256)) {
+        throw new ForbiddenException('Workspace scaffold manifest contains an invalid entry.')
+      }
+      const normalizedPath = file.path.replaceAll('\\', '/')
+      const hash = file.sha256.toLowerCase()
+      if (workspace.get(normalizedPath) !== hash) throw new ForbiddenException('Workspace scaffold manifest does not match the workspace listing.')
+      scaffoldManifest.set(normalizedPath, hash)
     }
     const [manifestRows, apps, assets] = await Promise.all([
       prisma.projectFile.findMany({ where: { projectId: input.tenantId }, select: { path: true, contentHash: true, inlineContent: true } }),
@@ -523,6 +616,17 @@ export class BuilderService {
       prisma.projectAsset.findMany({ where: { projectId: input.tenantId, status: 'generated' }, select: { kind: true, sourceUrl: true } }),
     ])
     const manifest = new Map(manifestRows.map((file) => [file.path.replaceAll('\\', '/'), file.contentHash.toLowerCase()]))
+    const validationRows: Array<{ path: string; contentHash: string; inlineContent: string | null }> = manifestRows.map((file) => ({
+      path: file.path.replaceAll('\\', '/'),
+      contentHash: file.contentHash.toLowerCase(),
+      inlineContent: file.inlineContent,
+    }))
+    for (const [filePath, hash] of scaffoldManifest) {
+      if (!manifest.has(filePath)) {
+        manifest.set(filePath, hash)
+        validationRows.push({ path: filePath, contentHash: hash, inlineContent: null })
+      }
+    }
     const missing = [...manifest.keys()].filter((path) => !workspace.has(path))
     const NEVER_PERSISTED = /\.(?:ico|woff2?|ttf|otf|eot|mp4|webm|pdf|zip)$/i
     const extra = [...workspace.keys()].filter((path) => !manifest.has(path) && !NEVER_PERSISTED.test(path))
@@ -530,20 +634,22 @@ export class BuilderService {
     const mismatches = [...missing.map((path) => `missing:${path}`), ...extra.map((path) => `extra:${path}`), ...changed.map((path) => `changed:${path}`)]
     const app = apps.at(-1)
     const root = app ? appManifestRoot(app) : undefined
-    const appFiles = manifestRows.filter((file) => !root || file.path.replaceAll('\\', '/').startsWith(`${root}/`))
-    const packageFile = appFiles.find((file) => file.path.replaceAll('\\', '/').endsWith('/package.json') || file.path === 'package.json')
+    const appFiles = validationRows.filter((file) => !root || file.path.startsWith(`${root}/`))
+    const packageFile = appFiles.find((file) => file.path.endsWith('/package.json') || file.path === 'package.json')
     let packageScriptsValid = false
     try {
       const scripts = JSON.parse(packageFile?.inlineContent ?? '{}').scripts
       packageScriptsValid = typeof scripts?.dev === 'string' && typeof scripts?.build === 'string'
     } catch { packageScriptsValid = false }
-    const routeFiles = appFiles.filter((file) => /(?:^|\/)(?:app|pages)\/(?:.*\/)?(?:page|index)\.[cm]?[jt]sx?$/i.test(file.path.replaceAll('\\', '/')))
-    const viteEntry = appFiles.find((file) => /(?:^|\/)src\/main\.[jt]sx?$/.test(file.path.replaceAll('\\', '/')))
-    const viteApp = appFiles.find((file) => /(?:^|\/)src\/App\.[jt]sx?$/.test(file.path.replaceAll('\\', '/')))
+    if (!packageScriptsValid && packageFile && scaffoldManifest.get(packageFile.path) === packageFile.contentHash) packageScriptsValid = true
+    const routeFiles = appFiles.filter((file) => /(?:^|\/)(?:app|pages)\/(?:.*\/)?(?:page|index)\.[cm]?[jt]sx?$/i.test(file.path))
+    const viteEntry = appFiles.find((file) => /(?:^|\/)src\/main\.[jt]sx?$/.test(file.path))
+    const viteApp = appFiles.find((file) => /(?:^|\/)src\/App\.[jt]sx?$/.test(file.path))
     const pagesRouted = routeFiles.length > 0 || Boolean(viteEntry?.inlineContent && viteApp?.inlineContent && /(?:from\s+|import\s*)['"]\.\/App['"]/.test(viteEntry.inlineContent))
-    const referencedAssets = appFiles.filter((file) => /(?:^|\/)public\/assets\/[^/]+\.(?:png|jpe?g|webp)$/i.test(file.path.replaceAll('\\', '/')))
+      || Boolean(viteEntry && viteApp && scaffoldManifest.get(viteEntry.path) === viteEntry.contentHash && scaffoldManifest.get(viteApp.path) === viteApp.contentHash)
+    const referencedAssets = appFiles.filter((file) => /(?:^|\/)public\/assets\/[^/]+\.(?:png|jpe?g|webp)$/i.test(file.path))
     const referencedContent = appFiles.map((file) => file.inlineContent ?? '').join('\n')
-    const assetsVerified = referencedAssets.every((file) => referencedContent.includes(file.path.split('/public/').at(-1) ?? file.path))
+    const assetsVerified = referencedAssets.every((file) => scaffoldManifest.get(file.path) === file.contentHash || referencedContent.includes(file.path.split('/public/').at(-1) ?? file.path))
       && assets.filter((asset) => asset.kind === 'generated_image').every((asset) => typeof asset.sourceUrl === 'string' && asset.sourceUrl.length > 0)
     const evidence = { verified: mismatches.length === 0 && pagesRouted && packageScriptsValid && assetsVerified, pagesRouted, assetsVerified, packageScriptsValid, mismatches }
     const activeRun = await prisma.run.findFirst({
@@ -571,9 +677,10 @@ export class BuilderService {
   }
 
   async entitlement(tenantId: string) {
-    const tenant = await prisma.tenant.findUnique({ where: { id: tenantId }, include: { owner: { select: { plan: true, email: true } } } })
+    const tenant = await this.findTenantSession(tenantId)
     if (!tenant) return { active: false, reason: 'workspace_not_found' }
     if (!tenant.ownerId) return { active: false, reason: 'workspace_owner_missing' }
+    if (tenant.owner?.deletedAt) return { active: false, reason: 'account_inactive' }
     const plan = tenant.owner?.plan ?? 'free'
     const [account, engineApiKey] = await Promise.all([
       this.credits.getAccountSnapshot(tenant.ownerId, plan),
@@ -582,6 +689,66 @@ export class BuilderService {
     const used = Math.max(0, account.windowAllowance - Math.min(account.balance, account.windowAllowance))
     const exhausted = account.balance <= 0
     return { active: tenant.status === 'active', reason: exhausted ? 'credits_exhausted' : tenant.status !== 'active' ? 'workspace_inactive' : undefined, tenantId, creditWorkspaceId: tenant.ownerId, userId: tenant.ownerId, coreWorkspaceKey: tenant.coreWorkspaceKey, storeSlug: tenant.slug, email: tenant.owner?.email ?? '', plan, engineApiKey, credits: { used, limit: account.windowAllowance, balance: account.balance, resetsAt: nextUtcCreditReset().toISOString() } }
+  }
+
+  async reserveCoreUsage(input: {
+    reservationId: string
+    tenantId: string
+    workspaceId: string
+    userId: string
+    runId: string
+    role: ModelRole
+    maxTokensIn: number
+    maxTokensOut: number
+  }) {
+    const tenant = await prisma.tenant.findFirst({
+      where: { id: input.tenantId, ownerId: input.userId },
+      select: { id: true, ownerId: true, status: true, creditWorkspaceId: true, coreWorkspaceKey: true, owner: { select: { deletedAt: true } } },
+    })
+    if (!tenant || !tenant.ownerId) throw new UnauthorizedException('Workspace ownership could not be verified.')
+    if (tenant.owner?.deletedAt || tenant.status !== 'active') throw new ForbiddenException('Workspace access is inactive.')
+    const validWorkspaceIds = new Set([tenant.id, tenant.ownerId, tenant.creditWorkspaceId, tenant.coreWorkspaceKey].filter((value): value is string => Boolean(value)))
+    if (!validWorkspaceIds.has(input.workspaceId)) throw new UnauthorizedException('The reported credit account does not match the authenticated user.')
+    const reservation = await this.credits.reserveCoreUsage({
+      reservationId: input.reservationId,
+      userId: tenant.ownerId,
+      projectId: tenant.id,
+      runId: input.runId,
+      role: input.role,
+      maxTokensIn: input.maxTokensIn,
+      maxTokensOut: input.maxTokensOut,
+    })
+    return { ...reservation, active: reservation.balance > 0 }
+  }
+
+  async settleCoreUsage(input: {
+    reservationId: string
+    tenantId: string
+    workspaceId: string
+    userId: string
+    role: ModelRole
+    tokensIn: number
+    tokensOut: number
+    cachedTokensIn?: number
+    ok: boolean
+  }) {
+    const tenant = await prisma.tenant.findFirst({
+      where: { id: input.tenantId, ownerId: input.userId },
+      select: { id: true, ownerId: true, creditWorkspaceId: true, coreWorkspaceKey: true },
+    })
+    if (!tenant || !tenant.ownerId) throw new UnauthorizedException('Workspace ownership could not be verified.')
+    const validWorkspaceIds = new Set([tenant.id, tenant.ownerId, tenant.creditWorkspaceId, tenant.coreWorkspaceKey].filter((value): value is string => Boolean(value)))
+    if (!validWorkspaceIds.has(input.workspaceId)) throw new UnauthorizedException('The reported credit account does not match the authenticated user.')
+    return this.credits.settleCoreUsage({
+      reservationId: input.reservationId,
+      userId: tenant.ownerId,
+      projectId: tenant.id,
+      role: input.role,
+      tokensIn: input.tokensIn,
+      tokensOut: input.tokensOut,
+      cachedTokensIn: input.cachedTokensIn,
+      ok: input.ok,
+    })
   }
 
   async reportUsage(input: { tenantId: string; workspaceId?: string; userId: string; runId?: string; role?: string; tokens?: number; tokensIn?: number; tokensOut?: number; ok: boolean }) {

@@ -115,10 +115,33 @@ async function candidatesFor(query: string, fetcher: typeof fetch): Promise<{ ca
   return { candidates, failures }
 }
 
+/** Short keyword form of a long descriptive query. Stock providers return "no results" (404 for Unsplash) for full sentences. */
+export function simplifyStockQuery(query: string): string {
+  return query
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .split(/\s+/)
+    .filter((word) => word.length > 2)
+    .slice(0, 4)
+    .join(' ')
+}
+
 export async function sourceStockImage(query: string, fetcher: typeof fetch = fetch): Promise<StockImage> {
   const normalizedQuery = query.replace(/[\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160)
   if (!normalizedQuery) throw new Error('A descriptive stock image query is required.')
+  const simplified = simplifyStockQuery(normalizedQuery)
+  const queries = simplified && simplified.toLowerCase() !== normalizedQuery.toLowerCase() ? [normalizedQuery, simplified] : [normalizedQuery]
+  let lastError: unknown
+  for (const candidateQuery of queries) {
+    try {
+      return await sourceStockImageForQuery(candidateQuery, fetcher)
+    } catch (error) {
+      lastError = error
+    }
+  }
+  throw lastError
+}
 
+async function sourceStockImageForQuery(normalizedQuery: string, fetcher: typeof fetch): Promise<StockImage> {
   const { candidates, failures } = await candidatesFor(normalizedQuery, fetcher)
   for (const candidate of candidates) {
     try {

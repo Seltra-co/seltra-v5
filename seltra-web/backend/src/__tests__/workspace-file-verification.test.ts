@@ -9,6 +9,10 @@ const mockProjectFileUpsert = jest.fn(async ({ where, create, update }: { where:
   const old = mockProjectFiles.get(where.projectId_path.path)
   mockProjectFiles.set(where.projectId_path.path, { ...old, ...(old ? update : create), path: where.projectId_path.path })
 })
+const mockProjectFileDeleteMany = jest.fn(async ({ where }: { where: { path: { in: string[] } } }) => {
+  for (const filePath of where.path.in) mockProjectFiles.delete(filePath)
+  return { count: where.path.in.length }
+})
 const mockRunEventCreate = jest.fn()
 const mockProjectAssetCreate = jest.fn()
 const mockProjectAssetFindFirst = jest.fn().mockResolvedValue(null)
@@ -16,7 +20,7 @@ const mockProjectAssetUpdate = jest.fn()
 const mockTx = {
   runEvent: { findUnique: jest.fn().mockResolvedValue(null), create: mockRunEventCreate },
   tenantApp: { findUnique: jest.fn().mockResolvedValue(mockApp) },
-  projectFile: { upsert: mockProjectFileUpsert },
+  projectFile: { upsert: mockProjectFileUpsert, deleteMany: mockProjectFileDeleteMany },
   projectAsset: { findFirst: mockProjectAssetFindFirst, update: mockProjectAssetUpdate },
   $queryRaw: jest.fn().mockResolvedValue([{ lastEventSeq: 1 }]),
 }
@@ -33,7 +37,7 @@ jest.mock('../db', () => ({
       findUnique: jest.fn().mockResolvedValue(mockApp),
       findMany: jest.fn().mockResolvedValue([mockApp]),
     },
-    projectFile: { findMany: (...args: unknown[]) => mockProjectFileFindMany(...args as Parameters<typeof mockProjectFileFindMany>), upsert: (...args: unknown[]) => mockProjectFileUpsert(...args as Parameters<typeof mockProjectFileUpsert>) },
+    projectFile: { findMany: (...args: unknown[]) => mockProjectFileFindMany(...args as Parameters<typeof mockProjectFileFindMany>), upsert: (...args: unknown[]) => mockProjectFileUpsert(...args as Parameters<typeof mockProjectFileUpsert>), deleteMany: (...args: unknown[]) => mockProjectFileDeleteMany(...args as Parameters<typeof mockProjectFileDeleteMany>) },
     projectAsset: { findMany: jest.fn().mockResolvedValue([]), create: mockProjectAssetCreate, findFirst: mockProjectAssetFindFirst, update: mockProjectAssetUpdate },
     fileBlob: { createMany: jest.fn().mockResolvedValue({ count: 1 }) },
     projectSnapshot: { findFirst: jest.fn().mockResolvedValue(null), create: jest.fn() },
@@ -51,6 +55,7 @@ describe('workspace file keys and verification evidence', () => {
   beforeEach(() => {
     mockProjectFiles.clear()
     mockProjectFileUpsert.mockClear()
+    mockProjectFileDeleteMany.mockClear()
     mockProjectFileFindMany.mockClear()
     mockProjectAssetCreate.mockClear()
     mockProjectAssetFindFirst.mockReset().mockResolvedValue(null)
@@ -106,6 +111,25 @@ describe('workspace file keys and verification evidence', () => {
     expect(result.verified).toBe(true)
   })
 
+  it('verifies scaffold-identical files without storing their content as project files', async () => {
+    const files = [
+      { path: 'apps/catalog/package.json', content: JSON.stringify({ scripts: { dev: 'vite', build: 'vite build' } }) },
+      { path: 'apps/catalog/src/pages/Index.tsx', content: 'export default function Index() { return null }' },
+    ]
+    const scaffoldFiles = files.map((file) => ({ path: file.path, sha256: contentHash(file.content) }))
+    const builder = new BuilderService({} as never, {} as never)
+
+    const result = await builder.verifyWorkspaceFiles({ tenantId: 'tenant-1', files: scaffoldFiles, scaffoldFiles })
+
+    expect(result).toMatchObject({
+      verified: true,
+      pagesRouted: true,
+      packageScriptsValid: true,
+      mismatches: [],
+    })
+    expect(mockProjectFiles.size).toBe(0)
+  })
+
   it('syncs QA screenshots as files without registering them as generated merchant assets', async () => {
     const builder = new BuilderService({} as never, {} as never)
     const content = Buffer.from('png-bytes').toString('base64')
@@ -113,6 +137,22 @@ describe('workspace file keys and verification evidence', () => {
 
     expect(mockProjectFiles.has('apps/catalog/.seltra/media/qa-screenshot.png')).toBe(true)
     expect(mockProjectAssetCreate).not.toHaveBeenCalled()
+  })
+
+  it('removes backend rows for workspace deletion tombstones', async () => {
+    mockProjectFiles.set('apps/catalog/src/Old.tsx', { path: 'apps/catalog/src/Old.tsx', contentHash: contentHash('old') })
+    const builder = new BuilderService({} as never, {} as never)
+
+    await builder.syncWorkspaceFiles({
+      tenantId: 'tenant-1',
+      files: [],
+      deletePaths: ['apps/catalog/src/Old.tsx'],
+    })
+
+    expect(mockProjectFileDeleteMany).toHaveBeenCalledWith({
+      where: { projectId: 'tenant-1', path: { in: ['apps/catalog/src/Old.tsx'] } },
+    })
+    expect(mockProjectFiles.has('apps/catalog/src/Old.tsx')).toBe(false)
   })
 
   it('persists regenerated image outcomes only for the active slot and safe asset paths', async () => {

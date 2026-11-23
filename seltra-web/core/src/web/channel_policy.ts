@@ -19,6 +19,10 @@ const LOCAL_MODEL_LISTINGS = new Set([
   "get-language-models-by-providers",
 ]);
 const RUNTIME_SETTINGS_CHANNELS = new Set(["set-user-settings"]);
+const WEB_ADVANCED_SETTINGS_CHANNELS = new Set([
+  "get-web-advanced-settings",
+  "set-web-advanced-settings",
+]);
 const WEB_APP_SETTINGS_CHANNELS = new Set(["set-app-theme"]);
 const LOCAL_RUNTIME_CHANNELS = new Set(["select-app-for-preview"]);
 const WEB_PREVIEW_CLEANUP_CHANNELS = new Set([
@@ -31,6 +35,14 @@ function classify(channel: string): ChannelPolicyEntry {
       channel,
       class: "PORT",
       reason: "Updates this isolated runtime workspace's persisted settings.",
+    };
+  }
+  if (WEB_ADVANCED_SETTINGS_CHANNELS.has(channel)) {
+    return {
+      channel,
+      class: "PORT",
+      reason:
+        "Reads or updates only the allowlisted non-secret advanced runtime settings.",
     };
   }
   if (WEB_APP_SETTINGS_CHANNELS.has(channel)) {

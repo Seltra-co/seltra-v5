@@ -1,3 +1,4 @@
+//core/server/src/workspace_supervisor.ts
 import { createHmac, randomBytes } from 'node:crypto'
 import { deriveWorkspaceCredential } from './runtime_credentials.js'
 import { spawnSync, type ChildProcess } from 'node:child_process'
@@ -24,6 +25,7 @@ export type WorkspaceRuntime = {
   executionName: string
   traceId?: string
   touchedAt: number
+  streamActiveSince?: number
 }
 
 type Options = {
@@ -40,6 +42,19 @@ type Options = {
 }
 
 const RUNTIME_STARTUP_TIMEOUT_MS = 120_000
+const EXTERNAL_OPERATION_TIMEOUT_MS = 150_000
+
+export async function withTimeout<T>(label: string, ms: number, promise: Promise<T>): Promise<T> {
+  let timeout: NodeJS.Timeout | undefined
+  const deadline = new Promise<never>((_, reject) => {
+    timeout = setTimeout(() => reject(new Error(`timeout:${label}:${ms}ms`)), ms)
+  })
+  try {
+    return await Promise.race([promise, deadline])
+  } finally {
+    if (timeout) clearTimeout(timeout)
+  }
+}
 
 function terminateTree(child: ChildProcess) {
   if (child.exitCode !== null || !child.pid) return
@@ -200,7 +215,7 @@ export class WorkspaceSupervisor {
   }
 
   private async start(workspaceId: string, workspaceKey: string, storeSlug: string, userId: string, engineApiKey: string, caller: string, traceId: string | undefined, intent: ExecutionRequest['intent']): Promise<WorkspaceRuntime> {
-    await this.executionProvider.assertReady()
+    await withTimeout('execution_provider_ready', 10_000, this.executionProvider.assertReady())
     if (this.runtimes.size >= this.options.maxActive) {
       throw Object.assign(new Error('Builder capacity is full. Try again shortly.'), { code: 'WORKSPACE_CAPACITY', status: 429 })
     }
@@ -210,7 +225,25 @@ export class WorkspaceSupervisor {
     const apps = path.join(root, 'apps')
     const temp = path.join(root, 'tmp')
     await Promise.all([userData, apps, temp, path.join(root, 'logs')].map((dir) => fs.mkdir(dir, { recursive: true })))
-    const restoredSecretsKey = await this.options.restoreBeforeStart?.(workspaceKey, root)
+    let restoredSecretsKey: string | undefined
+    if (this.options.restoreBeforeStart) {
+      const restoreStartedAt = Date.now()
+      console.info(JSON.stringify({ event: 'core_project_phase', projectId: workspaceId, ...(traceId ? { traceId } : {}), phase: 'restore requested', at: new Date().toISOString() }))
+      try {
+        restoredSecretsKey = await withTimeout(
+          'workspace_restore',
+          EXTERNAL_OPERATION_TIMEOUT_MS,
+          this.options.restoreBeforeStart(workspaceKey, root),
+        )
+        console.info(JSON.stringify({ event: 'core_project_phase', projectId: workspaceId, ...(traceId ? { traceId } : {}), phase: 'restore done', at: new Date().toISOString(), durationMs: Date.now() - restoreStartedAt }))
+      } catch (error) {
+        const failureCode = typeof (error as { code?: unknown })?.code === 'string'
+          ? (error as { code: string }).code
+          : error instanceof Error ? error.name : 'UnknownError'
+        console.error(JSON.stringify({ event: 'core_project_phase', projectId: workspaceId, ...(traceId ? { traceId } : {}), phase: 'restore failed', at: new Date().toISOString(), durationMs: Date.now() - restoreStartedAt, failureCode }))
+        throw error
+      }
+    }
     const secretsKey = await getOrCreateSecretsKey(path.join(this.options.dataRoot, '.control', `${workspaceKey}.secrets-key`), restoredSecretsKey)
     const rpcSecret = deriveWorkspaceCredential(secretsKey, 'rpc', workspaceId, workspaceKey, userId)
     const modelToken = deriveWorkspaceCredential(secretsKey, 'model', workspaceId, workspaceKey, userId)
@@ -253,7 +286,9 @@ export class WorkspaceSupervisor {
       nativeHook: path.join(this.options.root, 'scripts/web/native-require-hook.cjs'), runtimeRoot: this.options.root }
     let remote: Awaited<ReturnType<NonNullable<WorkspaceExecutionProvider['startRemote']>>> | undefined
     try {
-      remote = this.executionProvider.startRemote ? await this.executionProvider.startRemote(request) : undefined
+      remote = this.executionProvider.startRemote
+        ? await withTimeout('sandbox_allocate', EXTERNAL_OPERATION_TIMEOUT_MS, this.executionProvider.startRemote(request))
+        : undefined
     } catch (error) {
       if (this.executionProvider.mode === 'cloudflare') await this.options.onWorkspaceCleanupPending?.(workspaceId, workspaceKey).catch(() => undefined)
       throw error

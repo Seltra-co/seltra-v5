@@ -1,0 +1,177 @@
+{
+  "gate": "step-1-baseline",
+  "run": 1,
+  "status": "IN_PROGRESS",
+  "replacementFor": {
+    "projectName": "BeeJu Service 2",
+    "chatId": 31,
+    "appId": 27
+  },
+  "supersededAttempt": {
+    "projectName": "BeeJu Service 2",
+    "chatId": 31,
+    "appId": 27,
+    "status": "FAILED_BEFORE_VERIFIED_BUILD",
+    "failureType": "blueprint_approval_and_template_application"
+  },
+  "commit": "17855b125c7f4b19075859e8c193a53f6ecf0027",
+  "journeyMode": "vscode-integrated-browser",
+  "headlessOrExternalBrowserUsed": false,
+  "browser": {
+    "vscodeVersion": "1.146.0",
+    "copilotExtensionVersion": null,
+    "toolsUsed": [
+      "Owner-shared integrated browser: readPage (read-only observation)"
+    ],
+    "viewportDesktop": "Not measured for this attempt",
+    "viewportMobile": "Not attempted; replacement is still generating",
+    "pollingIntervalMs": null,
+    "clockSource": "Page events carry UTC timestamps. Replacement prompt and approval start times were not captured.",
+    "supersededAttemptToolRetries": [
+      {
+        "actionTimestamp": null,
+        "observationTimestamp": "2026-11-17T23:14:29Z",
+        "timestampSemantics": "Stop observation immediately after the interruption; not the click time.",
+        "tool": "computer-use-exec_js",
+        "action": "Click Next on questionnaire item 2 of 4",
+        "firstOutcome": "interrupted",
+        "retryCount": 1,
+        "retryOutcome": "interrupted",
+        "redactedError": "user input was detected in Visual Studio Code; call getAXState before continuing"
+      },
+      {
+        "actionTimestamp": null,
+        "resumeRequestTimestamp": "2026-11-17T23:19:12Z",
+        "timestampSemantics": "Owner's resume-message time; not the Keep going click time.",
+        "tool": "computer-use-exec_js",
+        "action": "Click Keep going after the blueprint appeared",
+        "firstOutcome": "interrupted",
+        "retryCount": 0,
+        "retryOutcome": "Not retried because a fresh observation showed the button disabled while the plan was being applied",
+        "redactedError": "user input was detected in Visual Studio Code; call getAXState before continuing"
+      }
+    ],
+    "toolRetries": [],
+    "limitations": [
+      "The replacement page shows Plan approved, generation active, 2 of 6 to-dos complete, and Keep going disabled.",
+      "The page event log contained 155 net::ERR_INSUFFICIENT_RESOURCES errors between 2026-11-17T23:44:27Z and 2026-11-17T23:44:31Z, plus cross-origin postMessage warnings through 23:44:45Z. Their impact is not yet established.",
+      "No non-scaffold preview, completed build, terminal/idle state, or saved screenshot has been verified."
+    ]
+  },
+  "startedAt": null,
+  "startedAtStatus": "Replacement prompt submission and plan-approval times were not captured.",
+  "project": {
+    "name": "BeeJu Service 3",
+    "requestedProductName": "BeeJu Service",
+    "builderPage": "http://localhost:8080/chat?id=34&appId=28",
+    "freshProject": true,
+    "previewTokenRecorded": false,
+    "ownerDesignatedReplacementFor": "BeeJu Service 2 (chat 31, app 27)"
+  },
+  "prompt": "Build BeeJu Service, a modern, trustworthy, mobile-first services marketplace for customers in Accra, Ghana, focused on web services. Include a welcoming homepage, service catalog and detail pages, customer accounts, and a clear contact or checkout path. Use a polished, friendly visual identity.",
+  "clarifications": [
+    {
+      "question": "Which web service categories should the catalog feature?",
+      "selected": "Websites only (business sites, landing pages, e-commerce)",
+      "status": "Builder displays this as the first of 4 answers"
+    },
+    {
+      "question": "How should the checkout path work for customers?",
+      "selected": "Quote request flow only; no real payment processing",
+      "status": "Visible in the Builder's compacted conversation summary"
+    },
+    {
+      "question": "Customer accounts",
+      "selected": "Demo accounts stored locally; no real backend or database",
+      "status": "Visible in the Builder's compacted conversation summary"
+    },
+    {
+      "question": "Visual identity",
+      "selected": "Warm honey and charcoal, friendly bee-inspired",
+      "status": "Visible in the Builder's compacted conversation summary"
+    }
+  ],
+  "planApproval": "The replacement Builder page shows Plan approved; generation is still active with 2 of 6 to-dos complete and Keep going disabled. No completed build, preview validation, or idle state is confirmed.",
+  "replacementObservation": {
+    "observedAtApprox": "2026-11-17T23:46Z",
+    "generationState": "Building response",
+    "todosCompleted": 2,
+    "todosTotal": 6,
+    "keepGoingEnabled": false,
+    "resourceErrors": {
+      "count": 155,
+      "message": "Failed to load resource: net::ERR_INSUFFICIENT_RESOURCES",
+      "firstAt": "2026-11-17T23:44:27.377Z",
+      "lastAt": "2026-11-17T23:44:31.990Z"
+    },
+    "crossOriginPostMessageWarnings": {
+      "firstAt": "2026-11-17T23:44:36.544Z",
+      "lastAt": "2026-11-17T23:44:45.867Z"
+    },
+    "impact": "Not established; generation had not reached terminal state."
+  },
+  "baselineComparability": {
+    "questionnaireMatchesSupersededAttempt": false,
+    "note": "Replacement selected websites-only and quote-request-only; superseded chat 31 selected multiple service categories and fixed packages plus custom quotes."
+  },
+  "supersededAttemptUiErrors": [
+    {
+      "chatId": 31,
+      "appId": 27,
+      "observationTimestamp": null,
+      "timestampSemantics": "The exact UI observation time was not captured.",
+      "messages": [
+        "The app was renamed to \"BeeJu Service 2\" but the blueprint could not be updated to match. (Cannot edit approved app blueprint for chat 31)",
+        "Cannot change templates after local modifications. Please commit or discard your changes first."
+      ],
+      "screenshotSaved": false
+    }
+  ],
+  "supersededAttemptSourceTrace": {
+    "rootCauseConfirmed": false,
+    "firstDivergence": "Existing guards rejected blueprint-name synchronization and template application.",
+    "whyPlanWasAlreadyApproved": "Unknown. DyadAppBlueprintCard.tsx calls the final appBlueprint.approve handler after rename and template application, so the observed approved-state precondition is not explained by this single attempt.",
+    "uncommittedFiles": "The template handler reports local modifications, but their paths and origin were not captured.",
+    "references": [
+      {
+        "file": "seltra-web/v5-core/src/components/chat/DyadAppBlueprintCard.tsx",
+        "lines": "425-495, 569"
+      },
+      {
+        "file": "seltra-web/v5-core/src/ipc/handlers/app_blueprint_handlers.ts",
+        "lines": "92-96"
+      },
+      {
+        "file": "seltra-web/v5-core/src/ipc/handlers/template_handlers.ts",
+        "lines": "199-203"
+      }
+    ]
+  },
+  "visibleModelLabel": null,
+  "modelLabelEvidence": "Not captured for chat 34. The previous @cf/zai-org/glm-5.3 label was observed on superseded chat 31 and is not attributed to this replacement.",
+  "renameApp504": {
+    "reproduced": false,
+    "status": "No 504 was observed for the replacement; no request status or duration was captured.",
+    "requestStatus": null,
+    "correlationId": null,
+    "serverDurationMs": null
+  },
+  "supersededAttemptRenameApp504": {
+    "reproduced": false,
+    "status": "No 504 message was shown in the Builder UI; request status and duration were not captured.",
+    "uiReportedRenameOutcome": "Renamed to BeeJu Service 2"
+  },
+  "metrics": {
+    "promptToPlanMs": null,
+    "approvalToFirstWriteMs": null,
+    "approvalToPreviewMs": null,
+    "approvalToIdleMs": null,
+    "modelCalls": null,
+    "toolCalls": null,
+    "filesCreatedOrModified": null,
+    "failedCalls": null,
+    "retries": null
+  },
+  "result": "Owner-designated replacement run 1 is in progress on chat 34/app 28 (BeeJu Service 3). Plan approval is visible and generation is active, but no successful build, non-scaffold preview, or terminal/idle state has been observed. The page reported 155 resource-loading errors; their impact is unverified.",
+  "resume": "Per the owner's instruction, BeeJu Service 3 is counted as the replacement for BeeJu Service 2. The failed pre-build attempt on chat 31 remains preserved as superseded evidence. The replacement's questionnaire differs from that attempt (websites-only and quote-request-only), which must be considered when assessing controlled baseline comparability. Do not count this run as a pass until generation, preview checks, and genuine idle are verified."
+}

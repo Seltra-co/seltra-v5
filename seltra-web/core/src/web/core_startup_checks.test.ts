@@ -3,7 +3,7 @@ import {
   assertCorePublicUrlResolvable,
   assertModelProviderReachable,
 } from "../../server/src/startup_checks.js";
-import { deterministicPromptIntent, resolvePromptIntent } from "../../server/src/prompt_intent.js";
+import { deterministicPromptIntent, resolvePromptIntent, resolvePromptIntentWithStatus } from "../../server/src/prompt_intent.js";
 
 describe("Core startup checks", () => {
   it("returns a bounded intent from the fast model and falls back deterministically", async () => {
@@ -15,6 +15,25 @@ describe("Core startup checks", () => {
       .resolves.toEqual(deterministicPromptIntent("Build my service catalog"));
     await expect(resolvePromptIntent({ prompt: "Build my service catalog", baseUrl: "https://provider.example.test/v1", model: "fast", apiKey: "test-key", fetchImpl: vi.fn().mockRejectedValue(new Error("offline")) }))
       .resolves.toEqual(deterministicPromptIntent("Build my service catalog"));
+  });
+
+  it("reports safe reason codes when prompt intent falls back", async () => {
+    await expect(resolvePromptIntentWithStatus({ prompt: "Build my service catalog", baseUrl: "", model: "" }))
+      .resolves.toMatchObject({ source: "fallback", reason: "model_not_configured" });
+    await expect(resolvePromptIntentWithStatus({
+      prompt: "Build my service catalog",
+      baseUrl: "https://provider.example.test/v1",
+      model: "fast",
+      apiKey: "test-key",
+      fetchImpl: vi.fn().mockResolvedValue(new Response("", { status: 503 })),
+    })).resolves.toMatchObject({ source: "fallback", reason: "model_http_503" });
+    await expect(resolvePromptIntentWithStatus({
+      prompt: "Build my service catalog",
+      baseUrl: "https://provider.example.test/v1",
+      model: "fast",
+      apiKey: "test-key",
+      fetchImpl: vi.fn().mockRejectedValue(new Error("sensitive transport detail")),
+    })).resolves.toMatchObject({ source: "fallback", reason: "model_request_failed" });
   });
 
   it("requires a resolvable HTTPS callback URL", async () => {

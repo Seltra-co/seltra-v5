@@ -1,17 +1,43 @@
 //build/run.service.ts
-import { ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit } from '@nestjs/common'
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit } from '@nestjs/common'
 import type { MessageEvent } from '@nestjs/common'
 import { JwtService } from '@nestjs/jwt'
 import { prisma } from '../db'
 import { resolveUserIdFromAuthorization } from '../auth/resolve-user'
 import { Prisma } from '@prisma/client'
 import { Observable } from 'rxjs'
+import { EventEmitter } from 'node:events'
+import { assertRunEventPayloadSize } from './run-payload-limits'
 
 const RUN_EVENT_TRANSACTION_OPTIONS = { maxWait: 10_000, timeout: 20_000 }
 
 export type PersistedRunState = 'queued' | 'running' | 'waiting_for_user' | 'stopping' | 'stopped' | 'interrupted' | 'failed' | 'paused_no_credits' | 'completed'
 
 type WorkflowPhase = 'planning' | 'awaiting_approval' | 'preparing' | 'building' | 'verifying' | 'ready' | 'failed'
+const TERMINAL_RUN_STATES = new Set<PersistedRunState>(['completed', 'failed', 'stopped'])
+const COMPLETED_PREVIEW_GRACE_MS = 90_000
+
+export function canAppendToTerminalRun(state: string, type: string) {
+  return state === 'completed' && type.startsWith('preview.')
+}
+
+export function terminalRunState(type: string): PersistedRunState | undefined {
+  if (type === 'run.completed') return 'completed'
+  if (type === 'run.failed' || type === 'preview.failed') return 'failed'
+  if (type === 'run.stopped') return 'stopped'
+  return undefined
+}
+
+export function staleRunDisposition(run: { state: string; phase: string | null }) {
+  if (run.state === 'running' && run.phase === 'verifying') return { state: 'failed' as const, type: 'run.failed' }
+  if (run.state === 'queued' || run.state === 'running' || run.state === 'stopping') return { state: 'interrupted' as const, type: 'run.interrupted' }
+  return null
+}
+
+export function runStalenessSeconds(configured: string | undefined): number {
+  const parsed = Number(configured ?? 900)
+  return Number.isFinite(parsed) ? Math.max(60, parsed) : 900
+}
 
 function visibleText(value: unknown, fallback: string, limit: number) {
   if (typeof value !== 'string') return fallback
@@ -22,7 +48,7 @@ function visibleText(value: unknown, fallback: string, limit: number) {
 }
 
 function workflowPhase(type: string, phase: string | null): WorkflowPhase {
-  if (type === 'run.failed' || phase === 'failed') return 'failed'
+  if (type === 'run.failed' || type === 'preview.failed' || phase === 'failed') return 'failed'
   if (type === 'run.completed' || type === 'run.summary') return 'ready'
   if (type === 'run.timing' || type === 'save.state' || type === 'restore.state') return 'building'
   if (type === 'agent.narration') return phase === 'planning' || phase === 'preparing' || phase === 'verifying' ? phase : 'building'
@@ -44,6 +70,7 @@ export function workflowEventType(type: string): string {
   if (type === 'build.result') return 'status'
   if (type === 'assets.planned' || type === 'asset.updated' || type === 'asset.generated' || type === 'asset.failed') return 'asset_updated'
   if (type === 'run.timing' || type === 'save.state' || type === 'restore.state' || type === 'questionnaire.requested' || type === 'questionnaire.answered' || type === 'questionnaire.skipped' || type === 'browser.qa') return 'status'
+  if (type === 'preview.failed') return 'error'
   if (/^preview\./.test(type)) return 'preview_state'
   if (type === 'run.failed') return 'error'
   if (type === 'run.summary' || type === 'run.completed' || type === 'agent.narration') return 'message'
@@ -152,7 +179,7 @@ export function workflowPayload(type: string, payload: unknown): Record<string, 
   }
   if (type === 'preview.ready') return { state: 'ready', reason: null, ...(Number.isSafeInteger(value.status) ? { status: value.status } : {}) }
   if (type === 'preview.restoring') return { state: 'restoring', reason: 'Preview is reconnecting.' }
-  if (type === 'preview.failed') return { state: 'unavailable', reason: 'The preview could not start.' }
+  if (type === 'preview.failed') return { state: 'unavailable', reason: visibleText(value.error, 'The preview could not start.', 240) }
   if (type === 'assets.planned') return { slot: 'visuals', state: value.complete === true ? 'ready' : 'planned', url: null }
   if (type === 'asset.updated' || type === 'asset.generated' || type === 'asset.failed') {
     const validStates = new Set(['generating', 'generated', 'fallback', 'skipped', 'failed'])
@@ -166,7 +193,11 @@ export function workflowPayload(type: string, payload: unknown): Record<string, 
       ...(typeof value.attribution === 'string' ? { attribution: visibleText(value.attribution, '', 300) } : {}),
     }
   }
-  if (type === 'run.failed') return { code: typeof value.code === 'string' ? value.code : 'BUILD_FAILED', user_message: 'The build could not be completed. Retry to continue.', retryable: true }
+  if (type === 'run.failed') return {
+    code: typeof value.code === 'string' ? value.code : 'BUILD_FAILED',
+    user_message: visibleText(value.message ?? value.error ?? value.reason, 'The build could not be completed. Retry to continue.', 500),
+    retryable: true,
+  }
   if (type === 'run.summary') {
     const todos = Array.isArray(value.todos) ? value.todos : []
     const completed = todos.filter((todo) => todo && typeof todo === 'object' && (todo as Record<string, unknown>).status === 'completed').length
@@ -206,14 +237,33 @@ export function workflowPayload(type: string, payload: unknown): Record<string, 
 
 @Injectable()
 export class RunService implements OnModuleInit, OnModuleDestroy {
+  async appendBatch(runId: string, events: Array<{ type: string; phase?: string; agent?: string; payload?: Record<string, unknown>; state?: PersistedRunState; eventKey?: string }>, authorization?: string) {
+    if (!Array.isArray(events) || events.length < 1 || events.length > 100) throw new BadRequestException('Run event batch must contain between 1 and 100 events.')
+    // Sequence allocation happens in append()'s transaction. Keep calls
+    // sequential so persisted sequence order matches the browser's emission order.
+    const results = []
+    for (const event of events) {
+      results.push(await this.append(runId, { ...event, payload: event.payload ?? {} }, authorization))
+    }
+    return { accepted: results.length }
+  }
+
   private readonly logger = new Logger(RunService.name)
+  private readonly runWake = new EventEmitter()
   private reaperTimer?: NodeJS.Timeout
   private reaperRunning = false
+  private lastSweepAt = 0
   constructor(private readonly jwt: JwtService) {}
 
   onModuleInit() {
-    void this.runReaperSafely()
-    this.reaperTimer = setInterval(() => void this.runReaperSafely(), 10_000)
+    const configuredInterval = process.env.RUN_REAPER_INTERVAL_MS
+    const intervalMs = configuredInterval === undefined ? 0 : Number(configuredInterval)
+    if (!Number.isFinite(intervalMs) || intervalMs < 0) {
+      this.logger.warn('Invalid RUN_REAPER_INTERVAL_MS; scheduled run cleanup is disabled.')
+      return
+    }
+    if (intervalMs === 0) return
+    this.reaperTimer = setInterval(() => void this.runReaperSafely(), intervalMs)
     this.reaperTimer.unref()
   }
 
@@ -231,6 +281,7 @@ export class RunService implements OnModuleInit, OnModuleDestroy {
 
   async start(projectId: string, workspaceId: string | undefined, authorization: string | undefined, idempotencyKey?: string) {
     const userId = await this.ownerId(projectId, authorization)
+    await this.sweepIfDue()
     if (idempotencyKey) {
       const existing = await prisma.run.findUnique({ where: { idempotencyKey } })
       if (existing) {
@@ -271,6 +322,7 @@ export class RunService implements OnModuleInit, OnModuleDestroy {
 
   async active(projectId: string, authorization?: string) {
     await this.ownerId(projectId, authorization)
+    await this.sweepIfDue()
     return prisma.run.findFirst({
       // Include completed runs so an older failed run cannot keep presenting
       // a resume action after a later build succeeded.
@@ -284,19 +336,26 @@ export class RunService implements OnModuleInit, OnModuleDestroy {
     const run = await prisma.run.findUnique({ where: { id: runId }, include: { events: { orderBy: { seq: 'asc' } } } })
     if (!run) throw new NotFoundException('Run not found.')
     await this.ownerId(run.projectId, authorization)
-    return run
+    const swept = await this.sweepIfDue()
+    return swept
+      ? await prisma.run.findUnique({ where: { id: runId }, include: { events: { orderBy: { seq: 'asc' } } } }) ?? run
+      : run
   }
 
   async append(runId: string, event: { type: string; phase?: string; agent?: string; payload: Record<string, unknown>; state?: PersistedRunState; eventKey?: string }, authorization?: string) {
+    assertRunEventPayloadSize(event.type, event.payload)
     const run = await prisma.run.findUnique({ where: { id: runId } })
     if (!run) throw new NotFoundException('Run not found.')
     await this.ownerId(run.projectId, authorization)
-    if (run.state === 'stopped' && event.type !== 'run.stopped') return run
+    const eventTerminalState = terminalRunState(event.type)
+    const latePreviewEvent = canAppendToTerminalRun(run.state, event.type)
+    if (TERMINAL_RUN_STATES.has(run.state as PersistedRunState) && eventTerminalState !== run.state && !latePreviewEvent) return run
     if (event.type === 'run.heartbeat') {
       return prisma.run.update({ where: { id: runId }, data: { lastHeartbeatAt: new Date() } })
     }
+    let inserted = false
     try {
-    return await prisma.$transaction(async (tx) => {
+    const created = await prisma.$transaction(async (tx) => {
       if (event.eventKey) {
         const existing = await tx.runEvent.findUnique({ where: { runId_eventKey: { runId, eventKey: event.eventKey } } })
         if (existing) return existing
@@ -307,12 +366,19 @@ export class RunService implements OnModuleInit, OnModuleDestroy {
       const degradedCompletion = event.type === 'run.completed' && completionStatus === 'degraded'
       const failures = event.type === 'run.completed' ? await this.completionFailures(tx, runId, run.projectId, degradedCompletion) : []
       const storedType = failures.length ? 'run.failed' : event.type
-      const storedState = failures.length ? 'failed' : degradedCompletion ? (event.state ?? 'completed') : event.state
+      const storedState = failures.length
+        ? 'failed'
+        : latePreviewEvent
+          ? run.state
+        : terminalRunState(storedType) ?? (degradedCompletion ? (event.state ?? 'completed') : event.state)
       const storedPayload = failures.length
         ? { code: 'COMPLETION_GATE_FAILED', message: 'Required build evidence is missing or failed.', evidenceFailures: failures }
         : event.payload
-      const [sequence] = await tx.$queryRaw<Array<{ lastEventSeq: number }>>`UPDATE runs SET "lastEventSeq" = "lastEventSeq" + 1, "lastHeartbeatAt" = NOW(), "updatedAt" = NOW()${storedState ? Prisma.sql`, "state" = ${storedState}` : Prisma.empty}${event.phase ? Prisma.sql`, "phase" = ${event.phase}` : Prisma.empty}${storedType === 'run.completed' || storedType === 'run.failed' || storedType === 'run.stopped' ? Prisma.sql`, "endedAt" = NOW()` : Prisma.empty} WHERE id = ${runId} RETURNING "lastEventSeq"`
-      if (!sequence) throw new NotFoundException('Run not found.')
+      const terminalGuard = terminalRunState(storedType)
+        ? Prisma.sql`AND ("state" NOT IN ('completed', 'failed', 'stopped') OR "state" = ${terminalRunState(storedType)})`
+        : Prisma.sql`AND "state" NOT IN ('completed', 'failed', 'stopped')`
+      const [sequence] = await tx.$queryRaw<Array<{ lastEventSeq: number }>>`UPDATE runs SET "lastEventSeq" = "lastEventSeq" + 1, "lastHeartbeatAt" = NOW(), "updatedAt" = NOW()${storedState ? Prisma.sql`, "state" = ${storedState}` : Prisma.empty}${event.phase ? Prisma.sql`, "phase" = ${event.phase}` : Prisma.empty}${TERMINAL_RUN_STATES.has(storedState as PersistedRunState) ? Prisma.sql`, "endedAt" = NOW()` : Prisma.empty} WHERE id = ${runId} ${terminalGuard} RETURNING "lastEventSeq"`
+      if (!sequence) return tx.run.findUniqueOrThrow({ where: { id: runId } })
       const seq = sequence.lastEventSeq
       const created = await tx.runEvent.create({ data: {
         runId,
@@ -323,6 +389,7 @@ export class RunService implements OnModuleInit, OnModuleDestroy {
         agent: event.agent,
         payload: storedPayload as Prisma.InputJsonObject,
       } })
+      inserted = true
       if (event.type === 'file.written') {
         const path = event.payload.path
         const bytes = event.payload.bytes
@@ -370,13 +437,17 @@ export class RunService implements OnModuleInit, OnModuleDestroy {
         if (asset) await tx.projectAsset.update({ where: { id: asset.id }, data: assetData })
         else await tx.projectAsset.create({ data: { projectId: run.projectId, ...assetData } })
       }
-      if (storedType === 'run.failed') {
+      if (storedType === 'run.failed' || event.type === 'preview.failed') {
         await tx.tenantApp.updateMany({
           where: { tenantId: run.projectId, lastRunId: runId },
           data: {
             status: 'failed',
-            errorCode: typeof storedPayload.code === 'string' ? storedPayload.code : 'BUILD_FAILED',
-            errorDetail: typeof storedPayload.message === 'string' ? storedPayload.message : 'The build failed.',
+            errorCode: typeof storedPayload.code === 'string' ? storedPayload.code : event.type === 'preview.failed' ? 'PREVIEW_FAILED' : 'BUILD_FAILED',
+            errorDetail: typeof storedPayload.message === 'string'
+              ? storedPayload.message
+              : typeof storedPayload.error === 'string'
+                ? storedPayload.error
+                : 'The build failed.',
           },
         })
       }
@@ -401,6 +472,8 @@ export class RunService implements OnModuleInit, OnModuleDestroy {
       }
       return created
     }, RUN_EVENT_TRANSACTION_OPTIONS)
+    if (inserted) this.runWake.emit(runId)
+    return created
     } catch (error) {
       if (event.eventKey && error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
         const existing = await prisma.runEvent.findUnique({ where: { runId_eventKey: { runId, eventKey: event.eventKey } } })
@@ -411,11 +484,14 @@ export class RunService implements OnModuleInit, OnModuleDestroy {
   }
 
   async appendInternal(runId: string, event: { type: string; phase?: string; agent?: string; payload: Record<string, unknown>; state?: PersistedRunState; eventKey?: string }) {
+    assertRunEventPayloadSize(event.type, event.payload)
     const run = await prisma.run.findUnique({ where: { id: runId } })
     if (!run) return null
-    if (run.state === 'stopped' && event.type !== 'run.stopped') return null
+    const eventTerminalState = terminalRunState(event.type)
+    if (TERMINAL_RUN_STATES.has(run.state as PersistedRunState) && eventTerminalState !== run.state) return null
+    let inserted = false
     try {
-    return await prisma.$transaction(async (tx) => {
+    const created = await prisma.$transaction(async (tx) => {
       if (event.eventKey) {
         const existing = await tx.runEvent.findUnique({ where: { runId_eventKey: { runId, eventKey: event.eventKey } } })
         if (existing) return existing
@@ -426,20 +502,17 @@ export class RunService implements OnModuleInit, OnModuleDestroy {
       const degradedCompletion = event.type === 'run.completed' && completionStatus === 'degraded'
       const failures = event.type === 'run.completed' ? await this.completionFailures(tx, runId, run.projectId, degradedCompletion) : []
       const storedType = failures.length ? 'run.failed' : event.type
-      const storedState = failures.length ? 'failed' : degradedCompletion ? (event.state ?? 'completed') : event.state
+      const storedState = failures.length
+        ? 'failed'
+        : terminalRunState(storedType) ?? (degradedCompletion ? (event.state ?? 'completed') : event.state)
       const storedPayload = failures.length
         ? { code: 'COMPLETION_GATE_FAILED', message: 'Required build evidence is missing or failed.', evidenceFailures: failures }
         : event.payload
-      const updated = await tx.run.update({
-        where: { id: runId },
-        data: {
-          lastEventSeq: { increment: 1 },
-          lastHeartbeatAt: new Date(),
-          ...(storedState ? { state: storedState } : {}),
-          ...(event.phase ? { phase: event.phase } : {}),
-          ...(storedType === 'run.completed' || storedType === 'run.failed' || storedType === 'run.stopped' ? { endedAt: new Date() } : {}),
-        },
-      })
+      const terminalGuard = terminalRunState(storedType)
+        ? Prisma.sql`AND ("state" NOT IN ('completed', 'failed', 'stopped') OR "state" = ${terminalRunState(storedType)})`
+        : Prisma.sql`AND "state" NOT IN ('completed', 'failed', 'stopped')`
+      const [updated] = await tx.$queryRaw<Array<{ lastEventSeq: number }>>`UPDATE runs SET "lastEventSeq" = "lastEventSeq" + 1, "lastHeartbeatAt" = NOW(), "updatedAt" = NOW()${storedState ? Prisma.sql`, "state" = ${storedState}` : Prisma.empty}${event.phase ? Prisma.sql`, "phase" = ${event.phase}` : Prisma.empty}${TERMINAL_RUN_STATES.has(storedState as PersistedRunState) ? Prisma.sql`, "endedAt" = NOW()` : Prisma.empty} WHERE id = ${runId} ${terminalGuard} RETURNING "lastEventSeq"`
+      if (!updated) return null
       await tx.runEvent.create({
         data: {
           runId,
@@ -451,18 +524,25 @@ export class RunService implements OnModuleInit, OnModuleDestroy {
           payload: storedPayload as Prisma.InputJsonObject,
         },
       })
-      if (storedType === 'run.failed') {
+      inserted = true
+      if (storedType === 'run.failed' || event.type === 'preview.failed') {
         await tx.tenantApp.updateMany({
           where: { tenantId: run.projectId, lastRunId: runId },
           data: {
             status: 'failed',
-            errorCode: typeof storedPayload.code === 'string' ? storedPayload.code : 'BUILD_FAILED',
-            errorDetail: typeof storedPayload.message === 'string' ? storedPayload.message : 'The build failed.',
+            errorCode: typeof storedPayload.code === 'string' ? storedPayload.code : event.type === 'preview.failed' ? 'PREVIEW_FAILED' : 'BUILD_FAILED',
+            errorDetail: typeof storedPayload.message === 'string'
+              ? storedPayload.message
+              : typeof storedPayload.error === 'string'
+                ? storedPayload.error
+                : 'The build failed.',
           },
         })
       }
       return tx.runEvent.findUniqueOrThrow({ where: { runId_seq: { runId, seq: updated.lastEventSeq } } })
     }, RUN_EVENT_TRANSACTION_OPTIONS)
+    if (inserted) this.runWake.emit(runId)
+    return created
     } catch (error) {
       if (event.eventKey && error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
         const existing = await prisma.runEvent.findUnique({ where: { runId_eventKey: { runId, eventKey: event.eventKey } } })
@@ -590,38 +670,76 @@ export class RunService implements OnModuleInit, OnModuleDestroy {
     // Core may be waiting on a slow model/provider or recovering a websocket.
     // Keep a generous floor so a short regional/network interruption does not
     // mark a live build as lost before the dashboard can reconnect.
-    const configuredTtl = Number(process.env.RUN_LEASE_TTL_SECONDS ?? 900)
-    const ttlSeconds = Number.isFinite(configuredTtl) ? Math.max(900, configuredTtl) : 900
+    const ttlSeconds = runStalenessSeconds(
+      process.env.RUN_STALE_TTL_SECONDS ?? process.env.RUN_LEASE_TTL_SECONDS,
+    )
     const cutoff = new Date(Date.now() - ttlSeconds * 1000)
+    const staleHeartbeat = {
+      OR: [
+        { lastHeartbeatAt: { lt: cutoff } },
+        { updatedAt: { lt: cutoff } },
+      ],
+    }
     const stale = await prisma.run.findMany({
-      where: { state: { in: ['queued', 'running', 'stopping'] }, lastHeartbeatAt: { lt: cutoff } },
-      orderBy: { lastHeartbeatAt: 'asc' },
+      where: { state: { in: ['queued', 'running', 'stopping'] }, ...staleHeartbeat },
+      orderBy: { updatedAt: 'asc' },
       take: 50,
     })
     let reaped = 0
     for (const run of stale) {
+      const disposition = staleRunDisposition(run)
+      if (!disposition) continue
+      const reason = disposition.state === 'failed'
+        ? `Preview verification made no progress for ${ttlSeconds} seconds.`
+        : 'Worker lease expired; checkpoint preserved.'
       const claimed = await prisma.$transaction(async (tx) => {
         // Re-check in the transaction so a concurrent heartbeat or another API
         // instance's reaper cannot interrupt a live run or emit duplicate events.
         const result = await tx.run.updateMany({
-          where: { id: run.id, state: { in: ['queued', 'running', 'stopping'] }, lastHeartbeatAt: { lt: cutoff } },
-          data: { state: 'interrupted', endedAt: new Date(), error: { code: 'LEASE_EXPIRED', reason: 'Worker lease expired; checkpoint preserved.' } },
+          where: { id: run.id, state: { in: ['queued', 'running', 'stopping'] }, ...staleHeartbeat },
+          data: {
+            state: disposition.state,
+            endedAt: new Date(),
+            error: {
+              code: disposition.state === 'failed' ? 'RUN_STALE_VERIFYING' : 'LEASE_EXPIRED',
+              reason,
+            },
+          },
         })
         if (result.count === 0) return false
         const interrupted = await tx.run.update({ where: { id: run.id }, data: { lastEventSeq: { increment: 1 } } })
         await tx.runEvent.create({ data: {
           runId: run.id,
           seq: interrupted.lastEventSeq,
-          type: 'run.interrupted',
+          type: disposition.type,
           phase: run.phase,
-          payload: { reason: 'lease_expired', ttlSeconds },
+          payload: {
+            code: disposition.state === 'failed' ? 'RUN_STALE_VERIFYING' : 'LEASE_EXPIRED',
+            reason,
+            message: reason,
+            ttlSeconds,
+          },
         } })
-        await this.createWorkspaceSnapshot(tx, run.projectId, run.id, 'interrupted')
+        if (disposition.state === 'interrupted') {
+          await this.createWorkspaceSnapshot(tx, run.projectId, run.id, 'interrupted')
+        } else {
+          await tx.tenantApp.updateMany({
+            where: { tenantId: run.projectId, lastRunId: run.id },
+            data: { status: 'failed', errorCode: 'RUN_STALE_VERIFYING', errorDetail: reason },
+          })
+        }
         return true
       })
       if (claimed) reaped += 1
     }
     return reaped
+  }
+
+  private async sweepIfDue(minGapMs = 30_000) {
+    if (Date.now() - this.lastSweepAt < minGapMs) return false
+    this.lastSweepAt = Date.now()
+    await this.runReaperSafely()
+    return true
   }
 
   private async runReaperSafely() {
@@ -643,8 +761,16 @@ export class RunService implements OnModuleInit, OnModuleDestroy {
       let cursor = after
       let closed = false
       let pulse = 0
+      let polling = false
+      let pollAgain = false
+      let completedAt: number | undefined
       const poll = async () => {
         if (closed) return
+        if (polling) {
+          pollAgain = true
+          return
+        }
+        polling = true
         pulse += 1
         try {
           if (cursor === after && pulse === 1) {
@@ -665,33 +791,58 @@ export class RunService implements OnModuleInit, OnModuleDestroy {
             const payload = workflowPayload(event.type, event.payload)
             if (event.type === 'agent.narration' && typeof payload.summary !== 'string') continue
             const phase = workflowPhase(event.type, event.phase)
+            const sourcePayload = event.payload && typeof event.payload === 'object' && !Array.isArray(event.payload)
+              ? { ...(event.payload as Record<string, unknown>) }
+              : event.payload
+            if (sourcePayload && typeof sourcePayload === 'object') delete (sourcePayload as Record<string, unknown>).coreFrameDiagnostics
             observer.next({
               id: String(event.seq),
               type: 'run-event',
               data: {
                 runId,
                 seq: event.seq,
-                ts: event.ts.toISOString(),
+                ts: sourcePayload && typeof sourcePayload === 'object' && typeof (sourcePayload as Record<string, unknown>).emittedAt === 'string'
+                  ? (sourcePayload as Record<string, unknown>).emittedAt as string
+                  : event.ts.toISOString(),
                 phase,
                 type,
                 actor: event.agent === 'planner' || event.agent === 'builder' ? event.agent : 'supervisor',
                 payload,
+                // Preserve the source event additively for rich activity renderers and replay.
+                eventKey: event.eventKey,
+                sourceType: event.type,
+                sourcePhase: event.phase,
+                sourceAgent: event.agent,
+                sourcePayload,
               },
             })
           }
-          if (pulse % 15 === 0) observer.next({ type: 'heartbeat', data: { ts: new Date().toISOString(), cursor } })
-          if (run.state === 'completed' || run.state === 'failed' || run.state === 'stopped') {
+          if (pulse % 3 === 0) observer.next({ type: 'heartbeat', data: { ts: new Date().toISOString(), cursor } })
+          if (run.state === 'completed') {
+            completedAt ??= Date.now()
+            const previewSettled = run.events.some((event) => event.type === 'preview.ready' || event.type === 'preview.failed')
+            if (previewSettled || Date.now() - completedAt >= COMPLETED_PREVIEW_GRACE_MS) observer.complete()
+          } else if (run.state === 'failed' || run.state === 'stopped') {
             observer.complete()
           }
         } catch (error) {
           observer.error(error)
+        } finally {
+          polling = false
+          if (pollAgain && !closed) {
+            pollAgain = false
+            void poll()
+          }
         }
       }
       void poll()
-      const timer = setInterval(() => void poll(), 1_000)
+      const wake = () => void poll()
+      this.runWake.on(runId, wake)
+      const timer = setInterval(() => void poll(), 5_000)
       return () => {
         closed = true
         clearInterval(timer)
+        this.runWake.off(runId, wake)
       }
     })
   }

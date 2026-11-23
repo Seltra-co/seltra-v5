@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Check, Clipboard, ExternalLink, History, Loader2, RotateCcw, Rocket, X } from 'lucide-react'
 import type { StoreData } from '@/components/storefront/StorefrontPreview'
+import { translateDashboardText, useDashboardLanguage } from '@/lib/dashboard-locale'
 
 type CoreSession = { coreToken: string }
 type Deployment = { id: string; status: string; sourceCommitSha?: string | null; createdAt?: string; liveAt?: string | null; errorCode?: string | null; errorMessage?: string | null; buildLogTail?: string | null; verifiedAt?: string | null; rollbackEligible?: boolean }
@@ -20,6 +21,9 @@ const STAGE_LABELS: Record<string, string> = {
 }
 
 export function PublishPanel({ open, store, isAgentBusy, getCoreSession, onClose, onFixWithSeltra }: Props) {
+  const language = useDashboardLanguage()
+  const tx = (text: string) => translateDashboardText(text, language)
+  const stageLabel = (status: string) => tx(STAGE_LABELS[status] || status)
   const coreAppId = store.dashboardApp?.coreAppId ?? store.apps?.[0]?.coreAppId
   const [status, setStatus] = useState<PublishStatus | null>(null)
   const [history, setHistory] = useState<HistoryPage['items']>([])
@@ -136,7 +140,7 @@ export function PublishPanel({ open, store, isAgentBusy, getCoreSession, onClose
       await load()
     } catch (cause) {
       const issue = cause as Error & { code?: string }
-      if (issue.code === 'LEGACY_STORE_LIVE_CONFIRMATION_REQUIRED' && !confirmReplaceLegacy && window.confirm('Publishing replaces the currently live legacy storefront. Unpublishing later restores that legacy page. Continue?')) return start(true, key)
+      if (issue.code === 'LEGACY_STORE_LIVE_CONFIRMATION_REQUIRED' && !confirmReplaceLegacy && window.confirm(tx('Publishing replaces the currently live legacy storefront. Unpublishing later restores that legacy page. Continue?'))) return start(true, key)
       setError(issue.message || 'The app could not be published.')
     } finally { setBusy(false) }
   }
@@ -152,7 +156,7 @@ export function PublishPanel({ open, store, isAgentBusy, getCoreSession, onClose
   }
 
   const unpublish = async () => {
-    if (!coreAppId || !window.confirm('Unpublish this app? Its Seltra subdomain will return to the legacy storefront.')) return
+    if (!coreAppId || !window.confirm(tx('Unpublish this app? Its Seltra subdomain will return to the legacy storefront.'))) return
     setBusy(true); setError('')
     try {
       await request('/api/publish/unpublish', { method: 'POST', body: JSON.stringify({ appId: coreAppId, idempotencyKey: crypto.randomUUID() }) })
@@ -167,37 +171,37 @@ export function PublishPanel({ open, store, isAgentBusy, getCoreSession, onClose
     catch { setError('Could not copy the public URL. Copy it from the address above.') }
   }
 
-  const disabledMessage = useMemo(() => status?.enabled === false ? 'Publishing is disabled on this service.' : '', [status?.enabled])
+  const disabledMessage = useMemo(() => status?.enabled === false ? tx('Publishing is disabled on this service.') : '', [status?.enabled, language])
   if (!open) return null
 
   return (
     <section role="dialog" aria-modal="true" aria-labelledby="publish-panel-title" className="publish-panel-motion w-full max-w-[420px] origin-top-right overflow-hidden rounded-[26px] border border-slate-200 bg-[#fbfcfb] text-slate-900 shadow-[0_24px_70px_rgba(16,24,20,.22)] sm:max-h-[min(82vh,760px)]">
       <header className="flex items-start justify-between gap-4 border-b border-slate-100 p-5 sm:p-6">
-        <div><div className="flex items-center gap-2"><span className={`h-2.5 w-2.5 rounded-full ${status?.publicationStatus === 'PUBLISHED' ? 'bg-emerald-500' : 'bg-slate-300'}`} /><h2 id="publish-panel-title" className="text-sm font-semibold">{status?.publicationStatus === 'PUBLISHED' ? 'Published' : 'Publish your app'}</h2></div><p className="mt-1 text-sm text-slate-500">{store.name}</p></div>
-        <button type="button" onClick={onClose} className="-mr-2 -mt-2 grid h-9 w-9 place-items-center rounded-full text-slate-500 hover:bg-slate-100" aria-label="Close publish panel"><X className="h-4 w-4" /></button>
+        <div><div className="flex items-center gap-2"><span className={`h-2.5 w-2.5 rounded-full ${status?.publicationStatus === 'PUBLISHED' ? 'bg-emerald-500' : 'bg-slate-300'}`} /><h2 id="publish-panel-title" className="text-sm font-semibold">{status?.publicationStatus === 'PUBLISHED' ? tx('Published') : tx('Publish your app')}</h2></div><p className="mt-1 text-sm text-slate-500">{store.name}</p></div>
+        <button type="button" onClick={onClose} className="-mr-2 -mt-2 grid h-9 w-9 place-items-center rounded-full text-slate-500 hover:bg-slate-100" aria-label={tx('Close publish panel')}><X className="h-4 w-4" /></button>
       </header>
       <div className="max-h-[68vh] space-y-4 overflow-y-auto p-5 sm:p-6">
-        <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3.5"><p className="text-[11px] font-medium uppercase tracking-[0.12em] text-slate-500">Website address</p><p className="mt-1.5 truncate text-sm font-medium text-slate-800">{liveUrl || `https://${store.slug}.${ROOT_DOMAIN}`}</p>{liveUrl && <div className="mt-3 flex gap-2"><button type="button" onClick={() => void copyUrl()} className="inline-flex items-center gap-1.5 rounded-lg bg-slate-100 px-3 py-2 text-xs text-slate-700">{copied ? <Check className="h-3.5 w-3.5" /> : <Clipboard className="h-3.5 w-3.5" />}{copied ? 'Copied' : 'Copy URL'}</button><a href={liveUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 rounded-lg bg-slate-100 px-3 py-2 text-xs text-slate-700">Open site <ExternalLink className="h-3.5 w-3.5" /></a></div>}</div>
+        <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3.5"><p className="text-[11px] font-medium uppercase tracking-[0.12em] text-slate-500">{tx('Website address')}</p><p className="mt-1.5 truncate text-sm font-medium text-slate-800">{liveUrl || `https://${store.slug}.${ROOT_DOMAIN}`}</p>{liveUrl && <div className="mt-3 flex gap-2"><button type="button" onClick={() => void copyUrl()} className="inline-flex items-center gap-1.5 rounded-lg bg-slate-100 px-3 py-2 text-xs text-slate-700">{copied ? <Check className="h-3.5 w-3.5" /> : <Clipboard className="h-3.5 w-3.5" />}{copied ? tx('Copied') : tx('Copy URL')}</button><a href={liveUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 rounded-lg bg-slate-100 px-3 py-2 text-xs text-slate-700">{tx('Open site')} <ExternalLink className="h-3.5 w-3.5" /></a></div>}</div>
 
         <div className="rounded-2xl border border-slate-200 bg-white p-4">
-          <div className="flex items-start justify-between gap-3"><div><p className="text-sm font-medium">Deployment status</p><p className="mt-1 text-xs text-slate-500">{status?.current ? STAGE_LABELS[status.current.status] || status.current.status : status?.publicationStatus === 'PUBLISHED' ? 'Your latest version is live.' : 'Your app is ready for its first publish.'}</p>{stageMessage && active && <p className="mt-1 text-xs text-slate-500">{stageMessage}</p>}{status?.queuePosition && active && <p className="mt-1 text-xs text-slate-500">Queue position: {status.queuePosition}</p>}</div>{active && <Loader2 className="h-4 w-4 animate-spin text-emerald-600" aria-label="Publish in progress" />}</div>
+          <div className="flex items-start justify-between gap-3"><div><p className="text-sm font-medium">{tx('Deployment status')}</p><p className="mt-1 text-xs text-slate-500">{status?.current ? stageLabel(status.current.status) : status?.publicationStatus === 'PUBLISHED' ? tx('Your latest version is live.') : tx('Your app is ready for its first publish.')}</p>{stageMessage && active && <p className="mt-1 text-xs text-slate-500">{stageMessage}</p>}{status?.queuePosition && active && <p className="mt-1 text-xs text-slate-500">{tx('Queue position')}: {status.queuePosition}</p>}</div>{active && <Loader2 className="h-4 w-4 animate-spin text-emerald-600" aria-label={tx('Publish in progress')} />}</div>
           {status?.current?.sourceCommitSha && <p className="mt-3 font-mono text-[11px] text-slate-500">Source {status.current.sourceCommitSha.slice(0, 10)}</p>}
-          {status?.current?.status === 'FAILED' && <div className="mt-3 rounded-xl bg-red-50 p-3 text-xs text-red-800"><p>{status.current.errorMessage || status.current.errorCode || 'Publish failed.'}</p>{status.current.buildLogTail && <button type="button" onClick={() => onFixWithSeltra(status.current!.buildLogTail!)} className="mt-2 font-semibold underline">Fix with Seltra</button>}</div>}
+          {status?.current?.status === 'FAILED' && <div className="mt-3 rounded-xl bg-red-50 p-3 text-xs text-red-800"><p>{status.current.errorMessage || status.current.errorCode || tx('Publish failed.')}</p>{status.current.buildLogTail && <button type="button" onClick={() => onFixWithSeltra(status.current!.buildLogTail!)} className="mt-2 font-semibold underline">{tx('Fix with Seltra')}</button>}</div>}
           <div className="mt-4 flex flex-wrap gap-2">
-            <button type="button" disabled={busy || active || isAgentBusy || !coreAppId || Boolean(disabledMessage)} onClick={() => void start()} className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-[#082012] hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"><Rocket className="h-4 w-4" />{status?.publicationStatus === 'PUBLISHED' ? 'Publish latest changes' : status?.current?.status === 'FAILED' ? 'Retry publish' : 'Publish'}</button>
-            {status?.publicationStatus === 'PUBLISHED' && <button type="button" disabled={busy || active} onClick={() => void unpublish()} className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm text-slate-700 disabled:opacity-50">Unpublish</button>}
-            {isAgentBusy && <span className="self-center text-[11px] text-amber-700">Wait for the current build to finish.</span>}
+            <button type="button" disabled={busy || active || isAgentBusy || !coreAppId || Boolean(disabledMessage)} onClick={() => void start()} className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-[#082012] hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"><Rocket className="h-4 w-4" />{status?.publicationStatus === 'PUBLISHED' ? tx('Publish latest changes') : status?.current?.status === 'FAILED' ? tx('Retry publish') : tx('Publish')}</button>
+            {status?.publicationStatus === 'PUBLISHED' && <button type="button" disabled={busy || active} onClick={() => void unpublish()} className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm text-slate-700 disabled:opacity-50">{tx('Unpublish')}</button>}
+            {isAgentBusy && <span className="self-center text-[11px] text-amber-700">{tx('Wait for the current build to finish.')}</span>}
           </div>
         </div>
 
         {error && <p role="alert" className="rounded-xl bg-red-50 p-3 text-xs text-red-800">{error}</p>}
         {disabledMessage && <p className="rounded-xl bg-amber-50 p-3 text-xs text-amber-900">{disabledMessage}</p>}
-        {loading && !status && <p className="text-xs text-slate-500">Loading publish status…</p>}
-        {status?.workspaceStatus === 'RESTORING' && <p role="status" className="rounded-xl bg-amber-50 p-3 text-xs text-amber-900">Restoring your workspace before publishing…</p>}
-        {status?.workspaceStatus === 'CAPACITY' && <p role="status" className="rounded-xl bg-amber-50 p-3 text-xs text-amber-900">Workspace capacity is full. This queued publish will retry automatically as capacity becomes available.</p>}
+        {loading && !status && <p className="text-xs text-slate-500">{tx('Loading publish status…')}</p>}
+        {status?.workspaceStatus === 'RESTORING' && <p role="status" className="rounded-xl bg-amber-50 p-3 text-xs text-amber-900">{tx('Restoring your workspace before publishing…')}</p>}
+        {status?.workspaceStatus === 'CAPACITY' && <p role="status" className="rounded-xl bg-amber-50 p-3 text-xs text-amber-900">{tx('Workspace capacity is full. This queued publish will retry automatically as capacity becomes available.')}</p>}
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-4"><div className="flex items-center gap-2"><History className="h-4 w-4 text-slate-500" /><p className="text-sm font-medium">Recent deployments</p></div>{history.length ? <ul className="mt-3 space-y-2">{history.map((item) => <li key={item.id} className="flex items-center justify-between gap-3 border-t border-slate-100 pt-2.5"><div className="min-w-0"><p className="text-xs font-medium text-slate-800">{STAGE_LABELS[item.status] || item.status}</p><p className="mt-0.5 truncate font-mono text-[10px] text-slate-500">{item.sourceCommitSha?.slice(0, 10) || item.id}</p></div>{item.rollbackEligible && item.status !== 'LIVE' && <button type="button" disabled={busy || active} onClick={() => void rollback(item.id)} className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-slate-100 px-2.5 py-2 text-[11px] text-slate-700 disabled:opacity-50"><RotateCcw className="h-3 w-3" />Restore</button>}</li>)}</ul> : <p className="mt-3 text-xs text-slate-500">{loading ? 'Loading history…' : 'No deployments yet.'}</p>}</div>
-        <p className="text-[10px] text-slate-400">{streamConnected ? 'Live updates connected' : 'Status refreshes automatically'}{sourceSha ? ` · Live source ${sourceSha.slice(0, 10)}` : ''}</p>
+        <div className="rounded-2xl border border-slate-200 bg-white p-4"><div className="flex items-center gap-2"><History className="h-4 w-4 text-slate-500" /><p className="text-sm font-medium">{tx('Recent deployments')}</p></div>{history.length ? <ul className="mt-3 space-y-2">{history.map((item) => <li key={item.id} className="flex items-center justify-between gap-3 border-t border-slate-100 pt-2.5"><div className="min-w-0"><p className="text-xs font-medium text-slate-800">{stageLabel(item.status)}</p><p className="mt-0.5 truncate font-mono text-[10px] text-slate-500">{item.sourceCommitSha?.slice(0, 10) || item.id}</p></div>{item.rollbackEligible && item.status !== 'LIVE' && <button type="button" disabled={busy || active} onClick={() => void rollback(item.id)} className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-slate-100 px-2.5 py-2 text-[11px] text-slate-700 disabled:opacity-50"><RotateCcw className="h-3 w-3" />{tx('Restore')}</button>}</li>)}</ul> : <p className="mt-3 text-xs text-slate-500">{loading ? tx('Loading history…') : tx('No deployments yet.')}</p>}</div>
+        <p className="text-[10px] text-slate-400">{streamConnected ? tx('Live updates connected') : tx('Status refreshes automatically')}{sourceSha ? ` · ${tx('Live source')} ${sourceSha.slice(0, 10)}` : ''}</p>
       </div>
     </section>
   )

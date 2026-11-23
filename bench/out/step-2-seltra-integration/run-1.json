@@ -1,0 +1,126 @@
+{
+  "gate": "step-2-seltra-integration",
+  "run": 1,
+  "status": "BLOCKED",
+  "startedAt": "2026-11-18T01:13:22.3728038Z",
+  "startedAtSemantics": "UTC clock captured immediately before the integrated-browser Build store click; exact click time was not captured.",
+  "journeyMode": "vscode-integrated-browser",
+  "headlessOrExternalBrowserUsed": false,
+  "environment": {
+    "frontend": "http://localhost:3000",
+    "core": "http://localhost:8080",
+    "backend": "http://localhost:3001",
+    "backendEnvironment": "Owner-confirmed test/staging"
+  },
+  "browser": {
+    "vscodeVersion": "1.146.0",
+    "copilotExtensionVersion": null,
+    "toolsUsed": [
+      "typeInPage",
+      "clickElement",
+      "readPage",
+      "screenshotPage",
+      "runPlaywrightCode (read-only visibility check and recording only)"
+    ],
+    "viewportDesktop": "Not measured for this run",
+    "viewportMobile": "Not attempted; stopped before a usable preview",
+    "screenshot": {
+      "result": "Captured inline",
+      "savedToFile": false,
+      "limitation": "Integrated-browser screenshotPage exposes inline images only; no file destination is available."
+    },
+    "recording": {
+      "file": "step-2-run-1-blocked.webm",
+      "script": "step-2-run-1-blocked.mjs",
+      "location": "Session storage",
+      "content": "Visible builder UI showing the submitted prompt, Preparing your build status, and no ready preview."
+    }
+  },
+  "prompt": "Build BeeJu Service, a modern, trustworthy, mobile-first services marketplace for customers in Accra, Ghana, focused on web services. Include a welcoming homepage, service catalog and detail pages, customer accounts, and a clear contact or checkout path. Use a polished, friendly visual identity.",
+  "project": {
+    "name": "Beeju Service Modern Project",
+    "id": "d6210287-3a4e-4033-8b4d-b6ebc65cd395",
+    "fresh": true,
+    "retainedForInvestigation": true
+  },
+  "runId": "f7785303-36e6-411c-8fc8-fda89d35923a",
+  "coreTraceId": "d6c48b5a-dcdc-4ea3-9e20-4c7648e9eccd",
+  "conversationId": "0ae9eb99-67e4-4c7b-a75c-43a7c18789c5",
+  "timestampsUtc": {
+    "projectCreateRequest": "2026-11-18T01:13:34.998Z",
+    "builderSessionRequest": "2026-11-18T01:13:39.630Z",
+    "backendRunCreateRequest": "2026-11-18T01:13:39.701Z",
+    "firstObservedCorsErrors": [
+      "2026-11-18T01:13:44.152Z",
+      "2026-11-18T01:13:44.411Z"
+    ],
+    "firstObservedWebsocket403": "2026-11-18T01:13:49.204Z",
+    "latestObservedWebsocket403": "2026-11-18T01:16:44.154Z",
+    "failureObservationClock": "2026-11-18T01:16:02.7436366Z",
+    "failureObservationClockSemantics": "Captured concurrently with the inline screenshot call; exact screenshot capture time was not established."
+  },
+  "models": {
+    "configuredAtRunStart": {
+      "default": "@cf/deepseek-ai/deepseek-v4.1-flash-1017",
+      "fallbacks": [
+        "@cf/zai-org/glm-5.3",
+        "@cf/zai-org/glm-4.7-flash"
+      ],
+      "toolFallbacks": [
+        "@cf/zai-org/glm-5.3",
+        "@cf/zai-org/glm-4.7-flash"
+      ],
+      "reasoning": "@cf/zai-org/glm-5.3",
+      "fast": "@cf/zai-org/glm-4.7-flash",
+      "vision": "@cf/zai-org/glm-5.3-flash",
+      "image": "@cf/stabilityai/stable-diffusion-xl-base-1.0"
+    },
+    "actualRequestRoute": "NOT MEASURED; no model response or model-call record was observed."
+  },
+  "metrics": {
+    "promptToPlanMs": null,
+    "approvalLatencyMs": null,
+    "approvalToFirstWriteMs": null,
+    "approvalToPreviewMs": null,
+    "approvalToIdleMs": null,
+    "modelCalls": null,
+    "toolCalls": null,
+    "filesCreatedOrModified": null,
+    "creditDelta": null
+  },
+  "observations": {
+    "backendRunCreated": true,
+    "planReached": false,
+    "planApproved": false,
+    "usablePreview": false,
+    "terminalIdle": false,
+    "initialCreditsDisplayed": "20,000 left",
+    "firstDivergence": "Browser requests to Core workspace prewarm and builder intent failed CORS preflight. The Core events WebSocket then repeatedly returned HTTP 403, leaving the UI at Preparing your build status and the preview unavailable.",
+    "websocket403Observations": 10,
+    "correlationAndTicketData": "Core trace/run IDs are recorded above. Single-use WebSocket ticket values were intentionally not retained."
+  },
+  "rootCause": {
+    "confidence": "strongly indicated",
+    "evidence": [
+      "The running frontend origin is http://localhost:3000.",
+      "The local gateway GATEWAY_ALLOWED_ORIGINS contains only http://localhost:8080.",
+      "The Core /api/events handler calls checkOrigin, which returns 403 when the request Origin is not in allowedOrigins.",
+      "CoreClient.prewarm and the dashboard builder-intent request call the Core URL directly; the browser recorded CORS preflight failures for both."
+    ],
+    "references": [
+      "seltra-web/v5-core/server/src/config.ts:188-190",
+      "seltra-web/v5-core/server/src/main.ts:703-710",
+      "seltra-web/v5-core/server/src/main.ts:2148-2153",
+      "seltra-web/frontend/lib/core/client.ts:181-189",
+      "seltra-web/frontend/app/(dashboard)/dashboard/page.tsx:3916-3924"
+    ],
+    "smallestNextAction": "Correct the browser-facing Core origin/CORS path for the frontend at localhost:3000 (including the events WebSocket), then repeat one fresh integrated-browser run. Do not resume this partially completed run."
+  },
+  "cleanup": {
+    "projectDeleted": false,
+    "reason": "Preserved as the failing test project per the recovery plan.",
+    "secretRedactionChecked": true,
+    "secretsOrTicketValuesPersisted": false
+  },
+  "step1BaselineComparison": "NOT MEASURED; Step 1 has no completed three-run baseline, so Step 2 performance acceptance cannot be claimed."
+}

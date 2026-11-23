@@ -1,4 +1,4 @@
-import { IsInt, IsOptional, IsString, IsUrl, IsIn, Min, IsObject, IsBoolean, MaxLength } from 'class-validator'
+import { IsBoolean, IsIn, IsInt, IsObject, IsOptional, IsString, IsUrl, MaxLength, Min } from 'class-validator'
 
 export class BuilderSessionDto {
   @IsString()

@@ -7,22 +7,15 @@ export type BlueprintAssetContext = {
   primaryColor?: string
   questionnaireAnswers?: Array<{ question: string; answer: string }>
 }
-export type GeneratedBlueprintAsset = BlueprintPhotoSlot & { path?: string; status: 'generated' | 'fallback' | 'skipped' }
+export type GeneratedBlueprintAsset = BlueprintPhotoSlot & { path?: string; existsOnDisk?: boolean; status: 'generated' | 'fallback' | 'skipped' | 'failed' }
 export type BlueprintAssetSource = { provider: 'pexels' | 'pixabay' | 'unsplash'; attribution: string }
-const MAX_IMAGE_PROMPT_LENGTH = 2_000
+const MAX_IMAGE_PROMPT_LENGTH = 1_900
 const IMAGE_GENERATION_TIMEOUT_MS = 60_000
 const IMAGE_GENERATION_RETRIES = 2
 const IMAGE_GENERATION_CONCURRENCY = 3
 
-export function blueprintPlaceholderDataUrl(slot: BlueprintPhotoSlot): string {
-  const label = slot.slot.replace(/-/g, ' ').slice(0, 40)
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800"><defs><linearGradient id="bg" x2="1" y2="1"><stop stop-color="#f8f4ee"/><stop offset=".55" stop-color="#e8d8c2"/><stop offset="1" stop-color="#c5a77e"/></linearGradient></defs><rect width="1200" height="800" fill="url(#bg)"/><circle cx="600" cy="345" r="118" fill="#fff" fill-opacity=".26"/><path d="M0 620 310 380l220 170 205-220 465 340v130H0Z" fill="#fff" fill-opacity=".24"/><text x="600" y="730" text-anchor="middle" fill="#5f5143" font-family="Arial,sans-serif" font-size="30" letter-spacing="3">${label}</text></svg>`
-  return `data:image/svg+xml,${encodeURIComponent(svg)}`
-}
-
 function isValidAssetReference(path: string) {
-  return /^public\/assets\/[a-z0-9-]+\.(?:png|jpe?g|webp)$/i.test(path) ||
-    /^data:image\/svg\+xml,%3Csvg(?:%20|%3E)/i.test(path)
+  return /^public\/assets\/[a-z0-9-]+\.(?:png|jpe?g|webp)$/i.test(path)
 }
 
 function semanticAssetSlot(visual: BlueprintVisualInput): string {
@@ -39,29 +32,42 @@ function semanticAssetSlot(visual: BlueprintVisualInput): string {
     .slice(0, 64) || 'photo'
 }
 
-function contextualImagePrompt(visual: BlueprintVisualInput, context: BlueprintAssetContext): string {
-  const prompt = visual.prompt.trim() || visual.description.trim()
-  const preferences = context.questionnaireAnswers
-    ?.filter((item) => item.answer.trim() && !/^skipped$/i.test(item.answer.trim()))
-    .map((item) => `${item.question.trim()}: ${item.answer.trim()}`)
-    .join('; ')
-  const contextParts = [
-    context.appName && `Brand/project: ${context.appName}.`,
-    context.userPrompt && `Project brief: ${context.userPrompt.trim()}`,
-    context.designDirection && `Art direction: ${context.designDirection.trim()}.`,
-    context.primaryColor && `Brand palette anchor: ${context.primaryColor.trim()}.`,
-    preferences && `User preferences: ${preferences}.`,
-  ].filter(Boolean)
-  const suffix = [
-    'Compose as a square 1:1 image for a premium web page.',
-    'No text, lettering, logos, labels, or watermarks.',
-  ].join(' ')
-  const promptBody = [`Visual brief: ${prompt}`, ...contextParts]
-    .join(' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-  const maxBodyLength = MAX_IMAGE_PROMPT_LENGTH - suffix.length - 1
-  return `${promptBody.slice(0, maxBodyLength).trim()} ${suffix}`
+export function composeImagePrompt(input: {
+  slot: string
+  visualBrief: string
+  brand?: string
+  palette?: string
+  artDirection?: string
+  aspect?: string
+}): string {
+  const aspect = input.aspect ?? (/^(?:hero|banner|cover)(?:-|$)/i.test(input.slot) ? '4:3' : /^(?:trust|testimonial|review)(?:-|$)/i.test(input.slot) ? '3:2' : '3:2')
+  const suffix = `Compose for a ${aspect} aspect ratio. No text, lettering, logos, labels, or watermarks.`
+  const budget = MAX_IMAGE_PROMPT_LENGTH - suffix.length - 1
+  const pieces = [
+    `Visual brief: ${input.visualBrief.trim()}`,
+    input.palette?.trim() ? `Palette anchor: ${input.palette.trim()}.` : undefined,
+    input.artDirection?.trim() ? `Art direction: ${input.artDirection.trim()}.` : undefined,
+    input.brand?.trim() ? `Brand: ${input.brand.trim()}.` : undefined,
+  ].filter((piece): piece is string => Boolean(piece))
+  let remaining = budget
+  const selected: string[] = []
+  for (const piece of pieces) {
+    if (remaining <= 0) break
+    const kept = piece.slice(0, remaining)
+    selected.push(kept)
+    remaining -= kept.length + 1
+  }
+  return `${selected.join(' ')} ${suffix}`
+}
+
+function contextualImagePrompt(visual: BlueprintVisualInput, context: BlueprintAssetContext, slot: string): string {
+  return composeImagePrompt({
+    slot,
+    visualBrief: visual.prompt.trim() || visual.description.trim(),
+    brand: context.appName,
+    palette: context.primaryColor,
+    artDirection: context.designDirection,
+  })
 }
 
 export function blueprintPhotoSlots(visuals: BlueprintVisualInput[], context: BlueprintAssetContext = {}): BlueprintPhotoSlot[] {
@@ -72,7 +78,8 @@ export function blueprintPhotoSlots(visuals: BlueprintVisualInput[], context: Bl
     const duplicateIndex = (usedSlots.get(baseSlot) ?? 0) + 1
     usedSlots.set(baseSlot, duplicateIndex)
     const slot = duplicateIndex === 1 ? baseSlot : `${baseSlot}-${duplicateIndex}`
-    return { slot: slot.slice(0, 64).replace(/-+$/g, ''), prompt: contextualImagePrompt(visual, context) }
+    const resolvedSlot = slot.slice(0, 64).replace(/-+$/g, '')
+    return { slot: resolvedSlot, prompt: contextualImagePrompt(visual, context, resolvedSlot) }
   })
 }
 
@@ -148,32 +155,29 @@ export async function generateBlueprintPhotoAssets<TGenerated, TFallback>(
     } catch (error) {
       failureReason = error
       const generationError = error instanceof Error ? error.message : String(error)
-      options.onFailure?.(slot, 'image_generation', generationError)
       try {
-        if (!options.fallback || !options.saveFallback) {
-          path = blueprintPlaceholderDataUrl(slot)
-          status = 'fallback'
-        } else {
+        if (options.fallback && options.saveFallback) {
           const fallback = await withTimeout(options.fallback(slot), timeoutMs)
           path = await withTimeout(options.saveFallback(slot, fallback), timeoutMs)
           status = 'generated'
           options.onTransition?.(slot, status, path, undefined, options.fallbackSource?.(fallback))
+        } else {
+          throw new Error('Stock fallback is unavailable.')
         }
         if (!isValidAssetReference(path)) throw new Error('Fallback did not resolve to a supported image asset.')
       } catch (error) {
         const stockError = error instanceof Error ? error.message : String(error)
         const stage = path ? 'stock_saving' : 'stock_sourcing'
-        options.onFailure?.(slot, stage, stockError)
-        path = blueprintPlaceholderDataUrl(slot)
-        status = 'fallback'
+        path = undefined
+        status = 'failed'
         failureReason = new Error(`${generationError} Stock fallback failed: ${stockError}`)
       }
     }
-    const failureDetail = status === 'fallback'
+    const failureDetail = status === 'failed'
       ? failureReason instanceof Error ? failureReason.message : String(failureReason)
       : undefined
-    if (status === 'fallback') options.onTransition?.(slot, status, path, failureDetail)
-    return { ...slot, path, status }
+    if (status === 'failed') options.onTransition?.(slot, status, path, failureDetail)
+    return { ...slot, path, ...(path && status !== 'failed' ? { existsOnDisk: true } : {}), status }
   }
 
   const worker = async () => {

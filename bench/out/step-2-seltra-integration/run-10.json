@@ -1,0 +1,61 @@
+{
+  "gate": "step-2-seltra-integration",
+  "run": 10,
+  "gateRunNumber": 1,
+  "countsTowardGate": false,
+  "countsNote": "FAIL at preview; fixes were applied afterwards, so this run is replaced by fresh runs.",
+  "commit": { "root": "17855b1 (dirty)", "v5-core": "667fb8b (dirty; includes withInvocationCallbacks)" },
+  "launch": "SELTRA_BACKEND_SCRIPT=start npm run web:dev (Backend = node dist/main, no watcher; built 11:11:10Z); Core gateway up 11:15:53Z",
+  "journeyMode": "claude-in-chrome (owner-approved)",
+  "headlessOrExternalBrowserUsed": false,
+  "browser": { "pollingIntervalMs": 10000, "screenshots": "inline-only", "clockSource": "agent shell UTC + Core runtime log + Backend run_events + gateway log", "limitations": ["Chrome network tool did not list the preview probe POSTs or most direct Core requests"] },
+  "ids": { "projectId": "f5f2a8dd-c5eb-49ab-b3be-125576808aea", "runId": "b0e52aa5-91ae-466d-8cd6-2eba856a4c7d", "conversationId": "1cedf87c-7172-40b4-8847-56f6d7183973", "coreTraceId": "0567058f-5a95-4391-84cb-cb34adb2deb8", "coreTenantDir": "2c276396995c-9350873655248ddf3236", "coreAppId": 1, "coreChatId": 1 },
+  "model": "custom::seltra/@cf/deepseek-ai/deepseek-v4.1-flash-1017 (Core runtime log)",
+  "answerPolicy": "closest to canonical prompt; no-payment conversion; lightweight demo accounts; warm/friendly visuals; select all on multi-select content lists",
+  "questionnaireAnswers": {
+    "audience": "Both small businesses and individuals",
+    "accounts": "Simple sign-up/login with a saved account dashboard (demo data)",
+    "checkout": "Direct 'Request a quote' / booking form per service",
+    "scope": ["Ghana cedi (GHS) pricing with packages", "Verified badges, reviews & testimonials", "WhatsApp / phone contact & local address"],
+    "style": "Warm & friendly (honey/amber, rounded, approachable)"
+  },
+  "startedAt": "2026-11-21T11:17:03Z",
+  "promptSubmittedAt": "2026-11-21T11:17:08.122Z",
+  "questionnairePresentedAt": "2026-11-21T11:18:41.668Z",
+  "questionnaireSubmittedAt": "2026-11-21T11:19:34.769Z",
+  "planReadyAt": "2026-11-21T11:19:57.736Z",
+  "planApprovedAt": "2026-11-21T11:19:58.975Z",
+  "approveClickedAt": "2026-11-21T11:20:31.805Z",
+  "approvalNote": "Build mode auto-approves the blueprint (page.tsx auto-approve effect, committed in HEAD): gateway logged app-blueprint:approve at 11:19:58.975Z, 33 s BEFORE the agent clicked Continue. The click issued no approval RPC.",
+  "buildTurnStartedAt": "2026-11-21T11:21:46.221Z",
+  "firstMeaningfulWriteAt": "2026-11-21T11:23:14.460Z",
+  "appDevServerReadyAt": "2026-11-21T11:32:59.009Z",
+  "appProxyStartedAt": "2026-11-21T11:32:59.195Z",
+  "buildTurnCompletedAt": "2026-11-21T11:34:43.872Z",
+  "previewPassedAt": null,
+  "runTerminalAt": null,
+  "timestampSources": { "planReadyAt": "server-event (Core 'Writing app blueprint')", "planApprovedAt": "server-event (gateway app-blueprint:approve)", "firstMeaningfulWriteAt": "file mtime src/globals.css", "buildTurnCompletedAt": "server-event (Core run_completed)" },
+  "durationsMs": { "plan": 169614, "approvalLatency": 0, "approvalToFirstWrite": 195485, "approvalToPreview": null, "approvalToIdle": null, "promptToPreview": null, "buildTurn": 777651, "imageGenerationBeforeBuild": 107246 },
+  "counts": { "modelCallsApprox": 27, "modelCallsNote": "Core 'Projected next request' lines in build turn; excludes each turn's first step", "toolCalls": 79, "toolErrors": 0, "filesWrittenByTool": 26, "searchReplace": 16, "rpcFailures": 1, "rpcFailureDetail": "get-media-file-data 500 at 11:21:44Z", "imageProviderErrors": 1, "imageProviderErrorDetail": "HTTP 502 at 11:20:50Z (retried OK)", "assetFailed": 1 },
+  "previewChecks": { "desktop": "not-run (preview never ready)", "mobile": "not-run", "navigation": "not-run", "serviceDetail": "not-run", "contactOrCheckout": "not-run", "consoleErrors": ["75x React 'two children with the same key' working:<ts>:agent-tool:run-activity", "[preview-overlay] reason=PREVIEW_PROBE_FAILED 11:36:19Z"] },
+  "result": "FAIL",
+  "failure": {
+    "observation": "Build turn completed with 0 tool errors and the app dev server + proxy were up, but the UI showed 'Preview did not become ready within 90 seconds' (11:36:19Z). Run stayed 'running' in Backend; no preview.* or run.completed events.",
+    "firstDivergence": "Gateway preview probe GETs http://127.0.0.1:<proxyPort>/ without the proxy's Host. The app proxy answers 421 Misdirected Request to any Host other than app-<id>.localhost, so every probe returned ready:false for 90 s.",
+    "evidence": [
+      "Diagnostic GET http://127.0.0.1:42101/ -> 421; http://app-1.localhost:42101/ -> 200 (189 KB)",
+      "node fetch() ignores an explicit Host header (still 421); node:http with Host -> 200",
+      "Core runtime log 11:32:59.195Z proxy-server-start url=http://app-1.localhost:42101",
+      "App dev server http://127.0.0.1:32101/ -> 200"
+    ],
+    "source": "seltra-web/v5-core/server/src/preview_probe.ts (probeRegisteredPreview second request); seltra-web/v5-core/src/web/rpc_server.ts (/internal/preview-target returned only host/port)",
+    "confidence": "proven",
+    "fix": "preview-target now returns the validated proxy hostname; the probe sends it as Host via node:http (fetch path kept when absent). Tests: preview_probe.test.ts 7/7 (3 new incl. real-socket 421 check); rpc_server.test.ts 9/9."
+  },
+  "otherDefectsFound": [
+    { "defect": "Duplicate React keys from repeated identical activity frames", "fix": "mergeCoreActivity updates the row with the same id instead of appending; core-activity.test.mjs 4/4 (1 new)", "affectsOutcome": false },
+    { "defect": "UX: raw 'Core event · dyad-read / dyad-search-replace' cards and HTML-escaped diffs in chat", "fix": "none - deliberate generic-event rendering (owner tests assert it); reported", "affectsOutcome": false },
+    { "defect": "UI activity card showed write_app_blueprint 'running' after Core completed it", "fix": "none yet; reported", "affectsOutcome": false }
+  ],
+  "cleanup": "Pending owner-confirmed UI delete of project f5f2a8dd before the next run (free-tier 1-store limit)."
+}

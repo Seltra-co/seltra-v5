@@ -29,6 +29,7 @@ class UpdateStoreDto {
   country?: string
   language?: string
   dismissedAnnouncements?: string[]
+  disabledConnectors?: string[]
   payoutMethod?: string
   payoutProvider?: string
   payoutProviderCode?: string

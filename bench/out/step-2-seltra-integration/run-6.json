@@ -1,0 +1,123 @@
+{
+  "gate": "step-2-seltra-integration",
+  "run": 6,
+  "status": "BLOCKED",
+  "journeyMode": "vscode-integrated-browser",
+  "headlessOrExternalBrowserUsed": false,
+  "authorization": "Exactly one new project authorized",
+  "prompt": "Build BeeJu Service, a modern, trustworthy, mobile-first services marketplace for customers in Accra, Ghana, focused on web services. Include a welcoming homepage, service catalog and detail pages, customer accounts, and a clear contact or checkout path. Use a polished, friendly visual identity.",
+  "project": {
+    "id": "2b08d1a6-3d86-425d-97a6-95b471021c8a",
+    "fresh": true,
+    "retainedForInvestigation": true
+  },
+  "runId": "afc649bd-2a1e-41af-8b99-aa773c14231a",
+  "conversationId": "cbb26b16-b6f0-4bbf-957e-3024973410ee",
+  "coreTraceId": "fd8b006a-3eb5-4529-996d-a7a941a73bbd",
+  "environment": {
+    "frontendCoreUrl": "http://localhost:8080",
+    "backendCoreUrl": "http://127.0.0.1:8080",
+    "stateDirectory": "C:\\sw",
+    "stateDirectoryPersisted": true,
+    "existingV5CoreStateDirectoryTouched": false,
+    "existingV5CoreStateDirectory": "seltra-web/v5-core/.web-dev",
+    "coreProcessPid": 7724,
+    "backendPort": 3001,
+    "nestInternalUrlConfigured": "http://127.0.0.1:3001",
+    "dyadWebSkipBuild": true,
+    "dyadWebSkipModelProbe": true
+  },
+  "health": {
+    "frontendDashboardStatus": 200,
+    "backendCreditsStatus": 401,
+    "coreRootStatus": 302,
+    "browserVisibility": "visible",
+    "browserSignedIn": true
+  },
+  "pathVerification": {
+    "expectedGitObjectPath": "C:\\sw\\apps\\beeju-service-modern-project\\.git\\objects\\3a\\cb4a322fbc83ece695c5c5619d6234db7cf811",
+    "expectedGitObjectPathLength": 94,
+    "actualTenantWorkspace": "C:\\sw\\9e3e16a6bcd9-e0fcae7612891f1c8fca",
+    "actualAppRoot": "C:\\sw\\9e3e16a6bcd9-e0fcae7612891f1c8fca\\apps\\beeju-service-modern-project",
+    "actualLongestAppFilePathLength": 128,
+    "gitIndexPresent": true,
+    "gitStatus": "main",
+    "oldRun5AppStateUnmodified": "not rewritten"
+  },
+  "observations": {
+    "sessionStatus": 201,
+    "runCreationStatus": 201,
+    "webSocketTicketStatus": 201,
+    "webSocketTicketRedemptionStatus": 201,
+    "createAppStatus": 200,
+    "createAppDurationMs": 9320,
+    "gatewayCreateAppDurationMs": 9246,
+    "appId": 1,
+    "chatId": 1,
+    "distributedMachineSubscribeStatus": 200,
+    "distributedMachineDispatchStatus": 200,
+    "modelCallStarted": true,
+    "modelId": "@cf/deepseek-ai/deepseek-v4.1-flash-1017",
+    "planReached": true,
+    "planAppliedAt": "2026-11-18T15:55:35Z",
+    "firstArtifact": "pnpm-workspace.yaml",
+    "firstArtifactTimestamp": "2026-11-18T16:01:58.8975990Z",
+    "normalAppSourceWriteConfirmed": false,
+    "previewReached": false,
+    "idleReached": false,
+    "runEnded": false,
+    "finalKnownBackendState": "running",
+    "finalKnownBackendPhase": "verifying",
+    "previewProbeStatus": 404,
+    "previewProbePath": "/api/preview/probe",
+    "previewRestoringAttemptsObserved": 49,
+    "exactToolErrors": [
+      "Invalid input for tool planning_questionnaire: Type validation failed: too_big; maximum 3 options on questions[0].options",
+      "Tool 'write_app_blueprint' failed: The initial app blueprint requires a successfully completed planning_questionnaire."
+    ],
+    "v5CoreViteStarted": true
+  },
+  "metrics": {
+    "promptToPlanMs": null,
+    "approvalToFirstWriteMs": null,
+    "approvalToPreviewMs": null,
+    "approvalToIdleMs": null,
+    "creditDelta": null
+  },
+  "backendRequestLatenciesMs": {
+    "builderSession": 5021,
+    "runCreation": 6243,
+    "webSocketTicketIssue": 4065,
+    "webSocketTicketRedemption": 10116,
+    "runEventMin": 5759,
+    "runEventMax": 8940,
+    "runEventCount": 43
+  },
+  "cleanup": {
+    "projectDeleted": false,
+    "backendProjectAndRunRetained": true,
+    "coreAppAndChatRetained": true,
+    "retryClicked": false,
+    "secondBuildStarted": false,
+    "recordingStopped": true
+  },
+  "evidence": {
+    "recording": "beeju-run-6.webm",
+    "script": "beeju-run-6-recording.mjs",
+    "recordingSizeBytes": 5339743
+  },
+  "gateAssessment": {
+    "step1Baseline": "NOT MEASURED",
+    "successfulIntegratedBuilds": 1,
+    "requiredIntegratedBuilds": 3,
+    "status": "BLOCKED",
+    "resolvedInRun6": "The Windows Filename too long create-app blocker is resolved; direct create-app, app/chat IDs, Core subscribe and dispatch now succeed.",
+    "remainingBlockers": [
+      "Repeated /api/preview/probe 404 responses prevent preview recovery",
+      "Backend run remains running/verifying instead of reaching completed, failed or idle",
+      "Normal app source generation was not confirmed",
+      "Planning tool validation prevented the initial blueprint from completing"
+    ]
+  },
+  "nextAction": "Diagnose and fix preview probe routing and preview/terminal state recovery. Do not start another integrated-browser build or retry Run 6."
+}

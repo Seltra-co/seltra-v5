@@ -63,13 +63,13 @@ export class BuilderController {
 
   @Post('workspace/files-sync')
   @UseGuards(CoreServiceGuard)
-  syncWorkspaceFiles(@Body() body: { tenantId: string; workspaceId?: string; coreAppId?: number; runId?: string; files: Array<{ path: string; content: string }> }) {
+  syncWorkspaceFiles(@Body() body: { tenantId: string; workspaceId?: string; coreAppId?: number; runId?: string; files: Array<{ path: string; content: string }>; scaffoldFiles?: Array<{ path: string; sha256: string }>; deletePaths?: string[] }) {
     return this.builder.syncWorkspaceFiles(body)
   }
 
   @Post('workspace/files-verify')
   @UseGuards(CoreServiceGuard)
-  verifyWorkspaceFiles(@Body() body: { tenantId: string; files: Array<{ path: string; sha256: string }> }) {
+  verifyWorkspaceFiles(@Body() body: { tenantId: string; files: Array<{ path: string; sha256: string }>; scaffoldFiles?: Array<{ path: string; sha256: string }> }) {
     return this.builder.verifyWorkspaceFiles(body)
   }
 }

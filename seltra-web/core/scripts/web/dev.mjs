@@ -372,6 +372,7 @@ try {
       config.SELTRA_BROWSER_QA_ENABLED === "1" ? "1" : "0",
     SELTRA_MULTIMODAL_INPUT_ENABLED:
       config.SELTRA_MULTIMODAL_INPUT_ENABLED === "1" ? "1" : "0",
+    SELTRA_LIVE_BENCH: config.SELTRA_LIVE_BENCH === "1" ? "1" : "0",
     // The hosted runtime has no interactive TTY; pnpm uses CI mode to make
     // safe dependency-directory reconciliation decisions without prompting.
     CI: "true",
@@ -497,6 +498,7 @@ try {
     "PUBLISH_ENABLED",
     "WORKSPACE_PERSISTENCE_ENABLED",
     "WORKSPACE_RESTORE_ENABLED",
+    "WORKSPACE_FILE_SYNC_MODE",
     "DEPLOY_MODE",
     "GITHUB_ORG",
     "GITHUB_APPS_ORG",

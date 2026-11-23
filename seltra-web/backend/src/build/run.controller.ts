@@ -51,6 +51,12 @@ export class RunController {
     }, authorization)
   }
 
+  @Post(':id/events/batch')
+  @HttpCode(HttpStatus.OK)
+  appendBatch(@Param('id') id: string, @Body() body: { events: Array<{ type: string; phase?: string; agent?: string; payload?: Record<string, unknown>; state?: PersistedRunState; eventKey?: string }> }, @Headers('authorization') authorization?: string) {
+    return this.runs.appendBatch(id, body.events, authorization)
+  }
+
   @Post(':id/stop')
   stop(@Param('id') id: string, @Headers('authorization') authorization?: string) {
     return this.runs.stop(id, authorization)

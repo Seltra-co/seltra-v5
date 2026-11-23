@@ -24,6 +24,14 @@ describe('Prisma connection resilience', () => {
     expect(parsed.searchParams.get('pool_timeout')).toBe('12')
   })
 
+  it('configures a bounded Prisma pool for Neon pooler URLs', () => {
+    const url = withDatabaseTimeouts('postgresql://user:password@ep-example-pooler.us-east-2.aws.neon.tech/store')
+    const parsed = new URL(url)
+
+    expect(parsed.searchParams.get('pgbouncer')).toBe('true')
+    expect(parsed.searchParams.get('connection_limit')).toBe('15')
+  })
+
   it('retries P1001 with backoff and resolves after the connection recovers', async () => {
     jest.useFakeTimers()
     jest.spyOn(console, 'warn').mockImplementation(() => undefined)

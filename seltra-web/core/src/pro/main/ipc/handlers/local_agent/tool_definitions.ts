@@ -504,6 +504,7 @@ export const BUILD_MODE_TOOL_NAMES = [
   "restart_app",
   "reinstall_and_restart_app",
   "update_todos",
+  "planning_questionnaire",
   "run_shell",
   "run_build",
   "read_guide",

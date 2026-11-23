@@ -1,6 +1,9 @@
 import { getSubscriptionAccount } from "../services/codex_subscription_account";
 import { createTypedHandler } from "./base";
-import { settingsContracts } from "../types/settings";
+import {
+  settingsContracts,
+  type WebAdvancedSettingsPatch,
+} from "../types/settings";
 import { writeSettings, readEffectiveSettings } from "../../main/settings";
 import { validateProviderApiKey } from "../services/provider_api_key_validation_service";
 import {
@@ -10,6 +13,16 @@ import {
 } from "../services/codex_subscription_auth";
 
 export function registerSettingsHandlers() {
+  const readWebAdvancedSettings = async () => {
+    const settings = await readEffectiveSettings();
+    return {
+      enableSandboxScriptExecution:
+        settings.enableSandboxScriptExecution === true,
+      blockUnsafeNpmPackages: settings.blockUnsafeNpmPackages === true,
+      autoApproveNonSchemaSql: settings.autoApproveNonSchemaSql === true,
+    };
+  };
+
   createTypedHandler(
     settingsContracts.acknowledgeSubscriptionConnection,
     async () => acknowledgeSubscriptionConnection(),
@@ -36,6 +49,19 @@ export function registerSettingsHandlers() {
     writeSettings(settings);
     return readEffectiveSettings();
   });
+
+  createTypedHandler(
+    settingsContracts.getWebAdvancedSettings,
+    async () => readWebAdvancedSettings(),
+  );
+
+  createTypedHandler(
+    settingsContracts.setWebAdvancedSettings,
+    async (_, settings: WebAdvancedSettingsPatch) => {
+      writeSettings(settings);
+      return readWebAdvancedSettings();
+    },
+  );
 
   createTypedHandler(
     settingsContracts.validateProviderApiKey,

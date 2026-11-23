@@ -157,6 +157,14 @@ describe("web RPC server", () => {
     expect(isWebChannelAllowed("recording:stop")).toBe(false);
   });
 
+  it("allows the dedicated advanced settings and agent permission RPCs", () => {
+    expect(isWebChannelAllowed("get-web-advanced-settings")).toBe(true);
+    expect(isWebChannelAllowed("set-web-advanced-settings")).toBe(true);
+    expect(isWebChannelAllowed("agent-tool:get-tools")).toBe(true);
+    expect(isWebChannelAllowed("agent-tool:set-consent")).toBe(true);
+    expect(getChannelPolicy("get-web-advanced-settings")?.class).toBe("PORT");
+  });
+
   it("rewrites only localhost preview fields at the gateway boundary", () => {
     expect(
       rewritePreviewUrls(

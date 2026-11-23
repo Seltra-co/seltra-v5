@@ -13,7 +13,6 @@ import type { StoreDNA } from '../types/store-dna'
 import type { BuildContext } from './build-events.service'
 import { getStoreCreationError, planLimits } from '../common/plan-limits'
 import { CreditsService } from '../credits/credits.service'
-import { provisionEngineKey } from '../engine/engine-key'
 import { destroyCoreWorkspace } from './workspace-cleanup'
 import * as crypto from 'crypto'
 
@@ -299,24 +298,24 @@ export class StoreService {
 
   async createCoreWorkspace(input: { name?: string; prompt?: string }, authorization?: string) {
     const ownerId = await this.getUserIdFromAuth(authorization, true)
-    const [user, storeCount] = await Promise.all([
-      prisma.user.findUnique({ where: { id: ownerId }, select: { plan: true } }),
-      prisma.tenant.count({ where: { ownerId } }),
-    ])
-    await this.credits.getAccountSnapshot(ownerId, user?.plan)
-    const limitError = getStoreCreationError(user?.plan, storeCount)
-    if (limitError) throw new BadRequestException(limitError)
-
     const prompt = input.prompt?.trim().slice(0, 4000) || ''
     const name = coreWorkspaceTenantName(input.name, prompt)
     const baseSlug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50) || 'new-store'
-    const slug = await this.uniqueSlug(baseSlug)
+    const [user, storeCount, slug] = await Promise.all([
+      prisma.user.findUnique({ where: { id: ownerId }, select: { plan: true } }),
+      prisma.tenant.count({ where: { ownerId } }),
+      this.uniqueSlug(baseSlug),
+    ])
+    const limitError = getStoreCreationError(user?.plan, storeCount)
+    if (limitError) throw new BadRequestException(limitError)
+
     const projectId = crypto.randomUUID()
     const createStartedAt = Date.now()
     this.logger.log(JSON.stringify({ event: 'core_project_phase', projectId, phase: 'project create request', at: new Date(createStartedAt).toISOString() }))
     const tenant = await prisma.tenant.create({
       data: {
         id: projectId,
+        coreWorkspaceKey: crypto.randomBytes(9).toString('hex').slice(0, 12),
         ownerId,
         creditWorkspaceId: ownerId,
         name,
@@ -325,11 +324,9 @@ export class StoreService {
         status: 'active',
         canonical: { businessName: name, initialPrompt: prompt, generatedBy: 'seltra-core' },
       },
-      include: this.storeInclude(),
     })
-    await provisionEngineKey(tenant.id)
     this.logger.log(JSON.stringify({ event: 'core_project_phase', projectId: tenant.id, phase: 'project create response', at: new Date().toISOString(), durationMs: Date.now() - createStartedAt }))
-    return tenant
+    return { ...tenant, products: [], categories: [], paymentProviders: [], shippingZones: [], apps: [] }
   }
 
   async checkStoreCreationLimit(authorization?: string) {
@@ -908,6 +905,7 @@ export class StoreService {
       country?: string
       language?: string
       dismissedAnnouncements?: string[]
+      disabledConnectors?: string[]
       payoutMethod?: string
       payoutProvider?: string
       payoutProviderCode?: string
@@ -928,6 +926,13 @@ export class StoreService {
     const tenant = await prisma.tenant.findUnique({ where: { id } })
     if (!tenant || (tenant.ownerId && tenant.ownerId !== ownerId)) {
       throw new NotFoundException(`Store "${id}" not found`)
+    }
+    if (data.disabledConnectors !== undefined && (
+      !Array.isArray(data.disabledConnectors)
+      || data.disabledConnectors.length > 100
+      || data.disabledConnectors.some((connector) => typeof connector !== 'string' || connector.length > 160)
+    )) {
+      throw new BadRequestException('Invalid connector preferences')
     }
 
     // ── Subdomain rename: only touches slug/storeUrl, everything else on the
@@ -954,6 +959,7 @@ export class StoreService {
           ...data.dismissedAnnouncements,
         ])],
       } : {}),
+      ...(data.disabledConnectors ? { disabledConnectors: [...new Set(data.disabledConnectors)] } : {}),
     }
 
     // Only include fulfillment-related keys that were actually passed in, so

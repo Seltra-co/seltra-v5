@@ -4,23 +4,25 @@ import { useEffect, useRef, useState, useCallback, useMemo } from 'react'
 import { createPortal } from 'react-dom'
 import { flushSync } from 'react-dom'
 import { useRouter } from 'next/navigation'
+import { useTheme } from 'next-themes'
 import Image from 'next/image'
 import {
-  Send, Plus, LogOut, Package, BarChart3, Home,
+  Send, Plus, LogOut, Package, BarChart3, Home, ArrowUp,
   Store as StoreIcon, ShoppingBag, Users, Mail,
   ChevronLeft, ChevronRight,
   TrendingUp, Wallet, Menu, X, Trash2, Copy,
   Sparkles, ArrowRight, Megaphone, Paperclip, Image as ImageIcon, Figma, Wrench, ListTodo, Check,
   Bell, CreditCard, ShieldCheck, CheckCheck, Settings, Workflow, Shield, AlertTriangle, Sun, Moon, Laptop,
-  FileText, UserCircle, HelpCircle, Globe, Globe2, LockKeyhole, Download,
+  FileText, UserCircle, HelpCircle, Globe, Globe2, Download,
   Eye, Pencil, Mic, ChevronDown, PanelLeft, Search, UserRound, RefreshCw, Tablet,
-  MoreHorizontal, Expand, MessageSquare, Monitor, Smartphone, Asterisk, Circle, Loader2, CheckCircle2, MousePointer2,
+  MoreHorizontal, Expand, MessageSquare, Monitor, Smartphone, Asterisk, Circle, Loader2, CheckCircle2, MousePointer2, ExternalLink, Type,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Aurora } from '@/components/marketing/Aurora'
 import { TypewriterPlaceholder } from '@/components/marketing/TypewriterPlaceholder'
 import { cn } from '@/lib/utils'
+import { setDashboardLanguage, translateDashboardText, useDashboardLanguage } from '@/lib/dashboard-locale'
 import { ThinkingOrb } from 'thinking-orbs'
 import { Button } from '@/components/ui/button'
 import type { StoreData } from '@/components/storefront/StorefrontPreview'
@@ -28,19 +30,38 @@ import { AgentBuildStream, type BuildProgress } from '@/components/storefront/Ag
 import { useStore } from '@/context/StoreContext'
 import { useWorkspace } from '@/context/WorkspaceContext'
 import { CoreClient, type CoreSession } from '@/lib/core/client'
+import { waitForPreview } from '@/lib/core/preview-probe.mjs'
+import { terminalCoreFailure } from '@/lib/core/core-run-terminal.mjs'
+import { isPriorityRunEvent } from '@/lib/core/run-event-priority.mjs'
 import { CoreEvents } from '@/lib/core/events'
+import { builderSessionError } from '@/lib/core/core-connection-errors.mjs'
+import { isKnownCoreChannel, projectCoreEvent } from '@/lib/core/core-event.mjs'
+import { coreFrameActivity, mergeCoreActivity, type CoreActivity } from '@/lib/core/core-activity'
+import { isSilentCoreChannel } from '@/lib/core/core-silent-channels.mjs'
+import { isSourceTelemetryEvent } from '@/lib/core/core-source-evidence.mjs'
+import { clampRunPayload, clampUtf8Text } from '@/lib/core/run-payload.mjs'
+import { projectBlueprintAssetManifest } from '@/lib/workbench/blueprint-asset-manifest.mjs'
+import { AgentOrbit } from '@/components/dashboard/AgentOrbit'
+import { CORE_NO_RESPONSE_DEFAULT_HARD_CAP_MS, CORE_NO_RESPONSE_IDLE_MS, getCoreWatchdogDecision, shouldArmCoreWatchdog } from '@/lib/core/core-watchdog.mjs'
 import { enqueueBrowserQaEvent, previewOverlayTransition, takePendingBrowserQaEvents } from '@/lib/core/preview-qa'
 import { hasUnfinishedRunTodos, latestRunTodoSnapshot, projectTodoStatuses, runTodoOutcome, type CoreTodoRunOutcome, type CoreTodoStatus, type PersistedRunEvent } from '@/lib/builder/core-todos'
 import { takePendingBuild } from '@/lib/builder/pending'
-import { applyWorkflowEvent, isWorkflowEvent, type WorkflowEvent } from '@/lib/builder/run-events'
+import { isRunSilent } from '@/lib/builder/run-silence'
+import { persistWithRetry } from '@/lib/builder/persist-retry'
+import { notifyBuildFinished } from '@/lib/builder/finish-notify'
+import { FinishNotifyCard } from '@/components/dashboard/FinishNotifyCard'
+import { useRunEventStream } from '@/lib/run-activity/use-run-event-stream'
 import { fetchSeltraAuthMe, fetchWithSeltraAuth } from '@/lib/auth-session'
 import { CorePreviewAnnotator } from '@/components/dashboard/CorePreviewAnnotator'
 import { PublishPanel } from '@/components/dashboard/PublishPanel'
-import { CoreAgentMessage, CoreQuestionnaireCard, CoreTodoProgress, type CoreBlueprint, type CoreQuestion, type CoreQuestionnaire, type CoreTodo } from '@/components/dashboard/CoreAgentMessage'
+import { CoreAgentMessage, CoreQuestionnaireCard, CoreTodoProgress, FinishedBuildingCard, type CoreBlueprint, type CoreQuestion, type CoreQuestionnaire, type CoreTodo } from '@/components/dashboard/CoreAgentMessage'
+import { AdvancedBuildSettingsPanel, BuildAgentPermissionsPanel, CORE_ADVANCED_SETTINGS_KEY, CORE_AGENT_CONSENTS_KEY, type CoreAgentTool, type CoreSettingsApi, type AgentToolConsent, type WebAdvancedSettings } from '@/components/dashboard/CoreSettingsPanels'
 import { AgentStreamStatus } from '@/components/dashboard/AgentStreamStatus'
 import { WorkbenchPreviewDock } from '@/components/dashboard/WorkbenchPreviewDock'
-import { WorkflowProgressCard } from '@/components/dashboard/WorkflowProgressCard'
-import { ReplayPreviewMock, WorkbenchPreviewSurface } from '@/components/dashboard/WorkbenchPreviewSurface'
+import { RunActivityPanel } from '@/components/dashboard/RunActivityPanel'
+import { PREVIEW_TIPS, ReplayPreviewMock, WorkbenchPreviewSurface } from '@/components/dashboard/WorkbenchPreviewSurface'
+import { AnimatedGlobe } from '@/components/dashboard/AnimatedGlobe'
+import { LottieIcon } from '@/components/dashboard/LottieIcon'
 import { CURRENT_ANNOUNCEMENT_VERSION, WHATS_NEW } from './config/whats-new'
 import { getGreeting } from '@/lib/greetings'
 import { safeDate, safeISOString } from '@/lib/safe-date'
@@ -48,6 +69,19 @@ import { playCompletionTone, unlockCompletionTone } from '@/lib/completion-tone'
 import { DEV_STREAM_REPLAY, beginWorkbenchCapture, captureWorkbenchEvent, dispatchWorkbench, getWorkbenchReplayFrames, queueWorkbenchTokenText, replayWorkbench, useWorkbenchState } from '@/lib/workbench/stream-store'
 import { projectAssistantOpeningText, projectAssistantStreamText, projectCoreConversationMessage } from '@/lib/workbench/assistant-stream'
 import { blueprintPhotoSlots, generateBlueprintPhotoAssetsThen, generatedAssetMarkup } from '@/lib/workbench/blueprint-assets'
+
+const CORE_NO_RESPONSE_HARD_CAP_MS = (() => {
+  const configured = process.env.NEXT_PUBLIC_CORE_NO_RESPONSE_HARD_CAP_MS
+  if (configured === undefined || configured.trim() === '') {
+    return CORE_NO_RESPONSE_DEFAULT_HARD_CAP_MS
+  }
+  const value = Number(configured)
+  if (Number.isSafeInteger(value) && value >= CORE_NO_RESPONSE_IDLE_MS) {
+    return value
+  }
+  console.warn('[agent-stream] Invalid CORE_NO_RESPONSE hard cap; using the 120-second default.')
+  return CORE_NO_RESPONSE_DEFAULT_HARD_CAP_MS
+})()
 
 // Use the Next.js same-origin proxy in development and production. Direct
 // cross-origin calls bypass the proxy and fail CORS before reaching the API.
@@ -138,6 +172,18 @@ function clearAuth() {
   ['seltra:token','seltra:user','seltra:active_store'].forEach((k) => localStorage.removeItem(k))
   window.dispatchEvent(new Event('seltra:auth-expired'))
 }
+function notifyWhenBackgrounded(title: string, body: string, preference: 'notifyChat' | 'responseAlerts') {
+  if (!document.hidden || !('Notification' in window) || Notification.permission !== 'granted') return
+  try {
+    const user = getUser() as { id?: string } | null
+    const key = user?.id ? `seltra:dashboard-preferences:${user.id}` : 'seltra:dashboard-preferences'
+    const prefs = JSON.parse(localStorage.getItem(key) ?? '{}') as { notifyChat?: boolean; appearance?: { responseAlerts?: boolean } }
+    const enabled = preference === 'notifyChat' ? prefs.notifyChat : prefs.appearance?.responseAlerts
+    if (enabled) new Notification(title, { body })
+  } catch {
+    return
+  }
+}
 async function apiFetch<T>(path: string, opts: RequestInit = {}): Promise<{ data: T | null; error: string | null; aborted?: boolean; status?: number }> {
   const token = getToken()
   const headers: Record<string, string> = { 'Content-Type': 'application/json', ...(opts.headers as Record<string, string> ?? {}) }
@@ -153,13 +199,42 @@ async function apiFetch<T>(path: string, opts: RequestInit = {}): Promise<{ data
   }
 }
 
+const storeListRequests = new Map<string, ReturnType<typeof apiFetch<StoreData[]>>>()
+
+function fetchStoreList() {
+  const token = getToken()
+  if (!token) return apiFetch<StoreData[]>('/api/v5/seltra/store')
+  const existing = storeListRequests.get(token)
+  if (existing) return existing
+  const request = apiFetch<StoreData[]>('/api/v5/seltra/store').finally(() => {
+    if (storeListRequests.get(token) === request) {
+      storeListRequests.delete(token)
+    }
+  })
+  storeListRequests.set(token, request)
+  return request
+}
+
 function storefrontUrl(store: StoreData | null): string {
   if (!store) return ''
   return `https://${store.slug}.${ROOT_DOMAIN}`
 }
 
+/** "/" is the homepage; "/custom-cakes" reads "Custom Cakes". */
+function routeLabel(path: string): string {
+  if (!path || path === '/') return 'Homepage'
+  const last = path.split('/').filter(Boolean).pop() ?? ''
+  const words = decodeURIComponent(last).replace(/[-_]+/g, ' ').trim()
+  return words ? words.replace(/\b\w/g, (char) => char.toUpperCase()) : 'Homepage'
+}
+
 function deterministicProjectName(prompt: string): string {
-  const ignored = new Set(['build', 'create', 'make', 'design', 'develop', 'simple', 'a', 'an', 'the', 'for', 'with', 'of', 'my', 'me', 'please', 'website', 'web'])
+  // Prefer the business name the merchant wrote: "called X", "named X", or the capitalised words after "for".
+  const word = String.raw`[A-Z][\p{L}\p{N}'’-]*`
+  const phrase = String.raw`${word}(?:\s+(?:&|and|of|the)\s+${word}|\s+${word}){0,3}`
+  const named = prompt.match(new RegExp(String.raw`\b(?:called|named)\s+(${phrase})`, 'u')) ?? prompt.match(new RegExp(String.raw`\bfor\s+(?:the\s+)?(${phrase})`, 'u'))
+  if (named?.[1]) return named[1].trim()
+  const ignored = new Set(['build', 'create', 'make', 'design', 'develop', 'simple', 'a', 'an', 'the', 'for', 'with', 'of', 'my', 'me', 'please', 'website', 'web', 'and', 'or', 'online', 'store', 'shop', 'site', 'app', 'to', 'that', 'i', 'want', 'need'])
   const words = prompt.match(/[\p{L}\p{N}]+/gu) ?? []
   const useful = words.filter((word) => !ignored.has(word.toLowerCase())).slice(0, 3)
   const title = useful.map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase()).join(' ')
@@ -202,7 +277,7 @@ async function saveMessage(conversationId: string | undefined, role: 'user' | 'a
   if (!conversationId) return
   await apiFetch<MessageRecord>(`/api/v5/conversations/${encodeURIComponent(conversationId)}/messages`, {
     method: 'POST',
-    body: JSON.stringify({ role, content }),
+    body: JSON.stringify({ role, content: clampUtf8Text(content, 28_000) }),
   })
 }
 
@@ -415,11 +490,11 @@ function UserPromptBubble({ content, attachments, createdAt, onEdit }: { content
           </div>
         ) : null}
         {content && (
-          <div className={cn('break-words [overflow-wrap:anywhere] rounded-2xl border border-white/15 bg-white/[0.03] px-4 py-2.5 text-[14.5px] leading-relaxed text-white', isLong && !expanded && 'line-clamp-3')}>
+          <div className={cn('break-words [overflow-wrap:anywhere] rounded-xl border border-white/[0.07] bg-white/[0.05] px-4 py-3 text-[16px] leading-6 text-white/60', isLong && !expanded && 'line-clamp-4')}>
             {content}
           </div>
         )}
-        {isLong && <button type="button" onClick={() => setExpanded((value) => !value)} className="mt-1.5 block ml-auto text-xs text-white/50 hover:text-white">{expanded ? 'Show less' : 'Show more'}</button>}
+        {isLong && <button type="button" onClick={() => setExpanded((value) => !value)} className="mt-1.5 block ml-auto text-[14px] text-white/50 hover:text-white">{expanded ? 'Show less' : 'Show more'}</button>}
         <div className="mt-1.5 flex items-center justify-end gap-2 text-[12px] text-white/40">
           <button type="button" className="grid h-6 w-6 place-items-center rounded-md hover:bg-white/5 hover:text-white" aria-label="Copy message" onClick={() => void navigator.clipboard.writeText(content)}>
             <Copy className="h-3.5 w-3.5" />
@@ -465,11 +540,11 @@ function PendingImageChip({ attachment, onRemove, tone = 'light' }: { attachment
   )
 }
 
-function AgentReply({ content, streamingPreview, isStreaming, statusText, phase, todos, todoOutcome, onRetryTodos, questionnaire, blueprint, approvalError, onQuestionnaireSubmit, onBlueprintApprove, onBlueprintNameChange, loadAsset, onRetryAsset, structuredOnly, blueprintApproved }: { content: string; streamingPreview?: string; isStreaming?: boolean; statusText?: string; phase?: string; todos?: CoreTodo[]; todoOutcome?: CoreTodoRunOutcome; onRetryTodos?: () => void; questionnaire?: CoreQuestionnaire; blueprint?: CoreBlueprint; approvalError?: string; onQuestionnaireSubmit?: (answers: Record<string, string> | null) => void; onBlueprintApprove?: () => Promise<void>; onBlueprintNameChange?: (name: string) => void; loadAsset?: (path: string) => Promise<string>; onRetryAsset?: (prompt: string) => Promise<void>; structuredOnly?: boolean; blueprintApproved?: boolean }) {
+function AgentReply({ content, streamingPreview, isStreaming, statusText, phase, todos, todoOutcome, onRetryTodos, questionnaire, blueprint, approvalError, onQuestionnaireSubmit, onBlueprintApprove, onBlueprintNameChange, loadAsset, onRetryAsset, structuredOnly, blueprintApproved, onOpenPreview, merchantMode }: { merchantMode?: boolean; content: string; streamingPreview?: string; isStreaming?: boolean; statusText?: string; phase?: string; todos?: CoreTodo[]; todoOutcome?: CoreTodoRunOutcome; onRetryTodos?: () => void; questionnaire?: CoreQuestionnaire; blueprint?: CoreBlueprint; approvalError?: string; onQuestionnaireSubmit?: (answers: Record<string, string> | null) => void; onBlueprintApprove?: () => Promise<void>; onBlueprintNameChange?: (name: string) => void; loadAsset?: (path: string) => Promise<string>; onRetryAsset?: (prompt: string) => Promise<void>; structuredOnly?: boolean; blueprintApproved?: boolean; onOpenPreview?: () => void }) {
   if (!structuredOnly && !content.trim() && (isStreaming || phase === 'asking')) return <><AgentStreamStatus status={statusText || (phase === 'asking' ? 'Waiting for answers' : undefined)} skeleton={isStreaming && !statusText} phase={phase} />{todos?.length ? <CoreTodoProgress todos={todos} outcome={todoOutcome} onRetry={onRetryTodos} /> : null}</>
-  if (structuredOnly) return <CoreAgentMessage content={content} blueprint={blueprint} onBlueprintApprove={onBlueprintApprove} onBlueprintNameChange={onBlueprintNameChange} approvalError={approvalError} compactStream structuredOnly blueprintApproved={blueprintApproved} />
+  if (structuredOnly) return <CoreAgentMessage content={content} blueprint={blueprint} onBlueprintApprove={onBlueprintApprove} onBlueprintNameChange={onBlueprintNameChange} approvalError={approvalError} compactStream structuredOnly blueprintApproved={blueprintApproved} onOpenPreview={onOpenPreview} />
   const showStatus = Boolean(statusText && (isStreaming || phase === 'asking' || phase === 'building' || phase === 'ready'))
-  return <>{showStatus ? <AgentStreamStatus status={statusText} phase={phase} /> : null}<CoreAgentMessage content={content} streamingPreview={streamingPreview} isStreaming={isStreaming} todos={todos} todoOutcome={todoOutcome} onRetryTodos={onRetryTodos} questionnaire={questionnaire} blueprint={blueprint} approvalError={approvalError} onQuestionnaireSubmit={onQuestionnaireSubmit} onBlueprintApprove={onBlueprintApprove} onBlueprintNameChange={onBlueprintNameChange} loadAsset={loadAsset} onRetryAsset={onRetryAsset} compactStream />{todos?.length ? <CoreTodoProgress todos={todos} outcome={todoOutcome} onRetry={onRetryTodos} /> : null}</>
+  return <>{showStatus ? <AgentStreamStatus status={statusText} phase={phase} /> : null}<CoreAgentMessage content={content} streamingPreview={streamingPreview} isStreaming={isStreaming} todos={todos} todoOutcome={todoOutcome} onRetryTodos={onRetryTodos} questionnaire={questionnaire} blueprint={blueprint} approvalError={approvalError} onQuestionnaireSubmit={onQuestionnaireSubmit} onBlueprintApprove={onBlueprintApprove} onBlueprintNameChange={onBlueprintNameChange} loadAsset={loadAsset} onRetryAsset={onRetryAsset} compactStream merchantMode={merchantMode} blueprintApproved={blueprintApproved} onOpenPreview={onOpenPreview} />{todos?.length ? <CoreTodoProgress todos={todos} outcome={todoOutcome} onRetry={onRetryTodos} /> : null}</>
 }
 
 function WorkbenchStepCard({ step, onPreview }: { step: { id: string; title: string; detail?: string; status: 'active' | 'done' }; onPreview: () => void }) {
@@ -683,6 +758,26 @@ function ConnectionPill({ state, onDismiss }: { state: Exclude<LinkState, 'onlin
   )
 }
 
+/** What Lovable shows while a project opens: the workbench's own outline, filled in once the thread is ready. */
+function WorkbenchSkeleton({ showPreview }: { showPreview: boolean }) {
+  const pill = 'animate-pulse rounded-full bg-white/[0.07]'
+  return (
+    <div className="absolute inset-0 z-[15] grid bg-[oklch(0.2474_0.002_107)] lg:grid-cols-[clamp(300px,25%,380px)_minmax(0,1fr)]" role="status" aria-label="Opening your project">
+      <div className="flex min-h-0 flex-col justify-end px-2 pb-2 pt-12">
+        <div className="flex flex-1 items-center justify-center"><span className="h-4 w-4 animate-spin rounded-full border-2 border-white/15 border-t-white/55 motion-reduce:animate-none" aria-hidden /></div>
+        <div className="flex h-[96px] flex-col justify-between rounded-[24px] bg-[oklch(0.272_0.002_107)] p-3 shadow-[0_0_0_1px_rgba(255,255,255,0.1)]">
+          <div className={`h-3 w-40 ${pill}`} />
+          <div className="flex items-center justify-between"><div className={`h-8 w-8 ${pill}`} /><div className="flex gap-2"><div className={`h-7 w-16 ${pill}`} /><div className={`h-8 w-8 ${pill}`} /><div className={`h-8 w-8 ${pill}`} /></div></div>
+        </div>
+      </div>
+      {showPreview && <div className="hidden min-h-0 flex-col lg:flex">
+        <div className="flex h-12 shrink-0 items-center justify-between px-3"><div className="flex gap-2"><div className={`h-8 w-8 ${pill}`} /><div className={`h-8 w-44 ${pill}`} /><div className={`h-8 w-8 ${pill}`} /></div><div className={`h-8 w-20 ${pill}`} /></div>
+        <div className="mb-2 mr-2 min-h-0 flex-1 rounded-2xl shadow-[0_0_0_1px_rgba(119,119,113,0.32)]" />
+      </div>}
+    </div>
+  )
+}
+
 function ConnectionCanvas() {
   const bar = 'rounded-full bg-white/10'
   return (
@@ -720,6 +815,7 @@ type UserRecord = {
   created_at?: string
   createdAt?: string
   plan?: 'free' | 'premium'
+  preferences?: Record<string, unknown>
   user_metadata?: Record<string, string | undefined>
 }
 type Conversation = { id: string; title: string; created_at?: string; updated_at?: string; user_id?: string }
@@ -848,7 +944,7 @@ function mergeAnswersIntoPrompt(originalPrompt: string, answers: Record<string, 
 }
 
 type SidebarSharedProps = {
-  user: { id?: string; email: string; name: string; avatar: string; joinedAt?: string; plan?: 'free' | 'premium' } | null
+  user: { id?: string; email: string; name: string; joinedAt?: string; plan?: 'free' | 'premium' } | null
   credits: { used: number; limit: number; balance?: number; resetsAt: string } | null
   onUpgrade: () => void
   tab: string
@@ -861,6 +957,8 @@ type SidebarSharedProps = {
   activeConversationId: string | undefined
   onLoadConversation: (c: Conversation) => void
   onDeleteConversation: (id: string) => void
+  showCollapseControl?: boolean
+  workbenchActive?: boolean
 }
 
 function WhatsNewBanner({ onDismiss }: { onDismiss: () => void }) {
@@ -885,6 +983,7 @@ function WhatsNewBanner({ onDismiss }: { onDismiss: () => void }) {
 }
 
 export default function DashboardPage() {
+  useDashboardLanguage()
   const workbench = useWorkbenchState()
   const fastIntentPromiseRef = useRef<Promise<{ name: string; intent: string }> | null>(null)
   const projectCreatePromiseRef = useRef<{ prompt: string; promise: Promise<{ data: { store: StoreData } | null; error: string | null; aborted?: boolean }> } | null>(null)
@@ -903,13 +1002,18 @@ export default function DashboardPage() {
   const coreChatRef = useRef<number>()
   const coreIntentRef = useRef<string>()
   const coreCompletedIntentRef = useRef<string>()
-  const coreRunRef = useRef<{ id: string; idempotencyKey: string }>()
+  const coreRunRef = useRef<{ id: string; idempotencyKey: string; startedAt: number }>()
+  const coreWatchdogRunIdRef = useRef('')
+  const coreWatchdogArmedAtRef = useRef<number>()
+  const coreLastFrameAtRef = useRef<number>()
+  const coreWatchdogSuspendedAtRef = useRef<number>()
+  const coreWatchdogFiringRef = useRef(false)
   const coreImageFallbacksRef = useRef(new Set<string>())
   const coreRunCompletedRef = useRef(false)
+  const coreToolFailuresRef = useRef(new Map<string, string>())
   const coreRunFinalizationRef = useRef<{ runId: string; promise: Promise<void> }>()
-  const [workflowEvents, setWorkflowEvents] = useState<WorkflowEvent[]>([])
-  const workflowEventsRef = useRef<WorkflowEvent[]>([])
   const [workflowRunId, setWorkflowRunId] = useState('')
+  const [coreWatchdogAcceptedRunId, setCoreWatchdogAcceptedRunId] = useState('')
   const [coreUnderstanding, setCoreUnderstanding] = useState('')
   const previewOpenedForRunRef = useRef('')
   const coreRunEventQueueRef = useRef<Promise<void>>(Promise.resolve())
@@ -927,26 +1031,30 @@ export default function DashboardPage() {
       startedAt: new Date(started).toISOString(),
       endedAt: new Date(ended).toISOString(),
       ms: Math.max(0, ended - started),
+      ...(coreClientRef.current?.traceId
+        ? { coreTraceId: coreClientRef.current.traceId }
+        : {}),
       ...meta,
     }
     delete runTimingStartRef.current[phase]
-    void apiFetch(`/api/v5/runs/${encodeURIComponent(run.id)}/events`, {
-      method: 'POST',
-      body: JSON.stringify({ type: 'run.timing', phase: 'build', agent: 'builder', eventKey: crypto.randomUUID(), payload }),
-    }).catch((error) => console.warn('[builder] Could not persist run timing', { runId: run.id, phase, error }))
+    console.info('[builder] run timing', JSON.stringify({ runId: run.id, ...payload }))
   }, [])
   const beginRunTiming = useCallback((phase: string, meta: Record<string, unknown> = {}) => {
     const started = Date.now()
     runTimingStartRef.current[phase] = started
     return (nextMeta: Record<string, unknown> = {}) => emitRunTiming(phase, { ...meta, ...nextMeta })
   }, [emitRunTiming])
-  const persistRunEventRef = useRef<(type: string, phase?: string, state?: 'running' | 'waiting_for_user' | 'completed' | 'failed' | 'stopped', payload?: Record<string, unknown>) => Promise<void>>(async () => undefined)
+  const persistRunEventRef = useRef<(type: string, phase?: string, state?: 'running' | 'waiting_for_user' | 'completed' | 'failed' | 'stopped', payload?: Record<string, unknown>, requirePersistence?: boolean) => Promise<void>>(async () => undefined)
+  const runEventStreamRef = useRef<{ addOptimistic: (event: { runId: string; type: string; phase?: string; agent?: string; eventKey: string; payload: Record<string, unknown> }) => void } | null>(null)
   const coreRunProjectRef = useRef<string>()
+  const localRunProjectRef = useRef<{ projectId: string; runId?: string }>()
   const coreRunHeartbeatRef = useRef<number>()
   // React state updates on the next render. Guard dispatches synchronously so
   // a double click (or a second submit before that render) cannot start two runs.
   const corePromptInFlightRef = useRef(false)
   const coreAppRef = useRef<number>()
+  const coreAppSourceWrittenRef = useRef(false)
+  const coreSourceEditsRef = useRef(0)
   const coreRetryAssetRef = useRef<(prompt: string) => Promise<void>>(async () => undefined)
   const coreMessageRef = useRef<number>()
   const coreReplyRef = useRef('')
@@ -957,8 +1065,23 @@ export default function DashboardPage() {
   corePreviewUrlRef.current = corePreviewUrl
   const previewProbeUrlRef = useRef('')
   const previewProbeGenerationRef = useRef(0)
+  const previewFailureRecordedRef = useRef(new Set<string>())
   const [coreStreamingPreview, setCoreStreamingPreview] = useState('')
+  const [coreGenericEvents, setCoreGenericEvents] = useState<Array<{ id: string; title: string; payload: string }>>([])
+  const [coreActivity, setCoreActivity] = useState<CoreActivity[]>([])
+  const [clientRunSteps, setClientRunSteps] = useState<Array<{ id: string; label: string; at: number; source: 'client' }>>([])
+  const pendingCoreActivityRef = useRef<CoreActivity[]>([])
+  const coreActivityRafRef = useRef<number>()
+  useEffect(() => () => {
+    if (coreActivityRafRef.current !== undefined) window.cancelAnimationFrame(coreActivityRafRef.current)
+    coreActivityRafRef.current = undefined
+    pendingCoreActivityRef.current = []
+  }, [])
+  const [coreFrameError, setCoreFrameError] = useState('')
   const [corePreviewLoaded, setCorePreviewLoaded] = useState(false)
+  const [previewRoute, setPreviewRoute] = useState('/')
+  const [previewRoutes, setPreviewRoutes] = useState<string[]>(['/'])
+  const [routeMenuOpen, setRouteMenuOpen] = useState(false)
   const [previewReloadKey, setPreviewReloadKey] = useState(0)
   const [previewRecovering, setPreviewRecovering] = useState(false)
   const [previewRecoveryError, setPreviewRecoveryError] = useState('')
@@ -968,6 +1091,13 @@ export default function DashboardPage() {
   const corePreviewFrameRef = useRef<HTMLIFrameElement | null>(null)
   const completionTonePlayedForRef = useRef('')
   const corePreviewScreenshotRequestRef = useRef<string>()
+  const heroCaptureRequestRef = useRef<string>()
+  const heroCaptureAttemptedRef = useRef('')
+  const persistHeroSnapshotRef = useRef<(dataUrl: string) => void>(() => undefined)
+  // True from blueprint approval until the model finishes. While it is set, the dev server may already
+  // be serving a half-written app, so preview events must not end or fail the run.
+  const coreBuildActiveRef = useRef(false)
+  const startDevServerRef = useRef<(runtimeId: string, appId: number) => void>(() => undefined)
   const [corePreviewScreenshot, setCorePreviewScreenshot] = useState('')
   const [coreElementPickerActive, setCoreElementPickerActive] = useState(false)
   const [coreSelectedComponents, setCoreSelectedComponents] = useState<Array<{ id: string; name: string; runtimeId?: string; relativePath: string; lineNumber: number; columnNumber: number }>>([])
@@ -984,13 +1114,33 @@ export default function DashboardPage() {
   const [coreConnected, setCoreConnected] = useState(false)
   const [coreConnectionError, setCoreConnectionError] = useState('')
   const [coreQuestionnaire, setCoreQuestionnaire] = useState<CoreQuestionnaire | null>(null)
+  const [corePendingInputs, setCorePendingInputs] = useState<Array<{
+    requestId: string
+    chatId: number
+    kind: string
+    toolName?: string
+    toolDescription?: string | null
+    inputPreview?: string | null
+    allowAlways?: boolean
+    isResponding?: boolean
+  }>>([])
+  const corePendingInputsRef = useRef<typeof corePendingInputs>([])
+  const updateCorePendingInputs = (
+    update: (current: typeof corePendingInputs) => typeof corePendingInputs,
+  ) => {
+    const next = update(corePendingInputsRef.current)
+    corePendingInputsRef.current = next
+    setCorePendingInputs(next)
+  }
   const [coreQuestionnaireSummary, setCoreQuestionnaireSummary] = useState<Array<{ question: string; answer: string }> | null>(null)
   const coreQuestionnaireRef = useRef<CoreQuestionnaire | null>(null)
   const coreQuestionnaireInFlightRef = useRef<Set<string>>(new Set())
   const logCorePhase = useCallback((phase: string) => {
     const projectId = activeStore?.id ?? coreTenantRef.current
     if (!projectId) return
-    console.info(JSON.stringify({ event: 'core_project_phase', projectId, phase, at: new Date().toISOString(), monotonicMs: Math.round(performance.now()) }))
+    const at = Date.now()
+    console.info(JSON.stringify({ event: 'core_project_phase', projectId, phase, at: new Date(at).toISOString(), monotonicMs: Math.round(performance.now()) }))
+    setClientRunSteps((current) => [...current.filter((step) => step.id !== phase), { id: phase, label: phase.replaceAll('_', ' '), at, source: 'client' }])
   }, [activeStore?.id])
   const getCoreSession = async (tenantId: string, refresh = false): Promise<CoreSession> => {
     let cache = coreSessionCacheRef.current
@@ -1003,8 +1153,9 @@ export default function DashboardPage() {
     if (cache.pending) return cache.pending
     const sessionOpenTimer = beginRunTiming('session_open', { tenantId })
     logCorePhase('project session request')
-    const pending = apiFetch<CoreSession>('/api/v5/builder/session', { method: 'POST', body: JSON.stringify({ tenantId }) }).then(({ data, error }) => {
-      if (!data) throw new Error(error || 'Could not connect to Seltra Core.')
+    const pending = apiFetch<CoreSession>('/api/v5/builder/session', { method: 'POST', body: JSON.stringify({ tenantId }) }).then(({ data, error, status }) => {
+      // Keep the HTTP status: CoreEvents stops reconnecting on 404/403 only if it can see it.
+      if (!data) throw builderSessionError(error, status)
       cache!.session = data
       logCorePhase('project session response')
       sessionOpenTimer({ tenantId, status: 'connected' })
@@ -1016,6 +1167,59 @@ export default function DashboardPage() {
     cache.pending = pending
     return pending
   }
+  const invokeCoreSettingsRpc = useCallback(async <T,>(channel: string, args: unknown[] = []): Promise<T> => {
+    const tenantId = activeStore?.id
+    if (!tenantId || coreTenantRef.current !== tenantId) {
+      throw new Error('Open the active store in Agent before changing Core settings.')
+    }
+    const client = coreClientRef.current
+    const runtime = coreRuntimeRef.current
+    if (!client || !runtime) {
+      throw new Error('The active Core workspace is not connected yet. Reconnect it in Agent, then retry.')
+    }
+    return client.invoke<T>(channel, args, runtime)
+  }, [activeStore?.id])
+  const coreSettingsApi = useMemo<CoreSettingsApi>(() => ({
+    isConnected: Boolean(coreConnected && coreRuntimeRef.current && coreTenantRef.current === activeStore?.id),
+    getAgentTools: () => invokeCoreSettingsRpc<CoreAgentTool[]>('agent-tool:get-tools'),
+    setAgentToolConsent: (toolName: string, consent: AgentToolConsent) =>
+      invokeCoreSettingsRpc<void>('agent-tool:set-consent', [{ toolName, consent }]),
+    getAdvancedSettings: () =>
+      invokeCoreSettingsRpc<WebAdvancedSettings>('get-web-advanced-settings'),
+    updateAdvancedSettings: (patch: Partial<WebAdvancedSettings>) =>
+      invokeCoreSettingsRpc<WebAdvancedSettings>('set-web-advanced-settings', [patch]),
+  }), [activeStore?.id, coreConnected, invokeCoreSettingsRpc])
+  useEffect(() => {
+    const runtime = coreRuntimeRef.current
+    const client = coreClientRef.current
+    if (!coreConnected || !runtime || !client || !activeStore?.id) return
+
+    const syncSavedSettings = async () => {
+      const failures: string[] = []
+      try {
+        const consents = JSON.parse(localStorage.getItem(CORE_AGENT_CONSENTS_KEY) ?? '{}') as Record<string, AgentToolConsent>
+        for (const [toolName, consent] of Object.entries(consents)) {
+          await client.invoke<void>('agent-tool:set-consent', [{ toolName, consent }], runtime)
+        }
+      } catch {
+        failures.push('agent permissions')
+      }
+      try {
+        const advanced = JSON.parse(localStorage.getItem(CORE_ADVANCED_SETTINGS_KEY) ?? 'null') as Partial<WebAdvancedSettings> | null
+        if (advanced) await client.invoke<WebAdvancedSettings>('set-web-advanced-settings', [advanced], runtime)
+      } catch {
+        failures.push('advanced settings')
+      }
+      if (failures.length) {
+        console.warn('[settings] Browser preferences could not sync to Core', {
+          projectId: activeStore.id,
+          categories: failures,
+        })
+      }
+    }
+
+    void syncSavedSettings()
+  }, [activeStore?.id, coreConnected])
   const [coreTodos, setCoreTodos] = useState<{ chatId: number; todos: CoreTodo[] } | null>(null)
   const coreTodosRef = useRef<{ chatId: number; todos: CoreTodo[] } | null>(null)
   const coreTodoProgressRef = useRef<{
@@ -1041,7 +1245,10 @@ export default function DashboardPage() {
   const agentStreamPhaseRef = useRef(agentStreamPhase)
   useEffect(() => { agentStreamPhaseRef.current = agentStreamPhase }, [agentStreamPhase])
   const agentTimingRef = useRef<{ sentAt?: number; firstNarrationLogged?: boolean; answeredAt?: number }>({})
-  const logAgentTiming = (phase: string, at = Date.now()) => console.info('[agent-stream-timing]', JSON.stringify({ projectId: activeStore?.id ?? coreTenantRef.current ?? null, phase, localTime: new Date(at).toLocaleString(), at: new Date(at).toISOString(), ...(agentTimingRef.current.sentAt ? { sinceSendMs: at - agentTimingRef.current.sentAt } : {}), ...(phase === 'build_started' && agentTimingRef.current.answeredAt ? { answerToBuildMs: at - agentTimingRef.current.answeredAt } : {}) }))
+  const logAgentTiming = (phase: string, at = Date.now()) => {
+    console.info('[agent-stream-timing]', JSON.stringify({ projectId: activeStore?.id ?? coreTenantRef.current ?? null, phase, localTime: new Date(at).toLocaleString(), at: new Date(at).toISOString(), ...(agentTimingRef.current.sentAt ? { sinceSendMs: at - agentTimingRef.current.sentAt } : {}), ...(phase === 'build_started' && agentTimingRef.current.answeredAt ? { answerToBuildMs: at - agentTimingRef.current.answeredAt } : {}) }))
+    setClientRunSteps((current) => [...current.filter((step) => step.id !== `timing:${phase}`), { id: `timing:${phase}`, label: phase.replaceAll('_', ' '), at, source: 'client' }])
+  }
 
   const respondToCoreQuestionnaire = async (answers: Record<string, string> | null) => {
     const questionnaire = coreQuestionnaire
@@ -1076,6 +1283,12 @@ export default function DashboardPage() {
         replayAnswerResolveRef.current = null
       }
       return
+    }
+    // "Skip" used to send no answers at all, which ended the agent's turn with no blueprint. Treat it as
+    // accepting Seltra's pick (the preselected first option) for every question that has options.
+    if (answers === null && questionnaire?.questions.length) {
+      const defaults = Object.fromEntries(questionnaire.questions.flatMap((question) => question.options?.length ? [[question.id, question.options[0]]] : []))
+      if (Object.keys(defaults).length) answers = defaults
     }
     if (!questionnaire || !client || !runtime || coreQuestionnaireInFlightRef.current.has(questionnaire.requestId)) return
     coreQuestionnaireInFlightRef.current.add(questionnaire.requestId)
@@ -1122,6 +1335,51 @@ export default function DashboardPage() {
     }
   }
 
+  const respondToCorePendingInput = async (
+    requestId: string,
+    decision: 'accept-once' | 'decline',
+  ) => {
+    const pending = corePendingInputsRef.current.find(
+      (item) => item.requestId === requestId,
+    )
+    const client = coreClientRef.current
+    const runtime = coreRuntimeRef.current
+    if (
+      !pending ||
+      pending.isResponding ||
+      (pending.kind !== 'agent-consent' && pending.kind !== 'mcp-consent') ||
+      !client ||
+      !runtime
+    ) {
+      return
+    }
+
+    updateCorePendingInputs((current) =>
+      current.map((item) =>
+        item.requestId === requestId ? { ...item, isResponding: true } : item,
+      ),
+    )
+    try {
+      await client.invoke(
+        'user-input:respond',
+        [{ requestId, response: { kind: pending.kind, decision } }],
+        runtime,
+      )
+    } catch (error) {
+      updateCorePendingInputs((current) =>
+        current.map((item) =>
+          item.requestId === requestId ? { ...item, isResponding: false } : item,
+        ),
+      )
+      console.warn('[agent-stream] user-input response failed', {
+        requestId,
+        kind: pending.kind,
+        error,
+      })
+      toast.error('Your response could not be sent. Please try again.')
+    }
+  }
+
   const loadCoreGeneratedAsset = useCallback(async (assetPath: string) => {
     const fileName = assetPath.replace(/\\/g, '/').split('/').at(-1)
     const client = coreClientRef.current
@@ -1159,7 +1417,6 @@ export default function DashboardPage() {
     try {
       if (!runtime) {
         setCoreStartupStatus('Restoring workspace')
-        await client.prewarm('user_approve')
         coreEventsRef.current?.retryNow()
         const restoreStartedAt = Date.now()
         while (!coreRuntimeRef.current && Date.now() - restoreStartedAt < CORE_RUNTIME_CONNECTION_TIMEOUT_MS) await new Promise((resolve) => setTimeout(resolve, 100))
@@ -1195,6 +1452,8 @@ export default function DashboardPage() {
         // must not reapply a template and overwrite work already in the app.
         localStorage.setItem(approvalKey, '1')
       }
+      coreBuildActiveRef.current = true
+      startDevServerRef.current(activeRuntime, appId)
 
       const photoSlots = blueprintPhotoSlots(blueprint.visuals ?? [])
       const assetMarkup = new Map(photoSlots.map((slot) => [slot.slot, generatedAssetMarkup(slot.prompt, undefined, 'pending')]))
@@ -1214,23 +1473,10 @@ export default function DashboardPage() {
         if (state === 'generating') assetStartedAt.set(slot.slot, Date.now())
         if (state === 'generated') coreImageFallbacksRef.current.delete(slot.slot)
         if (state === 'fallback' || state === 'failed' || state === 'skipped') coreImageFallbacksRef.current.add(slot.slot)
-        const eventPayload = { appId: coreAppRef.current, slot: slot.slot, prompt: slot.prompt, state, url: path ?? null, ...(error ? { error } : {}), ...(source ? { source: source.provider, attribution: source.attribution } : {}) }
-        if (state === 'fallback') {
-          const safeError = (error ?? 'Image provider failed; using a labeled placeholder.')
-            .replace(/Bearer\s+\S+/gi, 'Bearer [redacted]')
-            .replace(/((?:token|secret|password|authorization|api[_-]?key)\s*[=:]\s*)[^\s,;]+/gi, '$1[redacted]')
-            .slice(0, 240)
-          const status = safeError.match(/\bHTTP\s+(\d{3})\b/i)?.[1]
-          void persistRunEventRef.current('asset.failed', 'preparing', 'running', {
-            ...eventPayload,
-            state: 'failed',
-            stage: 'image_generation',
-            error: safeError,
-            bodySnippet: safeError,
-            ...(status ? { httpStatus: Number(status) } : {}),
-            ms: Math.max(0, Date.now() - (assetStartedAt.get(slot.slot) ?? Date.now())),
-          })
-        }
+        const safeError = error?.replace(/Bearer\s+\S+/gi, 'Bearer [redacted]').replace(/((?:token|secret|password|authorization|api[_-]?key)\s*[=:]\s*)[^\s,;]+/gi, '$1[redacted]').slice(0, 500)
+        const failureCode = safeError?.match(/\b(OUT_OF_CREDITS|CREDIT_IDENTITY_[A-Z_]+|RATE_LIMITED|image_providers_failed|UPSTREAM_TIMEOUT|IMAGE_HTTP_\d+)\b/)?.[1]
+        const failureMessage = safeError?.replace(/^(?:OUT_OF_CREDITS|CREDIT_IDENTITY_[A-Z_]+|RATE_LIMITED|image_providers_failed|UPSTREAM_TIMEOUT|IMAGE_HTTP_\d+):\s*/i, '')
+        const eventPayload = { appId: coreAppRef.current, slot: slot.slot, prompt: slot.prompt, state, url: path ?? null, ...(safeError ? { error: safeError, ...(failureCode ? { code: failureCode } : {}), ...(failureMessage ? { message: failureMessage } : {}) } : {}), ...(source ? { source: source.provider, attribution: source.attribution } : {}) }
         const eventType = state === 'generated' ? 'asset.generated' : state === 'failed' || state === 'skipped' ? 'asset.failed' : 'asset.updated'
         void persistRunEventRef.current(eventType, 'preparing', 'running', eventPayload)
         if (assetMessageIndex >= 0) setMsgs((current) => current.map((message, index) => index === assetMessageIndex ? { ...message, content: [...assetMarkup.values()].join('\n') } : message))
@@ -1241,8 +1487,11 @@ export default function DashboardPage() {
         const requestId = crypto.randomUUID()
         const operationId = crypto.randomUUID()
         const jobId = crypto.randomUUID()
-        const receipt = await client.invoke<{ kind: string; reason?: string }>('distributed-machine:dispatch', [{ ...machine, expectedActorInstanceId: actor.actorInstanceId, expectedRevision: actor.revision, messageId: crypto.randomUUID(), encodedEvent: { type: 'SUBMIT', requestId, operationId, job: { id: jobId, startedAt: Date.now(), prompt: slot.prompt, themeMode: 'plain', targetAppId: appId, targetAppName: finalAppName, assetSlot: slot.slot, source: 'chat' } } }], activeRuntime)
-        if (receipt.kind !== 'applied' && receipt.kind !== 'replayed') throw new Error(receipt.reason || 'Core did not accept the image generation request.')
+        const receipt = await client.invoke<{ kind: string; reason?: string }>('distributed-machine:dispatch', [{ ...machine, expectedActorInstanceId: actor.actorInstanceId, expectedRevision: actor.revision, messageId: crypto.randomUUID(), encodedEvent: { type: 'SUBMIT', requestId, operationId, job: { id: jobId, startedAt: Date.now(), prompt: slot.prompt, themeMode: 'plain', targetAppId: appId, targetAppName: finalAppName, source: 'chat' } } }], activeRuntime)
+        if (receipt.kind !== 'applied' && receipt.kind !== 'replayed') {
+          console.warn('[asset] image_generation SUBMIT rejected', { slot: slot.slot, receipt })
+          throw new Error(`image_generation rejected (${receipt.kind}): ${receipt.reason ?? 'no reason'} ${JSON.stringify(receipt).slice(0, 400)}`)
+        }
         const outcome = await client.invoke<{ kind: string; result?: { fileName: string; publicAssetPath?: string }; message?: string }>('image-generation:wait-for-operation', [{ requestId }], activeRuntime)
         if (outcome.kind !== 'succeeded' || !outcome.result?.fileName || !outcome.result.publicAssetPath) throw new Error(outcome.message || 'Core image generation did not save a public raster.')
         return { fileName: outcome.result.fileName, publicAssetPath: outcome.result.publicAssetPath }
@@ -1291,26 +1540,12 @@ export default function DashboardPage() {
             generated = await generateImage(slot)
           } catch (generationError) {
             const detail = generationError instanceof Error ? generationError.message : String(generationError)
-            const status = detail.match(/\bHTTP\s+(\d{3})\b/i)?.[1]
-            void persistRunEventRef.current('asset.failed', 'preparing', 'running', {
-              appId: coreAppRef.current, slot: slot.slot, prompt: slot.prompt, state: 'failed',
-              stage: 'image_generation', error: detail.slice(0, 240), bodySnippet: detail.slice(0, 240),
-              ...(status ? { httpStatus: Number(status) } : {}),
-              model: 'AI_MODEL_IMAGE',
-              ms: Math.max(0, Date.now() - (assetStartedAt.get(slot.slot) ?? Date.now())),
-            })
             try {
               generated = await generateStockImage(slot)
               if (!generated.provider || !generated.attribution) throw new Error('Stock provider attribution is missing.')
               source = { provider: generated.provider, attribution: generated.attribution }
             } catch (stockError) {
               const stockDetail = stockError instanceof Error ? stockError.message : String(stockError)
-              void persistRunEventRef.current('asset.failed', 'preparing', 'running', {
-                appId: coreAppRef.current, slot: slot.slot, prompt: slot.prompt, state: 'failed',
-                stage: 'stock_sourcing', error: stockDetail.slice(0, 240), bodySnippet: stockDetail.slice(0, 240),
-                model: 'stock-provider-chain',
-                ms: Math.max(0, Date.now() - (assetStartedAt.get(slot.slot) ?? Date.now())),
-              })
               throw new Error(`${detail} Stock fallback failed: ${stockDetail}`)
             }
           }
@@ -1363,9 +1598,16 @@ export default function DashboardPage() {
       }, async (generatedAssets) => {
 
       const visuals = blueprint.visuals?.length ? blueprint.visuals.map((visual) => `- ${visual.type}: ${visual.description}\n  Prompt: ${visual.prompt}`).join('\n') : 'No visuals planned'
-      const assetManifest = generatedAssets.filter((asset) => asset.path).map(({ slot, path }) => `- ${slot}: ${path}`).join('\n') || 'No photo assets were available; continue without them.'
-      const prompt = ['The app blueprint has been approved. Please build the app based on the following approved blueprint.', 'This is a multi-step build: immediately use Core’s update_todos tool to create one stable 6-9 item implementation checklist derived from the approved blueprint before editing files. Update the same list as work proceeds. Mark an item in progress when you start it; only mark implementation items complete after their files have been written, and mark the final build/QA item complete only after the build succeeds and browser QA passes. Do not add preview, workspace-sync, or save phases as todos; Seltra reports those as separate run phases. The first todo and first edits must create a runnable storefront shell in App.tsx and pages/Index.tsx, with a real navigation bar, hero and section placeholders, and footer; start the preview and verify that shell before doing data-heavy product/catalog work. Continue implementation in this same turn; do not stop after writing the plan.', 'Before declaring completion, inspect the actual project files, resolve every planned page in the app router, and verify navigation destinations. Implement every page promised by the blueprint; a page file that is not imported and routed does not count as complete. Run the project build and fix import, compile, and browser-visible runtime errors before marking the build complete.', 'Core has already generated and saved the planned photo rasters. Use only the exact public paths in the asset manifest for those photo slots. Do not call generate_image again, use remote hotlinks, or substitute SVGs or gradients for photography. Keep SVG for logos, icons, and vector decoration. Verification fails if any manifest path is missing or not referenced by the page.', '', `App Name: ${finalAppName}`, `Template: ${blueprint.templateId}`, `Theme: ${blueprint.themeId}`, `Primary Color: ${blueprint.primaryColor}`, `Design Direction: ${blueprint.designDirection}`, '', 'Visual Assets:', visuals, '', 'Generated photo asset manifest:', assetManifest, '', `Original Prompt: ${blueprint.userPrompt}`].join('\n')
+      const { readyAssets, missingSlots } = projectBlueprintAssetManifest(generatedAssets, photoSlots)
+      const assetManifest = readyAssets.map(({ slot, path }) => `- ${slot}: ${path}`).join('\n') || 'none'
+      const missingManifest = missingSlots.map((slot) => `- ${slot.slot}: ${slot.prompt}`).join('\n')
+      const photoPolicy = missingSlots.length
+        ? 'Photo slots listed under "Photo slots not pre-generated" have no image yet. Use manifest paths exactly for the ones that exist. For missing slots, if generate_image is available, generate and copy each result into public/assets; otherwise use a neutral on-brand gradient block with no text. Never use data: URIs or remote hotlinks. State which slots remain missing.'
+        : 'Core generated and saved the planned photo rasters. Use only the exact public paths in the manifest. Do not call generate_image again, use remote hotlinks, or substitute SVGs or gradients for photography. Keep SVG for logos, icons, and vector decoration. Verification fails if any manifest path is missing or unreferenced.'
+      const prompt = ['The app blueprint has been approved. Please build the app based on the following approved blueprint.', 'This is a multi-step build: immediately use Core’s update_todos tool to create one stable 6-9 item implementation checklist derived from the approved blueprint before editing files. Update the same list as work proceeds. Mark an item in progress when you start it; only mark implementation items complete after their files have been written, and mark the final build/QA item complete only after the build succeeds and browser QA passes. Do not add preview, workspace-sync, or save phases as todos; Seltra reports those as separate run phases. The first todo and first edits must create a runnable storefront shell in App.tsx and pages/Index.tsx, with a real navigation bar, hero and section placeholders, and footer; start the preview and verify that shell before doing data-heavy product/catalog work. Continue implementation in this same turn; do not stop after writing the plan.', 'Before declaring completion, inspect the actual project files, resolve every planned page in the app router, and verify navigation destinations. Implement every page promised by the blueprint; a page file that is not imported and routed does not count as complete. Run the project build and fix import, compile, and browser-visible runtime errors before marking the build complete.', photoPolicy, '', `App Name: ${finalAppName}`, `Template: ${blueprint.templateId}`, `Theme: ${blueprint.themeId}`, `Primary Color: ${blueprint.primaryColor}`, `Design Direction: ${blueprint.designDirection}`, '', 'Visual Assets:', visuals, '', 'Generated photo asset manifest:', assetManifest, '', 'Photo slots not pre-generated:', missingManifest || 'none', '', `Original Prompt: ${blueprint.userPrompt}`].join('\n')
       const visiblePrompt = blueprint.userPrompt || `Build ${finalAppName}`
+      coreAppSourceWrittenRef.current = false
+      coreSourceEditsRef.current = 0
       const machine = { protocolVersion: 1, machineId: 'chat_stream', encodedKey: { chatId } }
       setCoreStartupStatus('Building your app')
       const actor = await client.invoke<{ actorInstanceId: string; revision: number; encodedState: { stopPolicyVersion?: number } }>('distributed-machine:subscribe', [machine], activeRuntime)
@@ -1516,9 +1758,25 @@ export default function DashboardPage() {
         toast.success(`${data.component.name} selected. Describe the change you want.`)
         return
       }
+      if ((data.type === 'pushState' || data.type === 'replaceState' || data.type === 'dyad-document-loaded') && data.payload && typeof (data.payload as { newUrl?: string }).newUrl === 'string') {
+        try {
+          const next = new URL((data.payload as { newUrl: string }).newUrl)
+          if (next.origin === expectedOrigin) {
+            const path = next.pathname || '/'
+            setPreviewRoute(path)
+            setPreviewRoutes((current) => current.includes(path) ? current : [...current, path])
+          }
+        } catch { /* ignore malformed urls */ }
+        return
+      }
       if (data.type === 'seltra:preview-auth-expired') {
         setPreviewRecoveryError('Preview access expired. Reconnecting to your app…')
         void recoverCorePreview()
+        return
+      }
+      if (data.type === 'dyad-screenshot-response' && data.requestId === heroCaptureRequestRef.current) {
+        heroCaptureRequestRef.current = undefined
+        if (data.success && typeof data.dataUrl === 'string' && data.dataUrl.startsWith('data:image/')) persistHeroSnapshotRef.current(data.dataUrl)
         return
       }
       if (data.type === 'dyad-screenshot-response' && data.requestId === corePreviewScreenshotRequestRef.current) {
@@ -1543,6 +1801,16 @@ export default function DashboardPage() {
     window.addEventListener('message', handlePreviewMessage)
     return () => window.removeEventListener('message', handlePreviewMessage)
   }, [corePreviewUrl, recoverCorePreview, setPreviewOverlayError])
+
+  const navigatePreviewRoute = (path: string) => {
+    setRouteMenuOpen(false)
+    if (!corePreviewUrl) return
+    try {
+      const origin = new URL(corePreviewUrl).origin
+      corePreviewFrameRef.current?.contentWindow?.postMessage({ type: 'navigate', payload: { url: `${origin}${path}` } }, origin)
+      setPreviewRoute(path)
+    } catch { /* preview url not ready */ }
+  }
 
   const captureCorePreview = () => {
     const frame = corePreviewFrameRef.current
@@ -1574,7 +1842,40 @@ export default function DashboardPage() {
     return result.data
   }, [activeStore?.id])
 
-  const [user, setUser] = useState<{ id?: string; email: string; name: string; avatar: string; joinedAt?: string; plan?: 'free' | 'premium' } | null>(null)
+  const [user, setUser] = useState<{ id?: string; email: string; name: string; joinedAt?: string; plan?: 'free' | 'premium'; preferences?: Record<string, unknown> } | null>(null)
+  const { setTheme: setDashboardTheme } = useTheme()
+  const [activeSessions, setActiveSessions] = useState<SessionInfo[]>([])
+  const [activeSessionsLoading, setActiveSessionsLoading] = useState(false)
+  useEffect(() => {
+    if (!user?.id) {
+      setActiveSessions([])
+      setActiveSessionsLoading(false)
+      return
+    }
+    let active = true
+    setActiveSessionsLoading(true)
+    void apiFetch<{ sessions: SessionInfo[] }>('/api/v5/auth/sessions').then(({ data, error }) => {
+      if (!active) return
+      if (error) toast.error(`Could not load active sessions: ${error}`)
+      setActiveSessions(data?.sessions ?? [])
+      setActiveSessionsLoading(false)
+    })
+    return () => { active = false }
+  }, [user?.id])
+  useEffect(() => {
+    const saved = sanitizeAppearancePreferences(user?.preferences?.appearance)
+    const appearance = { ...DEFAULT_APPEARANCE, ...saved }
+    const root = document.documentElement
+    root.dataset.seltraChatSize = appearance.textSize
+    root.dataset.seltraChatWidth = appearance.width
+    root.dataset.seltraMotion = appearance.motion === 'Reduced' ? 'reduced' : 'system'
+    root.dataset.seltraChatFont = appearance.font
+    setDashboardLanguage(appearance.language)
+    root.style.zoom = `${appearance.zoom}%`
+    root.style.removeProperty('--seltra-ui-font')
+    root.style.setProperty('--seltra-chat-font', chatFontFamily(appearance.font))
+    setDashboardTheme(appearance.theme)
+  }, [user?.id, user?.preferences, setDashboardTheme])
   const corePreviewDisplayUrl = useMemo(() => {
     if (!corePreviewUrl) return ''
     try {
@@ -1600,7 +1901,267 @@ export default function DashboardPage() {
     void approveBlueprintRef.current().catch(() => undefined)
   }, [coreBlueprint, builderMode, activeStore?.id])
   const [sending, setSending] = useState(false)
+  const [nowTick, setNowTick] = useState(() => Date.now())
+  useEffect(() => {
+    if (!sending) return
+    const timer = window.setInterval(() => setNowTick(Date.now()), 1_000)
+    return () => window.clearInterval(timer)
+  }, [sending])
+  const [coreNoResponse, setCoreNoResponse] = useState(false)
+  const [coreWatchdog, setCoreWatchdog] = useState<{
+    armedAt: number
+    lastFrameAt: number
+    firedAt: number
+    elapsedMs: number
+    pendingUserInput: boolean
+    status: 'stalled' | 'failed'
+    traceId: string
+    reason?: string
+  } | null>(null)
   const [coreStartupStatus, setCoreStartupStatus] = useState('')
+  const pendingUserInputVisible = Boolean(coreQuestionnaire || corePendingInputs.length)
+  useEffect(() => {
+    if (pendingUserInputVisible) {
+      coreWatchdogSuspendedAtRef.current ??= Date.now()
+      setCoreWatchdog((current) => current?.status === 'failed' ? current : null)
+      return
+    }
+
+    if (coreWatchdogSuspendedAtRef.current !== undefined) {
+      const suspendedForMs = Date.now() - coreWatchdogSuspendedAtRef.current
+      if (coreWatchdogArmedAtRef.current !== undefined) {
+        coreWatchdogArmedAtRef.current += suspendedForMs
+        coreLastFrameAtRef.current = Date.now()
+      }
+      coreWatchdogSuspendedAtRef.current = undefined
+    }
+    if (!shouldArmCoreWatchdog({ sending, workflowRunId, acceptedRunId: coreWatchdogAcceptedRunId }) || coreFrameError) return
+
+    const run = coreRunRef.current
+    if (!run) return
+    if (coreWatchdogRunIdRef.current !== workflowRunId) {
+      const startedAt = Date.now()
+      coreWatchdogRunIdRef.current = workflowRunId
+      coreWatchdogArmedAtRef.current = startedAt
+      coreLastFrameAtRef.current = startedAt
+      coreWatchdogFiringRef.current = false
+      setCoreWatchdog(null)
+    }
+
+    let cancelled = false
+    let timer: number | undefined
+    const schedule = (delayMs: number) => {
+      if (timer !== undefined) window.clearTimeout(timer)
+      timer = window.setTimeout(() => void check(), Math.max(0, delayMs))
+    }
+    const probeCore = async () => {
+      const client = coreClientRef.current
+      const runtime = coreRuntimeRef.current
+      const chatId = coreChatRef.current
+      if (!client || !runtime || chatId === undefined) {
+        return { active: null as boolean | null, completion: undefined as { outcome?: string; intentId?: string; error?: string } | undefined }
+      }
+      const actor = await client.invoke<{
+        actorInstanceId: string
+        revision: number
+        stopPolicyVersion?: number
+        encodedState?: {
+          active?: unknown
+          lastCompletion?: { intentId?: string; outcome?: string; error?: string }
+        }
+      }>(
+        'distributed-machine:subscribe',
+        [{ protocolVersion: 1, machineId: 'chat_stream', encodedKey: { chatId } }],
+        runtime,
+      )
+      const state = actor.encodedState
+      if (!state || !Object.prototype.hasOwnProperty.call(state, 'active')) {
+        throw new Error('Core chat-stream status omitted its active state.')
+      }
+      return {
+        active: state.active !== null,
+        completion: state.lastCompletion,
+        actor,
+      }
+    }
+    const abortCoreRun = async () => {
+      const client = coreClientRef.current
+      const runtime = coreRuntimeRef.current
+      const chatId = coreChatRef.current
+      if (!client || !runtime || chatId === undefined) {
+        throw new Error('Core is unavailable for cancellation.')
+      }
+      const machine = { protocolVersion: 1, machineId: 'chat_stream', encodedKey: { chatId } }
+      const actor = await client.invoke<{
+        actorInstanceId: string
+        revision: number
+        stopPolicyVersion?: number
+        encodedState?: { active?: unknown }
+      }>('distributed-machine:subscribe', [machine], runtime)
+      if (!actor.encodedState || !Object.prototype.hasOwnProperty.call(actor.encodedState, 'active')) {
+        throw new Error('Core cancellation snapshot omitted its active state.')
+      }
+      if (actor.encodedState.active === null) return
+      const receipt = await client.invoke<{ kind: string; reason?: string }>(
+        'distributed-machine:dispatch',
+        [{
+          ...machine,
+          expectedActorInstanceId: actor.actorInstanceId,
+          expectedRevision: actor.revision,
+          messageId: crypto.randomUUID(),
+          encodedEvent: {
+            type: 'cancel-active',
+            stopId: crypto.randomUUID(),
+            observedStopPolicyVersion: actor.stopPolicyVersion ?? 0,
+          },
+        }],
+        runtime,
+      )
+      if (receipt.kind !== 'applied' && receipt.kind !== 'replayed') {
+        throw new Error(receipt.reason || 'Core did not accept the cancellation request.')
+      }
+    }
+    const check = async () => {
+      if (cancelled || coreRunRef.current?.id !== run.id) return
+      const armedAt = coreWatchdogArmedAtRef.current ?? Date.now()
+      const lastFrameAt = coreLastFrameAtRef.current ?? armedAt
+      const checkAt = Date.now()
+      const elapsedMs = Math.max(0, checkAt - armedAt)
+      const idleMs = Math.max(0, checkAt - lastFrameAt)
+      const remainingHardCapMs = CORE_NO_RESPONSE_HARD_CAP_MS - idleMs
+      if (remainingHardCapMs > 0 && idleMs < CORE_NO_RESPONSE_IDLE_MS) {
+        schedule(Math.min(CORE_NO_RESPONSE_IDLE_MS - idleMs, remainingHardCapMs))
+        return
+      }
+
+      const firedAt = Date.now()
+      let coreActive: boolean | null = null
+      let completion: { outcome?: string; intentId?: string; error?: string } | undefined
+      try {
+        const status = await probeCore()
+        coreActive = status.active
+        completion = status.completion
+      } catch (error) {
+        console.warn('[agent-stream] Core status probe failed', {
+          traceId: coreClientRef.current?.traceId ?? 'unavailable',
+          error: error instanceof Error ? error.message : String(error),
+        })
+      }
+      if (cancelled || coreRunRef.current?.id !== run.id) return
+
+      const matchingCompletion =
+        completion?.intentId === coreIntentRef.current ? completion : undefined
+      const isTerminalCompletion =
+        matchingCompletion?.outcome === 'completed' ||
+        matchingCompletion?.outcome === 'cancelled'
+      const decision = getCoreWatchdogDecision({
+        now: Date.now(),
+        armedAt,
+        lastFrameAt: coreLastFrameAtRef.current ?? lastFrameAt,
+        pendingUserInput: pendingUserInputVisible,
+        coreActive,
+        coreCompleted: isTerminalCompletion,
+        hardCapMs: CORE_NO_RESPONSE_HARD_CAP_MS,
+      })
+      if (decision === 'completed') {
+        setCoreWatchdog(null)
+        setSending(false)
+        setCoreStartupStatus('')
+        return
+      }
+      if (decision === 'failed') {
+        if (coreWatchdogFiringRef.current) return
+        coreWatchdogFiringRef.current = true
+        const failedAt = Date.now()
+        const failedLastFrameAt = coreLastFrameAtRef.current ?? lastFrameAt
+        const elapsedMs = Math.max(0, failedAt - failedLastFrameAt)
+        const traceId = coreClientRef.current?.traceId ?? 'unavailable'
+        const endedWithCoreError = matchingCompletion?.outcome === 'errored'
+        const reason = endedWithCoreError
+          ? matchingCompletion?.error || 'Core reported that the run ended with an error.'
+          : `Core stopped responding after ${Math.ceil(elapsedMs / 1_000)} seconds. Trace ID: ${traceId}.`
+        try {
+          await abortCoreRun()
+          if (cancelled || coreRunRef.current?.id !== run.id) return
+          await persistRunEventRef.current('run.failed', 'build', 'failed', {
+            code: endedWithCoreError ? 'CORE_RUN_ERRORED' : 'CORE_NO_RESPONSE',
+            message: reason,
+            coreTraceId: traceId,
+            armedAt: new Date(armedAt).toISOString(),
+            lastFrameAt: new Date(failedLastFrameAt).toISOString(),
+            firedAt: new Date(failedAt).toISOString(),
+            elapsedMs,
+            pendingUserInput: pendingUserInputVisible,
+          }, true)
+          setCoreWatchdog({
+            armedAt,
+            lastFrameAt: failedLastFrameAt,
+            firedAt: failedAt,
+            elapsedMs,
+            pendingUserInput: pendingUserInputVisible,
+            status: 'failed',
+            traceId,
+            reason,
+          })
+          setCoreNoResponse(true)
+          setSending(false)
+          setCoreStartupStatus('')
+          setAgentStreamPhase('error')
+          setResumeProjectAvailable(true)
+          setCoreTodoOutcomeState({ runId: run.id, chatId: coreChatRef.current ?? -1, outcome: 'failed' })
+          if (coreRunHeartbeatRef.current) {
+            window.clearInterval(coreRunHeartbeatRef.current)
+            coreRunHeartbeatRef.current = undefined
+          }
+          coreRunRef.current = undefined
+          dispatchWorkbench({ type: 'failed', friendlyMessage: reason })
+          captureWorkbenchEvent({ type: 'failed', friendlyMessage: reason })
+        } catch (error) {
+          coreWatchdogFiringRef.current = false
+          console.warn('[agent-stream] Could not safely terminate the stalled Core run', {
+            runId: run.id,
+            traceId,
+            error,
+          })
+          setCoreWatchdog({
+            armedAt,
+            lastFrameAt: failedLastFrameAt,
+            firedAt,
+            elapsedMs,
+            pendingUserInput: pendingUserInputVisible,
+            status: 'stalled',
+            traceId,
+          })
+          schedule(5_000)
+        }
+        return
+      }
+
+      if (decision === 'stalled') {
+        const stalledAt = Date.now()
+        setCoreWatchdog({
+          armedAt,
+          lastFrameAt: coreLastFrameAtRef.current ?? lastFrameAt,
+          firedAt: stalledAt,
+          elapsedMs: Math.max(0, stalledAt - armedAt),
+          pendingUserInput: pendingUserInputVisible,
+          status: 'stalled',
+          traceId: coreClientRef.current?.traceId ?? 'unavailable',
+        })
+      }
+      schedule(
+        Math.min(
+          CORE_NO_RESPONSE_IDLE_MS,
+          Math.max(1, CORE_NO_RESPONSE_HARD_CAP_MS - (Date.now() - (coreLastFrameAtRef.current ?? lastFrameAt))),
+        ),
+      )
+    }
+    void check()
+    return () => {
+      cancelled = true
+      if (timer !== undefined) window.clearTimeout(timer)
+    }
+  }, [sending, workflowRunId, coreWatchdogAcceptedRunId, coreFrameError, pendingUserInputVisible])
   const [figmaDialogOpen, setFigmaDialogOpen] = useState(false)
   const [figmaUrl, setFigmaUrl] = useState('')
   const [figmaImporting, setFigmaImporting] = useState(false)
@@ -1619,8 +2180,9 @@ export default function DashboardPage() {
   const settingsReturn = useRef('mission')
   const setTab = (next: string) => {
     setTabState((current) => {
-      const openingSettings = next === 'account' || next === 'billing' || next === 'domains' || next === 'help'
-      const alreadySettings = current === 'account' || current === 'billing' || current === 'domains' || current === 'help'
+      const settingsTabs = ['account', 'billing', 'domains', 'help', 'agent', 'advanced']
+      const openingSettings = settingsTabs.includes(next)
+      const alreadySettings = settingsTabs.includes(current)
       if (openingSettings && !alreadySettings) settingsReturn.current = current
       return next
     })
@@ -1631,14 +2193,11 @@ export default function DashboardPage() {
   const [conversations, setConversations] = useState<Conversation[]>([])
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [previewOpen, setPreviewOpen] = useState(false)
+  // Opening a saved project shows the workbench skeleton while the thread is restored behind the scenes.
+  const [workbenchRestoring, setWorkbenchRestoring] = useState(false)
   useEffect(() => {
     if (!previewOpen || corePreviewUrl || corePreviewError || previewTipPaused || previewTipsDismissed) return
-    const tips = [
-      'Keep your first version focused on the most important customer task.',
-      'Clear calls to action help visitors know what to do next.',
-      'Your answers help shape the first version of the app.',
-    ]
-    const timer = window.setInterval(() => setPreviewTipIndex((current) => (current + 1) % tips.length), 5000)
+    const timer = window.setInterval(() => setPreviewTipIndex((current) => (current + 1) % PREVIEW_TIPS.length), 5000)
     return () => window.clearInterval(timer)
   }, [previewOpen, corePreviewUrl, corePreviewError, previewTipPaused, previewTipsDismissed])
   const [previewDevice, setPreviewDevice] = useState<'desktop' | 'tablet' | 'mobile'>('desktop')
@@ -1735,7 +2294,6 @@ export default function DashboardPage() {
           coreAppRef.current = appId
           localStorage.setItem(`seltra:core:last-app:${tenantId}`, JSON.stringify({ appId }))
         }
-        if (!cancelled && appId) await client.prewarm('restore')
       })().finally(() => { workspaceRestore = undefined })
       return workspaceRestore
     }
@@ -1797,24 +2355,81 @@ export default function DashboardPage() {
       wsTimer({ runtimeId, status: 'subscribed' })
     }
     coreEventsRef.current?.close()
+    let pendingRunEvents: Array<{ type: string; phase?: string; agent: string; eventKey: string; state?: 'running' | 'waiting_for_user' | 'completed' | 'failed' | 'stopped'; payload: Record<string, unknown> }> = []
+    let runEventBatchTimer: number | undefined
+    const flushRunEventBatch = () => {
+      if (runEventBatchTimer !== undefined) window.clearTimeout(runEventBatchTimer)
+      runEventBatchTimer = undefined
+      if (!pendingRunEvents.length) return coreRunEventQueueRef.current
+      const batch = pendingRunEvents
+      pendingRunEvents = []
+      const run = coreRunRef.current
+      if (!run) return Promise.resolve()
+      coreRunEventQueueRef.current = coreRunEventQueueRef.current.catch(() => undefined).then(async () => {
+        // Retried with backoff: a Backend restart or deploy only delays the events. Each event
+        // has a unique eventKey, so a repeated batch cannot duplicate rows, and the chained
+        // queue keeps later batches behind this one so order is preserved.
+        const { error, status, attempts } = await persistWithRetry(
+          () => apiFetch(`/api/v5/runs/${encodeURIComponent(run.id)}/events/batch`, { method: 'POST', body: JSON.stringify({ events: batch }) }),
+          { onRetry: ({ attempt, delayMs, error: reason }) => console.warn('[builder] Retrying Core run event batch', { runId: run.id, count: batch.length, attempt, delayMs, reason }) },
+        )
+        if (error) console.warn('[builder] Could not persist Core run event batch', { runId: run.id, count: batch.length, error, status, attempts })
+      })
+      return coreRunEventQueueRef.current
+    }
     const events = new CoreEvents(client, (frame) => {
-      const channel: string = frame.channel
+      const channel = frame.channel ?? null
+      const activity = coreFrameActivity(channel ?? undefined, frame.payload)
+      if (activity) {
+        pendingCoreActivityRef.current.push(activity)
+        if (coreActivityRafRef.current === undefined) coreActivityRafRef.current = window.requestAnimationFrame(() => {
+          coreActivityRafRef.current = undefined
+          const batch = pendingCoreActivityRef.current.splice(0)
+          setCoreActivity((current) => batch.reduce(mergeCoreActivity, current))
+        })
+      }
+      if (!isKnownCoreChannel(channel) && !isSilentCoreChannel(channel, frame.payload)) {
+        const event = projectCoreEvent(channel, frame.payload)
+        if (process.env.NODE_ENV !== 'production') console.warn('[agent-stream] Rendering unhandled Core channel', { channel: channel ?? '(missing)' })
+        setCoreGenericEvents((current) => [...current.slice(-9), { id: crypto.randomUUID(), ...event }])
+      }
       const persistRunEvent = (type: string, phase?: string, state?: 'running' | 'waiting_for_user' | 'completed' | 'failed' | 'stopped', payload: Record<string, unknown> = {}, requirePersistence = false) => {
         const run = coreRunRef.current
         if (!run) return Promise.resolve()
-        // Preserve event order: a delayed todo snapshot must not land after
-        // the completion event and make a finished build look unfinished.
-        coreRunEventQueueRef.current = coreRunEventQueueRef.current.catch(() => undefined).then(() =>
-          apiFetch(`/api/v5/runs/${encodeURIComponent(run.id)}/events`, {
+        const includeFrameDiagnostics = state === 'failed' || type.endsWith('.failed') || type === 'run.failed'
+        const coreFrameDiagnostics = includeFrameDiagnostics ? events.getFrameDiagnostics() : undefined
+        if (coreFrameDiagnostics) {
+          console.warn('[agent-stream] Core WebSocket frame diagnostics', {
+            runId: run.id,
+            coreTraceId: client.traceId,
+            frames: coreFrameDiagnostics,
+          })
+        }
+        const event = { type, phase, agent: 'builder', eventKey: crypto.randomUUID(), ...(state ? { state } : {}), payload: clampRunPayload({ ...payload, emittedAt: new Date().toISOString(), ...(coreFrameDiagnostics ? { coreFrameDiagnostics } : {}), coreTraceId: client.traceId }) }
+        runEventStreamRef.current?.addOptimistic({ runId: run.id, type, phase, agent: event.agent, eventKey: event.eventKey, payload: event.payload })
+        const post = () => persistWithRetry(() => apiFetch(`/api/v5/runs/${encodeURIComponent(run.id)}/events`, {
             method: 'POST',
-            body: JSON.stringify({ type, phase, agent: 'builder', eventKey: crypto.randomUUID(), ...(state ? { state } : {}), payload }),
-          }).then(({ error }) => {
+            body: JSON.stringify(event),
+          }), { onRetry: ({ attempt, delayMs, error: reason }) => console.warn('[builder] Retrying Core run event', { runId: run.id, type, attempt, delayMs, reason }) }).then(({ error, status, attempts }) => {
             if (!error) return
-            console.warn('[builder] Could not persist Core run event', { runId: run.id, type, error })
+            console.warn('[builder] Could not persist Core run event', { runId: run.id, type, error, status, attempts })
             if (requirePersistence) throw new Error('RUN_EVENT_PERSIST_FAILED')
-          }),
-        )
+          })
+        if (isPriorityRunEvent(type)) return flushRunEventBatch().then(() => {
+          coreRunEventQueueRef.current = coreRunEventQueueRef.current.catch(() => undefined).then(post)
+          return coreRunEventQueueRef.current
+        })
+        pendingRunEvents.push(event)
+        if (pendingRunEvents.length >= 25) return flushRunEventBatch()
+        if (runEventBatchTimer === undefined) runEventBatchTimer = window.setTimeout(() => { void flushRunEventBatch() }, 1_500)
+        coreRunEventQueueRef.current = coreRunEventQueueRef.current.then(() => undefined)
         return coreRunEventQueueRef.current.then(() => undefined)
+      }
+      const recordPreviewFailure = (payload: Record<string, unknown>) => {
+        const run = coreRunRef.current
+        if (!run || previewFailureRecordedRef.current.has(run.id)) return
+        previewFailureRecordedRef.current.add(run.id)
+        void persistRunEvent('preview.failed', 'verify', 'failed', payload)
       }
       const ensureTodoProgress = (chatId: number) => {
         const run = coreRunRef.current
@@ -1850,17 +2465,10 @@ export default function DashboardPage() {
         )
         coreTodosRef.current = { chatId, todos }
         setCoreTodos({ chatId, todos })
-        if (!progress.snapshotPersisted) {
-          progress.snapshotPersisted = true
-          void persistRunEvent('step.progress', 'build', 'running', { chatId, todos })
-          return
-        }
-        const previousStatuses = new Map(previousTodos.map((todo) => [todo.id, todo.status]))
-        for (const todo of todos) {
-          if (previousStatuses.get(todo.id) !== todo.status) {
-            void persistRunEvent('step.progress', 'build', 'running', { chatId, todoId: todo.id, status: todo.status })
-          }
-        }
+        progress.snapshotPersisted = true
+        // Each durable progress event must remain a complete snapshot so reloads
+        // can reconstruct the queue without depending on earlier deltas.
+        void persistRunEvent('step.progress', 'build', 'running', { chatId, todos })
       }
       const refreshTodoEvidence = (chatId: number) => {
         const progress = coreTodoProgressRef.current
@@ -1885,13 +2493,145 @@ export default function DashboardPage() {
         const result = await client.syncNow(coreRunRef.current?.id)
         if (result.verified !== true) throw Object.assign(new Error('MANIFEST_NOT_VERIFIED'), { code: 'MANIFEST_NOT_VERIFIED' })
       }
-      const persistAppState = async (eventType: string, values: { name?: string; status?: 'draft' | 'planning' | 'awaiting_answers' | 'building' | 'preview_ready' | 'published' | 'live' | 'failed' | 'stopped'; previewUrl?: string; blueprint?: Record<string, unknown>; approved?: boolean; errorCode?: string; errorDetail?: string } = {}) => {
+      const persistAppState = async (eventType: string, values: { name?: string; corePath?: string; workspaceInstanceId?: string; status?: 'draft' | 'planning' | 'awaiting_answers' | 'building' | 'preview_ready' | 'published' | 'live' | 'failed' | 'stopped'; previewUrl?: string; blueprint?: Record<string, unknown>; approved?: boolean; errorCode?: string; errorDetail?: string } = {}) => {
         const appId = coreAppRef.current
         if (!appId) return
+        if (values.errorDetail) {
+          const detail = clampRunPayload({ errorDetail: {
+            code: values.errorCode ?? 'BUILD_FAILED',
+            message: values.errorDetail,
+            tail: '',
+            runId: coreRunRef.current?.id ?? null,
+            coreTraceId: coreClientRef.current?.traceId ?? null,
+          } }).errorDetail
+          values = { ...values, errorDetail: JSON.stringify(detail) }
+        }
         await apiFetch('/api/v5/builder/apps/state', {
           method: 'POST',
           body: JSON.stringify({ tenantId, coreAppId: appId, eventType, runId: coreRunRef.current?.id, ...values }),
         }).catch((error) => console.warn('[builder] Could not persist Core app state', { tenantId, appId, eventType, error }))
+      }
+      const beginPreviewProbe = (appId: number, previewUrl: string) => {
+        if (previewProbeUrlRef.current === previewUrl) return
+        previewProbeUrlRef.current = previewUrl
+        const probeGeneration = ++previewProbeGenerationRef.current
+        const previewHealthTiming = beginRunTiming('preview_health', { previewUrl })
+        setCorePreviewLoaded(false)
+        if (!coreBuildActiveRef.current) {
+          setAgentStreamPhase('verifying')
+          setCoreStartupStatus('Restoring preview')
+        }
+        setPreviewOpen(true)
+        void (async () => {
+          void persistRunEvent('preview.restoring', 'verifying', undefined, { attempt: 1 })
+          const outcome = await waitForPreview({
+            probe: () => client.probePreview(appId),
+            isCurrent: () => probeGeneration === previewProbeGenerationRef.current,
+          })
+          if (outcome.kind === 'cancelled') return
+          if (outcome.kind === 'ready') {
+            const probe = outcome.result
+            const readyPreviewUrl = probe.previewUrl ?? previewUrl
+            setCorePreviewUrl(readyPreviewUrl)
+            dispatchWorkbench({ type: 'preview-ready', url: readyPreviewUrl })
+            captureWorkbenchEvent({ type: 'preview-ready', url: readyPreviewUrl })
+            if (!coreBuildActiveRef.current) {
+              setAgentStreamPhase('ready')
+              setCoreStartupStatus('Preview is ready')
+            }
+            if (previewOverlayTransition({ type: 'preview.ready' })?.action === 'clear') {
+              setCorePreviewError('')
+              setCoreConnectionError('')
+            }
+            logCorePhase('preview browser path returned 200')
+            const app = coreRuntimeRef.current
+              ? await client.invoke<{ name?: string; path?: string }>('get-app', [appId], coreRuntimeRef.current).catch(() => null)
+              : null
+            await persistAppState('app.preview.ready', {
+              status: 'preview_ready',
+              previewUrl: readyPreviewUrl,
+              ...(app?.name ? { name: app.name } : {}),
+              ...(app?.path ? { corePath: app.path } : {}),
+              ...(coreRuntimeRef.current ? { workspaceInstanceId: coreRuntimeRef.current } : {}),
+            })
+            await persistRunEvent('preview.ready', 'verifying', undefined, { status: probe.status, previewUrl: readyPreviewUrl })
+            previewHealthTiming({ status: 'ready', previewUrl: readyPreviewUrl, probeStatus: probe.status, attempts: outcome.attempts })
+            if (coreRunCompletedRef.current) await finalizeRun()
+            return
+          }
+
+          const reason = outcome.reason
+          if (coreBuildActiveRef.current) {
+            // Mid-build the app may simply not compile yet. Let the check after the model finishes retry.
+            previewProbeUrlRef.current = ''
+            previewHealthTiming({ status: 'deferred', attempts: outcome.attempts, reason })
+            return
+          }
+          setPreviewOverlayError('PREVIEW_PROBE_FAILED', reason)
+          setAgentStreamPhase('error')
+          setSending(false)
+          setCoreStartupStatus('')
+          setResumeProjectAvailable(true)
+          if (coreRunHeartbeatRef.current) {
+            window.clearInterval(coreRunHeartbeatRef.current)
+            coreRunHeartbeatRef.current = undefined
+          }
+          if (coreRunRef.current) {
+            setCoreTodoOutcomeState({ runId: coreRunRef.current.id, chatId: coreChatRef.current ?? -1, outcome: 'failed' })
+            void persistAppState('app.preview.failed', { status: 'building' })
+            recordPreviewFailure({ error: reason, attempts: outcome.attempts })
+            coreRunRef.current = undefined
+          }
+          previewHealthTiming({ status: 'failed', attempts: outcome.attempts, reason })
+          dispatchWorkbench({ type: 'failed', friendlyMessage: reason })
+          captureWorkbenchEvent({ type: 'failed', friendlyMessage: reason })
+        })()
+      }
+      // The preview URL normally arrives as an app_run snapshot frame while the build runs. When the
+      // events socket attached before the dev server existed (or dropped a frame), the run would wait
+      // for it forever: no finalization, a stuck "Working" label, a "Pending" project card. Once the
+      // model is done, ask for the machine state directly a few times instead of waiting passively.
+      // Ask the app_run machine for its URL until it has one. The URL is meant to arrive as a pushed
+      // snapshot frame, but that frame is not reliable (the first start also waits on `npm install`), so
+      // this is a bounded start-up wait, not a keepalive: it ends as soon as a URL is known.
+      const pollForPreviewUrl = async (runtimeId: string, appId: number, attempts: number, intervalMs: number, restartAt?: number) => {
+        const machine = { protocolVersion: 1, machineId: 'app_run', encodedKey: { appId } }
+        for (let attempt = 0; attempt < attempts; attempt += 1) {
+          if (corePreviewUrlRef.current || coreRuntimeRef.current !== runtimeId) return
+          try {
+            const actor = await client.invoke<{ encodedState?: { phase?: string; url?: { appUrl?: string } } }>('distributed-machine:subscribe', [machine], runtimeId)
+            const url = actor.encodedState?.url?.appUrl
+            if (url && actor.encodedState?.phase !== 'errored') { beginPreviewProbe(appId, url); return }
+            if (attempt === restartAt) await client.invoke('restart-app', [{ appId }], runtimeId).catch(() => undefined)
+          } catch { /* retry */ }
+          await new Promise((resolve) => setTimeout(resolve, intervalMs))
+        }
+      }
+      // After the model is done: if the preview still has no URL, start the app and wait for it.
+      const recoverMissedPreview = async () => {
+        const runtimeId = coreRuntimeRef.current
+        const appId = coreAppRef.current
+        if (!runtimeId || typeof appId !== 'number') return
+        await pollForPreviewUrl(runtimeId, appId, 24, 2_500, 3)
+      }
+      // Start the dev server as soon as the build begins, so the preview arrives through the normal
+      // app_run snapshot while files are being written (Vite hot-reloads them), instead of only after
+      // the model is done. Failures are quiet: the check after completion retries.
+      startDevServerRef.current = (runtimeId: string, appId: number) => {
+        void (async () => {
+          try {
+            const machine = { protocolVersion: 1, machineId: 'app_run', encodedKey: { appId } }
+            const actor = await client.invoke<{ encodedState?: { phase?: string; url?: { appUrl?: string } } }>('distributed-machine:subscribe', [machine], runtimeId)
+            await client.invoke('select-app-for-preview', [{ appId }], runtimeId)
+            const url = actor.encodedState?.url?.appUrl
+            if (url && actor.encodedState?.phase !== 'errored') { beginPreviewProbe(appId, url); return }
+            await client.invoke('restart-app', [{ appId }], runtimeId)
+            // First start installs dependencies (about 40 s) before the URL exists.
+            await pollForPreviewUrl(runtimeId, appId, 50, 3_000)
+          } catch (error) {
+            console.warn('[builder] Could not start the dev server early; it is retried after the build.', getSafeErrorDetails(error))
+          }
+        })()
       }
       const finalizeRun = () => {
         const run = coreRunRef.current
@@ -1899,6 +2639,8 @@ export default function DashboardPage() {
         if (coreRunFinalizationRef.current?.runId === run.id) return coreRunFinalizationRef.current.promise
         const finalization = (async () => {
           try {
+            await flushRunEventBatch()
+            await coreRunEventQueueRef.current.catch(() => undefined)
             await syncBeforeRunCompleted()
             const imageFallbacks = [...coreImageFallbacksRef.current]
             await persistRunEvent('run.completed', 'verify', 'completed', {
@@ -1943,6 +2685,7 @@ export default function DashboardPage() {
         if (output.appId === coreAppRef.current) {
           const line = output.message ?? ''
           if (output.type === 'stdout' || output.type === 'stderr') {
+            if (line.trim()) persistRunEvent('terminal.output', 'preparing', 'running', { terminalId: `preview:${output.appId}`, stream: output.type, chunk: line.slice(-1200) })
             if (/added \d+ packages|dependencies installed|installation complete/i.test(line)) setCoreStartupStatus('Dependencies are ready')
             if (/added \d+ packages|dependencies installed|installation complete/i.test(line)) dispatchWorkbench({ type: 'status', sentence: 'Dependencies are ready' })
             if (/\blocal:\s*https?:\/\/|ready in \d+ms|compiled successfully/i.test(line)) { setCoreStartupStatus('Development server is running'); dispatchWorkbench({ type: 'status', sentence: 'Development server is running' }) }
@@ -1952,6 +2695,9 @@ export default function DashboardPage() {
       if (channel === 'agent-tool:file-written') {
         const payload = frame.payload as { chatId?: number; path?: string; bytes?: number; sha256?: string }
         if (typeof payload.chatId === 'number' && payload.chatId === coreChatRef.current) {
+          if (typeof payload.path === 'string' && /\.(?:tsx?|jsx?|vue|svelte|html)$/i.test(payload.path)) {
+            coreAppSourceWrittenRef.current = true
+          }
           setCoreStartupStatus('Writing your app files')
           dispatchWorkbench({ type: 'step-started', id: `files-${Date.now()}`, title: payload.path ? `Writing ${payload.path}` : 'Writing your app files' })
           if (payload.path && Number.isSafeInteger(payload.bytes) && typeof payload.sha256 === 'string') {
@@ -1962,6 +2708,56 @@ export default function DashboardPage() {
           }
         }
       }
+      if (channel === 'telemetry:event') {
+        if (isSourceTelemetryEvent(frame.payload)) {
+          coreSourceEditsRef.current += 1
+          // Verified `file.written` evidence (path, bytes, sha256) is persisted from the
+          // `agent-tool:file-written` frame above. Persisting an unverified copy here made
+          // the Backend reject the whole event batch with 409 "File-write evidence is invalid".
+        } else {
+          const telemetry = frame.payload as { eventName?: string; properties?: { filePath?: string; error?: string } }
+          const eventName = telemetry.eventName ?? ''
+          if (/_retry$|:retry$/.test(eventName)) persistRunEvent('edit.retry', 'build', 'running', { path: telemetry.properties?.filePath, eventName })
+          else if (/_failure$|:failure$/.test(eventName)) persistRunEvent('edit.failed', 'build', 'running', { path: telemetry.properties?.filePath, error: telemetry.properties?.error ?? eventName })
+        }
+      }
+      if (channel === 'agent-tool:run-activity') {
+        const activity = frame.payload as {
+          type?: 'tool.started' | 'tool.finished' | 'heartbeat'
+          chatId?: number
+          toolCallId?: string
+          name?: string
+          target?: string
+          state?: 'ok' | 'error' | 'aborted'
+          output?: string
+          error?: string
+          errorName?: string
+        }
+        if (activity.chatId === coreChatRef.current) {
+          if (activity.type === 'heartbeat') {
+            void persistRunEvent('run.heartbeat', undefined, undefined, { chatId: activity.chatId })
+          } else if (activity.toolCallId && activity.name) {
+            if (activity.type === 'tool.finished' && activity.state === 'error') coreToolFailuresRef.current.set(activity.toolCallId, `${activity.errorName ? `${activity.errorName}: ` : ''}${activity.error || 'Tool execution failed.'}`.slice(0, 500))
+            else if (activity.type === 'tool.finished' && activity.state === 'ok') coreToolFailuresRef.current.delete(activity.toolCallId)
+            const payload = {
+              toolCallId: activity.toolCallId,
+              name: activity.name,
+              ...(activity.target ? { target: activity.target } : {}),
+              ...(activity.state ? { state: activity.state } : {}),
+              ...(activity.output ? { output: activity.output } : {}),
+              ...(activity.error ? { error: activity.error } : {}),
+              ...(activity.errorName ? { errorName: activity.errorName } : {}),
+            }
+            void persistRunEvent(
+              activity.type === 'tool.started' ? 'tool.started' : 'tool.finished',
+              'build',
+              'running',
+              payload,
+            )
+          }
+        }
+      }
+      if (channel === 'image-generation:presentation') persistRunEvent('image.generation', 'preparing', 'running', frame.payload && typeof frame.payload === 'object' ? frame.payload as Record<string, unknown> : { message: String(frame.payload ?? 'No payload') })
       if (channel === 'agent-tool:build-result') {
         const payload = frame.payload as { appId?: number; chatId?: number; executed?: boolean; exitCode?: number | null; timedOut?: boolean }
         if (payload.appId === coreAppRef.current && typeof payload.chatId === 'number' && payload.chatId === coreChatRef.current) {
@@ -2087,9 +2883,10 @@ export default function DashboardPage() {
           captureWorkbenchEvent({ type: 'plan-ready' })
           setAgentStreamPhase('planReady')
           setCoreBlueprintName(blueprint.appName)
+          dispatchWorkbench({ type: 'rename', name: blueprint.appName })
           setCorePreviewUrl('')
           persistAppState('app.blueprint.ready', { name: blueprint.appName, status: 'draft', blueprint: blueprint as unknown as Record<string, unknown> })
-          persistRunEvent('blueprint.ready', 'understand', 'waiting_for_user', { appName: blueprint.appName })
+          persistRunEvent('blueprint.ready', 'understand', 'waiting_for_user', { appName: blueprint.appName, blueprint: blueprint as unknown as Record<string, unknown> })
         }
       }
       if (frame.channel === 'app-blueprint:visuals-update') {
@@ -2105,8 +2902,23 @@ export default function DashboardPage() {
         }
       }
       if (frame.channel === 'user-input:requested') {
-        const descriptor = frame.payload as { kind?: string; requestId?: string; chatId?: number; questions?: CoreQuestionnaire['questions'] }
-        if (descriptor.kind === 'questionnaire' && descriptor.requestId && descriptor.chatId !== undefined && descriptor.chatId === coreChatRef.current && Array.isArray(descriptor.questions)) {
+        const descriptor = (frame.payload && typeof frame.payload === 'object' ? frame.payload : {}) as {
+          kind?: string
+          requestId?: string
+          chatId?: number
+          questions?: CoreQuestionnaire['questions']
+          toolName?: string
+          toolDescription?: string | null
+          inputPreview?: string | null
+          allowAlways?: boolean
+        }
+        if (
+          descriptor.requestId &&
+          descriptor.chatId !== undefined &&
+          descriptor.chatId === coreChatRef.current &&
+          descriptor.kind === 'questionnaire' &&
+          Array.isArray(descriptor.questions)
+        ) {
           logCorePhase('questionnaire emitted')
           dispatchWorkbench({ type: 'questionnaire' })
           captureWorkbenchEvent({ type: 'questionnaire' })
@@ -2120,6 +2932,48 @@ export default function DashboardPage() {
           const questionnaireTiming = beginRunTiming('questionnaire_llm', { requestId: descriptor.requestId, questionCount: descriptor.questions.length, chatId: coreChatRef.current })
           persistRunEvent('questionnaire.requested', 'understand', 'waiting_for_user', { requestId: descriptor.requestId, questionCount: descriptor.questions.length, questions: descriptor.questions })
           questionnaireTiming({ requestId: descriptor.requestId, questionCount: descriptor.questions.length, status: 'requested' })
+        } else if (
+          descriptor.requestId &&
+          descriptor.chatId !== undefined &&
+          descriptor.chatId === coreChatRef.current
+        ) {
+          const kind = descriptor.kind || 'unknown'
+          const requestId = descriptor.requestId
+          const chatId = descriptor.chatId
+          if (kind !== 'agent-consent' && kind !== 'mcp-consent') {
+            const event = projectCoreEvent('user-input:requested', frame.payload)
+            setCoreGenericEvents((current) => [...current.slice(-9), { id: crypto.randomUUID(), ...event }])
+          }
+          updateCorePendingInputs((current) => {
+            const pending = {
+              requestId,
+              chatId,
+              kind,
+              toolName: descriptor.toolName,
+              toolDescription: descriptor.toolDescription,
+              inputPreview: descriptor.inputPreview,
+              allowAlways: descriptor.allowAlways,
+            }
+            return current.some((item) => item.requestId === pending.requestId)
+              ? current.map((item) =>
+                  item.requestId === pending.requestId ? pending : item,
+                )
+              : [...current, pending]
+          })
+          setAgentStreamPhase('asking')
+          setSending(false)
+          setCoreStartupStatus(
+            kind === 'agent-consent' || kind === 'mcp-consent'
+              ? `Waiting for approval of ${descriptor.toolName || 'a Core action'}`
+              : `Waiting for Core input (${kind})`,
+          )
+          setSidebarOpen(false)
+        } else if (
+          typeof descriptor.chatId !== 'number' ||
+          descriptor.chatId === coreChatRef.current
+        ) {
+          const event = projectCoreEvent('user-input:requested', frame.payload)
+          setCoreGenericEvents((current) => [...current.slice(-9), { id: crypto.randomUUID(), ...event }])
         }
       }
       if (frame.channel === 'user-input:settled') {
@@ -2127,6 +2981,9 @@ export default function DashboardPage() {
         if (payload.requestId) {
           dispatchWorkbench({ type: 'answer' })
           captureWorkbenchEvent({ type: 'answer' })
+          updateCorePendingInputs((current) =>
+            current.filter((item) => item.requestId !== payload.requestId),
+          )
           coreQuestionnaireRef.current = coreQuestionnaireRef.current?.requestId === payload.requestId ? null : coreQuestionnaireRef.current
           setCoreQuestionnaire((current) => current?.requestId === payload.requestId ? null : current)
           setSending(true)
@@ -2172,16 +3029,69 @@ export default function DashboardPage() {
               setConvId(undefined)
               coreReplyRef.current = visibleMessages.filter((message) => message.role === 'assistant').at(-1)?.content ?? ''
             }).catch(() => undefined)
-            void client.invoke<Array<{ status: string; descriptor?: { kind?: string; requestId?: string; chatId?: number; questions?: CoreQuestionnaire['questions'] } }>>('user-input:get-pending', [], id).then((pending) => {
-              const current = pending.find((request) => request.status !== 'settled' && request.descriptor?.kind === 'questionnaire' && request.descriptor.chatId === chatId)
-              const descriptor = current?.descriptor
-              if (descriptor?.requestId && descriptor.chatId && Array.isArray(descriptor.questions) && coreRuntimeRef.current === id) {
-                const questionnaire = { requestId: descriptor.requestId, chatId: descriptor.chatId, questions: descriptor.questions }
+            void client.invoke<Array<{
+              status: string
+              descriptor?: {
+                kind?: string
+                requestId?: string
+                chatId?: number
+                questions?: CoreQuestionnaire['questions']
+                toolName?: string
+                toolDescription?: string | null
+                inputPreview?: string | null
+                allowAlways?: boolean
+              }
+            }>>('user-input:get-pending', [], id).then((pending) => {
+              const currentRequests = pending.filter((request) =>
+                request.status !== 'settled' &&
+                request.descriptor?.requestId &&
+                request.descriptor.chatId === chatId,
+              )
+              const questionnaireRequest = currentRequests.find(
+                (request) => request.descriptor?.kind === 'questionnaire',
+              )?.descriptor
+              if (
+                questionnaireRequest?.requestId &&
+                Array.isArray(questionnaireRequest.questions) &&
+                coreRuntimeRef.current === id
+              ) {
+                const questionnaire = {
+                  requestId: questionnaireRequest.requestId,
+                  chatId,
+                  questions: questionnaireRequest.questions,
+                }
                 coreQuestionnaireRef.current = questionnaire
                 setCoreQuestionnaire(questionnaire)
                 setPreviewOpen(true)
               }
-            }).catch(() => undefined)
+              const otherInputs = currentRequests.flatMap((request) => {
+                const descriptor = request.descriptor
+                if (
+                  !descriptor?.requestId ||
+                  descriptor.kind === 'questionnaire' ||
+                  descriptor.chatId === undefined
+                ) {
+                  return []
+                }
+                return [{
+                  requestId: descriptor.requestId,
+                  chatId: descriptor.chatId,
+                  kind: descriptor.kind || 'unknown',
+                  toolName: descriptor.toolName,
+                  toolDescription: descriptor.toolDescription,
+                  inputPreview: descriptor.inputPreview,
+                  allowAlways: descriptor.allowAlways,
+                }]
+              })
+              if (coreRuntimeRef.current === id) {
+                updateCorePendingInputs(() => otherInputs)
+              }
+            }).catch((error) => {
+              console.warn('[agent-stream] Could not restore pending Core input', {
+                chatId,
+                error,
+              })
+            })
           }
           let appId = coreAppRef.current
           if (client && chatId) void client.invoke('distributed-machine:subscribe', [{ protocolVersion: 1, machineId: 'chat_stream', encodedKey: { chatId } }], id).catch(() => undefined)
@@ -2242,11 +3152,15 @@ export default function DashboardPage() {
       }
       if (frame.channel === 'chat:response:end') {
         const payload = frame.payload as { chatId?: number }
-        if (payload.chatId === coreChatRef.current) coreReplyRef.current = coreReplyRef.current.trim()
+        if (payload.chatId === coreChatRef.current) {
+          coreReplyRef.current = coreReplyRef.current.trim()
+          notifyWhenBackgrounded('Response complete', 'Seltra has finished your response.', 'responseAlerts')
+        }
       }
       if (frame.channel === 'chat:response:error') {
         const payload = frame.payload as { chatId?: number; error?: string; message?: string }
         if (payload.chatId === coreChatRef.current) {
+          setCoreFrameError(payload.message || payload.error || 'Core reported an unspecified response error.')
           setSending(false)
           setCoreStartupStatus('')
           coreCompletedIntentRef.current = coreIntentRef.current
@@ -2259,12 +3173,11 @@ export default function DashboardPage() {
             setCoreTodoOutcomeState({ runId: failedRun.id, chatId: coreChatRef.current ?? -1, outcome: 'failed' })
             setResumeProjectAvailable(true)
             const questionnaireFailed = payload.error === 'QUESTIONNAIRE_GENERATION_FAILED'
+            const coreReason = payload.message || payload.error || 'Core reported a response error.'
             persistRunEvent('run.failed', 'build', 'failed', {
               ...(questionnaireFailed ? { code: 'QUESTIONNAIRE_GENERATION_FAILED' } : {}),
               reason: 'core_response_error',
-              message: questionnaireFailed
-                ? 'Seltra could not generate a valid project questionnaire after one retry.'
-                : 'Seltra could not reach the model provider. Check the Core connection and retry.',
+              message: coreReason,
             })
             if (questionnaireFailed) {
               const questionnaire = {
@@ -2286,79 +3199,52 @@ export default function DashboardPage() {
       if (frame.channel === 'distributed-machine:snapshot') {
         const value = frame.payload as { machineId?: string; encodedKey?: { appId?: number; chatId?: number }; encodedState?: { phase?: string; url?: { appUrl?: string }; operationError?: { message?: string }; lastCompletion?: { intentId?: string; outcome?: string; error?: string; targetAppId?: number | null } } }
         if (value.machineId === 'app_run' && value.encodedKey?.appId === coreAppRef.current) {
-          if (value.encodedState?.url?.appUrl) {
+          if (value.encodedState?.phase === 'errored') previewProbeGenerationRef.current += 1
+          if (value.encodedState?.phase !== 'errored' && value.encodedState?.url?.appUrl) {
             const previewUrl = value.encodedState.url.appUrl
-            if (previewProbeUrlRef.current !== previewUrl) {
-              previewProbeUrlRef.current = previewUrl
-              const probeGeneration = ++previewProbeGenerationRef.current
-              const previewHealthTiming = beginRunTiming('preview_health', { previewUrl })
-              setCorePreviewLoaded(false)
-              setAgentStreamPhase('verifying')
-              setCoreStartupStatus('Restoring preview')
-              setPreviewOpen(true)
-              void (async () => {
-                let attempt = 0
-                let documentServerErrors = 0
-                while (probeGeneration === previewProbeGenerationRef.current) {
-                  try {
-                    const probe = await client.probePreview(value.encodedKey!.appId!)
-                    if (probe.ready) {
-                      setCorePreviewUrl(probe.previewUrl ?? previewUrl)
-                      dispatchWorkbench({ type: 'preview-ready', url: previewUrl })
-                      captureWorkbenchEvent({ type: 'preview-ready', url: previewUrl })
-                      setAgentStreamPhase('ready')
-                      setCoreStartupStatus('Preview is ready')
-                      if (previewOverlayTransition({ type: 'preview.ready' })?.action === 'clear') {
-                        setCorePreviewError('')
-                        setCoreConnectionError('')
-                      }
-                      logCorePhase('preview browser path returned 200')
-                      const readyPreviewUrl = probe.previewUrl ?? previewUrl
-                      await persistAppState('app.preview.ready', { status: 'preview_ready', previewUrl: readyPreviewUrl })
-                      await persistRunEvent('preview.ready', 'verifying', undefined, { status: probe.status, previewUrl: readyPreviewUrl })
-                      previewHealthTiming({ status: 'ready', previewUrl: readyPreviewUrl, probeStatus: probe.status, attempts: attempt + 1 })
-                      if (coreRunCompletedRef.current) {
-                        await finalizeRun()
-                      }
-                      return
-                    }
-                    documentServerErrors = probe.status >= 500 ? documentServerErrors + 1 : 0
-                    if (documentServerErrors >= 3) {
-                      setPreviewOverlayError('PREVIEW_DOCUMENT_5XX', 'The app preview returned a server error.')
-                      return
-                    }
-                  } catch {
-                    // Keep the preview surface in its restoring state and retry.
-                  }
-                  attempt += 1
-                  persistRunEvent('preview.restoring', 'verifying', undefined, { attempt })
-                  await new Promise((resolve) => window.setTimeout(resolve, Math.min(10_000, 500 * (2 ** Math.min(attempt - 1, 5)))) )
-                }
-              })()
-            }
+            beginPreviewProbe(value.encodedKey!.appId!, previewUrl)
           }
           if (value.encodedState?.phase === 'errored') {
+            const reason = value.encodedState.operationError?.message ?? 'Core reported that the app preview failed.'
+            setCoreFrameError(reason)
             if (coreRunRef.current) setCoreTodoOutcomeState({ runId: coreRunRef.current.id, chatId: coreChatRef.current ?? -1, outcome: 'failed' })
             setAgentStreamPhase('error')
-            dispatchWorkbench({ type: 'failed', friendlyMessage: 'Something went wrong on our side. Try again.' })
-            captureWorkbenchEvent({ type: 'failed', friendlyMessage: 'Something went wrong on our side. Try again.' })
+            dispatchWorkbench({ type: 'failed', friendlyMessage: reason })
+            captureWorkbenchEvent({ type: 'failed', friendlyMessage: reason })
             setPreviewOpen(true)
             const overlayTransition = previewOverlayTransition({ type: 'preview.failed' })
-            if (overlayTransition?.action === 'set') setPreviewOverlayError(overlayTransition.reason, 'The app preview could not be reached.')
+            if (overlayTransition?.action === 'set') setPreviewOverlayError(overlayTransition.reason, reason)
             setSending(false)
             setCoreStartupStatus('')
-            persistAppState('app.preview.failed', { status: 'failed' })
-            persistRunEvent('preview.failed', 'verify', 'running', { error: value.encodedState.operationError?.message ?? 'Preview failed to start.' })
+            void persistAppState('app.preview.failed', { status: 'building' })
+            recordPreviewFailure({ error: reason })
+            coreRunRef.current = undefined
             console.warn('[agent-stream] app preview failed; technical details are in Core logs')
           }
         }
         if (value.machineId === 'chat_stream' && value.encodedKey?.chatId === coreChatRef.current && value.encodedState?.lastCompletion?.outcome && value.encodedState.lastCompletion.intentId === coreIntentRef.current && value.encodedState.lastCompletion.intentId !== coreCompletedIntentRef.current) {
           const completion = value.encodedState.lastCompletion
-          if (completion.outcome === 'completed' && !coreQuestionnaireRef.current && !coreBlueprintRef.current) setAgentStreamPhase(corePreviewUrl ? 'ready' : 'planReady')
+          const completionOutcome = completion.outcome
+          if (typeof completionOutcome !== 'string') {
+            console.warn('[agent-stream] Core completion snapshot omitted its outcome.')
+            return
+          }
+          if (completion.outcome === 'errored' || completion.outcome === 'cancelled' || completion.outcome === 'stopped') previewProbeGenerationRef.current += 1
           setCoreStartupStatus('')
           coreCompletedIntentRef.current = completion.intentId
           const completedRun = coreRunRef.current
           const awaitingUser = completion.outcome === 'completed' && Boolean(coreQuestionnaireRef.current || coreBlueprintRef.current)
+          const terminalFailure = terminalCoreFailure({
+            outcome: completionOutcome,
+            hasBlueprint: Boolean(coreBlueprintRef.current),
+            hasSource: coreAppSourceWrittenRef.current || coreSourceEditsRef.current > 0 || Boolean(corePreviewUrlRef.current),
+            awaitingUser,
+            error: completion.error ? String(completion.error).slice(0, 500) : [...coreToolFailuresRef.current.values()].at(-1),
+          })
+          if (terminalFailure) previewProbeGenerationRef.current += 1
+          if (completion.outcome === 'completed' && !awaitingUser && !terminalFailure) setAgentStreamPhase(corePreviewUrl ? 'ready' : 'planReady')
+          if (terminalFailure) setCoreFrameError(terminalFailure.reason)
+          coreBuildActiveRef.current = false
           if (completedRun) {
             if (awaitingUser) {
               setSending(false)
@@ -2369,14 +3255,14 @@ export default function DashboardPage() {
                 window.clearInterval(coreRunHeartbeatRef.current)
                 coreRunHeartbeatRef.current = undefined
               }
-              const terminalType = completion.outcome === 'cancelled' ? 'run.stopped' : completion.outcome === 'completed' ? 'run.worker.completed' : 'run.failed'
-              const state = completion.outcome === 'completed' ? 'running' : completion.outcome === 'cancelled' ? 'stopped' : 'failed'
+              const terminalType = completion.outcome === 'cancelled' ? 'run.stopped' : terminalFailure ? 'run.failed' : 'run.worker.completed'
+              const state = completion.outcome === 'cancelled' ? 'stopped' : terminalFailure ? 'failed' : 'running'
               const workerEvent = persistRunEvent(terminalType, 'verify', state, {
                 chatId: coreChatRef.current,
                 outcome: completion.outcome,
-                error: completion.error ? 'Build could not be completed.' : null,
-              }, completion.outcome === 'completed')
-              if (completion.outcome === 'completed') {
+                error: terminalFailure?.reason ?? completion.error ?? null,
+              }, completion.outcome === 'completed' && !terminalFailure)
+              if (completion.outcome === 'completed' && !terminalFailure) {
                 void workerEvent.then(() => {
                   coreRunCompletedRef.current = true
                   if (corePreviewUrlRef.current) return finalizeRun()
@@ -2394,8 +3280,15 @@ export default function DashboardPage() {
                   }
                 })
               }
-              if (completion.outcome === 'completed') {
+              if (completion.outcome === 'completed' && !terminalFailure) {
                 setPreviewOpen(true)
+                if (!corePreviewUrlRef.current) void recoverMissedPreview()
+                else {
+                  // The preview has been live during the build; show the finished app, not a mid-build error.
+                  setCorePreviewError('')
+                  setCoreConnectionError('')
+                  setPreviewReloadKey((key) => key + 1)
+                }
                 const toneKey = `${coreChatRef.current ?? 'chat'}:${coreRuntimeRef.current ?? 'runtime'}`
                 if (completionTonePlayedForRef.current !== toneKey) {
                   completionTonePlayedForRef.current = toneKey
@@ -2412,9 +3305,19 @@ export default function DashboardPage() {
                   name: coreBlueprintRef.current?.appName,
                 })
               }
-              if (completion.outcome === 'errored') persistAppState('app.build.failed', { status: 'failed', errorCode: 'BUILD_FAILED', errorDetail: 'The build failed. See the run event log for diagnostics.' })
+              if (terminalFailure) {
+                setResumeProjectAvailable(true)
+                setAgentStreamPhase('error')
+                dispatchWorkbench({ type: 'failed', friendlyMessage: terminalFailure.reason })
+                captureWorkbenchEvent({ type: 'failed', friendlyMessage: terminalFailure.reason })
+                persistAppState('app.build.failed', {
+                  status: 'failed',
+                  errorCode: completion.outcome === 'completed' ? 'CORE_NO_OUTPUT' : 'BUILD_FAILED',
+                  errorDetail: terminalFailure.reason,
+                })
+              }
               if (completion.outcome === 'stopped') persistAppState('app.build.stopped', { status: 'stopped' })
-              if (completion.outcome !== 'completed') {
+              if (completion.outcome !== 'completed' || terminalFailure) {
                 if (completedRun) setCoreTodoOutcomeState({ runId: completedRun.id, chatId: coreChatRef.current ?? -1, outcome: 'failed' })
                 setCoreStartupStatus('')
                 coreRunFinalizationRef.current = undefined
@@ -2426,9 +3329,9 @@ export default function DashboardPage() {
           }
           const visibleReply = projectAssistantStreamText(coreReplyRef.current)
           if (visibleReply && !awaitingUser) void saveMessage(coreDashboardConversationRef.current, 'assistant', visibleReply)
-          if (completion.outcome === 'errored') {
-            dispatchWorkbench({ type: 'failed', friendlyMessage: 'Something went wrong on our side. Try again.' })
-            captureWorkbenchEvent({ type: 'failed', friendlyMessage: 'Something went wrong on our side. Try again.' })
+          if (terminalFailure) {
+            dispatchWorkbench({ type: 'failed', friendlyMessage: terminalFailure.reason })
+            captureWorkbenchEvent({ type: 'failed', friendlyMessage: terminalFailure.reason })
             console.warn('[agent-stream] build completion failed; technical details are in Core logs')
             setAgentStreamPhase('error')
           }
@@ -2440,12 +3343,12 @@ export default function DashboardPage() {
             }
             toast.message('Build stopped.')
           }
-          if (completion.outcome === 'completed' && !awaitingUser && !coreReplyRef.current.trim()) {
+          if (completion.outcome === 'completed' && !terminalFailure && !awaitingUser && !coreReplyRef.current.trim()) {
             const fallback = 'Core finished this run without a response message. Check your preview or send another prompt to continue.'
             updateCoreAssistantMessage(fallback)
             void saveMessage(coreDashboardConversationRef.current, 'assistant', fallback)
           }
-          if (completion.outcome === 'completed' && completion.targetAppId && coreBlueprintRef.current?.chatId !== value.encodedKey?.chatId) {
+          if (completion.outcome === 'completed' && !terminalFailure && completion.targetAppId && coreBlueprintRef.current?.chatId !== value.encodedKey?.chatId) {
             const appId = completion.targetAppId
             coreAppRef.current = appId
             void (async () => {
@@ -2471,7 +3374,10 @@ export default function DashboardPage() {
         return
       }
       setCoreGatewayError(message)
-    }, restoreWorkspaceBeforeConnect)
+    }, restoreWorkspaceBeforeConnect, () => {
+      coreLastFrameAtRef.current = Date.now()
+      setCoreWatchdog((current) => current?.status === 'stalled' ? null : current)
+    })
     coreEventsRef.current = events
     events.connect()
     return () => {
@@ -2491,6 +3397,42 @@ export default function DashboardPage() {
     }
   }, [])
 
+  // The project card's thumbnail used to depend on a Playwright QA event that sandbox builds never
+  // send, so finished apps showed an initials placeholder. Take it from the live preview instead.
+  const heroSnapshotMissing = Boolean(activeStore?.id && !(activeStore.dashboardApp?.heroSnapshotUrl || activeStore.heroSnapshotUrl))
+  persistHeroSnapshotRef.current = (dataUrl: string) => {
+    const projectId = activeStore?.id
+    const coreAppId = coreAppRef.current
+    if (!projectId || typeof coreAppId !== 'number') return
+    void apiFetch<{ url: string; updatedAt?: string }>(`/api/v5/seltra/store/${encodeURIComponent(projectId)}/hero-snapshot`, {
+      method: 'POST',
+      body: JSON.stringify({ snapshotUrl: dataUrl, coreAppId }),
+    }).then(({ data, error }) => {
+      if (error || !data?.url) return
+      const heroSnapshotUpdatedAt = data.updatedAt ?? new Date().toISOString()
+      const withHero = <T extends { coreAppId?: number }>(app: T) => app.coreAppId === coreAppId ? { ...app, heroSnapshotUrl: data.url, heroSnapshotUpdatedAt } : app
+      setStores((current) => current.map((store) => store.id !== projectId ? store : {
+        ...store,
+        heroSnapshotUrl: data.url,
+        heroSnapshotUpdatedAt,
+        dashboardApp: store.dashboardApp ? withHero(store.dashboardApp) : store.dashboardApp,
+        apps: store.apps?.map(withHero),
+      }))
+    }).catch(() => undefined)
+  }
+  useEffect(() => {
+    if (!corePreviewLoaded || !corePreviewUrl || sending || !heroSnapshotMissing || heroCaptureAttemptedRef.current === corePreviewUrl) return
+    const timer = window.setTimeout(() => {
+      const frame = corePreviewFrameRef.current
+      if (!frame?.contentWindow) return
+      heroCaptureAttemptedRef.current = corePreviewUrl
+      const requestId = crypto.randomUUID()
+      heroCaptureRequestRef.current = requestId
+      try { frame.contentWindow.postMessage({ type: 'dyad-take-screenshot', requestId }, new URL(corePreviewUrl).origin) } catch { heroCaptureRequestRef.current = undefined }
+    }, 4_000)
+    return () => window.clearTimeout(timer)
+  }, [corePreviewLoaded, corePreviewUrl, sending, heroSnapshotMissing])
+
   const clearPendingAttachment = useCallback(() => {
     setPendingAttachment((current) => {
       revokeAttachmentPreview(current)
@@ -2499,6 +3441,30 @@ export default function DashboardPage() {
   }, [])
 
   useEffect(() => { if (sending) setSidebarOpen(false) }, [sending])
+  // Reveal the restored thread in one go: once messages are in (or after a failsafe), drop the skeleton and
+  // land on the latest message.
+  useEffect(() => {
+    if (!workbenchRestoring) return
+    const failsafe = window.setTimeout(() => setWorkbenchRestoring(false), 9000)
+    let reveal: number | undefined
+    if (msgs.length > 0) reveal = window.setTimeout(() => setWorkbenchRestoring(false), 450)
+    return () => { window.clearTimeout(failsafe); if (reveal) window.clearTimeout(reveal) }
+  }, [workbenchRestoring, msgs.length])
+  useEffect(() => {
+    if (workbenchRestoring) return
+    const frame = window.requestAnimationFrame(() => { const viewport = scrollRef.current; if (viewport) viewport.scrollTop = viewport.scrollHeight })
+    return () => window.cancelAnimationFrame(frame)
+  }, [workbenchRestoring])
+  // Once per finished build: soft chime (and a desktop notification if the tab is in the background),
+  // only for merchants who opted in. Declared here, above the component's early returns, so the hook
+  // count is the same on every render.
+  const finishNotifiedRef = useRef('')
+  useEffect(() => {
+    if (agentStreamPhase !== 'ready' || sending || !workflowRunId || !corePreviewLoaded || !corePreviewUrl) return
+    if (finishNotifiedRef.current === workflowRunId) return
+    finishNotifiedRef.current = workflowRunId
+    notifyBuildFinished(localStorage, user?.id, (workflowBlueprint ?? coreBlueprint)?.appName ?? '')
+  }, [agentStreamPhase, sending, workflowRunId, corePreviewLoaded, corePreviewUrl, user?.id, workflowBlueprint, coreBlueprint])
 
   useEffect(() => {
     if (activityPhase === 'idle') {
@@ -2557,7 +3523,6 @@ export default function DashboardPage() {
       resolvedUser = {
         id: u.id, email: u.email,
         name: m.full_name || m.name || u.name || u.email?.split('@')[0] || '',
-        avatar: m.avatar_url || m.picture || `https://api.dicebear.com/7.x/bottts/svg?seed=${u.email}`,
         joinedAt: u.created_at || u.createdAt,
         plan: (u.plan === 'premium' ? 'premium' : 'free') as 'free' | 'premium',
       }
@@ -2565,7 +3530,7 @@ export default function DashboardPage() {
     }
 
     const init = async () => {
-      const profileResult = await fetchSeltraAuthMe<{ user?: { merchantProfile?: typeof merchantProfile; dismissedAnnouncements?: string[] } & Partial<UserRecord> }>()
+      const profileResult = await fetchSeltraAuthMe<{ user?: { merchantProfile?: typeof merchantProfile; dismissedAnnouncements?: string[]; preferences?: Record<string, unknown> } & Partial<UserRecord> }>()
       setAnnouncementVisible(Boolean(profileResult.data.user && !profileResult.data.user.dismissedAnnouncements?.includes(CURRENT_ANNOUNCEMENT_VERSION)))
       if (profileResult.data.user?.merchantProfile) setMerchantProfile(profileResult.data.user.merchantProfile)
       const profileUser = profileResult.data.user
@@ -2575,9 +3540,9 @@ export default function DashboardPage() {
           id: profileUser.id || resolvedUser?.id,
           email: profileUser.email || resolvedUser?.email || '',
           name: metadata.full_name || metadata.name || profileUser.name || resolvedUser?.name || profileUser.email?.split('@')[0] || '',
-          avatar: metadata.avatar_url || metadata.picture || resolvedUser?.avatar || (profileUser.email ? `https://api.dicebear.com/7.x/bottts/svg?seed=${profileUser.email}` : ''),
           joinedAt: profileUser.created_at || profileUser.createdAt || resolvedUser?.joinedAt,
           plan: profileUser.plan === 'premium' ? 'premium' : resolvedUser?.plan || 'free',
+          preferences: profileUser.preferences,
         })
       }
       const pending = await takePendingBuild().catch(() => null)
@@ -2597,7 +3562,7 @@ export default function DashboardPage() {
         preferredStore = null
       }
       setStoresLoading(true)
-      const { data } = await apiFetch<StoreData[]>('/api/v5/seltra/store')
+      const { data } = await fetchStoreList()
       const fromApi = Array.isArray(data) ? data : []
       const showPreviewStores = DEV_PREVIEW && fromApi.length === 0 && new URLSearchParams(window.location.search).get('preview') === 'stores'
       const existing = showPreviewStores ? DEV_PREVIEW_STORES : fromApi
@@ -2646,18 +3611,42 @@ export default function DashboardPage() {
     void init()
   }, [router]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  const runEventStream = useRunEventStream({
+    runId: workflowRunId,
+    sending,
+    fetchSnapshot: async (runId) => (await apiFetch<{ events?: PersistedRunEvent[] }>(`/api/v5/runs/${encodeURIComponent(runId)}/snapshot`, { cache: 'no-store' })).data?.events ?? [],
+    connect: async (runId, lastSeq, signal) => {
+      const headers = new Headers({ Accept: 'text/event-stream', 'Cache-Control': 'no-cache' })
+      const token = getToken()
+      if (token) headers.set('Authorization', `Bearer ${token}`)
+      if (lastSeq) headers.set('Last-Event-ID', String(lastSeq))
+      return fetchWithSeltraAuth(`/api/v5/runs/${encodeURIComponent(runId)}/events`, { headers, signal, cache: 'no-store' })
+    },
+    onEvent: (event) => {
+      if (event.type === 'preview_state' && event.payload.state === 'ready' && previewOpenedForRunRef.current !== event.runId) {
+        previewOpenedForRunRef.current = event.runId
+        setPreviewOpen(true)
+      }
+    },
+  })
+  runEventStreamRef.current = runEventStream
+  const workflowEvents = runEventStream.events
+  const workflowEventCount = workflowEvents.length
+  const workflowLastSeq = workflowEvents.at(-1)?.seq
+  const activeRunProjectId = storeIdOf(activeStore)
+
   useEffect(() => {
     const viewport = scrollRef.current
     if (!viewport) return
     if (shouldFollowStreamRef.current) viewport.scrollTo({ top: viewport.scrollHeight, behavior: 'auto' })
     else setHasNewActivity(true)
-  }, [msgs])
+  }, [msgs, workflowEventCount, workflowLastSeq])
 
   useEffect(() => {
     let cancelled = false
     let inFlight = false
     const loadCredits = async () => {
-      if (cancelled || inFlight || sending || buildId) return
+      if (cancelled || inFlight || sending || buildId || document.visibilityState !== 'visible') return
       inFlight = true
       let data: { used: number; limit: number; balance: number; resetsAt: string } | null = null
       try {
@@ -2667,25 +3656,31 @@ export default function DashboardPage() {
       setCredits((current) => current?.balance === data.balance && current.limit === data.limit && current.resetsAt === data.resetsAt ? current : data)
     }
     void loadCredits()
-    const timer = window.setInterval(() => { void loadCredits() }, 30000)
-    return () => { cancelled = true; window.clearInterval(timer) }
+    const timer = window.setInterval(() => { void loadCredits() }, 300_000)
+    const refreshOnVisible = () => { if (document.visibilityState === 'visible') void loadCredits() }
+    document.addEventListener('visibilitychange', refreshOnVisible)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', refreshOnVisible)
+    }
   }, [sending, buildId, user?.id])
 
   useEffect(() => {
     if (!coreWorkspaceOpened) return
-    const projectId = storeIdOf(activeStore)
+    const projectId = activeRunProjectId
     if (coreRunProjectRef.current !== projectId) {
       coreRunProjectRef.current = projectId
-      coreRunRef.current = undefined
-      coreTodoProgressRef.current = undefined
-      setCoreTodoOutcomeState(null)
-      setWorkflowRunId('')
-      workflowEventsRef.current = []
-      setWorkflowEvents([])
-      setSending(false)
-      if (coreRunHeartbeatRef.current) {
-        window.clearInterval(coreRunHeartbeatRef.current)
-        coreRunHeartbeatRef.current = undefined
+      if (localRunProjectRef.current?.projectId !== projectId) {
+        coreRunRef.current = undefined
+        coreTodoProgressRef.current = undefined
+        setCoreTodoOutcomeState(null)
+        setWorkflowRunId('')
+        setSending(false)
+        if (coreRunHeartbeatRef.current) {
+          window.clearInterval(coreRunHeartbeatRef.current)
+          coreRunHeartbeatRef.current = undefined
+        }
       }
     }
     if (!projectId) return
@@ -2695,23 +3690,32 @@ export default function DashboardPage() {
     let cancelled = false
     void apiFetch<{ id: string; state: string; events?: PersistedRunEvent[] }>(`/api/v5/projects/${encodeURIComponent(projectId)}/active-run`).then(({ data }) => {
       if (cancelled) return
+      const localRun = localRunProjectRef.current
+      if (localRun?.projectId === projectId && (!data?.id || data.id !== localRun.runId)) return
       if (!data?.id) {
         coreRunRef.current = undefined
         setWorkflowRunId('')
-        workflowEventsRef.current = []
-        setWorkflowEvents([])
         setSending(false)
         setResumeProjectAvailable(false)
         return
       }
-      coreRunRef.current = { id: data.id, idempotencyKey: '' }
+      coreRunRef.current = { id: data.id, idempotencyKey: '', startedAt: Date.now() }
       flushPendingBrowserQaRef.current()
       setWorkflowRunId(data.id)
       const eventOutcome = runTodoOutcome(data.events)
-      if (data.state === 'stopped' || data.state === 'interrupted' || data.state === 'paused_no_credits' || data.state === 'failed') {
+      // A non-terminal run that has gone silent has no live worker (for example the stack was
+      // restarted near the end of a build). Restore it as interrupted instead of "Working".
+      const silentRun = isRunSilent(data.state, data.events)
+      if (silentRun || data.state === 'stopped' || data.state === 'interrupted' || data.state === 'paused_no_credits' || data.state === 'failed') {
         setCoreTodoOutcomeState({ runId: data.id, chatId: coreChatRef.current ?? -1, outcome: eventOutcome ?? 'failed' })
         setSending(false)
         setCoreStartupStatus('')
+        if (data.state === 'failed' && data.events?.some((event) => event.type === 'run.failed')) {
+          const message = 'Seltra could not complete this request. Review the run details and retry to continue.'
+          dispatchWorkbench({ type: 'failed', friendlyMessage: message })
+          captureWorkbenchEvent({ type: 'failed', friendlyMessage: message })
+          setAgentStreamPhase('error')
+        }
         const todoSnapshot = latestRunTodoSnapshot(data.events)
         if (todoSnapshot) {
           const restored = { chatId: todoSnapshot.chatId ?? coreChatRef.current ?? -1, todos: todoSnapshot.todos }
@@ -2752,7 +3756,7 @@ export default function DashboardPage() {
         coreRunHeartbeatRef.current = undefined
       }
     }
-  }, [activeStore, coreWorkspaceOpened])
+  }, [activeRunProjectId, coreWorkspaceOpened])
 
   useEffect(() => {
     if (!sending || !coreRunRef.current?.id) return
@@ -2779,6 +3783,12 @@ export default function DashboardPage() {
           coreRunHeartbeatRef.current = undefined
           setSending(false)
           setCoreStartupStatus('')
+          if (data.state === 'failed' && data.events?.some((event) => event.type === 'run.failed')) {
+            const message = 'Seltra could not complete this request. Review the run details and retry to continue.'
+            dispatchWorkbench({ type: 'failed', friendlyMessage: message })
+            captureWorkbenchEvent({ type: 'failed', friendlyMessage: message })
+            setAgentStreamPhase('error')
+          }
           setCoreTodoOutcomeState({ runId, chatId: coreChatRef.current ?? -1, outcome: runTodoOutcome(data.events) ?? 'failed' })
           const todoSnapshot = latestRunTodoSnapshot(data.events)
           if (todoSnapshot) {
@@ -2815,91 +3825,13 @@ export default function DashboardPage() {
     void inspectRun()
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible') void inspectRun()
-    }, 15000)
+    }, 60000)
     return () => { cancelled = true; window.clearInterval(timer) }
   }, [sending, coreRunRef.current?.id])
 
-  useEffect(() => {
-    const runId = workflowRunId
-    if (!runId || !sending) return
-    let stopped = false
-    let lastSeq = workflowEventsRef.current.at(-1)?.seq ?? 0
-    let retryDelay = 500
-    const consume = async () => {
-      while (!stopped) {
-        const controller = new AbortController()
-        let connectedAt: number | undefined
-        try {
-          const token = getToken()
-          const headers = new Headers({ Accept: 'text/event-stream', 'Cache-Control': 'no-cache' })
-          if (token) headers.set('Authorization', `Bearer ${token}`)
-          if (lastSeq) headers.set('Last-Event-ID', String(lastSeq))
-          const response = await fetchWithSeltraAuth(`/api/v5/runs/${encodeURIComponent(runId)}/events`, { headers, signal: controller.signal, cache: 'no-store' })
-          if (!response.ok || !response.body) throw new Error('Run updates are reconnecting.')
-          const reader = response.body.getReader()
-          const decoder = new TextDecoder()
-          let buffer = ''
-          while (!stopped) {
-            let readTimeout: number | undefined
-            const read = await Promise.race([
-              reader.read(),
-              new Promise<never>((_, reject) => {
-                readTimeout = window.setTimeout(() => reject(new Error('Run stream heartbeat timed out.')), 30000)
-              }),
-            ]).finally(() => {
-              if (readTimeout !== undefined) window.clearTimeout(readTimeout)
-            })
-            const { value, done } = read
-            if (done) break
-            buffer += decoder.decode(value, { stream: true })
-            const blocks = buffer.split(/\r?\n\r?\n/)
-            buffer = blocks.pop() ?? ''
-            for (const block of blocks) {
-              const eventName = block.split(/\r?\n/).find((line) => line.startsWith('event:'))?.slice(6).trim()
-              if (eventName === 'heartbeat') {
-                connectedAt ??= Date.now()
-                if (Date.now() - connectedAt >= 30_000) retryDelay = 500
-                continue
-              }
-              const data = block.split(/\r?\n/).filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trim()).join('\n')
-              if (!data) continue
-              try {
-                const parsed: unknown = JSON.parse(data)
-                if (!isWorkflowEvent(parsed) || parsed.runId !== runId || parsed.seq <= lastSeq) continue
-                connectedAt ??= Date.now()
-                if (Date.now() - connectedAt >= 30_000) retryDelay = 500
-                if (lastSeq && parsed.seq !== lastSeq + 1) {
-                  await reader.cancel()
-                  controller.abort()
-                  break
-                }
-                lastSeq = parsed.seq
-                workflowEventsRef.current = applyWorkflowEvent(workflowEventsRef.current, parsed)
-                setWorkflowEvents(workflowEventsRef.current)
-                if (parsed.type === 'preview_state' && parsed.payload.state === 'ready' && previewOpenedForRunRef.current !== runId) {
-                  previewOpenedForRunRef.current = runId
-                  setPreviewOpen(true)
-                }
-              } catch { /* Ignore heartbeats and malformed frames; reconnect resumes at the last valid sequence. */ }
-            }
-          }
-          controller.abort()
-        } catch {
-          controller.abort()
-        }
-        if (!stopped) await new Promise((resolve) => window.setTimeout(resolve, Math.round(retryDelay * (0.75 + Math.random() * 0.5))))
-        retryDelay = Math.min(retryDelay * 2, 8000)
-      }
-    }
-    void consume()
-    return () => {
-      stopped = true
-    }
-  }, [sending, workflowRunId])
-
   const loadStores = useCallback(async () => {
     setStoresLoading(true)
-    const { data } = await apiFetch<StoreData[]>('/api/v5/seltra/store')
+    const { data } = await fetchStoreList()
     const stores = Array.isArray(data) ? data : []
     if (Array.isArray(data)) setStores(stores)
     setStoresLoading(false)
@@ -2908,16 +3840,16 @@ export default function DashboardPage() {
   useEffect(() => {
     if (!getToken()) return
     const reloadOnReturn = () => {
-      if (document.visibilityState === 'visible') void loadStores()
+      if (!sending && document.visibilityState === 'visible') void loadStores()
     }
     window.addEventListener('focus', reloadOnReturn)
     document.addEventListener('visibilitychange', reloadOnReturn)
-    void loadStores()
+    if (!sending) void loadStores()
     return () => {
       window.removeEventListener('focus', reloadOnReturn)
       document.removeEventListener('visibilitychange', reloadOnReturn)
     }
-  }, [loadStores])
+  }, [loadStores, sending])
 
   const dismissAnnouncement = useCallback(() => {
     setAnnouncementVisible(false)
@@ -3064,6 +3996,7 @@ export default function DashboardPage() {
   const sendToAgent = useCallback(async (storeId: string, message: string, options?: { hasAttachments?: boolean; operation?: 'image-update' | 'generic'; signal?: AbortSignal }) => {
     const token = getToken()
     const signal = options?.signal
+    const language = assistantLanguage()
     if (signal?.aborted || stoppedRef.current) return ''
     setMsgs((prev) => [...prev, { role: 'assistant', content: '' }])
     let streamedReply = ''
@@ -3074,7 +4007,7 @@ export default function DashboardPage() {
       const res = await fetch(`${API_BASE}/api/v5/seltra/agent/stream`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Request-ID': requestId, ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-        body: JSON.stringify({ storeId, message, conversationId: convId, hasAttachments: options?.hasAttachments }),
+        body: JSON.stringify({ storeId, message, conversationId: convId, hasAttachments: options?.hasAttachments, language }),
         signal,
       })
       if (signal?.aborted || stoppedRef.current) return ''
@@ -3122,7 +4055,7 @@ export default function DashboardPage() {
     if (signal?.aborted || stoppedRef.current) return ''
     const { data, aborted } = await apiFetch<{ reply?: string; message?: string; conversationId?: string }>(
       '/api/v5/seltra/agent/message',
-      { method: 'POST', body: JSON.stringify({ storeId, message, conversationId: convId, hasAttachments: options?.hasAttachments }), signal }
+      { method: 'POST', body: JSON.stringify({ storeId, message, conversationId: convId, hasAttachments: options?.hasAttachments, language }), signal }
     )
     if (aborted || stoppedRef.current) return ''
    if (data?.conversationId) setConvId(data.conversationId)
@@ -3217,6 +4150,8 @@ export default function DashboardPage() {
   const runCorePrompt = async (text: string, requestedMode: 'build' | 'plan' | 'chat', store: StoreData, stagedFiles: File[] = [], resumeExistingChat = false, optimistic = false) => {
     if (corePromptInFlightRef.current) return
     corePromptInFlightRef.current = true
+    coreAppSourceWrittenRef.current = false
+    coreSourceEditsRef.current = 0
     completionTonePlayedForRef.current = ''
     unlockCompletionTone()
     const tenantId = store.id
@@ -3263,7 +4198,12 @@ export default function DashboardPage() {
     }
     shouldFollowStreamRef.current = true
     setHasNewActivity(false)
+    setWorkflowRunId('')
+    setClientRunSteps([])
+    setCoreWatchdogAcceptedRunId('')
     setSending(true)
+    logCorePhase('prompt submitted')
+    logCorePhase('project create')
     setAgentStreamPhase('submitted')
     setCoreStartupStatus('')
     setCoreUnderstanding('')
@@ -3290,6 +4230,8 @@ export default function DashboardPage() {
     const userMessageCreatedAt = new Date().toISOString()
     const row = { role: 'user' as const, content: `${text}${otherFiles.length ? `${text ? '\n' : ''}Attached: ${otherFiles.map((file) => file.name).join(', ')}` : ''}`, attachments: imageAttachments, createdAt: userMessageCreatedAt }
     coreReplyRef.current = ''
+    setCoreFrameError('')
+    setCoreNoResponse(false)
     if (!optimistic) setMsgs((current) => {
       coreMessageRef.current = current.length + 1
       return [...current, row, { role: 'assistant', content: '' }]
@@ -3297,6 +4239,59 @@ export default function DashboardPage() {
     setCoreFiles([])
     let dispatchRunIdForCatch: string | undefined
     let coreDispatchAccepted = false
+    const runKey = crypto.randomUUID()
+    const previousRunId = resumeExistingChat ? coreRunRef.current?.id : undefined
+    const runStartPromise = (async () => {
+      return previousRunId
+        ? apiFetch<{ id: string }>(`/api/v5/runs/${encodeURIComponent(previousRunId)}/continue`, { method: 'POST' })
+        : apiFetch<{ id: string }>(`/api/v5/runs`, {
+          method: 'POST',
+          headers: { 'Idempotency-Key': runKey },
+          body: JSON.stringify({ projectId: tenantId, workspaceId: user?.id, idempotencyKey: runKey }),
+        })
+    })()
+    void runStartPromise.then((runStart) => {
+      if (!runStart.data?.id) return
+      dispatchRunIdForCatch = runStart.data.id
+      localRunProjectRef.current = { projectId: tenantId, runId: runStart.data.id }
+      setWorkflowRunId(runStart.data.id)
+      if (previousRunId) return
+      coreRunRef.current = { id: runStart.data.id, idempotencyKey: runKey, startedAt: Date.now() }
+      setCoreStartupStatus('Preparing workspace')
+      void apiFetch(`/api/v5/runs/${encodeURIComponent(runStart.data.id)}/events`, {
+        method: 'POST',
+        body: JSON.stringify({
+          type: 'phase.changed',
+          phase: 'preparing',
+          agent: 'supervisor',
+          eventKey: crypto.randomUUID(),
+          state: 'queued',
+          payload: {
+            status: 'Preparing workspace',
+            ...(coreClientRef.current?.traceId
+              ? { coreTraceId: coreClientRef.current.traceId }
+              : {}),
+          },
+        }),
+      }).then(({ error }) => {
+        if (error) console.warn('[builder] Could not persist queued run status', { runId: runStart.data!.id, error })
+      })
+    }).catch(() => undefined)
+    let dashboardConversationId = coreDashboardConversationRef.current
+    const dashboardConversationPromise = (async () => {
+      if (dashboardConversationId) return dashboardConversationId
+      const createdConversation = await createConversation(text || store.name)
+      if (createdConversation.error || !createdConversation.data) throw new Error(createdConversation.error || 'Could not save this conversation.')
+      dashboardConversationId = createdConversation.data.id
+      logCorePhase('dashboard conversation ready')
+      coreDashboardConversationRef.current = dashboardConversationId
+      setConvId(dashboardConversationId)
+      setConversations((current) => [createdConversation.data!, ...current])
+      return dashboardConversationId
+    })()
+    void dashboardConversationPromise
+      .then((conversationId) => saveMessage(conversationId, 'user', row.content))
+      .catch(() => toast.error('Seltra could not sync this conversation yet. Your request is still being prepared.'))
     try {
       const runtimeStarted = Date.now()
       // The gateway can spend several minutes starting a tenant runtime
@@ -3387,7 +4382,11 @@ export default function DashboardPage() {
         const proposedProjectName = localStorage.getItem(`seltra:core:project-title:${tenantId}`)?.slice(0, 48)
         const created = await client.invoke<{ app: { id: number; name: string }; chatId: number }>('create-app', [{ name: proposedProjectName || store.name || 'Seltra App', initialChatMode: coreMode }], runtime)
         if (!created?.app || !Number.isSafeInteger(created.app.id) || created.app.id <= 0 || !Number.isSafeInteger(created.chatId) || created.chatId <= 0) {
-          throw new Error('Seltra created an app but returned an invalid app or chat record. Refresh the workspace and try again.')
+          const responseShape = created && typeof created === 'object'
+            ? { keys: Object.keys(created), appType: typeof created.app, appIdType: typeof created.app?.id, chatIdType: typeof created.chatId }
+            : { responseType: typeof created }
+          console.warn('[builder] Core create-app returned an invalid response shape', { projectId: tenantId, ...responseShape })
+          throw Object.assign(new Error('Seltra created an app but returned an invalid app or chat record. Refresh the workspace and try again.'), { code: 'INVALID_CREATE_APP_RESPONSE' })
         }
         appId = created.app.id
         appName = created.app.name
@@ -3398,6 +4397,10 @@ export default function DashboardPage() {
       if (coreChatRef.current !== chatId) {
         coreQuestionnaireRef.current = null
         setCoreQuestionnaire(null)
+        corePendingInputsRef.current = []
+        setCorePendingInputs([])
+        setCoreGenericEvents([])
+        setCoreWatchdog(null)
         coreTodosRef.current = null
         setCoreTodos(null)
         coreTodoProgressRef.current = undefined
@@ -3409,32 +4412,7 @@ export default function DashboardPage() {
       }
       coreChatRef.current = chatId
       localStorage.setItem(`seltra:core:last-app:${tenantId}`, JSON.stringify({ appId, chatId }))
-      const runKey = crypto.randomUUID()
-      const previousRunId = resumeExistingChat ? coreRunRef.current?.id : undefined
-      // Persist the run concurrently with conversation setup and attachment
-      // serialization. Core dispatch does not need to wait for this request.
-      const runStartPromise = (async () => {
-        const runWorkspace = await getSession()
-        return previousRunId
-          ? apiFetch<{ id: string }>(`/api/v5/runs/${encodeURIComponent(previousRunId)}/continue`, { method: 'POST' })
-          : apiFetch<{ id: string }>(`/api/v5/runs`, {
-            method: 'POST',
-            headers: { 'Idempotency-Key': runKey },
-            body: JSON.stringify({ projectId: tenantId, workspaceId: runWorkspace.creditWorkspaceId ?? runWorkspace.workspaceId, idempotencyKey: runKey }),
-          })
-      })()
-      // The rejection is consumed below after the actor has subscribed.
-      void runStartPromise.catch(() => undefined)
-      let dashboardConversationId = coreDashboardConversationRef.current
-      if (!dashboardConversationId) {
-        const createdConversation = await createConversation(text || appName)
-        if (createdConversation.error || !createdConversation.data) throw new Error(createdConversation.error || 'Could not save this conversation.')
-        dashboardConversationId = createdConversation.data.id
-        logCorePhase('dashboard conversation ready')
-        coreDashboardConversationRef.current = dashboardConversationId
-        setConvId(dashboardConversationId)
-        setConversations((current) => [createdConversation.data!, ...current])
-      }
+      dashboardConversationId = await dashboardConversationPromise
       const serializedAttachments = await Promise.all(
         files.map(async (file) => ({
           name: file.name,
@@ -3487,20 +4465,21 @@ export default function DashboardPage() {
       const runStart = await runStartPromise
       if (!runStart.data?.id) throw new Error(runStart.error || 'Could not save this build run.')
       logCorePhase('run record ready')
-      workflowEventsRef.current = []
-      setWorkflowEvents([])
       coreRunCompletedRef.current = false
+      coreToolFailuresRef.current.clear()
       coreImageFallbacksRef.current.clear()
       coreRunFinalizationRef.current = undefined
-      coreRunRef.current = { id: runStart.data.id, idempotencyKey: runKey }
+      coreRunRef.current = { id: runStart.data.id, idempotencyKey: runKey, startedAt: Date.now() }
+      localRunProjectRef.current = { projectId: tenantId, runId: runStart.data.id }
+      setWorkflowRunId(runStart.data.id)
       coreTodoProgressRef.current = undefined
       setCoreTodoOutcomeState({ runId: runStart.data.id, chatId, outcome: 'running' })
       const workspaceReadyTimer = beginRunTiming('workspace_ready', { runId: runStart.data.id, projectId: tenantId })
-      setWorkflowRunId(runStart.data.id)
       const dispatchRunId = runStart.data.id
+      dispatchRunIdForCatch = dispatchRunId
       const startEvent = await apiFetch(`/api/v5/runs/${encodeURIComponent(dispatchRunId)}/events`, {
         method: 'POST',
-        body: JSON.stringify({ type: 'run.started', phase: 'planning', agent: 'builder', eventKey: crypto.randomUUID(), state: 'running', payload: {} }),
+        body: JSON.stringify({ type: 'run.started', phase: 'planning', agent: 'builder', eventKey: crypto.randomUUID(), state: 'running', payload: { coreTraceId: client.traceId } }),
       })
       if (startEvent.error) console.warn('[builder] Could not persist run start event', { runId: dispatchRunId, error: startEvent.error })
       flushPendingBrowserQaRef.current()
@@ -3510,32 +4489,23 @@ export default function DashboardPage() {
       planTiming({ status: receipt.kind, appId, chatId, runId: dispatchRunId })
       workspaceReadyTimer({ runId: dispatchRunId, projectId: tenantId, status: 'ready' })
       coreDispatchAccepted = true
+      setCoreWatchdogAcceptedRunId(dispatchRunId)
+      setWorkflowRunId(dispatchRunId)
       logCorePhase('prompt received')
       void apiFetch(`/api/v5/runs/${encodeURIComponent(dispatchRunId)}/events`, {
         method: 'POST',
-        body: JSON.stringify({ type: 'phase.changed', phase: 'planning', agent: 'supervisor', eventKey: crypto.randomUUID(), payload: { status: 'Planning your app' } }),
+        body: JSON.stringify({ type: 'phase.changed', phase: 'planning', agent: 'supervisor', eventKey: crypto.randomUUID(), payload: { status: 'Planning your app', coreTraceId: client.traceId } }),
       })
-      dispatchRunIdForCatch = dispatchRunId
       const heartbeat = () => {
         if (coreRunRef.current?.id !== dispatchRunId) return
         void apiFetch(`/api/v5/runs/${encodeURIComponent(dispatchRunId)}/events`, {
           method: 'POST', cache: 'no-store',
-          body: JSON.stringify({ type: 'run.heartbeat', payload: { chatId, appId, source: 'core_dispatch_pending' } }),
+          body: JSON.stringify({ type: 'run.heartbeat', payload: { chatId, appId, source: 'core_dispatch_pending', coreTraceId: client.traceId } }),
         })
       }
       if (coreRunHeartbeatRef.current) window.clearInterval(coreRunHeartbeatRef.current)
       heartbeat()
       coreRunHeartbeatRef.current = window.setInterval(heartbeat, 5000)
-      if (!resumeExistingChat) {
-        // App prewarm is useful once planning starts, but should not delay the
-        // user's first streamed response or the Core dispatch acknowledgement.
-        logCorePhase('app process start requested')
-        void client.invoke('run-app', [{ appId }], runtime).then(() => {
-          logCorePhase('prewarm RPC accepted')
-        }).catch(() => {
-          console.warn('[builder] The prewarmed app process did not start; see Core runtime diagnostics.', { projectId: tenantId })
-        })
-      }
       corePromptInFlightRef.current = false
       // This heartbeat only covers the RPC acceptance window. Once Core has
       // accepted the intent, Core events own the worker lease; the dashboard
@@ -3546,26 +4516,50 @@ export default function DashboardPage() {
         const acceptedRunId = coreRunRef.current.id
         void apiFetch(`/api/v5/runs/${encodeURIComponent(acceptedRunId)}/events`, {
           method: 'POST',
-          body: JSON.stringify({ type: resumeExistingChat ? 'run.resumed' : 'run.started', phase: 'understand', agent: 'supervisor', eventKey: crypto.randomUUID(), state: 'running', payload: { chatId, appId } }),
+          body: JSON.stringify({ type: resumeExistingChat ? 'run.resumed' : 'run.started', phase: 'understand', agent: 'supervisor', eventKey: crypto.randomUUID(), state: 'running', payload: { chatId, appId, coreTraceId: client.traceId } }),
         }).catch(() => undefined)
       }
       setCoreStartupStatus('')
       setCoreSelectedComponents([])
       if (requestedMode === 'plan') toast.success('Plan request sent to Seltra.')
       else if (requestedMode === 'chat') toast.success('Message sent to Seltra.')
-      void saveMessage(dashboardConversationId, 'user', row.content).catch(() => toast.error('Seltra received your request, but this conversation could not sync yet. Your build is still running.'))
       void appName
     } catch (error) {
       corePromptInFlightRef.current = false
+      const safeError = getSafeErrorDetails(error)
       if (!coreDispatchAccepted) {
+        setCoreWatchdogAcceptedRunId('')
+        setWorkflowRunId('')
         if (coreRunHeartbeatRef.current) window.clearInterval(coreRunHeartbeatRef.current)
         coreRunHeartbeatRef.current = undefined
       }
       if (!coreDispatchAccepted && dispatchRunIdForCatch) {
+        const coreFrameDiagnostics = coreEventsRef.current?.getFrameDiagnostics() ?? []
+        console.warn('[agent-stream] Core WebSocket frame diagnostics', {
+          runId: dispatchRunIdForCatch,
+          coreTraceId: client.traceId,
+          frames: coreFrameDiagnostics,
+        })
         void apiFetch(`/api/v5/runs/${encodeURIComponent(dispatchRunIdForCatch)}/events`, {
           method: 'POST',
-          body: JSON.stringify({ type: 'run.failed', eventKey: crypto.randomUUID(), state: 'failed', payload: { code: 'CORE_DISPATCH_FAILED', reason: 'Seltra could not start this request.' } }),
-        }).catch(() => undefined)
+          body: JSON.stringify({
+            type: 'run.failed',
+            eventKey: crypto.randomUUID(),
+            state: 'failed',
+            payload: {
+              code: 'CORE_DISPATCH_FAILED',
+              reason: safeError.errorMessage || 'Seltra could not start this request.',
+              ...(safeError.errorCode ? { errorCode: safeError.errorCode } : {}),
+              ...(safeError.status ? { status: safeError.status } : {}),
+              coreTraceId: client.traceId,
+              coreFrameDiagnostics,
+            },
+          }),
+        }).then(({ error: persistError }) => {
+          if (persistError) console.warn('[builder] Could not persist the Core dispatch failure', { runId: dispatchRunIdForCatch, error: persistError })
+        }).catch((persistError) => {
+          console.warn('[builder] Could not persist the Core dispatch failure', { runId: dispatchRunIdForCatch, ...getSafeErrorDetails(persistError) })
+        })
         setCoreTodoOutcomeState({ runId: dispatchRunIdForCatch, chatId: coreChatRef.current ?? -1, outcome: 'failed' })
         if (coreRunRef.current?.id === dispatchRunIdForCatch) coreRunRef.current = undefined
       }
@@ -3578,7 +4572,7 @@ export default function DashboardPage() {
         chatId: coreChatRef.current,
         runId: dispatchRunIdForCatch,
         operationId: client.traceId,
-        ...getSafeErrorDetails(error),
+        ...safeError,
       })
       const message = 'Something went wrong on our side. Try again.'
       dispatchWorkbench({ type: 'failed', friendlyMessage: message })
@@ -3740,35 +4734,19 @@ const send = async () => {
     return [...current, { role: 'user', content: text || 'Use the attached files as context for my app.', attachments, createdAt }, { role: 'assistant', content: '' }]
   }))
   requestAnimationFrame(() => logAgentTiming('assistant_skeleton_visible'))
-  const intentStartedAt = performance.now()
   const fallbackIntent = () => `I’ll use your request as the starting point: ${corePrompt.replace(/\s+/g, ' ').trim()}`.slice(0, 180)
-  fastIntentPromiseRef.current = apiFetch<{ name?: unknown; intent?: unknown }>('/api/v5/builder/intent', {
-    method: 'POST',
-    body: JSON.stringify({ prompt: corePrompt }),
-    signal: AbortSignal.timeout(1_500),
-  }).then(({ data }) => {
-    const name = typeof data?.name === 'string' && data.name ? data.name : deterministicProjectName(corePrompt)
-    const sentence = typeof data?.intent === 'string' && data.intent.trim() ? data.intent : fallbackIntent()
-    if (!data?.intent && process.env.NODE_ENV === 'development') console.debug('[builder-intent] deterministic fallback', { reason: 'intent_missing', durationMs: Math.round(performance.now() - intentStartedAt) })
-    const event = { type: 'intent' as const, name, sentence }
-    captureWorkbenchEvent(event)
-    dispatchWorkbench(event)
-    if (sentence) {
-      updateCoreAssistantMessage(sentence)
-      if (!agentTimingRef.current.firstNarrationLogged) {
-        agentTimingRef.current.firstNarrationLogged = true
-        logAgentTiming('first_narration')
-      }
+  const intent = { name: deterministicProjectName(corePrompt), intent: fallbackIntent() }
+  fastIntentPromiseRef.current = Promise.resolve(intent)
+  const intentEvent = { type: 'intent' as const, name: intent.name, sentence: intent.intent }
+  captureWorkbenchEvent(intentEvent)
+  dispatchWorkbench(intentEvent)
+  if (intent.intent) {
+    updateCoreAssistantMessage(intent.intent)
+    if (!agentTimingRef.current.firstNarrationLogged) {
+      agentTimingRef.current.firstNarrationLogged = true
+      logAgentTiming('first_narration')
     }
-    return { name, intent: sentence }
-  }).catch(() => {
-    const fallback = { name: deterministicProjectName(corePrompt), intent: fallbackIntent() }
-    const event = { type: 'intent' as const, name: fallback.name, sentence: fallback.intent }
-    captureWorkbenchEvent(event)
-    dispatchWorkbench(event)
-    if (process.env.NODE_ENV === 'development') console.debug('[builder-intent] deterministic fallback', { reason: 'intent_request_failed', durationMs: Math.round(performance.now() - intentStartedAt) })
-    return fallback
-  })
+  }
   if (replayRequested) {
     const replayFrames = getWorkbenchReplayFrames() ?? DEV_STREAM_REPLAY
     let buildStartedAt: number | undefined
@@ -3851,6 +4829,10 @@ const send = async () => {
     setBuildConversationId(undefined)
     coreQuestionnaireRef.current = null
     setCoreQuestionnaire(null)
+    corePendingInputsRef.current = []
+    setCorePendingInputs([])
+    setCoreWatchdog(null)
+    setCoreGenericEvents([])
     coreTodosRef.current = null
     setCoreTodos(null)
     coreTodoProgressRef.current = undefined
@@ -3869,6 +4851,8 @@ const send = async () => {
 
   const openStoreProject = (store: StoreData) => {
     rememberRecentStore(store)
+    setWorkbenchRestoring(true)
+    setPreviewOpen(true)
     setCoreWorkspaceOpened(true)
     setProjectSessionActive(true)
     const sameWorkspace = coreTenantRef.current === store.id
@@ -3904,7 +4888,7 @@ const send = async () => {
             })
             setMsgs(visibleMessages)
             coreReplyRef.current = visibleMessages.filter((message) => message.role === 'assistant').at(-1)?.content ?? ''
-          }).catch(() => { console.warn('[agent-stream] saved conversation restore failed'); toast.error('Seltra could not restore this conversation. Retry from the project.') })
+          }).catch(() => { setWorkbenchRestoring(false); console.warn('[agent-stream] saved conversation restore failed'); toast.error('Seltra could not restore this conversation. Retry from the project.') })
           // Preview startup is independent from agent-run completion. Opening a
           // saved app always attempts to start/restart its sandbox.
           if (!corePreviewUrl) {
@@ -4014,7 +4998,7 @@ const send = async () => {
     setBuildId(null)
     setBuildLaunchStarted(false)
     setBuildConversationId(undefined)
-    setTimeout(() => setSidebarOpen(true), 1200)
+    notifyWhenBackgrounded('Build complete', `${confirmedStore?.name ?? 'Your project'} is ready to preview.`, 'notifyChat')
     void loadStores()
   }, [buildConversationId, convId, user?.id])
 
@@ -4068,6 +5052,7 @@ const handleAgentAttach = async (f: File) => {
   if (!url) toast.error("Couldn't upload the image. Try again.")
 }
 
+  const showAgentHome = !projectSessionActive && !sending && !buildId && !resumeProjectAvailable
   const sidebarProps: SidebarSharedProps = {
     user,
     credits,
@@ -4089,6 +5074,8 @@ const handleAgentAttach = async (f: File) => {
     activeConversationId: convId,
     onLoadConversation: loadConversationMessages,
     onDeleteConversation: deleteConversation,
+    showCollapseControl: tab !== 'home' || showAgentHome,
+    workbenchActive: tab === 'home' && !showAgentHome,
   }
 
   useEffect(() => {
@@ -4101,9 +5088,11 @@ const handleAgentAttach = async (f: File) => {
       galleryTitle: '',
     })
   }, [buildId])
-  const showAgentHome = !projectSessionActive && !sending && !buildId && !resumeProjectAvailable
+  useEffect(() => {
+    if (tab === 'home' && !showAgentHome) setSidebarOpen(false)
+  }, [tab, showAgentHome])
+
   const chatTitle = workbench.projectName || activeStore?.name || 'New project'
-  const waitingOnPlanner = msgs.some((item) => item.role === 'planner-question')
   // runCorePrompt inserts an empty assistant row before Core starts streaming.
   // Treating that placeholder as visible hid the waiting/status card, leaving
   // the user with an empty response area while Core was still starting.
@@ -4265,6 +5254,7 @@ const handleAgentAttach = async (f: File) => {
           <DashboardTopBar
             activeStore={activeStore}
             sidebarOpen={sidebarOpen}
+            runActive={sending}
             onToggleSidebar={() => setSidebarOpen((p) => !p)}
             onMenu={() => setMobileSidebar(true)}
           />
@@ -4273,21 +5263,44 @@ const handleAgentAttach = async (f: File) => {
             onSelectStore={openStoreProject}
             onStoreDeleted={handleStoreDeleted}
             deleteStoreAppsFromCore={deleteStoreAppsFromCore}
-            onStoreUpdated={(store) => { /* unchanged */ }}
+            onStoreUpdated={(store) => {
+              storeContext.setActiveStore(store)
+              setStores((current) => current.map((item) => item.id === store.id ? store : item))
+            }}
             reloadStores={loadStores} user={user}
+            onProfileUpdated={(name) => {
+              setUser((current) => current ? { ...current, name } : current)
+              try {
+                const stored = JSON.parse(localStorage.getItem('seltra:user') ?? '{}') as Record<string, unknown>
+                const metadata = (stored.user_metadata && typeof stored.user_metadata === 'object' ? stored.user_metadata : {}) as Record<string, unknown>
+                localStorage.setItem('seltra:user', JSON.stringify({ ...stored, name, user_metadata: { ...metadata, name, full_name: name } }))
+              } catch {
+                toast.error('Profile saved, but the local display cache could not be refreshed.')
+              }
+            }}
+            onPreferencesUpdated={(preferences) => setUser((current) => current ? { ...current, preferences } : current)}
+            onUpgradePro={() => setBillingPlansOpen(true)}
+            sessions={activeSessions}
+            sessionsLoading={activeSessionsLoading}
+            onSessionsUpdated={setActiveSessions}
             credits={credits}
             merchantProfile={merchantProfile}
+            coreSettingsApi={coreSettingsApi}
             onNavigate={setTab}
             onCloseSettings={() => setTab(settingsReturn.current || 'mission')}
           />
         </main>
         <FigmaImportDialog open={figmaDialogOpen} value={figmaUrl} onChange={setFigmaUrl} busy={figmaImporting} onClose={() => setFigmaDialogOpen(false)} onSubmit={submitFigmaImport} />
         <ProjectLimitDialog open={projectLimitOpen} info={projectLimitInfo} onClose={() => setProjectLimitOpen(false)} onUpgrade={() => { setProjectLimitOpen(false); setTab('billing') }} />
+        <AnimatePresence>{billingPlansOpen && <BillingPlansModal plan={user?.plan ?? 'free'} credits={credits} onClose={() => setBillingPlansOpen(false)} onUpgrade={() => { setBillingPlansOpen(false); toast.message('Seltra Pro checkout will be available here soon.') }} />}</AnimatePresence>
       </DashboardFrame>
     )
   }
 
   const structuredWorkflow = Boolean(activeStore && coreLastPromptRef.current?.mode === 'build' && (sending || workflowRunId))
+  const latestPreviewEvent = [...workflowEvents].reverse().find((event) => ['preview.restoring', 'preview.failed', 'preview.ready'].includes(event.sourceType ?? ''))
+  const previewActivityState = latestPreviewEvent?.sourceType === 'preview.failed' ? 'failed' : latestPreviewEvent?.sourceType === 'preview.restoring' ? 'restoring' : latestPreviewEvent?.sourceType === 'preview.ready' ? 'ready' : structuredWorkflow ? 'building' : undefined
+  const previewActivityPayload = latestPreviewEvent?.sourcePayload && typeof latestPreviewEvent.sourcePayload === 'object' ? latestPreviewEvent.sourcePayload as Record<string, unknown> : {}
 
   return (
     <DashboardFrame
@@ -4340,55 +5353,54 @@ const handleAgentAttach = async (f: File) => {
             }}
             announcementVisible={announcementVisible}
             onDismissAnnouncement={dismissAnnouncement}
+            runActive={sending}
           />
         ) : (
-          <div className="flex min-h-0 flex-1 flex-col">
-            <div className="flex shrink-0 items-center justify-between gap-3 px-4 pb-3 pt-5 sm:px-6 lg:px-7">
+          <div className="relative flex min-h-0 flex-1 flex-col">
+            {workbenchRestoring && <WorkbenchSkeleton showPreview={previewOpen} />}
+            <div className={cn('relative z-20 flex h-12 shrink-0 items-center justify-between gap-3 px-3', previewOpen && mobileView === 'chat' && 'lg:w-[clamp(300px,25%,380px)]')}>
               <div className="flex min-w-0 items-center gap-2">
-                <button type="button" onClick={() => setMobileSidebar(true)} className="grid h-10 w-10 place-items-center rounded-xl border border-white/10 text-white lg:hidden" aria-label="Open menu">
+                <button type="button" onClick={() => setMobileSidebar(true)} className="grid h-8 w-8 place-items-center rounded-lg border border-white/10 text-white lg:hidden" aria-label="Open menu">
                   <Menu className="h-4 w-4" />
                 </button>
+                <button type="button" onClick={() => setSidebarOpen((current) => !current)} className="hidden h-8 w-8 place-items-center rounded-lg border border-white/10 text-white lg:grid" aria-label={sidebarOpen ? 'Collapse sidebar' : 'Open sidebar'} title={sidebarOpen ? 'Collapse sidebar' : 'Open sidebar'}>
+                  <PanelLeft className="h-4 w-4" />
+                </button>
                 {!sidebarOpen && (
-                  <>
-                    <button type="button" onClick={() => setSidebarOpen(true)} className="hidden h-10 w-10 place-items-center rounded-xl border border-white/10 text-white lg:grid" aria-label="Open sidebar">
-                      <PanelLeft className="h-4 w-4" />
+                  <div className="relative">
+                    <button type="button" onClick={() => setChatMenuOpen((current) => !current)} className="flex max-w-[240px] items-center gap-1.5 rounded-xl px-1 py-1 text-[14px] font-medium text-white">
+                      {workbench.phase === 'submitted' && !workbench.projectName ? <span aria-label="Generating project name" className="h-3 w-36 animate-pulse rounded-full bg-white/10" /> : <span className="truncate">{chatTitle}</span>}
+                      <ChevronDown className="h-4 w-4 flex-shrink-0 text-white/50" />
                     </button>
-                    <div className="relative">
-                      <button type="button" onClick={() => setChatMenuOpen((current) => !current)} className="flex max-w-[240px] items-center gap-1.5 rounded-xl px-1 py-1 text-[14px] font-medium text-white">
-                        {workbench.phase === 'submitted' && !workbench.projectName ? <span aria-label="Generating project name" className="h-3 w-36 animate-pulse rounded-full bg-white/10" /> : <span className="truncate">{chatTitle}</span>}
-                        <ChevronDown className="h-4 w-4 flex-shrink-0 text-white/50" />
-                      </button>
-                      {chatMenuOpen && (
-                        <div className="absolute left-0 top-full z-30 mt-1 w-64 overflow-hidden rounded-xl border border-white/10 bg-[#262826] py-1 shadow-2xl">
-                          {conversations.length === 0 ? (
-                            <p className="px-3 py-2 text-xs text-white/40">No conversations yet.</p>
-                          ) : conversations.slice(0, 8).map((conversation) => (
-                            <button
-                              key={conversation.id}
-                              type="button"
-                              onClick={() => { void loadConversationMessages(conversation); setChatMenuOpen(false) }}
-                              className="block w-full truncate px-3 py-2 text-left text-[13px] text-white/80 hover:bg-white/5"
-                            >
-                              {conversation.title || 'Conversation'}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </>
+                    {chatMenuOpen && (
+                      <div className="absolute left-0 top-full z-30 mt-1 w-64 overflow-hidden rounded-xl border border-white/10 bg-[#262826] py-1 shadow-2xl">
+                        {conversations.length === 0 ? (
+                          <p className="px-3 py-2 text-xs text-white/40">No conversations yet.</p>
+                        ) : conversations.slice(0, 8).map((conversation) => (
+                          <button
+                            key={conversation.id}
+                            type="button"
+                            onClick={() => { void loadConversationMessages(conversation); setChatMenuOpen(false) }}
+                            className="block w-full truncate px-3 py-2 text-left text-[13px] text-white/80 hover:bg-white/5"
+                          >
+                            {conversation.title || 'Conversation'}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 )}
               </div>
               <div className="flex items-center gap-2">
-                <NotificationBell activeStore={activeStore} />
                 {!previewOpen && (
-                  <button type="button" onClick={() => setPreviewOpen(true)} className="grid h-10 w-10 place-items-center rounded-xl border border-white/10 text-white/80 hover:text-white" aria-label="Open app preview" title="Open app preview">
+                  <button type="button" onClick={() => setPreviewOpen(true)} className="grid h-8 w-8 place-items-center rounded-lg border border-white/10 text-white/80 hover:text-white" aria-label="Open app preview" title="Open app preview">
                     <Expand className="h-4 w-4" />
                   </button>
                 )}
               </div>
             </div>
 
-            <div data-workbench-layout={workbench.layout} className={cn('grid min-h-0 min-w-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)] overflow-x-clip px-3 pb-4 transition-[grid-template-columns,gap] duration-300 ease-in-out motion-reduce:transition-none sm:px-5 sm:pb-5', previewOpen && mobileView === 'chat' ? 'gap-4 sm:gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]' : 'gap-0 lg:grid-cols-[minmax(0,1fr)_minmax(0,0fr)]')}>
+            <div data-workbench-layout={workbench.layout} className={cn('grid min-h-0 min-w-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)] overflow-x-clip transition-[grid-template-columns,gap] duration-300 ease-in-out motion-reduce:transition-none', previewOpen && mobileView === 'chat' ? 'gap-0 lg:-mt-12 lg:grid-cols-[clamp(300px,25%,380px)_minmax(0,1fr)]' : 'gap-0 px-3 pb-4 sm:px-5 sm:pb-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,0fr)]')}>
               {buildId && (
                 <AgentBuildStream
                   headless
@@ -4402,10 +5414,10 @@ const handleAgentAttach = async (f: File) => {
                   onConnection={reportConnection}
                 />
               )}
-              <section className={cn('flex h-full min-h-0 min-w-0 flex-col overflow-x-clip', mobileView === 'store' && 'hidden lg:flex')}>
-                <div className="relative mx-auto flex min-h-0 w-full min-w-0 max-w-[760px] flex-1 flex-col">
+              <section className={cn('flex h-full min-h-0 min-w-0 flex-col overflow-x-clip', previewOpen && mobileView === 'chat' && 'lg:pt-12', mobileView === 'store' && 'hidden lg:flex')}>
+                <div className="workbench-content relative mx-auto flex min-h-0 w-full min-w-0 flex-1 flex-col">
                 {coreGatewayError && <div role="status" className="mx-3 mt-3 flex items-center justify-between gap-3 rounded-xl border border-amber-300/20 bg-amber-300/5 px-3 py-2 text-xs text-amber-100"><span>{coreGatewayError}</span><button type="button" className="shrink-0 rounded-lg bg-amber-200/10 px-2.5 py-1.5 font-medium hover:bg-amber-200/20" onClick={() => void retryCoreConnection()}>Retry connection</button></div>}
-                <div ref={scrollRef} onScroll={(event) => { const viewport = event.currentTarget; shouldFollowStreamRef.current = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 96; if (shouldFollowStreamRef.current) setHasNewActivity(false) }} className="workbench-scroll flex min-h-0 w-full min-w-0 flex-1 flex-col gap-6 overflow-x-clip overflow-y-auto overscroll-y-contain px-3 py-6 sm:px-4">
+                <div ref={scrollRef} onScroll={(event) => { const viewport = event.currentTarget; shouldFollowStreamRef.current = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 96; if (shouldFollowStreamRef.current) setHasNewActivity(false) }} className="workbench-scroll flex min-h-0 w-full min-w-0 flex-1 flex-col gap-4 overflow-x-clip overflow-y-auto overscroll-y-contain px-5 py-3">
                   {msgs.map((message, index) => {
                     if (message.role === 'planner-question' && message.question) {
                       const isLatest = index === msgs.length - 1
@@ -4446,9 +5458,9 @@ const handleAgentAttach = async (f: File) => {
                     return (
                       <div key={`${message.createdAt ?? 'assistant'}-${index}-assistant`} className="w-full min-w-0 max-w-[680px]">
                         <AgentReply
-                          content={structuredWorkflow ? '' : message.content}
-                          streamingPreview={!structuredWorkflow && isLatestAssistant && coreStreamingPreview ? coreStreamingPreview : undefined}
-                          isStreaming={!structuredWorkflow && isLatestAssistant && sending && !workbench.currentStep}
+                          content={message.content}
+                          streamingPreview={isLatestAssistant && coreStreamingPreview ? coreStreamingPreview : undefined}
+                          isStreaming={isLatestAssistant && sending && !workbench.currentStep}
                           statusText={!structuredWorkflow && isLatestAssistant && !workbench.currentStep ? coreStartupStatus : undefined}
                           phase={isLatestAssistant ? agentStreamPhase : undefined}
                           todos={!structuredWorkflow && isLatestAssistant && coreTodos && coreTodos.chatId === coreChatRef.current ? coreTodos.todos : undefined}
@@ -4462,16 +5474,107 @@ const handleAgentAttach = async (f: File) => {
                           onBlueprintNameChange={setCoreBlueprintName}
                           loadAsset={loadCoreGeneratedAsset}
                           onRetryAsset={(prompt) => coreRetryAssetRef.current(prompt)}
-                          structuredOnly={structuredWorkflow}
-                          blueprintApproved={structuredWorkflow && Boolean(workflowBlueprint && !coreBlueprint)}
+                          structuredOnly={false}
+                          blueprintApproved={structuredWorkflow && Boolean(workflowBlueprint && !coreBlueprint)} onOpenPreview={() => setPreviewOpen(true)}
+                          merchantMode
                         />
+                        {isLatestAssistant && coreFrameError && <section className="my-3 rounded-xl border border-red-400/25 bg-red-400/[0.06] px-3.5 py-3" role="alert"><p className="text-sm font-medium text-red-100">Core error</p><details className="mt-1 text-[13px] text-white/65"><summary className="w-fit cursor-pointer text-xs text-white/50">Show error details</summary><pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words">{coreFrameError}</pre></details></section>}
                         {!structuredWorkflow && isLatestAssistant && builderMode === 'plan' && !sending && message.content.trim() && activeStore && <button type="button" onClick={() => { setBuilderMode('build'); void runCorePrompt('Use the plan above as the specification and continue to build this app.', 'build', activeStore) }} className="mt-3 inline-flex items-center gap-2 rounded-xl bg-[#22c55e] px-4 py-2.5 text-sm font-semibold text-[#07210f] shadow-sm hover:bg-[#4ade80]">Continue to build <ArrowRight className="h-4 w-4" /></button>}
                       </div>
                     )
                   })}
-                  {!structuredWorkflow && coreQuestionnaireSummary?.length ? <section className="w-full max-w-[680px] rounded-xl border border-white/[0.08] bg-[#171b19] p-3" aria-label="Answered questions"><p className="mb-2 text-xs font-medium text-white/55">Your answers</p>{coreQuestionnaireSummary.map((item) => <p key={item.question} className="py-1 text-sm text-white/75"><span className="text-white/45">{item.question} </span>{item.answer}</p>)}</section> : null}
-                  {structuredWorkflow ? <>{workflowEvents.length > 0 ? <WorkflowProgressCard events={workflowEvents} openingMessage={coreUnderstanding} active={sending} onOpenPreview={() => setPreviewOpen(true)} onFollowUp={setInput} onRetry={() => { const last = coreLastPromptRef.current; if (last?.store) void runCorePrompt(last.text, last.mode, last.store, [], false, true) }} onRetryAsset={(prompt) => coreRetryAssetRef.current(prompt)} /> : <section className="w-full max-w-[680px] animate-pulse rounded-xl border border-white/[0.08] bg-[#171b19] p-4 text-sm text-white/55" aria-live="polite">Preparing your build status…</section>}</> : workbench.steps.map((step) => <WorkbenchStepCard key={step.id} step={step} onPreview={() => setPreviewOpen(true)} />)}
-        {!structuredWorkflow && workbench.phase === 'error' && <section className="w-full max-w-[680px] rounded-xl border border-rose-300/15 bg-[#171b19] p-3" role="alert"><p className="text-sm text-white/75">{workbench.error || 'Seltra couldn’t finish this request. Retry to continue.'}</p><button type="button" className="mt-2 rounded-lg bg-emerald-400 px-3 py-1.5 text-sm font-semibold text-[#082012]" onClick={() => { const last = coreLastPromptRef.current; if (last?.store) { dispatchWorkbench({ type: 'send', keepSplit: Boolean(corePreviewUrl) }); void runCorePrompt(last.text, last.mode, last.store, [], false, true) } }}>Retry</button></section>}
+                  {corePendingInputs.filter((item) => item.chatId === coreChatRef.current).map((pending) => {
+                    const consentRequest = pending.kind === 'agent-consent' || pending.kind === 'mcp-consent'
+                    const title = consentRequest
+                      ? `Core is waiting for approval of ${pending.toolName || 'a Core action'}`
+                      : `Core is waiting for input (unsupported kind ${pending.kind})`
+                    return (
+                      <section
+                        key={pending.requestId}
+                        className="w-full max-w-[680px] rounded-xl border border-amber-300/20 bg-amber-300/[0.05] p-3.5"
+                        aria-label={title}
+                        role="status"
+                      >
+                        <p className="text-sm font-medium text-amber-100">{title}</p>
+                        {pending.toolDescription && <p className="mt-1 text-xs text-white/60">{pending.toolDescription}</p>}
+                        {pending.inputPreview && (
+                          <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-black/20 p-2 text-xs text-white/65">
+                            {pending.inputPreview}
+                          </pre>
+                        )}
+                        {consentRequest ? (
+                          <div className="mt-3 flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              disabled={pending.isResponding}
+                              onClick={() => void respondToCorePendingInput(pending.requestId, 'accept-once')}
+                              className="rounded-lg bg-emerald-400 px-3 py-1.5 text-xs font-semibold text-[#082012] disabled:opacity-50"
+                            >
+                              Approve once
+                            </button>
+                            <button
+                              type="button"
+                              disabled={pending.isResponding}
+                              onClick={() => void respondToCorePendingInput(pending.requestId, 'decline')}
+                              className="rounded-lg border border-white/15 px-3 py-1.5 text-xs font-medium text-white/75 disabled:opacity-50"
+                            >
+                              Deny
+                            </button>
+                          </div>
+                        ) : (
+                          <>
+                            <p className="mt-1 text-xs text-white/55">This input type is not supported in this view.</p>
+                            <details className="mt-2 text-xs text-white/45">
+                              <summary className="w-fit cursor-pointer">Core event details</summary>
+                              <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words">{JSON.stringify({
+                                kind: pending.kind,
+                                requestId: pending.requestId,
+                                chatId: pending.chatId,
+                                toolName: pending.toolName,
+                                toolDescription: pending.toolDescription,
+                                inputPreview: pending.inputPreview,
+                              }, null, 2)}</pre>
+                            </details>
+                          </>
+                        )}
+                      </section>
+                    )
+                  })}
+                  {coreWatchdog && !structuredWorkflow && (
+                    <section
+                      className={`w-full max-w-[680px] rounded-xl border px-3.5 py-3 ${coreWatchdog.status === 'failed' ? 'border-red-400/25 bg-red-400/[0.06]' : 'border-amber-300/20 bg-amber-300/[0.05]'}`}
+                      role={coreWatchdog.status === 'failed' ? 'alert' : 'status'}
+                      aria-live="polite"
+                    >
+                      <p className="text-sm font-medium text-white">
+                        {coreWatchdog.status === 'failed'
+                          ? coreWatchdog.reason || 'Core run failed after its response watchdog expired.'
+                          : `Stalled: no frame for ${Math.ceil(Math.max(0, coreWatchdog.firedAt - coreWatchdog.lastFrameAt) / 1_000)}s`}
+                      </p>
+                      <p className="mt-1 text-xs text-white/55">Trace ID: {coreWatchdog.traceId}</p>
+                      <details className="mt-2 text-xs text-white/45">
+                        <summary className="w-fit cursor-pointer">Timing details</summary>
+                        <p className="mt-1">Armed: {new Date(coreWatchdog.armedAt).toISOString()}</p>
+                        <p>Last frame: {new Date(coreWatchdog.lastFrameAt).toISOString()}</p>
+                        <p>Watchdog fired: {new Date(coreWatchdog.firedAt).toISOString()}</p>
+                        <p>Elapsed: {coreWatchdog.elapsedMs}ms · Pending input: {coreWatchdog.pendingUserInput ? 'yes' : 'no'}</p>
+                      </details>
+                    </section>
+                  )}
+                  {sending && !structuredWorkflow && <div className="w-full max-w-[680px]"><AgentOrbit state={pendingUserInputVisible ? 'waiting' : coreWatchdog?.status === 'stalled' ? 'stalled' : 'working'} secondsSinceFrame={Math.max(0, Math.floor((nowTick - (coreLastFrameAtRef.current ?? nowTick)) / 1000))} elapsedSeconds={Math.max(0, Math.floor((nowTick - (coreRunRef.current?.startedAt ?? nowTick)) / 1000))} /></div>}
+                  {structuredWorkflow && <RunActivityPanel events={workflowEvents} active={sending} connection={runEventStream.connection} clientSteps={clientRunSteps} liveItems={coreActivity.map((item) => ({ id: item.id, label: item.label, detail: item.detail, status: item.status, at: item.lastEventAt }))} onRetry={retryCoreTodoRun} onOpenLogs={() => { setPreviewOpen(true); setCorePreviewConsoleOpen(true) }} onContinue={() => { const last = coreLastPromptRef.current; if (last?.store) void runCorePrompt(last.text, last.mode, last.store, [], true, true) }} />}
+                  {structuredWorkflow && sending && <FinishNotifyCard userId={user?.id} />}
+                  {coreGenericEvents.length > 0 && <details className="w-full max-w-[680px] rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2"><summary className="cursor-pointer text-xs text-white/60">Additional agent events ({coreGenericEvents.length})</summary><div className="mt-2 max-h-64 overflow-auto space-y-2">{coreGenericEvents.map((event) => <pre key={event.id} className="whitespace-pre-wrap break-words text-xs text-white/45">{event.payload}</pre>)}</div></details>}
+                  {coreQuestionnaire && coreQuestionnaire.questions.length > 0 && <button type="button" onClick={() => document.querySelector("[aria-label='Build questionnaire']")?.scrollIntoView({ block: "nearest", behavior: "smooth" })} className="flex w-fit items-center gap-1 rounded-md px-1 py-0.5 text-[13px] text-white/55 hover:text-white/85" aria-label="Waiting for answers">Waiting for answers<ChevronRight className="h-3.5 w-3.5" /></button>}
+                  {coreQuestionnaireSummary?.length && !structuredWorkflow ? <section className="w-full max-w-[680px] rounded-xl border border-white/[0.08] bg-[#171b19] p-3" aria-label="Answered questions"><p className="mb-2 text-xs font-medium text-white/55">Your answers</p>{coreQuestionnaireSummary.map((item) => <p key={item.question} className="py-1 text-sm text-white/75"><span className="text-white/45">{item.question} </span>{item.answer}</p>)}</section> : null}
+                  {!sending && agentStreamPhase === 'ready' && corePreviewUrl && corePreviewDisplayUrl ? <FinishedBuildingCard previewUrl={corePreviewDisplayUrl} appName={(workflowBlueprint ?? coreBlueprint)?.appName} onOpenPreview={() => setPreviewOpen(true)} /> : null}
+                  {structuredWorkflow ? workflowEvents.length > 0
+                    ? null
+                    : sending || workflowRunId
+                      ? <section className="w-full max-w-[680px] rounded-xl border border-white/[0.08] bg-[#171b19] p-4 text-sm text-white/55" aria-live="polite">Preparing workspace…</section>
+                      : null
+                    : workbench.steps.map((step) => <WorkbenchStepCard key={step.id} step={step} onPreview={() => setPreviewOpen(true)} />)}
+        {workbench.phase === 'error' && <section className="w-full max-w-[680px] rounded-xl border border-rose-300/15 bg-[#171b19] p-3" role="alert"><p className="text-sm text-white/75">{workbench.error || 'Seltra couldn’t finish this request. Retry to continue.'}</p><button type="button" className="mt-2 rounded-lg bg-emerald-400 px-3 py-1.5 text-sm font-semibold text-[#082012]" onClick={() => { const last = coreLastPromptRef.current; if (last?.store) { dispatchWorkbench({ type: 'send', keepSplit: Boolean(corePreviewUrl) }); void runCorePrompt(last.text, last.mode, last.store, [], false, true) } }}>Retry</button></section>}
                   {!structuredWorkflow && workbench.phase === 'planReady' && !coreBlueprint && <section className="w-full max-w-[680px] rounded-2xl border border-emerald-400/20 bg-[#171b19] p-4" aria-label="App plan"><p className="font-semibold text-white">Your app plan is ready</p><p className="mt-1 text-sm text-white/55">A focused services catalog with clear tiers and contact details.</p><button type="button" onClick={() => { setAgentStreamPhase('building'); setPreviewOpen(true); setSidebarOpen(false); replayApprovalResolveRef.current?.(); replayApprovalResolveRef.current = null }} className="mt-3 rounded-xl bg-emerald-400 px-4 py-2.5 text-sm font-semibold text-[#082012]">Approve and build</button></section>}
                   {!structuredWorkflow && !workflowEvents.length && !sending && !activeAssistantVisible && activeTodos.length > 0 && <CoreTodoProgress todos={activeTodos} outcome={activeTodoOutcome} onRetry={retryCoreTodoRun} />}
                   {!structuredWorkflow && (buildProgress && (buildId || buildProgress.phase === 'ready' || buildProgress.phase === 'error')) && (
@@ -4485,7 +5588,7 @@ const handleAgentAttach = async (f: File) => {
                 </div>
                 {!shouldFollowStreamRef.current && hasNewActivity && <button type="button" onClick={() => { const viewport = scrollRef.current; if (viewport) viewport.scrollTo({ top: viewport.scrollHeight, behavior: 'smooth' }); shouldFollowStreamRef.current = true; setHasNewActivity(false) }} className="absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-full border border-white/15 bg-[#252925] px-3.5 py-2 text-xs font-medium text-white shadow-lg hover:bg-[#303530]">↓ New activity</button>}
                 </div>
-                <div className="mx-auto w-full min-w-0 max-w-[760px] shrink-0 bg-gradient-to-t from-[#1b241f] via-[#1b241f]/95 to-transparent px-3 pb-3 pt-4 sm:px-4">
+                <div className="workbench-composer mx-auto w-full min-w-0 shrink-0 px-2 pb-2 pt-1">
                   {coreQuestionnaire && <div className="mb-3" aria-label="Questionnaire"><CoreQuestionnaireCard questionnaire={coreQuestionnaire} onSubmit={respondToCoreQuestionnaire} onRetry={() => {
                     const last = coreLastPromptRef.current
                     if (last?.store) {
@@ -4501,7 +5604,7 @@ const handleAgentAttach = async (f: File) => {
                     busy={sending || Boolean(buildId)}
                     onStop={stopGeneration}
                     variant="chat"
-                    placeholder={waitingOnPlanner ? 'Ask seltra what to do instead...' : 'Ask seltra what to do next...'}
+                    placeholder='Ask seltra what to do instead...'
                     onAttach={handleAgentAttach}
                     pendingAttachment={pendingAttachment}
                     coreFiles={coreFiles}
@@ -4525,50 +5628,56 @@ const handleAgentAttach = async (f: File) => {
 
               {(
                 <WorkbenchPreviewDock open={previewOpen} className={cn('h-full min-h-0 min-w-0 w-full flex-col overflow-hidden transition-opacity duration-300 lg:flex lg:w-auto', !previewOpen && 'pointer-events-none opacity-0', mobileView === 'chat' ? 'hidden lg:flex' : 'flex')}>
-                  <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[22px] border border-white/10 bg-[#141615]">
-                    <div className="flex items-center justify-between gap-2 px-3 py-2.5">
-                      <button type="button" onClick={() => setPreviewOpen(false)} className="grid h-8 w-8 place-items-center rounded-lg text-white/50 hover:bg-white/5 hover:text-white" aria-label="Close preview">
-                        <X className="h-4 w-4" />
-                      </button>
-                      <div className="flex items-center gap-1 rounded-xl bg-white/[0.035] p-1">
-                        <button type="button" className="grid h-8 w-8 place-items-center rounded-lg text-white/55 hover:bg-white/10 hover:text-white disabled:opacity-30" aria-label="Reconnect Core preview" onClick={() => corePreviewUrl ? void recoverCorePreview() : setPreviewReloadKey((key) => key + 1)} disabled={!corePreviewUrl || previewRecovering}>
-                          <RefreshCw className={cn('h-3.5 w-3.5', previewRecovering && 'animate-spin')} />
+                  <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[oklch(0.2474_0.002_107)]">
+                    <div className="flex h-12 shrink-0 items-center justify-between gap-2 px-3">
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <button type="button" disabled={!corePreviewUrl} onClick={() => setPreviewDevice((device) => device === 'desktop' ? 'tablet' : device === 'tablet' ? 'mobile' : 'desktop')} className="grid h-8 w-8 place-items-center rounded-lg text-white/65 hover:bg-white/10 hover:text-white disabled:opacity-30" aria-label={`Preview size: ${previewDevice}. Click to change`} title={`Preview size: ${previewDevice}`}>
+                          {previewDevice === 'mobile' ? <Smartphone className="h-4 w-4" /> : previewDevice === 'tablet' ? <Tablet className="h-4 w-4" /> : <Monitor className="h-4 w-4" />}
                         </button>
-                        <button type="button" onClick={toggleCoreElementPicker} className={cn('grid h-8 w-8 place-items-center rounded-lg text-white/55 hover:bg-white/10 hover:text-white disabled:opacity-30', coreElementPickerActive && 'bg-emerald-400/15 text-emerald-300')} aria-label="Select an element to edit" title="Select an element to edit" disabled={!corePreviewUrl}>
-                          <MousePointer2 className="h-3.5 w-3.5" />
-                        </button>
-                        <button type="button" onClick={captureCorePreview} className="grid h-8 w-8 place-items-center rounded-lg text-white/55 hover:bg-white/10 hover:text-white disabled:opacity-30" aria-label="Annotate preview" title="Annotate preview" disabled={!corePreviewUrl}>
-                          <Pencil className="h-3.5 w-3.5" />
-                        </button>
-                        <button type="button" onClick={() => setCorePreviewConsoleOpen((open) => !open)} className={cn('grid h-8 w-8 place-items-center rounded-lg text-white/55 hover:bg-white/10 hover:text-white', corePreviewConsoleOpen && 'bg-white/10 text-white')} aria-label="Toggle Core preview console" disabled={!corePreviewUrl}>
-                          <MessageSquare className="h-3.5 w-3.5" />
-                        </button>
-                        <button type="button" disabled={!corePreviewUrl} onClick={() => setPreviewDevice('mobile')} className={cn('grid h-8 w-8 place-items-center rounded-lg text-white/55 hover:text-white disabled:opacity-30', previewDevice === 'mobile' && 'bg-white/10 text-white')} aria-label="Phone preview">
-                          <Smartphone className="h-3.5 w-3.5" />
-                        </button>
-                        <button type="button" disabled={!corePreviewUrl} onClick={() => setPreviewDevice('tablet')} className={cn('grid h-8 w-8 place-items-center rounded-lg text-white/55 hover:text-white disabled:opacity-30', previewDevice === 'tablet' && 'bg-white/10 text-white')} aria-label="Tablet preview">
-                          <Tablet className="h-3.5 w-3.5" />
-                        </button>
-                        <button type="button" disabled={!corePreviewUrl} onClick={() => setPreviewDevice('desktop')} className={cn('grid h-8 w-8 place-items-center rounded-lg text-white/55 hover:text-white disabled:opacity-30', previewDevice === 'desktop' && 'bg-white/10 text-white')} aria-label="Desktop preview">
-                          <Monitor className="h-3.5 w-3.5" />
-                        </button>
-                        <button type="button" onClick={() => setPublishPanelOpen((open) => !open)} className={cn('ml-1 inline-flex h-8 items-center gap-1.5 rounded-lg border border-emerald-300/20 bg-emerald-400/10 px-2.5 text-[12px] font-semibold text-emerald-200 hover:bg-emerald-400/20', publishPanelOpen && 'bg-emerald-400/20')} aria-label="Publish project" aria-expanded={publishPanelOpen} title="Publish project">
-                          <Globe className="h-4 w-4" strokeWidth={1.8} /> Publish
-                        </button>
+                        <div className="relative min-w-0">
+                          <div className="flex h-8 min-w-0 items-center rounded-full bg-white/[0.06] text-[14px] text-white/80">
+                            <button type="button" className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-white/60 hover:text-white disabled:opacity-30" aria-label="Reload preview" title="Reload preview" onClick={() => corePreviewUrl ? void recoverCorePreview() : setPreviewReloadKey((key) => key + 1)} disabled={!corePreviewUrl || previewRecovering}>
+                              <RefreshCw className={cn('h-3.5 w-3.5', previewRecovering && 'animate-spin')} />
+                            </button>
+                            <button type="button" disabled={!corePreviewUrl} onClick={() => setRouteMenuOpen((open) => !open)} aria-haspopup="listbox" aria-expanded={routeMenuOpen} className="flex h-8 min-w-[140px] max-w-[220px] flex-1 items-center justify-between gap-2 rounded-full pl-2 pr-3 text-left disabled:opacity-40">
+                              <span className="min-w-0 flex-1 truncate text-center">{routeLabel(previewRoute)}</span>
+                              <ChevronDown className="h-4 w-4 shrink-0 text-white/55" />
+                            </button>
+                          </div>
+                          {routeMenuOpen && <ul role="listbox" aria-label="Pages" className="absolute left-0 top-full z-40 mt-1 max-h-72 w-full min-w-[200px] overflow-y-auto rounded-xl border border-white/10 bg-[oklch(0.272_0.002_107)] p-1 text-[14px] shadow-2xl">
+                            {previewRoutes.map((path) => <li key={path} role="option" aria-selected={path === previewRoute}><button type="button" onClick={() => navigatePreviewRoute(path)} className={cn('flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-white/80 hover:bg-white/[0.07]', path === previewRoute && 'bg-white/[0.07] text-white')}><span className="truncate">{routeLabel(path)}</span><span className="shrink-0 text-xs text-white/35">{path}</span></button></li>)}
+                          </ul>}
+                        </div>
                         {corePreviewUrl ? (
-                          <a href={corePreviewDisplayUrl} target="_blank" rel="noreferrer" className="ml-1 inline-flex items-center gap-1.5 rounded-lg bg-[#1b8a45] px-2.5 py-1.5 text-[12px] font-medium text-white">
-                            Open Preview
-                          </a>
+                          <a href={corePreviewDisplayUrl} target="_blank" rel="noreferrer" className="grid h-8 w-8 place-items-center rounded-lg text-white/65 hover:bg-white/10 hover:text-white" aria-label="Open preview in a new tab" title="Open preview in a new tab"><ExternalLink className="h-4 w-4" /></a>
                         ) : (
-                          <span className="ml-1 inline-flex items-center rounded-lg bg-white/5 px-2.5 py-1.5 text-[12px] text-white/35" aria-disabled="true">Open Preview</span>
+                          <span className="grid h-8 w-8 place-items-center rounded-lg text-white/25" aria-disabled="true"><ExternalLink className="h-4 w-4" /></span>
                         )}
                       </div>
+                      <div className="flex items-center gap-2">
+                        <button type="button" onClick={() => setPublishPanelOpen((open) => !open)} className={cn('globe-host inline-flex h-8 items-center gap-1.5 rounded-full bg-[#1f9d55] pl-3 pr-3.5 text-[14px] font-medium text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.32),inset_0_0_0_1px_rgba(255,255,255,0.14)] transition-colors hover:bg-[#23ad5e]', publishPanelOpen && 'bg-[#23ad5e]')} aria-label="Publish project" aria-expanded={publishPanelOpen} title="Publish project">
+                          <LottieIcon name="globe" fallback={AnimatedGlobe} className="h-4 w-4" />
+                          Publish
+                        </button>
+                        <button type="button" onClick={() => setPreviewOpen(false)} className="grid h-8 w-8 place-items-center rounded-lg text-white/50 hover:bg-white/5 hover:text-white" aria-label="Close preview" title="Close preview">
+                          <X className="h-4 w-4" />
+                        </button>
+                      </div>
                     </div>
-                    <div className="min-h-0 flex-1">
+                    <div className="relative mb-2 mr-2 min-h-0 flex-1 overflow-hidden rounded-2xl bg-[oklch(0.2474_0.002_107)]">
+                      {structuredWorkflow && sending && corePreviewLoaded && corePreviewUrl && corePreviewUrl !== 'about:blank#seltra-replay' && <div role="status" className="pointer-events-none absolute left-1/2 top-3 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full border border-white/15 bg-black/70 px-3.5 py-1.5 text-xs text-white/85 shadow-lg backdrop-blur"><span aria-hidden="true" className="h-3 w-3 animate-spin rounded-full border-2 border-white/25 border-t-emerald-300 motion-reduce:animate-none" />Applying changes…</div>}
+                      {corePreviewUrl && corePreviewLoaded && corePreviewUrl !== 'about:blank#seltra-replay' && <div className="absolute bottom-4 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1 rounded-full border border-white/10 bg-[#202422]/95 p-1 shadow-xl backdrop-blur" role="toolbar" aria-label="Preview tools">
+                        <button type="button" onClick={toggleCoreElementPicker} className={cn('grid h-9 w-9 place-items-center rounded-full text-white/70 hover:bg-white/10 hover:text-white', coreElementPickerActive && 'bg-emerald-400/15 text-emerald-300')} aria-label="Select an element to edit" title="Select an element to edit"><MousePointer2 className="h-4 w-4" /></button>
+                        <button type="button" onClick={() => setCorePreviewConsoleOpen((open) => !open)} className={cn('grid h-9 w-9 place-items-center rounded-full text-white/70 hover:bg-white/10 hover:text-white', corePreviewConsoleOpen && 'bg-white/10 text-white')} aria-label="Toggle preview console" title="Preview console"><Type className="h-4 w-4" /></button>
+                        <button type="button" onClick={captureCorePreview} className="grid h-9 w-9 place-items-center rounded-full text-white/70 hover:bg-white/10 hover:text-white" aria-label="Annotate preview" title="Annotate preview"><Pencil className="h-4 w-4" /></button>
+                        <button type="button" onClick={() => setCorePreviewConsoleOpen((open) => !open)} className="grid h-9 w-9 place-items-center rounded-full text-white/70 hover:bg-white/10 hover:text-white" aria-label="Comment" title="Comments"><MessageSquare className="h-4 w-4" /></button>
+                      </div>}
                       {corePreviewUrl && corePreviewUrl !== 'about:blank#seltra-replay' ? (
                         <div className="relative h-full min-w-0 overflow-hidden">
-                          <iframe ref={corePreviewFrameRef} key={previewReloadKey} title="Seltra app preview" src={corePreviewDisplayUrl} onLoad={() => { setCorePreviewLoaded(true); setCorePreviewError(''); setCoreConnectionError('') }} sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-modals allow-orientation-lock allow-pointer-lock allow-presentation allow-downloads" className={cn('absolute inset-0 h-full border-0 bg-white transition-opacity duration-500', !corePreviewLoaded && 'opacity-0', previewDevice === 'mobile' ? 'mx-auto w-[375px] max-w-full' : previewDevice === 'tablet' ? 'mx-auto w-[768px] max-w-full' : 'w-full')} allow="clipboard-read; clipboard-write; fullscreen; microphone; camera; display-capture; geolocation; autoplay; picture-in-picture" />
-                          {!corePreviewLoaded && <div className="absolute inset-0 z-10"><WorkbenchPreviewSurface questionnaire={Boolean(coreQuestionnaire)} planReady={Boolean(coreBlueprint)} replay={false} tip={previewTipIndex} paused={previewTipPaused} dismissed={previewTipsDismissed} onPause={() => setPreviewTipPaused((value) => !value)} onDismiss={() => setPreviewTipsDismissed(true)} onTip={setPreviewTipIndex} /></div>}
+                          <div className="absolute inset-y-0 left-1/2 -translate-x-1/2 overflow-hidden rounded-2xl shadow-[0_0_0_1px_rgba(119,119,113,0.32)] transition-[width] duration-150 ease-out motion-reduce:transition-none" style={{ width: previewDevice === 'mobile' ? 'min(393px, 100%)' : previewDevice === 'tablet' ? 'min(834px, 100%)' : '100%' }}>
+                          <iframe ref={corePreviewFrameRef} key={previewReloadKey} title="Seltra app preview" src={corePreviewDisplayUrl} onLoad={() => { setCorePreviewLoaded(true); setCorePreviewError(''); setCoreConnectionError('') }} sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-modals allow-orientation-lock allow-pointer-lock allow-presentation allow-downloads" className={cn('h-full w-full border-0 bg-white transition-opacity duration-500', !corePreviewLoaded && 'opacity-0')} allow="clipboard-read; clipboard-write; fullscreen; microphone; camera; display-capture; geolocation; autoplay; picture-in-picture" />
+                          </div>
+                          {(!corePreviewLoaded || previewActivityState === 'failed') && <div className="absolute inset-0 z-10"><WorkbenchPreviewSurface questionnaire={Boolean(coreQuestionnaire)} planReady={Boolean(coreBlueprint)} replay={!coreQuestionnaire && !coreBlueprint} tip={previewTipIndex} paused={previewTipPaused} dismissed={previewTipsDismissed} onPause={() => setPreviewTipPaused((value) => !value)} onDismiss={() => setPreviewTipsDismissed(true)} onTip={setPreviewTipIndex} previewState={previewActivityState} previewMessage={typeof previewActivityPayload.error === 'string' ? previewActivityPayload.error : undefined} previewAttempt={typeof previewActivityPayload.attempt === 'number' ? previewActivityPayload.attempt : typeof previewActivityPayload.attempts === 'number' ? previewActivityPayload.attempts : undefined} onRetryPreview={() => setPreviewReloadKey((key) => key + 1)} onOpenLogs={() => setCorePreviewConsoleOpen(true)} /></div>}
                           {(previewRecovering || previewRecoveryError) && <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-[#141615]/95 px-6 text-center text-white backdrop-blur-sm" role={previewRecoveryError && !previewRecovering ? 'alert' : 'status'}>
                             <div className="grid h-12 w-12 place-items-center rounded-2xl bg-emerald-400/10 text-emerald-300">{previewRecovering ? <Loader2 className="h-5 w-5 animate-spin" /> : <RefreshCw className="h-5 w-5" />}</div>
                             <p className="text-sm font-medium">{previewRecovering ? 'Restoring preview' : 'Preview needs to reconnect'}</p>
@@ -4601,7 +5710,7 @@ const handleAgentAttach = async (f: File) => {
                           </div>}
                         </div>
                       ) : (
-                        corePreviewUrl === 'about:blank#seltra-replay' ? <ReplayPreviewMock /> : <WorkbenchPreviewSurface questionnaire={Boolean(coreQuestionnaire)} planReady={Boolean(coreBlueprint)} replay={sending && !coreQuestionnaire && !coreBlueprint} tip={previewTipIndex} paused={previewTipPaused} dismissed={previewTipsDismissed} onPause={() => setPreviewTipPaused((value) => !value)} onDismiss={() => setPreviewTipsDismissed(true)} onTip={setPreviewTipIndex} />
+                        corePreviewUrl === 'about:blank#seltra-replay' ? <ReplayPreviewMock /> : <WorkbenchPreviewSurface questionnaire={Boolean(coreQuestionnaire)} planReady={Boolean(coreBlueprint)} replay={(sending || Boolean(workflowRunId)) && !coreQuestionnaire && !coreBlueprint} tip={previewTipIndex} paused={previewTipPaused} dismissed={previewTipsDismissed} onPause={() => setPreviewTipPaused((value) => !value)} onDismiss={() => setPreviewTipsDismissed(true)} onTip={setPreviewTipIndex} previewState={previewActivityState} previewMessage={typeof previewActivityPayload.error === 'string' ? previewActivityPayload.error : undefined} previewAttempt={typeof previewActivityPayload.attempt === 'number' ? previewActivityPayload.attempt : typeof previewActivityPayload.attempts === 'number' ? previewActivityPayload.attempts : undefined} onRetryPreview={() => setPreviewReloadKey((key) => key + 1)} onOpenLogs={() => setCorePreviewConsoleOpen(true)} />
                       )}
                     </div>
                   </div>
@@ -4643,7 +5752,7 @@ function BillingPlansModal({ plan, credits, onClose, onUpgrade }: {
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-7"><div className="mx-auto grid max-w-[1040px] items-stretch gap-4 lg:grid-cols-2 lg:gap-6">
           <article className="flex flex-col rounded-[22px] border border-slate-200 bg-white p-5 shadow-[0_8px_24px_rgba(15,23,42,.045)] sm:p-6"><div className="flex items-start justify-between gap-3"><div><p className="text-[11px] font-semibold tracking-[0.16em] text-slate-500">FREE</p><h3 className="mt-2 text-xl font-semibold">Start building</h3><p className="mt-1 text-sm leading-5 text-slate-500">For your first store or project.</p></div>{plan === 'free' && <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-600">Current plan</span>}</div><p className="mt-5 text-[34px] font-semibold tracking-[-0.05em]">$0<span className="ml-1 text-sm font-normal tracking-normal text-slate-500">/ month</span></p>{credits && plan === 'free' && <div className="mt-1"><div className="flex justify-between text-xs text-slate-500"><span>AI credit usage</span><span>{credits.used.toLocaleString()} / {credits.limit.toLocaleString()}</span></div><div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-emerald-500" style={{ width: `${creditUsage}%` }}/></div></div>}<div className="mt-4 space-y-2.5 border-t border-slate-100 pt-4 text-[13px] leading-5 text-slate-700">{freeFeatures.map((item) => <p key={item} className="flex gap-2.5"><CheckCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700"/><span>{item}</span></p>)}</div><div className="mt-auto pt-5"><div className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-center text-sm font-medium text-slate-500">{plan === 'free' ? 'You’re on Free' : 'Free plan'}</div></div></article>
-          <article className="relative flex flex-col overflow-hidden rounded-[22px] border border-emerald-700/35 bg-white p-5 pt-0 shadow-[0_12px_34px_rgba(16,185,129,.12)] sm:p-6 sm:pt-0"><div className="-mx-5 mb-5 flex h-14 items-center justify-center rounded-t-[22px] bg-gradient-to-r from-emerald-800 via-emerald-600 to-teal-700 shadow-[inset_0_-1px_0_rgba(255,255,255,.2)] sm:-mx-6"><span className="text-xs font-bold uppercase tracking-[0.24em] text-white drop-shadow-sm">Most Popular</span></div><div className="flex items-start justify-between gap-3"><div><p className="text-[11px] font-semibold tracking-[0.16em] text-emerald-800">SELTRA PRO</p><h3 className="mt-2 text-xl font-semibold">For ambitious brands</h3><p className="mt-1 text-sm leading-5 text-slate-500">More reach, control, and room to grow.</p></div></div><p className="mt-5 text-[34px] font-semibold tracking-[-0.05em]">{period === 'monthly' ? '$15' : '$144'}<span className="ml-1 text-sm font-normal tracking-normal text-slate-500">/ {period === 'monthly' ? 'month' : 'year'}</span></p><p className="-mt-1 text-xs text-slate-500">{period === 'yearly' ? 'Billed annually Ã‚Â· 20% savings' : 'Billed monthly'}</p><div className="mt-4 space-y-2.5 border-t border-slate-100 pt-4 text-[13px] leading-5 text-slate-700">{proFeatures.map((item) => <p key={item} className="flex gap-2.5"><CheckCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700"/><span>{item}</span></p>)}</div><div className="mt-auto pt-5"><button type="button" onClick={onUpgrade} disabled={plan === 'premium'} className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-3.5 text-sm font-semibold text-white shadow-sm shadow-emerald-900/10 transition-colors hover:bg-emerald-700 active:bg-emerald-800 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-emerald-500/30 disabled:cursor-default disabled:bg-emerald-100 disabled:text-emerald-800 disabled:shadow-none disabled:hover:bg-emerald-100">{plan === 'premium' ? 'Current plan' : 'Upgrade'}{plan !== 'premium' && <ArrowRight className="h-4 w-4"/>}</button>{plan !== 'premium' && <p className="mt-2 text-center text-xs text-slate-500">Checkout will open here when billing is connected.</p>}</div></article>
+          <article className="relative flex flex-col overflow-hidden rounded-[22px] border border-emerald-700/35 bg-white p-5 pt-0 shadow-[0_12px_34px_rgba(16,185,129,.12)] sm:p-6 sm:pt-0"><div className="-mx-5 mb-5 flex h-14 items-center justify-center rounded-t-[22px] bg-gradient-to-r from-emerald-800 via-emerald-600 to-teal-700 shadow-[inset_0_-1px_0_rgba(255,255,255,.2)] sm:-mx-6"><span className="text-xs font-bold uppercase tracking-[0.24em] text-white drop-shadow-sm">Most Popular</span></div><div className="flex items-start justify-between gap-3"><div><p className="text-[11px] font-semibold tracking-[0.16em] text-emerald-800">SELTRA PRO</p><h3 className="mt-2 text-xl font-semibold">For ambitious brands</h3><p className="mt-1 text-sm leading-5 text-slate-500">More reach, control, and room to grow.</p></div></div><p className="mt-5 text-[34px] font-semibold tracking-[-0.05em]">{period === 'monthly' ? '$15' : '$144'}<span className="ml-1 text-sm font-normal tracking-normal text-slate-500">/ {period === 'monthly' ? 'month' : 'year'}</span></p><p className="-mt-1 text-xs text-slate-500">{period === 'yearly' ? 'Billed annually, 20% savings' : 'Billed monthly'}</p><div className="mt-4 space-y-2.5 border-t border-slate-100 pt-4 text-[13px] leading-5 text-slate-700">{proFeatures.map((item) => <p key={item} className="flex gap-2.5"><CheckCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700"/><span>{item}</span></p>)}</div><div className="mt-auto pt-5"><button type="button" onClick={onUpgrade} disabled={plan === 'premium'} className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-3.5 text-sm font-semibold text-white shadow-sm shadow-emerald-900/10 transition-colors hover:bg-emerald-700 active:bg-emerald-800 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-emerald-500/30 disabled:cursor-default disabled:bg-emerald-100 disabled:text-emerald-800 disabled:shadow-none disabled:hover:bg-emerald-100">{plan === 'premium' ? 'Current plan' : 'Upgrade'}{plan !== 'premium' && <ArrowRight className="h-4 w-4"/>}</button>{plan !== 'premium' && <p className="mt-2 text-center text-xs text-slate-500">Checkout will open here when billing is connected.</p>}</div></article>
         </div></div>
       </motion.section>
     </motion.div>
@@ -4731,7 +5840,9 @@ function FigmaImportDialog({ open, value, onChange, busy, onClose, onSubmit }: {
   )
 }
 
-function NotificationBell({ activeStore, tone = 'dark' }: { activeStore: StoreData | null; tone?: 'dark' | 'wash' }) {
+function NotificationBell({ activeStore, tone = 'dark', runActive = false }: { activeStore: StoreData | null; tone?: 'dark' | 'wash'; runActive?: boolean }) {
+  const language = useDashboardLanguage()
+  const tx = (text: string) => translateDashboardText(text, language)
   const [open, setOpen] = useState(false)
   const [items, setItems] = useState<NotificationRecord[]>([])
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -4741,7 +5852,7 @@ function NotificationBell({ activeStore, tone = 'dark' }: { activeStore: StoreDa
     let cancelled = false
     let loading = false
     const load = async () => {
-      if (cancelled || loading || !getToken() || document.visibilityState !== 'visible') return
+      if (cancelled || loading || runActive || !getToken() || document.visibilityState !== 'visible') return
       loading = true
       try {
         const path = `/api/v5/notifications${tenantId ? `?tenantId=${encodeURIComponent(tenantId)}` : ''}`
@@ -4758,8 +5869,8 @@ function NotificationBell({ activeStore, tone = 'dark' }: { activeStore: StoreDa
       }
     }
     void load()
-    const timer = window.setInterval(() => void load(), 45_000)
-    const refreshOnFocus = () => { if (document.visibilityState === 'visible') void load() }
+    const timer = window.setInterval(() => void load(), 300_000)
+    const refreshOnFocus = () => { if (!runActive && document.visibilityState === 'visible') void load() }
     window.addEventListener('focus', refreshOnFocus)
     document.addEventListener('visibilitychange', refreshOnFocus)
     return () => {
@@ -4768,7 +5879,7 @@ function NotificationBell({ activeStore, tone = 'dark' }: { activeStore: StoreDa
       window.removeEventListener('focus', refreshOnFocus)
       document.removeEventListener('visibilitychange', refreshOnFocus)
     }
-  }, [tenantId])
+  }, [tenantId, runActive])
 
   const unreadCount = items.filter((item) => !item.readAt).length
   const markAllRead = async () => {
@@ -4783,7 +5894,7 @@ function NotificationBell({ activeStore, tone = 'dark' }: { activeStore: StoreDa
   }
 
   return (
-    <div className="relative z-40">
+    <div className="notification-bell relative z-40">
       <button
         type="button"
         onClick={() => setOpen((current) => !current)}
@@ -4793,7 +5904,7 @@ function NotificationBell({ activeStore, tone = 'dark' }: { activeStore: StoreDa
             ? 'bg-[#1c1e1d] text-white shadow-[0_10px_24px_-14px_rgba(0,0,0,0.55)] hover:bg-[#111312]'
             : 'border border-white/10 bg-white/5 text-white/80 hover:bg-white/10 hover:text-white',
         )}
-        aria-label="Open notifications"
+        aria-label={tx('Open notifications')}
         data-tour="notifications"
         aria-expanded={open}
       >
@@ -4805,24 +5916,24 @@ function NotificationBell({ activeStore, tone = 'dark' }: { activeStore: StoreDa
         )}
       </button>
       {open && (
-        <div className="absolute right-0 z-50 mt-2 flex max-h-[min(50dvh,520px)] w-[min(340px,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#161817] text-left text-white shadow-[0_24px_60px_-24px_rgba(0,0,0,0.65)]">
+        <div className="notification-popover absolute right-0 z-50 mt-2 flex max-h-[min(50dvh,520px)] w-[min(340px,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#161817] text-left text-white shadow-[0_24px_60px_-24px_rgba(0,0,0,0.65)]">
           <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
             <div>
-              <div className="text-sm font-semibold text-white">Notifications</div>
-              <div className="mt-0.5 text-[11px] text-white/50">{unreadCount} unread</div>
+              <div className="text-sm font-semibold text-white">{tx('Notifications')}</div>
+              <div className="mt-0.5 text-[11px] text-white/50">{unreadCount} {tx('unread')}</div>
             </div>
             <button type="button" onClick={markAllRead} className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs text-white/70 transition-colors hover:bg-white/5 hover:text-white">
-              <CheckCheck className="h-3.5 w-3.5" /> Read
+              <CheckCheck className="h-3.5 w-3.5" /> {tx('Read')}
             </button>
           </div>
           <div className="min-h-0 flex-1 divide-y divide-white/10 overflow-y-auto overscroll-contain">
             {loadError ? (
               <div className="px-4 py-5 text-[13px] leading-relaxed text-white/65">
-                <p>Notifications could not be loaded: {loadError}</p>
-                <button type="button" onClick={() => window.dispatchEvent(new Event('focus'))} className="mt-2 text-[#4ade80] hover:underline">Try again</button>
+                <p>{tx('Notifications could not be loaded:')} {loadError}</p>
+                <button type="button" onClick={() => window.dispatchEvent(new Event('focus'))} className="mt-2 text-[#4ade80] hover:underline">{tx('Try again')}</button>
               </div>
             ) : items.length === 0 ? (
-              <div className="px-4 py-5 text-[13px] leading-relaxed text-white/65">Orders, payments, logins, security alerts, and announcements will appear here.</div>
+              <div className="px-4 py-5 text-[13px] leading-relaxed text-white/65">{tx('Orders, payments, logins, security alerts, and announcements will appear here.')}</div>
             ) : items.map((item) => {
               const Icon = item.type === 'order' ? ShoppingBag : item.type === 'payment' ? CreditCard : item.type === 'security' ? ShieldCheck : Megaphone
               const unread = !item.readAt
@@ -4850,26 +5961,28 @@ function NotificationBell({ activeStore, tone = 'dark' }: { activeStore: StoreDa
 }
 
 function DashboardTopBar({
-  activeStore, sidebarOpen, onToggleSidebar, onMenu,
+  activeStore, sidebarOpen, runActive, onToggleSidebar, onMenu,
 }: {
   activeStore: StoreData | null
   sidebarOpen: boolean
+  runActive: boolean
   onToggleSidebar: () => void
   onMenu: () => void
 }) {
+  const language = useDashboardLanguage()
   return (
     <div className="relative z-40 flex flex-shrink-0 items-center justify-between px-4 py-3">
       <div className="flex items-center gap-2">
-        <button type="button" onClick={onMenu} className="grid h-10 w-10 place-items-center rounded-xl border border-white/10 bg-white/5 text-white lg:hidden" aria-label="Open menu">
+        <button type="button" onClick={onMenu} className="grid h-10 w-10 place-items-center rounded-xl border border-white/10 bg-white/5 text-white lg:hidden" aria-label={translateDashboardText('Open menu', language)}>
           <Menu className="h-4 w-4" />
         </button>
         {!sidebarOpen && (
-          <button type="button" onClick={onToggleSidebar} className="hidden h-10 w-10 place-items-center rounded-xl border border-white/10 bg-white/5 text-white lg:grid" aria-label="Open sidebar">
+          <button type="button" onClick={onToggleSidebar} className="hidden h-10 w-10 place-items-center rounded-xl border border-white/10 bg-white/5 text-white lg:grid" aria-label={translateDashboardText('Open sidebar', language)}>
             <PanelLeft className="h-4 w-4" />
           </button>
         )}
       </div>
-      <NotificationBell activeStore={activeStore} />
+      <NotificationBell activeStore={activeStore} runActive={runActive} />
     </div>
   )
 }
@@ -4892,7 +6005,7 @@ function DashboardFrame({
       <SidebarDesktop {...sidebarProps} />
       {/* Keep the workbench fixed; other dashboard views scroll in this column. */}
       <div className={cn('dash-scroll relative h-full min-h-0 min-w-0 flex-1 overflow-x-hidden', chatSkeleton ? 'overflow-hidden' : 'overflow-y-auto')}>
-        <div className={cn('relative flex w-full flex-col p-2 pl-2', chatSkeleton ? 'h-full min-h-0 overflow-hidden' : 'min-h-full')}>
+        <div className={cn('relative flex w-full flex-col', chatSkeleton ? 'h-full min-h-0 overflow-hidden' : 'min-h-full p-2 pl-2')}>
           {children}
           {disconnected && (chatSkeleton ? <ConnectionCanvas /> : <div className="absolute inset-2 z-30 rounded-[28px] bg-[#141615]/80" />)}
         </div>
@@ -4918,8 +6031,10 @@ function DashboardFrame({
 // ── Sidebar (desktop) ──────────────────────────────────────────────────────────
 function SidebarDesktop({
   user, credits, onUpgrade, tab, setTab, onSignOut, onNewStore, open, onToggle,
-  conversations, activeConversationId, onLoadConversation, onDeleteConversation,
+  conversations, activeConversationId, onLoadConversation, onDeleteConversation, showCollapseControl = true, workbenchActive = false,
 }: SidebarSharedProps) {
+  const language = useDashboardLanguage()
+  const tx = (text: string) => translateDashboardText(text, language)
   const [profileOpen, setProfileOpen] = useState(false)
   const [workspaceOpen, setWorkspaceOpen] = useState(true)
   const [historyOpen, setHistoryOpen] = useState(true)
@@ -4933,132 +6048,147 @@ function SidebarDesktop({
   ]
 
   return (
-    <aside className={cn('dash-sidebar landing-menu hidden h-dvh flex-shrink-0 flex-col overflow-hidden transition-[width] duration-200 lg:flex', open ? 'w-[216px]' : 'w-0 opacity-0 pointer-events-none')}>
-      <div className="flex h-[60px] flex-shrink-0 items-center justify-between px-3.5">
-        <img src="/assets/brand/logo.png" alt="seltra" className="h-7 w-auto" />
-        <button type="button" onClick={onToggle} className="grid h-8 w-8 place-items-center rounded-lg text-white/55 transition-colors hover:bg-white/5 hover:text-white" aria-label="Collapse sidebar">
-          <PanelLeft className="h-4 w-4" />
-        </button>
+    <aside className={cn('dash-sidebar landing-menu h-dvh flex-shrink-0 flex-col overflow-hidden transition-[width] duration-200', workbenchActive && !open ? 'hidden' : 'hidden lg:flex', open ? 'w-[216px]' : 'w-[68px]')}>
+      <div className={cn('flex h-[60px] flex-shrink-0 items-center', open ? 'justify-between px-3.5' : 'justify-center px-2')}>
+        <img src={open ? '/assets/brand/logo.png' : '/assets/brand/mark.png'} alt="seltra" className={cn('object-contain', open ? 'h-7 w-auto' : 'h-7 w-7')} />
+        {open && showCollapseControl && (
+          <button type="button" onClick={onToggle} className="grid h-8 w-8 place-items-center rounded-lg text-white/55 transition-colors hover:bg-white/5 hover:text-white" aria-label={tx('Collapse sidebar')}>
+            <PanelLeft className="h-4 w-4" />
+          </button>
+        )}
       </div>
 
-      <div className="px-3 pb-3">
+      <div className={cn('pb-3', open ? 'px-3' : 'px-2')}>
         <button
           type="button"
           onClick={onNewStore}
-          className="flex w-full items-center justify-center gap-2 rounded-full border border-white/10 bg-white/[0.03] px-3 py-2.5 text-[13px] font-medium text-white transition-colors hover:bg-white/[0.06]"
+          aria-label={tx('New store')}
+          title={open ? undefined : tx('New store')}
+          className={cn('flex w-full items-center justify-center gap-2 rounded-full border border-white/10 bg-white/[0.03] py-2.5 text-[13px] font-medium text-white transition-colors hover:bg-white/[0.06]', open ? 'px-3' : 'px-0')}
         >
           <Plus className="h-4 w-4 text-[#3ddc84]" />
-          New store
+          {open && tx('New store')}
         </button>
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden scrollbar-none px-2.5 pb-2">
-        <button
-          type="button"
-          onClick={() => setWorkspaceOpen((current) => !current)}
-          className="flex w-full items-center justify-between px-2.5 py-2 text-[11px] font-medium uppercase tracking-[0.14em] text-white/40"
-        >
-          Workspace
-          <ChevronDown className={cn('h-3.5 w-3.5 transition-transform', workspaceOpen ? '' : '-rotate-90')} />
-        </button>
+        {open && (
+          <button
+            type="button"
+            onClick={() => setWorkspaceOpen((current) => !current)}
+            className="flex w-full items-center justify-between px-2.5 py-2 text-[11px] font-medium uppercase tracking-[0.14em] text-white/40"
+          >
+            {tx('Workspace')}
+            <ChevronDown className={cn('h-3.5 w-3.5 transition-transform', workspaceOpen ? '' : '-rotate-90')} />
+          </button>
+        )}
         {workspaceOpen && (
-          <div className="mt-1 space-y-1">
+          <div className={cn('mt-1 space-y-1', !open && 'mt-0')}>
             {NAV_TABS.map((item) => (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => setTab(item.id)}
-                className={cn('dash-nav-item flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2 text-[13px] font-medium transition-colors', tab === item.id && 'is-active')}
+                aria-label={tx(item.label)}
+                title={open ? undefined : tx(item.label)}
+                data-nav={item.id}
+                className={cn('dash-nav-item flex w-full items-center rounded-[10px] py-2 text-[13px] font-medium transition-colors', open ? 'gap-2.5 px-3' : 'justify-center px-0', tab === item.id && 'is-active')}
               >
-                <item.icon className="h-[16px] w-[16px] flex-shrink-0" />
-                {item.label}
+                <LottieIcon name={item.id} fallback={item.icon} className="h-[16px] w-[16px] flex-shrink-0" />
+                {open && tx(item.label)}
               </button>
             ))}
           </div>
         )}
 
-        <button
-          type="button"
-          onClick={() => setHistoryOpen((current) => !current)}
-          className="mt-5 flex w-full items-center justify-between px-2.5 py-2 text-[11px] font-medium uppercase tracking-[0.14em] text-white/40"
-        >
-          History
-          <ChevronDown className={cn('h-3.5 w-3.5 transition-transform', historyOpen ? '' : '-rotate-90')} />
-        </button>
-        {historyOpen && (
-          <div className="mt-1 space-y-0.5">
-            {conversations.length === 0 ? (
-              <p className="px-2.5 py-1.5 text-[13px] leading-relaxed text-white/35">Your conversations will appear here.</p>
-            ) : conversations.map((conv) => (
-              <div key={conv.id} className={cn('group relative flex items-center gap-1 rounded-xl px-1', activeConversationId === conv.id ? 'bg-white/10' : 'hover:bg-white/5')}>
-                <button
-                  type="button"
-                  onClick={() => onLoadConversation(conv)}
-                  className="min-w-0 flex-1 px-2 py-2 text-left"
-                >
-                  <div className="truncate text-[13px] text-white/80">{conv.title || 'Conversation'}</div>
-                </button>
-                <details className="relative">
-                  <summary className="grid h-7 w-7 cursor-pointer list-none place-items-center rounded-lg text-white/40 marker:content-none hover:bg-white/5 hover:text-white [&::-webkit-details-marker]:hidden" aria-label={`Conversation actions for ${conv.title}`}>
-                    <MoreHorizontal className="h-4 w-4" />
-                  </summary>
-                  <button
-                    type="button"
-                    onClick={() => onDeleteConversation(conv.id)}
-                    className="absolute right-0 top-8 z-20 whitespace-nowrap rounded-lg border border-white/10 bg-[#262826] px-3 py-2 text-left text-xs text-white/80 shadow-xl hover:text-red-300"
-                  >
-                    Delete
-                  </button>
-                </details>
+        {open && (
+          <>
+            <button
+              type="button"
+              onClick={() => setHistoryOpen((current) => !current)}
+              className="mt-5 flex w-full items-center justify-between px-2.5 py-2 text-[11px] font-medium uppercase tracking-[0.14em] text-white/40"
+            >
+              {tx('History')}
+              <ChevronDown className={cn('h-3.5 w-3.5 transition-transform', historyOpen ? '' : '-rotate-90')} />
+            </button>
+            {historyOpen && (
+              <div className="mt-1 space-y-0.5">
+                {conversations.length === 0 ? (
+                  <p className="px-2.5 py-1.5 text-[13px] leading-relaxed text-white/35">{tx('Your conversations will appear here.')}</p>
+                ) : conversations.map((conv) => (
+                  <div key={conv.id} className={cn('group relative flex items-center gap-1 rounded-xl px-1', activeConversationId === conv.id ? 'bg-white/10' : 'hover:bg-white/5')}>
+                    <button
+                      type="button"
+                      onClick={() => onLoadConversation(conv)}
+                      className="min-w-0 flex-1 px-2 py-2 text-left"
+                    >
+                      <div className="truncate text-[13px] text-white/80">{conv.title || tx('Conversation')}</div>
+                    </button>
+                    <details className="relative">
+                      <summary className="grid h-7 w-7 cursor-pointer list-none place-items-center rounded-lg text-white/40 marker:content-none hover:bg-white/5 hover:text-white [&::-webkit-details-marker]:hidden" aria-label={`${tx('Conversation actions for')} ${conv.title}`}>
+                        <MoreHorizontal className="h-4 w-4" />
+                      </summary>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteConversation(conv.id)}
+                        className="absolute right-0 top-8 z-20 whitespace-nowrap rounded-lg border border-white/10 bg-[#262826] px-3 py-2 text-left text-xs text-white/80 shadow-xl hover:text-red-300"
+                      >
+                        {tx('Delete')}
+                      </button>
+                    </details>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
+            )}
+          </>
         )}
       </div>
 
-      <div
-        className={cn(
-          'mx-2.5 overflow-hidden transition-[max-height,opacity,transform,margin] duration-500 ease-out motion-reduce:transition-none',
-          creditsLow ? 'mb-2.5 max-h-28 translate-y-0 opacity-100' : 'mb-0 max-h-0 translate-y-3 opacity-0 pointer-events-none',
-        )}
-        aria-hidden={!creditsLow}
-      >
-        <div className="rounded-xl border border-emerald-400/25 bg-[#07150e]/95 p-3 shadow-[0_0_16px_rgba(16,185,129,0.12)] transition-all duration-300 hover:border-emerald-300/55 hover:shadow-[0_0_28px_rgba(16,185,129,0.3)]">
-          <div className="flex items-center justify-between gap-2 text-[11px]">
-            <span className="text-white/60">Seltra credits</span>
-            <span className="font-medium text-white/90">{credits ? `${creditBalance.toLocaleString()} left` : 'Loading…'}</span>
+      {open && (
+        <div
+          className={cn(
+            'mx-2.5 overflow-hidden transition-[max-height,opacity,transform,margin] duration-500 ease-out motion-reduce:transition-none',
+            creditsLow ? 'mb-2.5 max-h-28 translate-y-0 opacity-100' : 'mb-0 max-h-0 translate-y-3 opacity-0 pointer-events-none',
+          )}
+          aria-hidden={!creditsLow}
+        >
+          <div className="rounded-xl border border-emerald-400/25 bg-[#07150e]/95 p-3 shadow-[0_0_16px_rgba(16,185,129,0.12)] transition-all duration-300 hover:border-emerald-300/55 hover:shadow-[0_0_28px_rgba(16,185,129,0.3)]">
+            <div className="flex items-center justify-between gap-2 text-[11px]">
+              <span className="text-white/60">{tx('Seltra credits')}</span>
+              <span className="font-medium text-white/90">{credits ? `${creditBalance.toLocaleString()} ${tx('left')}` : tx('Loading…')}</span>
+            </div>
+            <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/10"><div className="h-full bg-gradient-to-r from-emerald-500 to-teal-300 transition-[width] duration-500" style={{ width: `${credits ? Math.max(0, Math.min(100, (creditBalance / Math.max(credits.limit, 1)) * 100)) : 0}%` }} /></div>
+            <div className="mt-1.5 flex items-center justify-between gap-2"><span className="text-[10px] text-emerald-100/65">{tx(credits && creditBalance === 0 ? 'Daily credits used; resets at midnight UTC' : 'Credits reset at midnight UTC')}</span><button type="button" tabIndex={creditsLow ? 0 : -1} onClick={onUpgrade} className="shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-semibold text-emerald-200 transition-colors hover:bg-emerald-300/10 hover:text-white">{tx(user?.plan === 'premium' ? 'Manage Pro' : 'Upgrade to Pro')}</button></div>
           </div>
-          <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/10"><div className="h-full bg-gradient-to-r from-emerald-500 to-teal-300 transition-[width] duration-500" style={{ width: `${credits ? Math.max(0, Math.min(100, (creditBalance / Math.max(credits.limit, 1)) * 100)) : 0}%` }} /></div>
-          <div className="mt-1.5 flex items-center justify-between gap-2"><span className="text-[10px] text-emerald-100/65">{credits && creditBalance === 0 ? 'Daily credits used Ã‚Â· resets midnight UTC' : 'Credits reset at midnight UTC'}</span><button type="button" tabIndex={creditsLow ? 0 : -1} onClick={onUpgrade} className="shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-semibold text-emerald-200 transition-colors hover:bg-emerald-300/10 hover:text-white">{user?.plan === 'premium' ? 'Manage Pro' : 'Upgrade to Pro'}</button></div>
         </div>
-      </div>
+      )}
       {profileOpen && user && (
-        <div className="fixed bottom-[64px] left-2 z-50 w-[200px] overflow-hidden rounded-2xl border border-white/10 bg-[#262826] shadow-2xl">
+        <div className={cn('fixed bottom-[64px] z-50 w-[200px] overflow-hidden rounded-2xl border border-white/10 bg-[#262826] shadow-2xl', open ? 'left-2' : 'left-[76px]')}>
           <div className="border-b border-white/10 px-4 py-3">
             <div className="truncate text-sm font-medium text-white">{user.name || 'Merchant'}</div>
             <div className="truncate text-[11px] text-white/45">{user.email}</div>
           </div>
-          <div className="p-1.5">
+          <div className="space-y-1.5 p-2.5">
             {profileItems.map((item) => (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => { setTab(item.id); setProfileOpen(false) }}
-                className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm text-white/70 transition-colors hover:bg-white/5 hover:text-white"
+                className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm text-white/70 transition-colors hover:bg-white/5 hover:text-white"
               >
                 <item.icon className="h-4 w-4" />
-                <span>{item.label}</span>
+                <span>{tx(item.label)}</span>
               </button>
             ))}
           </div>
-          <div className="border-t border-white/10 p-1.5">
+          <div className="space-y-1.5 border-t border-white/10 p-2.5">
             <button
               type="button"
               onClick={onSignOut}
-              className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm text-white/70 transition-colors hover:bg-red-500/10 hover:text-red-300"
+              className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm text-white/70 transition-colors hover:bg-red-500/10 hover:text-red-300"
             >
               <LogOut className="h-4 w-4" />
-              <span>Sign Out</span>
+              <span>{tx('Sign Out')}</span>
             </button>
           </div>
         </div>
@@ -5068,11 +6198,12 @@ function SidebarDesktop({
         <button
           type="button"
           onClick={() => setProfileOpen((current) => !current)}
-          className="flex flex-shrink-0 items-center gap-2.5 border-t border-white/10 px-3 py-3 text-left"
+          title={open ? undefined : user.name || tx('Account settings')}
+          className={cn('flex flex-shrink-0 items-center border-t border-white/10 py-3 text-left', open ? 'gap-2.5 px-3' : 'justify-center px-2')}
           data-tour="account-settings"
         >
-          <Image src={user.avatar} alt={user.name} width={32} height={32} className="h-8 w-8 flex-shrink-0 rounded-full object-cover" unoptimized />
-          <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-white">{user.name || 'Merchant'}</span>
+          <InitialAvatar name={user.name} email={user.email} className="border border-white/10" />
+          {open && <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-white">{user.name || 'Merchant'}</span>}
         </button>
       )}
     </aside>
@@ -5096,6 +6227,8 @@ function MobileSidebarDrawer({
   onLoadConversation: (c: Conversation) => void
   onDeleteConversation: (id: string) => void
 }) {
+  const language = useDashboardLanguage()
+  const tx = (text: string) => translateDashboardText(text, language)
   const [profileOpen, setProfileOpen] = useState(false)
   const profileItems = [
     { id: 'account', label: 'Account', icon: UserCircle },
@@ -5118,38 +6251,38 @@ function MobileSidebarDrawer({
           >
             <div className="flex h-[72px] items-center justify-between px-4">
               <img src="/assets/brand/logo.png" alt="seltra" className="h-7 w-auto" />
-              <button onClick={onClose} className="text-white/55 hover:text-white" aria-label="Close menu"><X className="h-5 w-5" /></button>
+              <button onClick={onClose} className="text-white/55 hover:text-white" aria-label={tx('Close menu')}><X className="h-5 w-5" /></button>
             </div>
             <div className="px-3 pb-3">
               <button onClick={() => { onNewStore(); onClose() }}
                 className="flex w-full items-center justify-center gap-2 rounded-full border border-white/10 px-4 py-2.5 text-[13.5px] font-medium text-white hover:bg-white/5">
-                <Plus className="h-4 w-4 text-[#3ddc84]" /> New store
+                <Plus className="h-4 w-4 text-[#3ddc84]" /> {tx('New store')}
               </button>
             </div>
             <nav className="flex-1 overflow-y-auto scrollbar-none px-3 pb-3">
-              <div className="px-2.5 py-2 text-[11px] font-medium uppercase tracking-[0.14em] text-white/40">Workspace</div>
+              <div className="px-2.5 py-2 text-[11px] font-medium uppercase tracking-[0.14em] text-white/40">{tx('Workspace')}</div>
               <div className="space-y-0.5">
                 {NAV_TABS.map((t) => (
-                  <button key={t.id} onClick={() => setTab(t.id)}
+                  <button key={t.id} onClick={() => setTab(t.id)} data-nav={t.id}
                     className={cn('dash-nav-item flex w-full items-center gap-3 rounded-[10px] px-3 py-2 text-[13.5px] font-medium', tab === t.id && 'is-active')}>
-                    <t.icon className="h-4 w-4 flex-shrink-0" /> {t.label}
+                    <LottieIcon name={t.id} fallback={t.icon} className="h-4 w-4 flex-shrink-0" /> {tx(t.label)}
                   </button>
                 ))}
               </div>
               <div className="mt-5">
-                <div className="px-2.5 py-2 text-[11px] font-medium uppercase tracking-[0.14em] text-white/40">History</div>
+                <div className="px-2.5 py-2 text-[11px] font-medium uppercase tracking-[0.14em] text-white/40">{tx('History')}</div>
                 {conversations.length === 0
-                  ? <p className="px-2.5 py-1.5 text-[13px] leading-relaxed text-white/35">Your conversations will appear here.</p>
+                  ? <p className="px-2.5 py-1.5 text-[13px] leading-relaxed text-white/35">{tx('Your conversations will appear here.')}</p>
                   : conversations.slice(0, 8).map((conv) => (
                     <div key={conv.id} className={`group flex items-center gap-1 rounded-xl ${activeConversationId === conv.id ? 'bg-primary/10' : ''}`}>
                       <button type="button" onClick={() => onLoadConversation(conv)}
                         className={`min-w-0 flex-1 px-2.5 py-2 text-left text-xs ${activeConversationId === conv.id ? 'text-primary' : 'text-muted-foreground'}`}>
-                        <div className="truncate font-medium">{conv.title || 'Conversation'}</div>
-                        <div className="font-mono text-[9px] opacity-50">{conv.updated_at ? new Date(conv.updated_at).toLocaleDateString() : 'agent chat'}</div>
+                        <div className="truncate font-medium">{conv.title || tx('Conversation')}</div>
+                        <div className="font-mono text-[9px] opacity-50">{conv.updated_at ? new Date(conv.updated_at).toLocaleDateString(language === 'French' ? 'fr-FR' : language === 'Arabic' ? 'ar' : 'en-US') : tx('agent chat')}</div>
                       </button>
                       <button type="button" onClick={() => onDeleteConversation(conv.id)}
                         className="mr-1 flex h-7 w-7 items-center justify-center rounded-lg text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                        aria-label={`Delete ${conv.title}`}>
+                        aria-label={`${tx('Delete')} ${conv.title}`}>
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
                     </div>
@@ -5169,16 +6302,16 @@ function MobileSidebarDrawer({
                         <div className="truncate text-sm font-semibold">{user.name || 'Merchant'}</div>
                         <div className="truncate font-mono text-[11px] text-muted-foreground">{user.email}</div>
                       </div>
-                      <div className="p-2">
+                      <div className="space-y-1.5 p-2.5">
                         {profileItems.map((item) => (
                           <button
                             key={item.id}
                             type="button"
                             onClick={() => { setTab(item.id); setProfileOpen(false) }}
-                            className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
+                            className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
                           >
                             <item.icon className="h-4 w-4" />
-                            <span>{item.label}</span>
+                            <span>{tx(item.label)}</span>
                           </button>
                         ))}
                       </div>
@@ -5192,7 +6325,7 @@ function MobileSidebarDrawer({
                     className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl text-left outline-none"
                     data-tour="account-settings"
                   >
-                    <Image src={user.avatar} alt={user.name} width={32} height={32} className="flex-shrink-0 rounded-full border border-border" unoptimized />
+                    <InitialAvatar name={user.name} email={user.email} className="border border-border" />
                     <div className="min-w-0 flex-1">
                       {user.name && <div className="truncate text-xs font-medium">{user.name}</div>}
                       <div className="truncate font-mono text-[10px] text-muted-foreground">{user.email}</div>
@@ -5218,6 +6351,25 @@ function storeInitials(store: StoreData) {
     : (words[0]?.slice(0, 2) || 'S').toUpperCase()
 }
 
+function userInitials(name: string, email: string) {
+  const label = name.trim() || email.split('@')[0]?.trim() || 'U'
+  const words = label.split(/\s+/).filter(Boolean)
+  const first = Array.from(words[0] || 'U')[0] || 'U'
+  const last = words.length > 1 ? Array.from(words[words.length - 1])[0] || '' : ''
+  return `${first}${last}`.toUpperCase()
+}
+
+function InitialAvatar({ name, email, className }: { name: string; email: string; className?: string }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={cn('inline-grid h-8 w-8 flex-shrink-0 place-items-center rounded-full bg-[#148754] text-[11px] font-semibold tracking-wide text-white', className)}
+    >
+      {userInitials(name, email)}
+    </span>
+  )
+}
+
 function storeCover(store: StoreData) {
   const snapshot = store.dashboardApp?.heroSnapshotUrl || store.heroSnapshotUrl
   if (store.dashboardApp) return imageUrl(snapshot)
@@ -5233,8 +6385,8 @@ function storeStatusLabel(store: StoreData) {
   if (store.dashboardApp) {
     const app = store.dashboardApp
     if (app.publishedUrl || ['published', 'deployed'].includes(app.status.toLowerCase())) return 'Published'
+    if (app.version > 0 || Boolean(app.previewUrl) || app.status.toLowerCase() === 'preview_ready') return 'Draft'
     if (['building', 'pending', 'failed'].includes(app.status.toLowerCase())) return 'Pending'
-    if (app.version > 0 || Boolean(app.previewUrl)) return 'Draft'
     return 'Pending'
   }
   if (store.storeUrl) return 'Published'
@@ -5283,7 +6435,7 @@ function EmptyState({
   input, setInput, send, sending, name, userId, merchantProfile, onAttach, pendingAttachment, onClearAttachment, coreFiles = [], onRemoveCoreFile,
   builderMode = 'build', onBuilderModeChange, onOpenCoreComposer,
   stores, storesLoading = false, sidebarOpen, onToggleSidebar, onMenu, onUpgrade, showUpgrade, activeStore, onOpenStore, onSeeAllStores,
-  announcementVisible, onDismissAnnouncement,
+  announcementVisible, onDismissAnnouncement, runActive = false,
 }: {
   input: string; setInput: (v: string) => void; send: () => void
   userId: string
@@ -5305,7 +6457,10 @@ function EmptyState({
   onSeeAllStores: () => void
   announcementVisible?: boolean
   onDismissAnnouncement?: () => void
+  runActive?: boolean
 }) {
+  const language = useDashboardLanguage()
+  const tx = (text: string) => translateDashboardText(text, language)
   const [library, setLibrary] = useState<'recents' | 'stores'>('recents')
   const [query, setQuery] = useState('')
   const [recentIds, setRecentIds] = useState<string[]>([])
@@ -5397,7 +6552,7 @@ function EmptyState({
     .map((id) => filtered.find((store) => store.id === id || store.slug === id))
     .filter((store): store is StoreData => Boolean(store))
   const visibleStores = library === 'recents' ? (viewed.length > 0 ? viewed.slice(0, 3) : filtered.slice(0, 3)) : filtered
-  const libraryTitle = library === 'stores' ? 'My stores' : viewed.length > 0 ? 'Recently viewed' : 'Recent stores'
+  const libraryTitle = tx(library === 'stores' ? 'My stores' : viewed.length > 0 ? 'Recently viewed' : 'Recent stores')
   const stopWaveform = () => {
     if (waveformFrameRef.current !== null) cancelAnimationFrame(waveformFrameRef.current)
     waveformFrameRef.current = null
@@ -5534,7 +6689,7 @@ function EmptyState({
               </button>
             )}
           </div>
-          <NotificationBell activeStore={activeStore} tone="wash" />
+          <NotificationBell activeStore={activeStore} tone="wash" runActive={runActive} />
         </div>
 
         {announcementVisible && onDismissAnnouncement && (
@@ -5547,7 +6702,7 @@ function EmptyState({
           <div className="flex w-full max-w-[640px] flex-col items-center">
             <div className="inline-flex max-w-full items-center justify-center gap-3 text-center">
               <img src="/assets/brand/mark.png" alt="" className="h-7 w-7 flex-none object-contain sm:h-8 sm:w-8" />
-              <h1 className="flex min-w-0 items-center justify-center text-balance text-center text-[clamp(1.25rem,2.1vw,1.75rem)] font-semibold leading-tight tracking-[-0.02em] text-neutral-950 whitespace-normal sm:whitespace-nowrap">
+              <h1 className="dashboard-greeting flex min-w-0 items-center justify-center text-balance text-center text-[clamp(1.25rem,2.1vw,1.75rem)] font-semibold leading-tight tracking-[-0.02em] whitespace-normal sm:whitespace-nowrap">
                 <span key={greeting} className={greetingContext ? 'greeting-fade-in min-w-0' : 'min-w-0'}>
                   {greeting}
                 </span>
@@ -5559,15 +6714,15 @@ function EmptyState({
                 {pendingAttachment && <div className="relative z-10 mb-3"><PendingImageChip attachment={pendingAttachment} onRemove={onClearAttachment} /></div>}
                 {coreFiles.length > 0 && <div className="relative z-10 mb-3 flex w-full flex-wrap gap-2">{coreFiles.map((file, index) => <CoreAttachmentChip key={`${file.name}-${index}`} file={file} onRemove={() => onRemoveCoreFile?.(file.name)} />)}</div>}
                 {!recording && <div className="relative z-10 w-full">
-                  {!input && !hasProjects && <TypewriterPlaceholder prompts={NEW_USER_PLACEHOLDERS} typingSpeed={35} deleteSpeed={18} pauseDuration={1600} active className="pointer-events-none absolute inset-x-0 top-0 z-0 text-[15px] leading-[22px] text-neutral-400" />}
+                  {!input && !hasProjects && <TypewriterPlaceholder prompts={NEW_USER_PLACEHOLDERS.map(tx)} typingSpeed={35} deleteSpeed={18} pauseDuration={1600} active className="pointer-events-none absolute inset-x-0 top-0 z-0 text-[15px] leading-[22px] text-neutral-400" />}
                   <textarea
                     ref={composerRef}
                     value={input}
                     onChange={(e) => setInput(e.target.value)}
                     onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() } }}
                     rows={1}
-                    placeholder={hasProjects ? 'Ask Seltra to build or update a store…' : ''}
-                    aria-label="Describe the store you want to build"
+                    placeholder={hasProjects ? tx('Ask Seltra to build or update a store…') : ''}
+                    aria-label={tx('Describe the store you want to build')}
                     className={cn(
                       'composer-textarea composer-textarea-light relative z-10 m-0 block w-full resize-none overflow-y-auto whitespace-pre-wrap break-words border-0 bg-transparent p-0 text-[15px] leading-[22px] text-neutral-900 shadow-none outline-none ring-0 focus:border-0 focus:outline-none focus:ring-0',
                     )}
@@ -5575,9 +6730,9 @@ function EmptyState({
                   />
                 </div>}
                 {recording ? <div className="relative z-10 mt-3 flex min-h-20 w-full items-center gap-3 rounded-2xl border border-emerald-700/20 bg-white px-3 py-2 shadow-sm" aria-label={voicePaused ? 'Voice recording paused' : 'Voice recording'}>
-                  <button type="button" onClick={cancelVoice} aria-label="Cancel voice recording" title="Discard recording" className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-neutral-500 hover:bg-neutral-100"><X size={19} /></button>
-                  <div className="min-w-0 flex-1"><div className="flex items-center gap-2"><Mic size={15} className={voicePaused ? 'text-neutral-400' : 'text-red-500'} /><span className="text-xs font-medium text-neutral-500">{voicePaused ? 'Recording paused' : 'Listening'}</span><div className="ml-auto flex h-6 min-w-0 flex-1 items-center justify-end gap-[2px] overflow-hidden pl-3" aria-label="Live microphone waveform" role="img">{waveformLevels.map((level,index) => <span key={index} className="w-[3px] shrink-0 rounded-full bg-emerald-600/80 transition-[height] duration-75" style={{height:`${Math.max(2, Math.round(level * (voicePaused ? 12 : 22)))}px`}} />)}</div></div><p className="mt-1 min-h-5 break-words text-sm text-neutral-800" aria-live="polite">{voicePaused ? ([voiceTranscript, voiceInterim].filter(Boolean).join(' ') || 'Pause here, then continue when ready.') : 'Transcribing...'}</p></div>
-                  <button type="button" onClick={voicePaused ? resumeVoice : pauseVoice} aria-label={voicePaused ? 'Continue recording' : 'Pause recording'} className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-neutral-500 hover:bg-neutral-100">{voicePaused ? <ArrowRight size={18} /> : <span className="h-3.5 w-3.5 rounded-sm bg-current" />}</button><button type="button" onClick={sendVoice} aria-label="Use voice transcript" className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-emerald-500 text-white"><Send size={18} /></button>
+                  <button type="button" onClick={cancelVoice} aria-label={tx('Cancel voice recording')} title={tx('Discard recording')} className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-neutral-500 hover:bg-neutral-100"><X size={19} /></button>
+                  <div className="min-w-0 flex-1"><div className="flex items-center gap-2"><Mic size={15} className={voicePaused ? 'text-neutral-400' : 'text-red-500'} /><span className="text-xs font-medium text-neutral-500">{tx(voicePaused ? 'Recording paused' : 'Listening')}</span><div className="ml-auto flex h-6 min-w-0 flex-1 items-center justify-end gap-[2px] overflow-hidden pl-3" aria-label={tx('Live microphone waveform')} role="img">{waveformLevels.map((level,index) => <span key={index} className="w-[3px] shrink-0 rounded-full bg-emerald-600/80 transition-[height] duration-75" style={{height:`${Math.max(2, Math.round(level * (voicePaused ? 12 : 22)))}px`}} />)}</div></div><p className="mt-1 min-h-5 break-words text-sm text-neutral-800" aria-live="polite">{voicePaused ? ([voiceTranscript, voiceInterim].filter(Boolean).join(' ') || tx('Pause here, then continue when ready.')) : tx('Transcribing...')}</p></div>
+                  <button type="button" onClick={voicePaused ? resumeVoice : pauseVoice} aria-label={tx(voicePaused ? 'Continue recording' : 'Pause recording')} className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-neutral-500 hover:bg-neutral-100">{voicePaused ? <ArrowRight size={18} /> : <span className="h-3.5 w-3.5 rounded-sm bg-current" />}</button><button type="button" onClick={sendVoice} aria-label={tx('Use voice transcript')} className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-emerald-500 text-white"><Send size={18} /></button>
                 </div> : <div className="relative z-10 mt-3 flex h-10 shrink-0 items-center justify-between sm:h-8">
                   <div className="relative"><button ref={attachmentsButtonRef} type="button" data-tour="attachments" onClick={() => setComposerMenu((current) => current === 'attachments' ? null : 'attachments')} className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-full border border-[rgba(0,0,0,0.08)] bg-white text-neutral-400 transition-all duration-200 hover:-translate-y-0.5 hover:border-emerald-600/25 hover:bg-emerald-50 hover:text-emerald-700 hover:shadow-md active:translate-y-0 active:scale-95 sm:h-8 sm:w-8" title="Attachments and imports" aria-label={composerMenu === 'attachments' ? 'Close attachments menu' : 'Attachments and imports'} aria-expanded={composerMenu === 'attachments'}>
                     {composerMenu === 'attachments' ? <X className="h-4 w-4" strokeWidth={2} /> : <Plus className="h-4 w-4" strokeWidth={2} />}
@@ -5609,7 +6764,7 @@ function EmptyState({
       {/* Block 2 — dark panel; only ~85px peeks on first load */}
       <div className="relative z-10 mt-0 w-full px-4 pb-8 sm:-mt-20 sm:px-12">
         {storesLoading ? (
-          <section className="rounded-[32px] bg-[#161817] px-4 py-5 text-white sm:px-6 sm:py-6" aria-label="Loading stores">
+          <section className="rounded-[32px] bg-[#161817] px-4 py-5 text-white sm:px-6 sm:py-6" aria-label={tx('Loading stores')}>
             <div className="h-4 w-28 animate-pulse rounded bg-white/10" />
             <div className="mt-4 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
               {[0, 1, 2].map((item) => <div key={item} className="overflow-hidden rounded-2xl bg-[#242624]"><div className="h-36 animate-pulse bg-white/[0.06] sm:h-[168px]" /><div className="px-3.5 py-3"><div className="h-4 w-32 animate-pulse rounded bg-white/10" /><div className="mt-2 h-3 w-24 animate-pulse rounded bg-white/[0.06]" /></div></div>)}
@@ -5617,7 +6772,7 @@ function EmptyState({
           </section>
         ) : stores.length === 0 ? (
           <section className="rounded-[32px] bg-[#161817] px-4 py-5 text-white sm:px-6 sm:py-6">
-            <h2 className="px-1 text-base font-semibold">Getting started</h2>
+            <h2 className="px-1 text-base font-semibold">{tx('Getting started')}</h2>
             <div className="mt-4 grid gap-3 md:grid-cols-2 md:gap-4">
               {starterPrompts.map((desc, index) => (
                 <button
@@ -5631,7 +6786,7 @@ function EmptyState({
                       <Sparkles className="h-4 w-4" />
                     </span>
                     <span>
-                      <span className="block text-sm font-semibold">{index === 0 ? `Build a ${industry} store` : ['Build your catalog', 'Design your storefront', 'Set up store operations'][index - 1]}</span>
+                      <span className="block text-sm font-semibold">{tx(index === 0 ? `Build a ${industry} store` : ['Build your catalog', 'Design your storefront', 'Set up store operations'][index - 1])}</span>
                       <span className="mt-1 block text-[13px] leading-relaxed text-white/55">{desc}</span>
                     </span>
                   </div>
@@ -5643,25 +6798,25 @@ function EmptyState({
           <section className="rounded-[32px] bg-[#161817] px-4 py-5 text-white sm:px-6 sm:py-6">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-1 rounded-full bg-black/25 p-1">
-                <button type="button" onClick={() => setLibrary('recents')} className={cn('rounded-full px-3.5 py-1.5 text-[13px] font-medium', library === 'recents' ? 'bg-[#2c2e2c] text-white' : 'text-white/55')}>Recents</button>
-                <button type="button" onClick={() => setLibrary('stores')} className={cn('rounded-full px-3.5 py-1.5 text-[13px] font-medium', library === 'stores' ? 'bg-[#2c2e2c] text-white' : 'text-white/55')}>My stores</button>
+                <button type="button" onClick={() => setLibrary('recents')} className={cn('rounded-full px-3.5 py-1.5 text-[13px] font-medium', library === 'recents' ? 'bg-[#2c2e2c] text-white' : 'text-white/55')}>{tx('Recents')}</button>
+                <button type="button" onClick={() => setLibrary('stores')} className={cn('rounded-full px-3.5 py-1.5 text-[13px] font-medium', library === 'stores' ? 'bg-[#2c2e2c] text-white' : 'text-white/55')}>{tx('My stores')}</button>
               </div>
               <label className="flex h-10 w-full items-center gap-2 rounded-full border border-white/10 px-3 text-white/45 sm:w-auto sm:min-w-[200px]">
                 <Search className="h-4 w-4" />
                 <input
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Search"
+                  placeholder={tx('Search')}
                   className="w-full bg-transparent text-sm text-white outline-none placeholder:text-white/35"
                 />
               </label>
             </div>
             <div className="mt-4 flex items-center justify-between px-1">
               <h2 className="text-[15px] font-semibold">{libraryTitle}</h2>
-              <button type="button" onClick={onSeeAllStores} className="rounded-xl border border-white/10 px-3 py-1.5 text-[13px] text-white/80 transition-colors hover:bg-white/5">See all</button>
+              <button type="button" onClick={onSeeAllStores} className="rounded-xl border border-white/10 px-3 py-1.5 text-[13px] text-white/80 transition-colors hover:bg-white/5">{tx('See all')}</button>
             </div>
             {visibleStores.length === 0 ? (
-              <p className="px-1 py-8 text-sm text-white/45">No stores match that search.</p>
+              <p className="px-1 py-8 text-sm text-white/45">{tx('No stores match that search.')}</p>
             ) : (
               <div className={cn('mt-4 grid gap-4', library === 'recents' ? 'md:grid-cols-2 xl:grid-cols-3' : 'sm:grid-cols-2 xl:grid-cols-3')}>
                 {visibleStores.map((store) => {
@@ -5730,7 +6885,7 @@ function ChatInput({ input, setInput, send, sending, onAttach, compact = false, 
   const builderFilesInputRef = useRef<HTMLInputElement>(null)
   const attachmentsButtonRef = useRef<HTMLButtonElement>(null)
   const modeButtonRef = useRef<HTMLButtonElement>(null)
-  const [floatingMenuPosition, setFloatingMenuPosition] = useState<{ top: number; left: number; maxHeight: number } | null>(null)
+  const [floatingMenuPosition, setFloatingMenuPosition] = useState<{ top: number; left: number; width: number; maxHeight: number } | null>(null)
 
   useEffect(() => {
     const open = variant === 'chat' && (attachmentsOpen || modeOpen)
@@ -5748,19 +6903,29 @@ function ChatInput({ input, setInput, send, sending, onAttach, compact = false, 
       const opensAbove = availableBelow < menuHeight && availableAbove > availableBelow
       const availableHeight = Math.max(0, opensAbove ? availableAbove : availableBelow)
       const maxHeight = Math.min(menuHeight, availableHeight)
-      const fittedWidth = Math.min(menuWidth, window.innerWidth - 16)
+      // Stay inside the chat column: with the sidebar open or the preview closed the column changes width,
+      // and a menu wider than it must never spill over the sidebar or the preview.
+      const column = (anchor.closest('.workbench-composer') as HTMLElement | null)?.getBoundingClientRect()
+      const boundsLeft = Math.max(8, column ? column.left + 8 : 8)
+      const boundsRight = Math.min(window.innerWidth - 8, column ? column.right - 8 : window.innerWidth - 8)
+      const fittedWidth = Math.max(160, Math.min(menuWidth, boundsRight - boundsLeft))
       const preferredLeft = attachmentsOpen ? rect.left : rect.right - fittedWidth
-      const left = Math.max(8, Math.min(preferredLeft, window.innerWidth - fittedWidth - 8))
+      const left = Math.max(boundsLeft, Math.min(preferredLeft, boundsRight - fittedWidth))
       const preferredTop = opensAbove ? rect.top - maxHeight - 8 : rect.bottom + 8
       const top = Math.max(8, Math.min(preferredTop, Math.max(8, window.innerHeight - maxHeight - 8)))
-      setFloatingMenuPosition({ top, left, maxHeight })
+      setFloatingMenuPosition({ top, left, width: fittedWidth, maxHeight })
     }
     updatePosition()
     window.addEventListener('resize', updatePosition)
     window.addEventListener('scroll', updatePosition, true)
+    // Re-place the menu whenever the layout around it changes (sidebar opened/closed, preview opened/closed).
+    const column = anchor.closest('.workbench-composer')
+    const observer = typeof ResizeObserver !== 'undefined' && column ? new ResizeObserver(updatePosition) : null
+    if (observer && column) observer.observe(column)
     return () => {
       window.removeEventListener('resize', updatePosition)
       window.removeEventListener('scroll', updatePosition, true)
+      observer?.disconnect()
     }
   }, [attachmentsOpen, modeOpen, variant])
 
@@ -5877,13 +7042,13 @@ function ChatInput({ input, setInput, send, sending, onAttach, compact = false, 
       <div className={cn(
         'px-3 py-2',
         variant === 'chat'
-          ? 'grid min-h-[124px] grid-cols-[auto_minmax(0,1fr)_auto_auto_auto] grid-rows-[minmax(56px,1fr)_auto] items-end gap-x-2 gap-y-1 rounded-[22px] border border-white/10 bg-[#161817] px-3'
+          ? 'grid min-h-[96px] grid-cols-[auto_minmax(0,1fr)_auto_auto_auto] grid-rows-[minmax(34px,1fr)_auto] items-end gap-x-1.5 gap-y-0 rounded-[24px] bg-[oklch(0.272_0.002_107)] px-3 py-3 shadow-[0_0_0_1px_rgba(255,255,255,0.1)]'
           : 'flex items-end gap-2 rounded-[28px] border border-border bg-card/60 shadow-sm transition-all focus-within:border-primary/40 focus-within:ring-2 focus-within:ring-primary/10',
       )}>
         {variant === 'chat' ? (
           <div className="relative row-start-2 col-start-1 mb-0.5">
             <button ref={attachmentsButtonRef} type="button" onClick={() => { setModeOpen(false); setAttachmentsOpen((value) => !value) }} className="grid h-10 w-10 place-items-center rounded-full border border-white/10 text-white/65 transition-all duration-200 hover:-translate-y-0.5 hover:border-emerald-300/40 hover:bg-emerald-300/10 hover:text-emerald-200 hover:shadow-lg hover:shadow-emerald-950/20 active:translate-y-0 active:scale-95 sm:h-9 sm:w-9" aria-label={attachmentsOpen ? 'Close attachments menu' : 'Add images, files, or Figma context'} title="Add images, files, or Figma context" aria-expanded={attachmentsOpen}>{attachmentsOpen ? <X className="h-[17px] w-[17px]" /> : <Plus className="h-[17px] w-[17px]" />}</button>
-            {attachmentsOpen && typeof document !== 'undefined' && createPortal(<div style={{ position: 'fixed', top: floatingMenuPosition?.top ?? 8, left: floatingMenuPosition?.left ?? 8, maxHeight: floatingMenuPosition?.maxHeight, visibility: floatingMenuPosition ? 'visible' : 'hidden' }} className="z-[1000] w-60 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-xl border border-white/10 bg-[#222624] p-1 shadow-xl shadow-black/30">
+            {attachmentsOpen && typeof document !== 'undefined' && createPortal(<div style={{ position: 'fixed', top: floatingMenuPosition?.top ?? 8, left: floatingMenuPosition?.left ?? 8, width: floatingMenuPosition?.width, maxHeight: floatingMenuPosition?.maxHeight, visibility: floatingMenuPosition ? 'visible' : 'hidden' }} className="z-[1000] w-60 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-xl border border-white/10 bg-[#222624] p-1 shadow-xl shadow-black/30">
               <p className="px-3 pb-1 pt-2 text-[11px] font-medium uppercase tracking-wide text-white/40">Add to your prompt</p>
               <button type="button" onClick={() => { builderFilesInputRef.current?.removeAttribute('accept'); builderFilesInputRef.current?.click() }} className="flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left text-sm text-white/80 hover:bg-white/5"><Paperclip className="h-4 w-4" /> Attach files</button>
               <button type="button" onClick={() => { builderFilesInputRef.current?.setAttribute('accept','image/*'); builderFilesInputRef.current?.click() }} className="flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left text-sm text-white/80 hover:bg-white/5"><ImageIcon className="h-4 w-4" /> Attach image</button>
@@ -5901,9 +7066,9 @@ function ChatInput({ input, setInput, send, sending, onAttach, compact = false, 
           wrap="soft"
           placeholder={placeholder ?? (pendingAttachment ? 'Describe what to do with this image...' : 'Message your agent...')}
           className={cn('min-w-0 resize-none bg-transparent py-1.5 px-1 text-sm outline-none leading-[1.5] overflow-x-hidden whitespace-pre-wrap break-words composer-textarea', variant === 'chat' ? 'row-start-1 col-span-5 w-full self-start text-[15px] leading-6 text-white placeholder:text-white/35' : 'flex-1 placeholder:text-muted-foreground')}
-          style={{ minHeight: variant === 'chat' ? 56 : 36, maxHeight: compact || variant === 'chat' ? 120 : 160, overflowY: 'auto', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}
+          style={{ minHeight: variant === 'chat' ? 34 : 36, maxHeight: compact || variant === 'chat' ? 120 : 160, overflowY: 'auto', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}
         />
-        {variant === 'chat' && <div className="relative row-start-2 col-start-3 mb-0.5"><button ref={modeButtonRef} type="button" onClick={() => { setAttachmentsOpen(false); setModeOpen((value) => !value) }} className={cn('inline-flex items-center gap-1 rounded-lg px-2 py-2 text-[13px] transition-colors sm:text-sm', modeOpen ? 'bg-white/10 text-white' : 'text-white/55 hover:bg-white/5 hover:text-white')}>{builderMode === 'plan' ? 'Plan' : builderMode === 'chat' ? 'Chat' : 'Build'} <ChevronDown className={cn('h-4 w-4 transition-transform duration-200', modeOpen && 'rotate-180')} /></button>{modeOpen && typeof document !== 'undefined' && createPortal(<div style={{ position: 'fixed', top: floatingMenuPosition?.top ?? 8, left: floatingMenuPosition?.left ?? 8, maxHeight: floatingMenuPosition?.maxHeight, visibility: floatingMenuPosition ? 'visible' : 'hidden' }} className="z-[1000] w-64 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-xl border border-white/10 bg-[#222624] p-1 shadow-xl shadow-black/30">{([{mode:'build',title:'Build',description:'Make changes directly',icon:Wrench},{mode:'chat',title:'Chat',description:'Ask anything, explore ideas',icon:MessageSquare},{mode:'plan',title:'Plan',description:'Detailed spec for complex builds',icon:ListTodo}] as const).map(({mode,title,description,icon:ModeIcon})=><button key={mode} type="button" onClick={() => { onBuilderModeChange?.(mode); setModeOpen(false) }} className={cn('flex w-full items-start gap-2.5 rounded-lg px-3 py-2.5 text-left text-white/80 transition-colors', builderMode===mode ? 'bg-white/10' : 'hover:bg-white/5')}><ModeIcon className="mt-0.5 h-4 w-4 shrink-0 text-emerald-300"/><span className="min-w-0 flex-1"><span className="flex items-center gap-2 text-sm font-medium">{title}{mode==='chat'&&<span className="rounded-full bg-blue-500/20 px-2 py-0.5 text-[10px] font-semibold text-blue-200">Free</span>}</span><span className="mt-0.5 block text-xs text-white/50">{description}</span></span>{builderMode===mode&&<Check className="mt-0.5 h-4 w-4 text-emerald-300"/>}</button>)}</div>, document.body)}</div>}
+        {variant === 'chat' && <div className="relative row-start-2 col-start-3 mb-0.5"><button ref={modeButtonRef} type="button" onClick={() => { setAttachmentsOpen(false); setModeOpen((value) => !value) }} className={cn('inline-flex items-center gap-1 rounded-lg px-2 py-2 text-[13px] transition-colors sm:text-sm', modeOpen ? 'bg-white/10 text-white' : 'text-white/55 hover:bg-white/5 hover:text-white')}>{builderMode === 'plan' ? 'Plan' : builderMode === 'chat' ? 'Chat' : 'Build'} <ChevronDown className={cn('h-4 w-4 transition-transform duration-200', modeOpen && 'rotate-180')} /></button>{modeOpen && typeof document !== 'undefined' && createPortal(<div style={{ position: 'fixed', top: floatingMenuPosition?.top ?? 8, left: floatingMenuPosition?.left ?? 8, width: floatingMenuPosition?.width, maxHeight: floatingMenuPosition?.maxHeight, visibility: floatingMenuPosition ? 'visible' : 'hidden' }} className="z-[1000] w-64 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-xl border border-white/10 bg-[#222624] p-1 shadow-xl shadow-black/30">{([{mode:'build',title:'Build',description:'Make changes directly',icon:Wrench},{mode:'chat',title:'Chat',description:'Ask anything, explore ideas',icon:MessageSquare},{mode:'plan',title:'Plan',description:'Detailed spec for complex builds',icon:ListTodo}] as const).map(({mode,title,description,icon:ModeIcon})=><button key={mode} type="button" onClick={() => { onBuilderModeChange?.(mode); setModeOpen(false) }} className={cn('flex w-full items-start gap-2.5 rounded-lg px-3 py-2.5 text-left text-white/80 transition-colors', builderMode===mode ? 'bg-white/10' : 'hover:bg-white/5')}><ModeIcon className="mt-0.5 h-4 w-4 shrink-0 text-emerald-300"/><span className="min-w-0 flex-1"><span className="flex items-center gap-2 text-sm font-medium">{title}{mode==='chat'&&<span className="rounded-full bg-blue-500/20 px-2 py-0.5 text-[10px] font-semibold text-blue-200">Free</span>}</span><span className="mt-0.5 block text-xs text-white/50">{description}</span></span>{builderMode===mode&&<Check className="mt-0.5 h-4 w-4 text-emerald-300"/>}</button>)}</div>, document.body)}</div>}
         {variant === 'chat' && (
           <button type="button" onClick={toggleVoice} className={`row-start-2 col-start-4 mb-0.5 grid h-10 w-10 place-items-center rounded-full sm:h-9 sm:w-9 ${recording ? 'text-red-300' : 'text-white/50 hover:bg-white/5 hover:text-white'}`} aria-label={recording ? 'Stop voice transcription' : 'Voice prompt'} title="Voice to text"><Mic className={`h-4 w-4 ${recording ? 'animate-pulse' : ''}`} /></button>
         )}
@@ -5923,15 +7088,22 @@ function ChatInput({ input, setInput, send, sending, onAttach, compact = false, 
 
 // ── Tab content router ─────────────────────────────────────────────────────────
 function TabContent({
-  tab, activeStore, stores, onSelectStore, onStoreDeleted, deleteStoreAppsFromCore, onStoreUpdated, reloadStores, user, credits, merchantProfile, onNavigate, onCloseSettings,
+  tab, activeStore, stores, onSelectStore, onStoreDeleted, deleteStoreAppsFromCore, onStoreUpdated, reloadStores, user, credits, merchantProfile, coreSettingsApi, onProfileUpdated, onPreferencesUpdated, onUpgradePro, sessions, sessionsLoading, onSessionsUpdated, onNavigate, onCloseSettings,
 }: {
   tab: string; activeStore: StoreData | null; stores: StoreData[]
   onSelectStore: (s: StoreData) => void; onStoreDeleted: (id: string) => void
   deleteStoreAppsFromCore: (tenantId: string) => Promise<string>
   onStoreUpdated: (s: StoreData) => void; reloadStores: () => Promise<void>
-  user: { id?: string; email: string; name: string; avatar: string; joinedAt?: string } | null
+  user: { id?: string; email: string; name: string; joinedAt?: string; preferences?: Record<string, unknown> } | null
   credits: { used: number; limit: number; resetsAt: string } | null
   merchantProfile?: { businessType?: string; businessName?: string; storeName?: string; whatYouSell?: string; basedIn?: string } | null
+  coreSettingsApi: CoreSettingsApi
+  onProfileUpdated: (name: string) => void
+  onPreferencesUpdated: (preferences: Record<string, unknown>) => void
+  onUpgradePro: () => void
+  sessions: SessionInfo[]
+  sessionsLoading: boolean
+  onSessionsUpdated: (sessions: SessionInfo[]) => void
   onNavigate?: (tab: string) => void
   onCloseSettings?: () => void
 }) {
@@ -5944,16 +7116,23 @@ function TabContent({
   if (tab === 'invoices') return <InvoicesTab activeStore={activeStore} />
   if (tab === 'customers' || tab === 'marketing') return <CustomersTab activeStore={activeStore} mode={tab} />
   if (tab === 'analytics') return <AnalyticsTab activeStore={activeStore} />
-  if (['account', 'billing', 'domains', 'help'].includes(tab)) {
+  if (['account', 'billing', 'domains', 'help', 'agent', 'advanced'].includes(tab)) {
     return (
       <ProfileCenterTab
-        mode={tab as 'account' | 'billing' | 'domains' | 'help'}
+        mode={tab as 'account' | 'billing' | 'domains' | 'help' | 'agent' | 'advanced'}
         activeStore={activeStore}
         user={user}
         stores={stores}
         credits={credits}
         merchantProfile={merchantProfile}
+        coreSettingsApi={coreSettingsApi}
         onStoreUpdated={onStoreUpdated}
+        onProfileUpdated={onProfileUpdated}
+        onPreferencesUpdated={onPreferencesUpdated}
+        onUpgradePro={onUpgradePro}
+        sessions={sessions}
+        sessionsLoading={sessionsLoading}
+        onSessionsUpdated={onSessionsUpdated}
         onClose={onCloseSettings}
       />
     )
@@ -5963,11 +7142,12 @@ function TabContent({
 
 // ── Shared primitives ──────────────────────────────────────────────────────────
 function PageHeader({ title, subtitle, action }: { tab?: string; title: string; subtitle: string; action?: React.ReactNode }) {
+  const language = useDashboardLanguage()
   return (
-    <div className="flex min-w-0 flex-1 flex-wrap items-start justify-between gap-3">
+    <div className="dash-page-header flex min-w-0 flex-1 flex-wrap items-start justify-between gap-3">
       <div className="min-w-0">
-        <h1 className="text-[1.25rem] font-semibold leading-tight tracking-[-0.03em] text-[#3ddc84]">{title}</h1>
-        <p className="mt-0.5 max-w-2xl text-[13px] leading-snug text-white/55">{subtitle}</p>
+        <h1 className="text-[1.25rem] font-semibold leading-tight tracking-[-0.03em] text-[#3ddc84]">{translateDashboardText(title, language)}</h1>
+        <p className="mt-0.5 max-w-2xl text-[13px] leading-snug text-white/55">{translateDashboardText(subtitle, language)}</p>
       </div>
       {action}
     </div>
@@ -5975,14 +7155,15 @@ function PageHeader({ title, subtitle, action }: { tab?: string; title: string; 
 }
 
 function MetricCard({ label, value, delta }: { label: string; value: string; delta?: string }) {
+  const language = useDashboardLanguage()
   return (
-    <div className="rounded-xl border border-[#3a3a38] bg-[#21211f] px-3 py-2.5">
-      <div className="text-[10px] font-medium uppercase tracking-[0.08em] text-white/45">{label}</div>
+    <div className="dash-metric-card rounded-xl border border-[#3a3a38] bg-[#21211f] px-3 py-2.5">
+      <div className="text-[10px] font-medium uppercase tracking-[0.08em] text-white/45">{translateDashboardText(label, language)}</div>
       <div className="mt-1.5 flex items-end gap-1.5">
         <div className="text-[1.15rem] font-semibold leading-none tracking-tight text-white">{value}</div>
         {delta != null && (
           <span className="mb-0.5 inline-flex items-center gap-0.5 text-[11px] font-medium text-[#3ddc84]">
-            + {delta} <span aria-hidden>Ã¢â€ ‘</span>
+            + {delta} <ArrowUp aria-hidden className="h-3 w-3" />
           </span>
         )}
       </div>
@@ -5991,13 +7172,15 @@ function MetricCard({ label, value, delta }: { label: string; value: string; del
 }
 
 function StatusBadge({ status }: { status: string }) {
-  return <span className={`rounded-full border px-2.5 py-1 font-mono text-[10px] ${statusClass(status)}`}>{status}</span>
+  const language = useDashboardLanguage()
+  return <span className={`rounded-full border px-2.5 py-1 font-mono text-[10px] ${statusClass(status)}`}>{translateDashboardText(status, language)}</span>
 }
 
 function GridHeader({ cols, items }: { cols: string; items: string[] }) {
+  const language = useDashboardLanguage()
   return (
     <div className={`grid ${cols} gap-3 border-b border-[#3a3a38] px-4 py-2 text-center text-[12px] font-medium capitalize text-white/70`}>
-      {items.map((item, index) => <div key={`${item}-${index}`}>{item}</div>)}
+      {items.map((item, index) => <div key={`${item}-${index}`}>{translateDashboardText(item, language)}</div>)}
     </div>
   )
 }
@@ -6012,19 +7195,20 @@ const DASH_ICONS = {
 }
 
 function EmptyArtwork({ icon, text, size = 'table' }: { icon: string; text: string; size?: 'home' | 'table' | 'page' }) {
+  const language = useDashboardLanguage()
   const height = size === 'page' ? 'min-h-[440px]' : size === 'home' ? 'min-h-[220px]' : 'min-h-[300px]'
   return (
     <div className={cn('grid place-items-center px-4 py-8 text-center', height)}>
       <div>
         <img src={icon} alt="" className="mx-auto h-11 w-11 object-contain" />
-        <p className="mt-2.5 text-[13px] text-white/90">{text}</p>
+        <p className="mt-2.5 text-[13px] text-white/90">{translateDashboardText(text, language)}</p>
       </div>
     </div>
   )
 }
 
 function DashPanel({ children, className }: { children: React.ReactNode; className?: string }) {
-  return <section className={cn('overflow-hidden rounded-2xl bg-[#21211f]', className)}>{children}</section>
+  return <section className={cn('dash-panel overflow-hidden rounded-2xl bg-[#21211f]', className)}>{children}</section>
 }
 
 function TableFrame({ children }: { children: React.ReactNode }) {
@@ -6109,21 +7293,23 @@ function RevenueChart({ orders, range }: { orders: OrderRecord[]; range: '12m' |
 }
 
 function EmptyRows({ text }: { text: string }) {
-  return <div className="p-10 text-center text-sm text-muted-foreground">{text}</div>
+  const language = useDashboardLanguage()
+  return <div className="p-10 text-center text-sm text-muted-foreground">{translateDashboardText(text, language)}</div>
 }
 
 function PaginationControls({ page, total, pageSize, onPage }: { page: number; total: number; pageSize: number; onPage: (page: number) => void }) {
+  const language = useDashboardLanguage()
   const pages = Math.max(1, Math.ceil(total / pageSize))
   if (total <= pageSize) return null
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3 text-xs text-muted-foreground">
-      <span>Page {page} of {pages}</span>
+      <span>{translateDashboardText('Page', language)} {page} {translateDashboardText('of', language)} {pages}</span>
       <div className="flex gap-2">
         <Button size="sm" variant="outline" className="h-8 rounded-full" disabled={page <= 1} onClick={() => onPage(page - 1)}>
-          <ChevronLeft className="h-3.5 w-3.5" /> Prev
+          <ChevronLeft className="h-3.5 w-3.5" /> {translateDashboardText('Prev', language)}
         </Button>
         <Button size="sm" variant="outline" className="h-8 rounded-full" disabled={page >= pages} onClick={() => onPage(page + 1)}>
-          Next <ChevronRight className="h-3.5 w-3.5" />
+          {translateDashboardText('Next', language)} <ChevronRight className="h-3.5 w-3.5" />
         </Button>
       </div>
     </div>
@@ -6433,7 +7619,7 @@ function InvoicesTab({ activeStore }: { activeStore: StoreData | null }) {
                     <label className="grid gap-1 text-[11px] text-muted-foreground">
                       {index === 0 && 'Unit price'}
                       <div className="relative">
-                        <span className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">Ã¢â€šÂµ</span>
+                        <span className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">₵</span>
                         <input type="number" min="0" value={item.unitPrice} onChange={(e) => updateItem(index, 'unitPrice', e.target.value)} className="w-full rounded-lg border border-border bg-background py-1.5 pl-5 pr-1.5 text-sm text-foreground outline-none focus:ring-2 focus:ring-ring" />
                       </div>
                     </label>
@@ -6635,7 +7821,7 @@ function OrderDetailModal({ order, productImages, updating, onStatusChange, onCl
                       </div>
                       <div className="min-w-0 flex-1">
                         <div className="truncate text-sm font-medium">{item.productName || 'Product'}</div>
-                        <div className="text-xs text-muted-foreground">Qty {item.quantity} Ã‚Â· {money(item.price, order.currency)} each</div>
+                        <div className="text-xs text-muted-foreground">Qty {item.quantity} | {money(item.price, order.currency)} each</div>
                       </div>
                       <div className="flex-shrink-0 text-sm font-semibold">{money(lineTotal, order.currency)}</div>
                     </div>
@@ -6996,7 +8182,7 @@ function PaymentsTab({ activeStore }: { activeStore: StoreData | null }) {
               {visibleTransactions.map((tx) => {
                 const meta = (tx as { meta?: { accountName?: string; provider?: string; account?: string; reference?: string; disbursementId?: string } | null }).meta
                 const payoutLabel = tx.type === 'debit' && meta
-                  ? [meta.accountName, meta.provider, meta.account].filter(Boolean).join(' Ã‚Â· ')
+                  ? [meta.accountName, meta.provider, meta.account].filter(Boolean).join(' | ')
                   : '—'
                 const reference = String(meta?.reference || meta?.disbursementId || '')
                 const description = tx.type === 'debit'
@@ -7756,7 +8942,7 @@ function AnalyticsTab({ activeStore }: { activeStore: StoreData | null }) {
   )
 }
 
-type SettingsSection = 'general' | 'account' | 'billing' | 'workflow' | 'domain' | 'privacy' | 'danger' | 'help'
+type SettingsSection = 'general' | 'account' | 'billing' | 'workflow' | 'agent' | 'advanced' | 'domain' | 'privacy' | 'danger' | 'help'
 type AppearancePrefs = {
   theme: 'system' | 'light' | 'dark'
   font: string
@@ -7771,10 +8957,9 @@ type AppearancePrefs = {
   shareAlerts: boolean
 }
 
-const APPEARANCE_KEY = 'seltra:appearance'
 const DEFAULT_APPEARANCE: AppearancePrefs = {
   theme: 'dark',
-  font: 'Poppins',
+  font: 'Inter',
   textSize: 'Medium',
   width: 'Narrow',
   motion: 'System',
@@ -7786,21 +8971,87 @@ const DEFAULT_APPEARANCE: AppearancePrefs = {
   shareAlerts: true,
 }
 
+function chatFontFamily(font: string) {
+  if (font === 'System') return 'system-ui, sans-serif'
+  if (font === 'Poppins') return 'var(--font-menu), Poppins, sans-serif'
+  if (font === 'Inter') return 'Inter, Arial, sans-serif'
+  return 'var(--font-geist-sans), system-ui, sans-serif'
+}
+
+function assistantLanguage() {
+  const language = document.documentElement.lang
+  return language === 'fr' ? 'French' : language === 'ar' ? 'Arabic' : 'English'
+}
+
+type DashboardPreferences = {
+  appearance?: Partial<AppearancePrefs>
+  workLabel?: string
+  notifyChat?: boolean
+  privacy?: { allowAiTraining?: boolean }
+}
+function sanitizePrivacyPreferences(input: unknown): NonNullable<DashboardPreferences['privacy']> {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return {}
+  const allowAiTraining = (input as Record<string, unknown>).allowAiTraining
+  return typeof allowAiTraining === 'boolean' ? { allowAiTraining } : {}
+}
+type SessionInfo = {
+  id: string
+  createdAt: string
+  updatedAt: string
+  expiresAt: string
+  current: boolean
+  userAgent: string | null
+  location: string | null
+}
+function dashboardPreferencesKey(userId?: string) {
+  return userId ? `seltra:dashboard-preferences:${userId}` : 'seltra:dashboard-preferences'
+}
+function workspaceDraftKey(userId?: string) {
+  return userId ? `seltra:workspace-settings-draft:${userId}` : 'seltra:workspace-settings-draft'
+}
+function sanitizeAppearancePreferences(input: unknown): Partial<AppearancePrefs> {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return {}
+  const source = input as Record<string, unknown>
+  const values: Partial<Record<keyof AppearancePrefs, readonly string[]>> = {
+    theme: ['system', 'light', 'dark'],
+    font: ['Poppins', 'Inter', 'System'],
+    textSize: ['Small', 'Medium', 'Large'],
+    width: ['Narrow', 'Medium', 'Wide'],
+    motion: ['System', 'Reduced'],
+    language: ['English', 'French', 'Arabic'],
+    zoom: ['90', '100', '110', '125'],
+  }
+  const result: Partial<AppearancePrefs> = {}
+  for (const [key, choices] of Object.entries(values) as Array<[keyof AppearancePrefs, readonly string[]]>) {
+    const value = source[key]
+    if (choices && typeof value === 'string' && choices.includes(value)) {
+      Object.assign(result, { [key]: value })
+    }
+  }
+  for (const key of ['responseAlerts', 'mentionAlerts', 'commentAlerts', 'shareAlerts'] as const) {
+    if (typeof source[key] === 'boolean') Object.assign(result, { [key]: source[key] })
+  }
+  return result
+}
+
 const SETTINGS_NAV: { id: SettingsSection; label: string; icon: typeof Settings }[] = [
   { id: 'general', label: 'General', icon: Settings },
   { id: 'account', label: 'Account', icon: UserRound },
   { id: 'billing', label: 'Billing', icon: CreditCard },
   { id: 'workflow', label: 'Workflow', icon: Workflow },
+  { id: 'agent', label: 'Build & Agent', icon: ShieldCheck },
+  { id: 'advanced', label: 'Advanced', icon: Wrench },
   { id: 'domain', label: 'Domain', icon: Globe2 },
   { id: 'privacy', label: 'Privacy', icon: Shield },
   { id: 'danger', label: 'Danger zone', icon: AlertTriangle },
   { id: 'help', label: 'Help', icon: HelpCircle },
 ]
 
-function sectionForMode(mode: 'account' | 'billing' | 'domains' | 'help'): SettingsSection {
+function sectionForMode(mode: 'account' | 'billing' | 'domains' | 'help' | 'agent' | 'advanced'): SettingsSection {
   if (mode === 'billing') return 'billing'
   if (mode === 'domains') return 'domain'
   if (mode === 'help') return 'help'
+  if (mode === 'agent' || mode === 'advanced') return mode
   return 'account'
 }
 
@@ -7812,30 +9063,144 @@ function currentDevice() {
   return { os, browser }
 }
 
-function SettingsSwitch({ on, onClick, label }: { on: boolean; onClick: () => void; label: string }) {
+function sessionDeviceLabel(userAgent: string | null) {
+  if (!userAgent) return 'Unknown device'
+  const os = /Windows/i.test(userAgent) ? 'Windows PC'
+    : /Mac OS/i.test(userAgent) ? 'Mac'
+      : /Android/i.test(userAgent) ? 'Android'
+        : /iPhone|iPad/i.test(userAgent) ? 'iPhone'
+          : /Linux/i.test(userAgent) ? 'Linux'
+            : 'Unknown device'
+  const browser = /Edg\//i.test(userAgent) ? 'Edge'
+    : /Chrome\//i.test(userAgent) ? 'Chrome'
+      : /Safari\//i.test(userAgent) ? 'Safari'
+        : /Firefox\//i.test(userAgent) ? 'Firefox'
+          : 'Browser'
+  return `${os} · ${browser}`
+}
+
+type StoreConnector = { id: string; name: string; type: string; scope?: string }
+
+function normalizeConnectorName(value: string) {
+  const normalized = value.trim().toLowerCase()
+  if (normalized === 'moolre') return 'Moolre'
+  if (normalized === 'paystack') return 'Paystack'
+  if (normalized === 'neon') return 'Neon'
+  if (normalized === 'supabase') return 'Supabase'
+  return value.trim().replace(/\b\w/g, (letter) => letter.toUpperCase())
+}
+
+function connectorType(name: string, type?: string) {
+  if (type?.trim()) return type.trim()
+  if (/payment|moolre|paystack/i.test(name)) return 'Payment'
+  if (/database|neon|supabase|postgres/i.test(name)) return 'Database'
+  return 'Integration'
+}
+
+function storeConnectors(store: StoreData | null): StoreConnector[] {
+  if (!store) return []
+  const connectors = new Map<string, StoreConnector>()
+  const add = (value: unknown, scope?: string, fallbackType?: string) => {
+    const data = value && typeof value === 'object' && !Array.isArray(value)
+      ? value as Record<string, unknown>
+      : null
+    const rawName = typeof value === 'string'
+      ? value
+      : [data?.provider, data?.name, data?.integration, data?.id].find((item): item is string => typeof item === 'string')
+    if (!rawName?.trim()) return
+    const name = normalizeConnectorName(rawName)
+    if (!name) return
+    const key = name.toLowerCase().replace(/[^a-z0-9]+/g, '-')
+    const id = scope ? `app:${scope}:${key}` : `store:${key}`
+    connectors.set(id, {
+      id,
+      name,
+      type: connectorType(name, typeof data?.type === 'string' ? data.type : fallbackType),
+      ...(scope ? { scope } : {}),
+    })
+  }
+  const addDeclarations = (value: unknown, scope: string) => {
+    if (typeof value === 'string') {
+      add(value, scope)
+      return
+    }
+    if (Array.isArray(value)) {
+      value.forEach((item) => add(item, scope))
+      return
+    }
+    if (value && typeof value === 'object') {
+      for (const [name, declaration] of Object.entries(value as Record<string, unknown>)) {
+        if (declaration === true) add(name, scope)
+        else if (typeof declaration === 'string') add({ name, type: declaration }, scope)
+        else if (declaration && typeof declaration === 'object') add({ name, ...(declaration as Record<string, unknown>) }, scope)
+      }
+    }
+  }
+
+  for (const provider of store.paymentProviders ?? []) add(provider.provider, undefined, 'Payment')
+  for (const app of store.apps ?? []) {
+    const scope = String(app.coreAppId)
+    for (const source of [app.blueprint]) {
+      if (!source || typeof source !== 'object') continue
+      const record = source as Record<string, unknown>
+      for (const key of ['integrations', 'connectors', 'connectedServices', 'paymentProviders']) {
+        addDeclarations(record[key], scope)
+      }
+      const techStack = record.recommendedTechStack && typeof record.recommendedTechStack === 'object'
+        ? record.recommendedTechStack as Record<string, unknown>
+        : null
+      for (const database of [record.databaseProvider, record.database, techStack?.databaseProvider, techStack?.database]) {
+        if (typeof database === 'string') add(database, scope, 'Database')
+        else if (database && typeof database === 'object') add(database, scope, 'Database')
+      }
+    }
+  }
+  return [...connectors.values()]
+}
+
+function ConnectorLogo({ name }: { name: string }) {
+  const provider = name.toLowerCase()
+  if (provider === 'moolre') {
+    return <Image src="/seltra/moolre-icon.png" alt="" width={24} height={24} className="h-6 w-6 rounded-full object-cover" />
+  }
+  const mark = provider === 'paystack' ? 'P' : provider === 'neon' ? 'N' : provider === 'supabase' ? 'S' : name.slice(0, 1)
+  const colors = provider === 'paystack'
+    ? 'bg-[#00c3f7] text-[#042b45]'
+    : provider === 'neon'
+      ? 'bg-[#00e599] text-[#12332b]'
+      : provider === 'supabase'
+        ? 'bg-[#3ecf8e] text-[#12332b]'
+        : 'bg-white/10 text-white/70'
+  return <span aria-hidden="true" className={`grid h-6 w-6 place-items-center rounded-full text-[12px] font-bold ${colors}`}>{mark}</span>
+}
+
+function SettingsSwitch({ on, onClick, label, disabled }: { on: boolean; onClick: () => void; label: string; disabled?: boolean }) {
+  const language = useDashboardLanguage()
   return (
-    <button type="button" role="switch" aria-checked={on} aria-label={label} onClick={onClick} className={cn('relative h-[22px] w-[38px] shrink-0 rounded-full transition-colors', on ? 'bg-[#148754]' : 'bg-[#3a3a38]')}>
+    <button type="button" role="switch" aria-checked={on} aria-label={translateDashboardText(label, language)} onClick={onClick} disabled={disabled} className={cn('relative h-[22px] w-[38px] shrink-0 rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-50', on ? 'bg-[#148754]' : 'bg-[#3a3a38]')}>
       <span className={cn('absolute top-[2px] h-[18px] w-[18px] rounded-full bg-white shadow-sm transition-all', on ? 'left-[18px]' : 'left-[2px]')} />
     </button>
   )
 }
 
 function SettingsChoice({ options, value, onChange }: { options: string[]; value: string; onChange: (value: string) => void }) {
+  const language = useDashboardLanguage()
   return (
     <div className="inline-flex shrink-0 rounded-lg bg-[#2c2c2a] p-0.5">
       {options.map((option) => (
-        <button key={option} type="button" onClick={() => onChange(option)} className={cn('h-7 rounded-md px-3 text-[12.5px] leading-none', value === option ? 'bg-[#3f3f3d] text-white' : 'text-white/55 hover:text-white')}>{option}</button>
+        <button key={option} type="button" aria-pressed={value === option} onClick={() => onChange(option)} className={cn('h-7 rounded-md px-3 text-[12.5px] leading-none', value === option ? 'bg-[#3f3f3d] text-white' : 'text-white/55 hover:text-white')}>{translateDashboardText(option, language)}</button>
       ))}
     </div>
   )
 }
 
 function SettingsRow({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
+  const language = useDashboardLanguage()
   return (
     <div className="flex items-center justify-between gap-8 border-b border-white/[0.08] py-3.5">
       <div className="min-w-0">
-        <div className="text-[13.5px] leading-tight text-white">{label}</div>
-        {hint && <p className="mt-1 max-w-md text-[12px] leading-snug text-white/40">{hint}</p>}
+        <div className="text-[13.5px] leading-tight text-white">{translateDashboardText(label, language)}</div>
+        {hint && <p className="mt-1 max-w-md text-[12px] leading-snug text-white/40">{translateDashboardText(hint, language)}</p>}
       </div>
       <div className="shrink-0">{children}</div>
     </div>
@@ -7843,10 +9208,11 @@ function SettingsRow({ label, hint, children }: { label: string; hint?: string; 
 }
 
 function SettingsPick({ value, onChange, options }: { value: string; onChange: (value: string) => void; options: string[] }) {
+  const language = useDashboardLanguage()
   return (
     <label className="relative inline-flex h-8 items-center">
       <select value={value} onChange={(event) => onChange(event.target.value)} className="h-8 appearance-none bg-transparent pr-5 text-right text-[13px] text-white/75 outline-none">
-        {options.map((item) => <option key={item} value={item}>{item}</option>)}
+        {options.map((item) => <option key={item} value={item}>{translateDashboardText(item, language)}</option>)}
       </select>
       <ChevronDown className="pointer-events-none absolute right-0 h-3.5 w-3.5 text-white/45" />
     </label>
@@ -7861,14 +9227,21 @@ function filledText(...values: Array<string | null | undefined>) {
   return ''
 }
 
-function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantProfile, onStoreUpdated, onClose }: {
-  mode: 'account' | 'billing' | 'domains' | 'help'
+function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantProfile, coreSettingsApi, onStoreUpdated, onProfileUpdated, onPreferencesUpdated, onUpgradePro, sessions, sessionsLoading, onSessionsUpdated, onClose }: {
+  mode: 'account' | 'billing' | 'domains' | 'help' | 'agent' | 'advanced'
   activeStore: StoreData | null
-  user: { id?: string; email: string; name: string; avatar: string; joinedAt?: string; plan?: 'free' | 'premium' } | null
+  user: { id?: string; email: string; name: string; joinedAt?: string; plan?: 'free' | 'premium'; preferences?: Record<string, unknown> } | null
   stores: StoreData[]
   credits: { used: number; limit: number; resetsAt: string } | null
   merchantProfile?: { businessType?: string; businessName?: string; storeName?: string; whatYouSell?: string; basedIn?: string } | null
+  coreSettingsApi: CoreSettingsApi
   onStoreUpdated: (s: StoreData) => void
+  onProfileUpdated: (name: string) => void
+  onPreferencesUpdated: (preferences: Record<string, unknown>) => void
+  onUpgradePro: () => void
+  sessions: SessionInfo[]
+  sessionsLoading: boolean
+  onSessionsUpdated: (sessions: SessionInfo[]) => void
   onClose?: () => void
 }) {
   const storeContext = (activeStore as (StoreData & { merchantContext?: { storeName?: string; industry?: string } | null }) | null)?.merchantContext
@@ -7880,7 +9253,6 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
   const [language, setLanguage] = useState('English')
   const [payout, setPayout] = useState({ method: 'mobile_money', account: '', providerCode: '1', accountName: '' })
   const [saving, setSaving] = useState(false)
-  const [upgradeOpen, setUpgradeOpen] = useState(false)
   const [payoutError, setPayoutError] = useState('')
   // ── Editable subdomain state (now edited via modal) ──
   const [domainSlug, setDomainSlug] = useState(activeStore?.slug ?? '')
@@ -7892,9 +9264,18 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
   const [fullName, setFullName] = useState(user?.name ?? '')
   const [workLabel, setWorkLabel] = useState('Other')
   const [privacyOpen, setPrivacyOpen] = useState<'protect' | 'use' | null>(null)
-  const [notifyChat, setNotifyChat] = useState(true)
+  const [allowAiTraining, setAllowAiTraining] = useState(false)
+  const [notifyChat, setNotifyChat] = useState(false)
   const [appearance, setAppearance] = useState<AppearancePrefs>(DEFAULT_APPEARANCE)
+  const [disabledConnectorKeys, setDisabledConnectorKeys] = useState<string[]>(activeStore?.preferences?.disabledConnectors ?? [])
+  const [savingConnector, setSavingConnector] = useState('')
+  const [deletingAccount, setDeletingAccount] = useState(false)
+  const uiLanguage = useDashboardLanguage()
+  const tx = (text: string) => translateDashboardText(text, uiLanguage)
   const router = useRouter()
+  const { setTheme } = useTheme()
+  const onPreferencesUpdatedRef = useRef(onPreferencesUpdated)
+  onPreferencesUpdatedRef.current = onPreferencesUpdated
 
   useEffect(() => {
     const context = (activeStore as (StoreData & { merchantContext?: { storeName?: string; industry?: string } | null }) | null)?.merchantContext
@@ -7914,29 +9295,118 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
     setDomainSlug(activeStore?.slug ?? '')
     setDomainError('')
     setEditDomainOpen(false)
-  }, [activeStore, merchantProfile])
+    try {
+      const draft = JSON.parse(localStorage.getItem(workspaceDraftKey(user?.id)) ?? 'null') as Partial<{
+        name: string; businessType: string; targetAudience: string; region: string; country: string; language: string
+      }> | null
+      if (draft) {
+        if (typeof draft.name === 'string') setName(draft.name)
+        if (typeof draft.businessType === 'string') setBusinessType(draft.businessType)
+        if (typeof draft.targetAudience === 'string') setTargetAudience(draft.targetAudience)
+        if (typeof draft.region === 'string') setRegion(draft.region)
+        if (typeof draft.country === 'string') setCountry(draft.country)
+        if (typeof draft.language === 'string') setLanguage(draft.language)
+      }
+    } catch (error) {
+      console.error('[settings] Could not load the saved workspace draft.', error)
+      toast.error('The saved workspace settings draft could not be read.')
+    }
+  }, [activeStore, merchantProfile, user?.id])
 
   // ── Plan / tier (dynamic) ──────────────────────────────────────────────
   const plan: 'free' | 'premium' = user?.plan === 'premium' ? 'premium' : 'free'
-  const storeLimit = plan === 'premium' ? 3 : 1
-  const productLimit = plan === 'premium' ? 100 : 50
+  const planCaps = plan === 'premium'
+    ? { maxStores: 3, maxProductsPerStore: 100 }
+    : { maxStores: 1, maxProductsPerStore: 50 }
   const payoutOptions = payout.method === 'bank' ? GHANA_BANKS : GHANA_TELCOS
   useEffect(() => { setSettingsSection(sectionForMode(mode)) }, [mode])
   useEffect(() => { setFullName(user?.name ?? '') }, [user?.name])
   useEffect(() => {
+    setDisabledConnectorKeys(activeStore?.preferences?.disabledConnectors ?? [])
+  }, [activeStore?.id, activeStore?.preferences?.disabledConnectors])
+  useEffect(() => {
+    if (!user?.id) return
     try {
-      const saved = JSON.parse(localStorage.getItem(APPEARANCE_KEY) ?? 'null') as Partial<AppearancePrefs> | null
-      if (saved) setAppearance({ ...DEFAULT_APPEARANCE, ...saved })
-      const work = localStorage.getItem('seltra:work-label')
-      if (work) setWorkLabel(work)
-      const chat = localStorage.getItem('seltra:notify-chat')
-      if (chat === '0' || chat === '1') setNotifyChat(chat === '1')
+      const key = dashboardPreferencesKey(user?.id)
+      const local = JSON.parse(localStorage.getItem(key) ?? '{}') as DashboardPreferences
+      const legacyAppearance = JSON.parse(localStorage.getItem('seltra:appearance') ?? 'null') as Partial<AppearancePrefs> | null
+      const legacyChat = localStorage.getItem('seltra:notify-chat')
+      const legacyWorkLabel = localStorage.getItem('seltra:work-label')
+      local.appearance = { ...sanitizeAppearancePreferences(legacyAppearance), ...sanitizeAppearancePreferences(local.appearance) }
+      if (legacyChat === '0' || legacyChat === '1') local.notifyChat = legacyChat === '1'
+      if (legacyWorkLabel && !local.workLabel) local.workLabel = legacyWorkLabel
+      const remote = (user?.preferences ?? {}) as DashboardPreferences
+      const localPrivacy = sanitizePrivacyPreferences(local.privacy)
+      const remotePrivacy = sanitizePrivacyPreferences(remote.privacy)
+      const saved = { ...local, ...remote }
+      setAppearance({ ...DEFAULT_APPEARANCE, ...sanitizeAppearancePreferences(local.appearance), ...sanitizeAppearancePreferences(remote.appearance) })
+      setWorkLabel(saved.workLabel ?? 'Other')
+      setNotifyChat(saved.notifyChat ?? false)
+      setAllowAiTraining(remotePrivacy.allowAiTraining ?? localPrivacy.allowAiTraining ?? false)
+      if (legacyAppearance || legacyChat !== null || legacyWorkLabel !== null) {
+        localStorage.setItem(key, JSON.stringify(local))
+        localStorage.removeItem('seltra:appearance')
+        localStorage.removeItem('seltra:notify-chat')
+        localStorage.removeItem('seltra:work-label')
+      }
     } catch { /* keep defaults */ }
-  }, [])
+  }, [user?.id, user?.preferences])
+
+  useEffect(() => {
+    if (!user?.id) return
+    const key = dashboardPreferencesKey(user.id)
+    const syncPending = async () => {
+      if (localStorage.getItem(`${key}:pending`) !== '1') return
+      let preferences: DashboardPreferences
+      try {
+        preferences = JSON.parse(localStorage.getItem(key) ?? '{}') as DashboardPreferences
+      } catch {
+        toast.error('Saved dashboard preferences are unreadable and could not be synced.')
+        return
+      }
+      const { data, error } = await apiFetch<{ preferences: Record<string, unknown> }>('/api/v5/auth/preferences/dashboard', {
+        method: 'PATCH',
+        body: JSON.stringify({ preferences }),
+      })
+      if (error || !data) {
+        toast.error(`Could not sync saved dashboard preferences: ${error || 'No response'}`)
+        return
+      }
+      localStorage.removeItem(`${key}:pending`)
+      onPreferencesUpdatedRef.current(data.preferences)
+      toast.success('Dashboard preferences synced to your account')
+    }
+    if (navigator.onLine) void syncPending()
+    window.addEventListener('online', syncPending)
+    return () => window.removeEventListener('online', syncPending)
+  }, [user?.id])
+
+  useEffect(() => {
+    const root = document.documentElement
+    root.dataset.seltraChatSize = appearance.textSize
+    root.dataset.seltraChatWidth = appearance.width
+    root.dataset.seltraMotion = appearance.motion === 'Reduced' ? 'reduced' : 'system'
+    root.dataset.seltraChatFont = appearance.font
+    setDashboardLanguage(appearance.language)
+    root.style.zoom = `${appearance.zoom}%`
+    root.style.removeProperty('--seltra-ui-font')
+    root.style.setProperty('--seltra-chat-font', chatFontFamily(appearance.font))
+    setTheme(appearance.theme)
+  }, [appearance, setTheme])
 
   const saveAccount = async () => {
     const id = storeIdOf(activeStore)
-    if (!id || saving) return
+    if (saving) return
+    if (!id) {
+      try {
+        localStorage.setItem(workspaceDraftKey(user?.id), JSON.stringify({ name, businessType, targetAudience, region, country, language }))
+        toast.success('Workspace settings draft saved on this browser.')
+      } catch (error) {
+        console.error('[settings] Could not save the workspace draft.', error)
+        toast.error('Could not save workspace settings on this browser.')
+      }
+      return
+    }
     setSaving(true)
     let accountName = payout.accountName
     if (payout.account) {
@@ -7968,6 +9438,7 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
     })
     setSaving(false)
     if (error || !data) { toast.error(error || 'Could not save account'); return }
+    localStorage.removeItem(workspaceDraftKey(user?.id))
     onStoreUpdated(data)
     toast.success(accountName ? `Account updated for ${accountName}` : 'Account updated')
   }
@@ -8012,54 +9483,135 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
   }
 
   const fieldClass = 'h-9 w-full rounded-lg border border-white/10 bg-[#1a1a1a] px-3 text-[13px] text-white caret-white outline-none placeholder:text-white/35 focus:ring-1 focus:ring-[#1f8f4a] disabled:text-white disabled:opacity-100'
+  const dangerActionButtonClass = 'inline-flex h-8 flex-shrink-0 items-center justify-center rounded-lg bg-[#dc2626] px-3 text-[13px] font-medium text-white transition-colors hover:bg-[#b91c1c] disabled:cursor-not-allowed disabled:opacity-60'
   const device = currentDevice()
+  const connectors = storeConnectors(activeStore)
   const orgId = user?.id || ''
-  const visibleNav = SETTINGS_NAV.filter((item) => item.label.toLowerCase().includes(settingsQuery.trim().toLowerCase()))
-  const patchAppearance = (patch: Partial<AppearancePrefs>) => {
-    setAppearance((current) => {
-      const next = { ...current, ...patch }
-      localStorage.setItem(APPEARANCE_KEY, JSON.stringify(next))
-      return next
+  const visibleNav = SETTINGS_NAV.filter((item) => tx(item.label).toLowerCase().includes(settingsQuery.trim().toLowerCase()))
+  const persistDashboardPreferences = async (patch: DashboardPreferences) => {
+    const key = dashboardPreferencesKey(user?.id)
+    let local: DashboardPreferences
+    try {
+      local = JSON.parse(localStorage.getItem(key) ?? '{}') as DashboardPreferences
+    } catch {
+      toast.error('Could not read the saved dashboard preferences. Reset them before continuing.')
+      return false
+    }
+    const next = {
+      ...local,
+      ...patch,
+      ...(patch.appearance ? { appearance: { ...local.appearance, ...patch.appearance } } : {}),
+      ...(patch.privacy ? { privacy: { ...sanitizePrivacyPreferences(local.privacy), ...patch.privacy } } : {}),
+    }
+    localStorage.setItem(key, JSON.stringify(next))
+    const { data, error } = await apiFetch<{ preferences: Record<string, unknown> }>('/api/v5/auth/preferences/dashboard', {
+      method: 'PATCH',
+      body: JSON.stringify({ preferences: patch }),
     })
+    if (error || !data) {
+      localStorage.setItem(`${key}:pending`, '1')
+      toast.error(`Saved on this device only. Account sync failed: ${error || 'No response'}`)
+      return false
+    }
+    localStorage.removeItem(`${key}:pending`)
+    onPreferencesUpdated(data.preferences)
+    return true
   }
-  const saveDisplayName = () => {
+  const patchAppearance = (patch: Partial<AppearancePrefs>) => {
+    if (patch.language) setDashboardLanguage(patch.language)
+    if (patch.responseAlerts === true) {
+      void (async () => {
+        if (!('Notification' in window)) {
+          toast.error('This browser does not support desktop notifications.')
+          return
+        }
+        const permission = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission()
+        if (permission !== 'granted') {
+          toast.error('Allow notifications in your browser to enable response alerts.')
+          return
+        }
+        setAppearance((current) => ({ ...current, ...patch }))
+        await persistDashboardPreferences({ appearance: patch })
+      })()
+      return
+    }
+    setAppearance((current) => ({ ...current, ...patch }))
+    void persistDashboardPreferences({ appearance: patch })
+  }
+  const saveDisplayName = async () => {
     const nextName = fullName.trim()
     if (!nextName) { toast.error('Enter your full name.'); return }
-    try {
-      const stored = JSON.parse(localStorage.getItem('seltra:user') ?? '{}') as Record<string, unknown>
-      const metadata = (stored.user_metadata && typeof stored.user_metadata === 'object' ? stored.user_metadata : {}) as Record<string, unknown>
-      localStorage.setItem('seltra:user', JSON.stringify({ ...stored, name: nextName, user_metadata: { ...metadata, full_name: nextName, name: nextName } }))
-    } catch { /* the field still shows the typed name */ }
-    localStorage.setItem('seltra:work-label', workLabel)
-    toast.success('Profile saved on this device.')
+    const { data, error } = await apiFetch<{ user: { name?: string } }>('/api/v5/auth/profile', {
+      method: 'PATCH',
+      body: JSON.stringify({ name: nextName }),
+    })
+    if (error || !data) { toast.error(error || 'Could not save your profile'); return }
+    onProfileUpdated(data.user.name ?? nextName)
+    toast.success('Profile updated')
+  }
+  const deleteAccount = async () => {
+    if (deletingAccount) return
+    if (!window.confirm('Delete your account and sign out on all devices? You will no longer be able to sign in, and your stores and orders will be retained.')) return
+    setDeletingAccount(true)
+    const { data, error } = await apiFetch<{ success: boolean }>('/api/v5/auth/account', { method: 'DELETE' })
+    setDeletingAccount(false)
+    if (error || !data?.success) {
+      toast.error(error || 'Could not delete your account.')
+      return
+    }
+    clearAuth()
+    toast.success('Your account has been deleted.')
+    router.replace('/auth')
+  }
+  const toggleConnector = async (connector: StoreConnector) => {
+    const id = storeIdOf(activeStore)
+    if (!id) {
+      toast.error('Select a store before changing its connectors.')
+      return
+    }
+    const disabled = new Set(disabledConnectorKeys)
+    if (disabled.has(connector.id)) disabled.delete(connector.id)
+    else disabled.add(connector.id)
+    setSavingConnector(connector.id)
+    const { data, error } = await apiFetch<StoreData>(`/api/v5/seltra/store/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ disabledConnectors: [...disabled] }),
+    })
+    setSavingConnector('')
+    if (error || !data) {
+      toast.error(error || `Could not update ${connector.name}.`)
+      return
+    }
+    setDisabledConnectorKeys([...disabled])
+    onStoreUpdated(data)
   }
 
   return (
     <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/55 p-3 sm:p-6" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose?.() }} onKeyDown={(event) => { if (event.key === 'Escape') onClose?.() }} role="presentation">
-      <div role="dialog" aria-modal="true" aria-label="Settings" className="flex h-[min(720px,calc(100dvh-2rem))] w-full max-w-[980px] overflow-hidden rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.45)]">
+      <div role="dialog" aria-modal="true" aria-label="Settings" className="settings-dialog flex h-[min(720px,calc(100dvh-2rem))] w-full max-w-[980px] overflow-hidden rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.45)]">
       <aside className="flex w-[228px] shrink-0 flex-col bg-black px-3 pb-3 pt-3 text-white">
         <label className="relative mb-3 block">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/35" />
-          <input value={settingsQuery} onChange={(event) => setSettingsQuery(event.target.value)} placeholder="Search" className="h-8 w-full rounded-lg border border-white/10 bg-white/[0.06] pl-8 pr-2 text-[13px] outline-none placeholder:text-white/35 focus:ring-1 focus:ring-white/20" />
+          <input value={settingsQuery} onChange={(event) => setSettingsQuery(event.target.value)} placeholder={tx('Search')} className="h-8 w-full rounded-lg border border-white/10 bg-white/[0.06] pl-8 pr-2 text-[13px] outline-none placeholder:text-white/35 focus:ring-1 focus:ring-white/20" />
         </label>
-        <p className="px-2.5 pb-1.5 text-[12px] text-white/40">Settings</p>
+        <p className="px-2.5 pb-1.5 text-[12px] text-white/40">{tx('Settings')}</p>
         <div className="space-y-0.5">
           {visibleNav.map((item) => (
             <button key={item.id} type="button" onClick={() => setSettingsSection(item.id)} className={cn('flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] text-white/70 hover:bg-white/[0.05] hover:text-white', settingsSection === item.id && 'bg-[#3a3a38] text-white')}>
               <item.icon className="h-3.5 w-3.5 shrink-0" />
-              {item.label}
+              {tx(item.label)}
             </button>
           ))}
-          {visibleNav.length === 0 && <p className="px-2.5 py-2 text-[12px] text-white/35">No matching setting.</p>}
+          {visibleNav.length === 0 && <p className="px-2.5 py-2 text-[12px] text-white/35">{tx('No matching setting.')}</p>}
         </div>
       </aside>
       <div className="relative min-w-0 flex-1 overflow-y-auto bg-[#2a2a2a] px-6 pb-8 pr-12 pt-4 text-white sm:px-8 sm:pr-14">
-        <button type="button" onClick={() => onClose?.()} aria-label="Close settings" className="absolute right-3 top-3 grid h-8 w-8 place-items-center rounded-lg text-white/55 hover:bg-white/10 hover:text-white">
+        <button type="button" onClick={() => onClose?.()} aria-label={tx('Close settings')} className="absolute right-3 top-3 grid h-8 w-8 place-items-center rounded-lg text-white/55 hover:bg-white/10 hover:text-white">
           <X className="h-4 w-4" />
         </button>
         {settingsSection === 'general' && (
           <div className="max-w-[680px]">
-            <h2 className="text-[17px] font-semibold tracking-[-0.02em]">Appearance</h2>
+            <h2 className="text-[17px] font-semibold tracking-[-0.02em]">{tx('Appearance')}</h2>
             <div className="mt-3">
               <SettingsRow label="Theme">
                 <div className="inline-flex rounded-lg bg-[#2c2c2a] p-0.5">
@@ -8083,19 +9635,19 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
                 <SettingsChoice options={['System', 'Reduced']} value={appearance.motion} onChange={(motion) => patchAppearance({ motion: motion as AppearancePrefs['motion'] })} />
               </SettingsRow>
             </div>
-            <h3 className="mb-1 mt-8 text-[15px] font-semibold">Style</h3>
-            <SettingsRow label="Language">
+            <h3 className="mb-1 mt-8 text-[15px] font-semibold">{tx('Style')}</h3>
+            <SettingsRow label="Language" hint="Changes interface labels and assistant replies; Arabic uses right-to-left layout.">
               <SettingsPick value={appearance.language} onChange={(language) => patchAppearance({ language })} options={['English', 'French', 'Arabic']} />
             </SettingsRow>
             <SettingsRow label="Zoom level">
               <SettingsPick value={appearance.zoom} onChange={(zoom) => patchAppearance({ zoom })} options={['90', '100', '110', '125']} />
             </SettingsRow>
-            <h3 className="mb-1 mt-8 text-[15px] font-semibold">Notifications</h3>
+            <h3 className="mb-1 mt-8 text-[15px] font-semibold">{tx('Notifications')}</h3>
             {([
-              ['responseAlerts', 'Response completions', 'Get notified when Seltra has finished a response. Useful for long-running tasks.'],
-              ['mentionAlerts', 'Mentions and replies', 'Get an email when someone mentions you or replies in a thread you are part of.'],
-              ['commentAlerts', 'Comments on your artifacts', 'Get an email when someone comments on a store or product you own.'],
-              ['shareAlerts', 'Artifacts shared with you', 'Get an email when someone shares a store or file with you.'],
+              ['responseAlerts', 'Response completions', 'Desktop alerts when Seltra finishes a response.'],
+              ['mentionAlerts', 'Mentions and replies', 'Email alert preferences for mentions and replies.'],
+              ['commentAlerts', 'Comments on your artifacts', 'Email alert preferences for comments.'],
+              ['shareAlerts', 'Artifacts shared with you', 'Email alert preferences for shared items.'],
             ] as const).map(([key, label, hint]) => (
               <SettingsRow key={key} label={label} hint={hint}>
                 <SettingsSwitch label={label} on={appearance[key]} onClick={() => patchAppearance({ [key]: !appearance[key] })} />
@@ -8106,57 +9658,77 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
 
         {settingsSection === 'account' && (
           <div className="max-w-3xl">
-            <h2 className="text-[17px] font-semibold tracking-[-0.02em]">Profile</h2>
+            <h2 className="text-[17px] font-semibold tracking-[-0.02em]">{tx('Profile')}</h2>
             <div className="mt-3 flex items-center justify-between gap-6 border-b border-white/10 py-3 text-[13px]">
-              <span className="shrink-0">Full name</span>
-              <input value={fullName} onChange={(event) => setFullName(event.target.value)} onBlur={saveDisplayName} className="h-8 w-[220px] rounded-lg border border-white/10 bg-[#1c1c1c] px-3 text-left text-[13px] text-white outline-none focus:ring-1 focus:ring-[#1f8f4a]" />
+              <span className="shrink-0">{tx('Full name')}</span>
+              <input value={fullName} onChange={(event) => setFullName(event.target.value)} onBlur={() => void saveDisplayName()} className="h-8 w-[220px] rounded-lg border border-white/10 bg-[#1c1c1c] px-3 text-left text-[13px] text-white outline-none focus:ring-1 focus:ring-[#1f8f4a]" />
             </div>
             <div className="flex items-center justify-between gap-6 border-b border-white/10 py-3 text-[13px]">
-              <span>What best describes your work?</span>
-              <SettingsPick value={workLabel} onChange={(value) => { setWorkLabel(value); localStorage.setItem('seltra:work-label', value) }} options={['Founder', 'Store operator', 'Marketer', 'Developer', 'Other']} />
+              <span>{tx('What best describes your work?')}</span>
+              <SettingsPick value={workLabel} onChange={(value) => { setWorkLabel(value); void persistDashboardPreferences({ workLabel: value }) }} options={['Founder', 'Store operator', 'Marketer', 'Developer', 'Other']} />
             </div>
-            <h3 className="pb-1 pt-5 text-[14px] font-semibold">Account</h3>
+            <h3 className="pb-1 pt-5 text-[14px] font-semibold">{tx('Account')}</h3>
             <div className="flex items-center justify-between gap-4 border-b border-white/10 py-3 text-[13px]">
-              <span>Log out of all devices</span>
-              <button type="button" onClick={() => { clearAuth(); router.push('/auth') }} className="h-8 rounded-lg bg-[#1f8f4a] px-3 text-[13px] text-white hover:bg-[#187a3e]">Log out</button>
+              <span>{tx('Log out of all devices')}</span>
+              <button type="button" onClick={() => {
+                if (!window.confirm('Log out all active sessions? You will need to sign in again.')) return
+                void apiFetch('/api/v5/auth/sessions', { method: 'DELETE' }).then(({ error }) => {
+                  if (error) { toast.error(`Could not log out all sessions: ${error}`); return }
+                  clearAuth()
+                  router.push('/auth')
+                })
+              }} className="h-8 rounded-lg bg-[#1f8f4a] px-3 text-[13px] text-white hover:bg-[#187a3e]">{tx('Log out')}</button>
             </div>
             <div className="flex items-center justify-between gap-4 border-b border-white/10 py-3 text-[13px]">
-              <span>Delete your account</span>
-              <button type="button" onClick={() => { if (window.confirm('Delete your Seltra account? This cannot be done from the app yet. Contact support if you need the account removed.')) toast('Account deletion is not available from this screen yet.') }} className="h-8 rounded-lg bg-[#dc2626] px-3 text-[13px] text-white hover:bg-[#b91c1c]">Delete</button>
-            </div>
-            <div className="flex items-center justify-between gap-4 border-b border-white/10 py-3 text-[13px]">
-              <span>Organization ID</span>
+              <span>{tx('Organization ID')}</span>
               <button type="button" onClick={() => { if (!orgId) return; void navigator.clipboard.writeText(orgId); toast.success('Organization ID copied') }} className="inline-flex items-center gap-2 font-mono text-[12px] text-white/70">
-                {orgId || 'Not available'}
+                {orgId || tx('Not available')}
                 <Copy className="h-3.5 w-3.5" />
               </button>
             </div>
             <section className="mt-5 overflow-hidden rounded-xl border border-white/10">
               <div className="flex items-start justify-between gap-3 px-4 py-3">
                 <div>
-                  <h3 className="text-[14px] font-semibold">Active sessions</h3>
-                  <p className="text-[12px] text-white/45">Devices currently signed in to your account.</p>
+                  <h3 className="text-[14px] font-semibold">{tx('Active sessions')}</h3>
+                  <p className="text-[12px] text-white/45">{tx('Devices currently signed in to your account.')}</p>
                 </div>
-                <span className="text-[12px] text-white/45">1 session</span>
+                <span className="text-[12px] text-white/45">{sessionsLoading ? tx('Loading…') : `${sessions.length} ${tx(sessions.length === 1 ? 'session' : 'sessions')}`}</span>
               </div>
               <div className="grid grid-cols-[1.3fr_.8fr_.7fr_.7fr] gap-3 border-y border-white/10 bg-black/20 px-4 py-2 text-[12px] text-white/45">
-                <span>Device</span><span>Location</span><span>Created</span><span>Updated</span>
+                <span>{tx('Device')}</span><span>{tx('Location')}</span><span>{tx('Created')}</span><span>{tx('Updated')}</span>
               </div>
-              <div className="grid grid-cols-[1.3fr_.8fr_.7fr_.7fr] items-center gap-3 px-4 py-3 text-[13px]">
-                <div className="flex items-center gap-2.5">
-                  <span className="grid h-8 w-8 place-items-center rounded-lg bg-[#14532d] text-[#86efac]"><Laptop className="h-4 w-4" /></span>
-                  <span>
-                    <span className="block font-medium">{device.os} <span className="ml-1 rounded bg-[#14532d] px-1.5 py-0.5 text-[10px] font-medium text-[#86efac]">This device</span></span>
-                    <span className="block text-[12px] text-white/40">{device.browser}</span>
-                  </span>
+              {sessionsLoading ? <p className="px-4 py-3 text-[12px] text-white/45">{tx('Loading sessions…')}</p> : sessions.map((session) => (
+                <div key={session.id} className="grid grid-cols-[1.3fr_.8fr_.7fr_.7fr] items-center gap-3 border-b border-white/5 px-4 py-3 text-[12px] last:border-0">
+                  <div className="flex items-center gap-2.5">
+                    <span className="grid h-8 w-8 place-items-center rounded-lg bg-[#14532d] text-[#86efac]"><Laptop className="h-4 w-4" /></span>
+                    <span className="min-w-0">
+                      <span className="block truncate font-medium">{session.current && !session.userAgent ? `${device.os} · ${device.browser}` : sessionDeviceLabel(session.userAgent)} {session.current && <span className="ml-1 rounded bg-[#14532d] px-1.5 py-0.5 text-[10px] font-medium text-[#86efac]">{tx('This device')}</span>}</span>
+                      <button type="button" onClick={() => {
+                        if (session.current) {
+                          void apiFetch('/api/v5/auth/logout', { method: 'DELETE' }).then(({ error }) => {
+                            if (error) { toast.error(`Could not log out: ${error}`); return }
+                            clearAuth()
+                            router.push('/auth')
+                          })
+                          return
+                        }
+                        void apiFetch(`/api/v5/auth/sessions/${encodeURIComponent(session.id)}`, { method: 'DELETE' }).then(({ error }) => {
+                          if (error) { toast.error(`Could not revoke session: ${error}`); return }
+                          onSessionsUpdated(sessions.filter((item) => item.id !== session.id))
+                          toast.success('Session revoked')
+                        })
+                      }} className="text-left text-[11px] text-white/45 hover:text-white">{tx(session.current ? 'Log out' : 'Revoke session')}</button>
+                    </span>
+                  </div>
+                  <span className="text-white/50">{session.location || 'Unknown location'}</span>
+                  <span className="text-white/70">{new Date(session.createdAt).toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })}</span>
+                  <span className="text-white/70">{new Date(session.updatedAt).toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })}</span>
                 </div>
-                <span className="text-white/70">This browser</span>
-                <span className="text-white/70">{user?.joinedAt ? new Date(user.joinedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : 'This session'}</span>
-                <span className="text-white/70">Active now</span>
-              </div>
+              ))}
+              {!sessionsLoading && sessions.length === 0 && <p className="px-4 py-3 text-[12px] text-white/45">{tx('No active sessions are available.')}</p>}
               <div className="flex items-center justify-between border-t border-white/10 px-4 py-2 text-[11px] text-white/35">
-                <span>Only this browser session is shown.</span>
-                <span>Times follow your device.</span>
+                <span>{tx('Session details are cached at sign-in.')}</span>
+                <span>{tx('Times follow your device.')}</span>
               </div>
             </section>
           </div>
@@ -8164,89 +9736,197 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
 
         {settingsSection === 'workflow' && (
           <div className="max-w-3xl">
-            <h2 className="text-[17px] font-semibold tracking-[-0.02em]">Notification</h2>
+            <h2 className="text-[17px] font-semibold tracking-[-0.02em]">{tx('Notification')}</h2>
             <div className="mt-3 flex items-center justify-between gap-4 border-b border-white/10 py-3">
               <div>
-                <div className="text-[13px]">Enable Notification</div>
-                <p className="max-w-xl text-[12px] leading-snug text-white/40">Show a notice when a build finishes or a question needs your input while this tab is in the background.</p>
+                <div className="text-[13px]">{tx('Enable Notification')}</div>
+                <p className="max-w-xl text-[12px] leading-snug text-white/40">{tx('Show a desktop notification when a build finishes while this tab is in the background. Browser permission is required.')}</p>
               </div>
-              <SettingsSwitch label="Enable notification" on={notifyChat} onClick={() => { const next = !notifyChat; setNotifyChat(next); localStorage.setItem('seltra:notify-chat', next ? '1' : '0') }} />
+              <SettingsSwitch label="Enable notification" on={notifyChat} onClick={() => {
+                void (async () => {
+                  if (!notifyChat) {
+                    if (!('Notification' in window)) { toast.error('This browser does not support desktop notifications.'); return }
+                    const permission = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission()
+                    if (permission !== 'granted') { toast.error('Allow notifications in your browser to enable build alerts.'); return }
+                  }
+                  const next = !notifyChat
+                  setNotifyChat(next)
+                  await persistDashboardPreferences({ notifyChat: next })
+                })()
+              }} />
             </div>
-            <h3 className="pb-2 pt-5 text-[14px] font-semibold">Workspace</h3>
+            <h3 className="pb-2 pt-5 text-[14px] font-semibold">{tx('Connectors')}</h3>
+            <section aria-label="Connectors" className="mb-1 overflow-hidden rounded-xl border border-white/10">
+              <div className="grid grid-cols-[1.3fr_.8fr_.7fr] gap-3 bg-black/20 px-4 py-2 text-[12px] text-white/45">
+                <span>{tx('Connector')}</span><span>{tx('Type')}</span><span>{tx('Status')}</span>
+              </div>
+              {connectors.map((connector) => {
+                const enabled = !disabledConnectorKeys.includes(connector.id)
+                return (
+                  <div key={connector.id} className="grid grid-cols-[1.3fr_.8fr_.7fr] items-center gap-3 border-t border-white/5 px-4 py-3 text-[12px]">
+                    <span className="flex min-w-0 items-center gap-2.5">
+                      <ConnectorLogo name={connector.name} />
+                      <span className="min-w-0">
+                        <span className="block truncate font-medium text-white/80">{connector.name}</span>
+                        {connector.scope && <span className="block truncate text-[10px] text-white/35">{connector.scope}</span>}
+                      </span>
+                    </span>
+                    <span className="text-white/50">{connector.type}</span>
+                    <span className="flex items-center justify-between gap-2">
+                      <span className={enabled ? 'text-emerald-300' : 'text-white/45'}>{tx(enabled ? 'Connected' : 'Off')}</span>
+                      <SettingsSwitch
+                        label={`${enabled ? 'Disable' : 'Enable'} ${connector.name}`}
+                        on={enabled}
+                        onClick={() => void toggleConnector(connector)}
+                        disabled={savingConnector !== ''}
+                      />
+                    </span>
+                  </div>
+                )
+              })}
+              {connectors.length === 0 && (
+                <p className="px-4 py-4 text-[12px] text-white/45">
+                  {tx(activeStore ? 'Integrated services for this store will appear here.' : 'Select a store to view its connectors.')}
+                </p>
+              )}
+            </section>
+            <h3 className="pb-2 pt-5 text-[14px] font-semibold">{tx('Workspace')}</h3>
+            {!activeStore && <p className="mb-3 rounded-xl border border-amber-300/15 bg-amber-200/5 p-3 text-[12px] leading-relaxed text-amber-100/70">{tx('No active store is required. Save these details as a browser draft, then apply them when you create or select a store. Payout account details are not saved until a store is selected.')}</p>}
             <section className="rounded-xl border border-white/10 p-4">
-              <h4 className="text-[14px] font-semibold">Workspace Details</h4>
+              <h4 className="text-[14px] font-semibold">{tx('Workspace Details')}</h4>
               <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                <label className="grid gap-1 text-[13px] text-white">Store name
-                  <input value={name} onChange={(event) => setName(event.target.value)} placeholder="Store name" className={fieldClass} style={{ color: '#fff', WebkitTextFillColor: '#fff' }} />
+                <label className="grid gap-1 text-[13px] text-white">{tx('Store name')}
+                  <input value={name} onChange={(event) => setName(event.target.value)} placeholder={tx('Store name')} className={fieldClass} style={{ color: '#fff', WebkitTextFillColor: '#fff' }} />
                 </label>
-                <label className="grid gap-1 text-[13px] text-white">Business type
-                  <input value={businessType} onChange={(event) => setBusinessType(event.target.value)} placeholder="Business type" className={fieldClass} style={{ color: '#fff', WebkitTextFillColor: '#fff' }} />
+                <label className="grid gap-1 text-[13px] text-white">{tx('Business type')}
+                  <input value={businessType} onChange={(event) => setBusinessType(event.target.value)} placeholder={tx('Business type')} className={fieldClass} style={{ color: '#fff', WebkitTextFillColor: '#fff' }} />
                 </label>
-                <label className="grid gap-1 text-[13px]">Language
+                <label className="grid gap-1 text-[13px]">{tx('Language')}
                   <select value={language} onChange={(event) => setLanguage(event.target.value)} className={fieldClass}>
                     {['English', 'French', 'Arabic'].map((item) => <option key={item}>{item}</option>)}
                   </select>
                 </label>
-                <label className="grid gap-1 text-[13px]">Region
+                <label className="grid gap-1 text-[13px]">{tx('Region')}
                   <select value={region} onChange={(event) => setRegion(event.target.value)} className={fieldClass}>
                     {['Africa', 'EU', 'USA'].map((item) => <option key={item}>{item}</option>)}
                   </select>
                 </label>
-                <label className="grid gap-1 text-[13px] text-white">Country
-                  <input value={country} onChange={(event) => setCountry(event.target.value)} placeholder="Country" className={fieldClass} style={{ color: '#fff', WebkitTextFillColor: '#fff' }} />
+                <label className="grid gap-1 text-[13px] text-white">{tx('Country')}
+                  <input value={country} onChange={(event) => setCountry(event.target.value)} placeholder={tx('Country')} className={fieldClass} style={{ color: '#fff', WebkitTextFillColor: '#fff' }} />
                 </label>
-                <label className="grid gap-1 text-[13px]">Payout method
+                <label className="grid gap-1 text-[13px]">{tx('Payout method')}
                   <select value={payout.method} onChange={(event) => setPayout((current) => ({ ...current, method: event.target.value, providerCode: event.target.value === 'bank' ? GHANA_BANKS[0].code : GHANA_TELCOS[0].code, accountName: '' }))} className={fieldClass}>
-                    <option value="mobile_money">Mobile money</option>
-                    <option value="bank">Bank transfer</option>
+                    <option value="mobile_money">{tx('Mobile money')}</option>
+                    <option value="bank">{tx('Bank transfer')}</option>
                   </select>
                 </label>
-                <label className="grid gap-1 text-[13px]">Provider / bank
+                <label className="grid gap-1 text-[13px]">{tx('Provider / bank')}
                   <select value={payout.providerCode} onChange={(event) => setPayout((current) => ({ ...current, providerCode: event.target.value, accountName: '' }))} className={fieldClass}>
                     {payoutOptions.map((item) => <option key={item.code} value={item.code}>{item.label}</option>)}
                   </select>
                 </label>
-                <label className="grid gap-1 text-[13px] text-white">{payout.method === 'bank' ? 'Bank account number' : 'MoMo number'}
-                  <input value={payout.account} onChange={(event) => setPayout((current) => ({ ...current, account: event.target.value }))} inputMode="numeric" placeholder={payout.method === 'bank' ? 'Account number' : 'MoMo number'} className={fieldClass} style={{ color: '#fff', WebkitTextFillColor: '#fff' }} />
-                  <span className={`text-right text-[11px] ${payoutError ? 'text-red-400' : 'text-[#3ddc84]'}`}>{payoutError || (payout.accountName ? `Verified ${payout.accountName}` : 'Verify on save')}</span>
+                <label className="grid gap-1 text-[13px] text-white">{tx(payout.method === 'bank' ? 'Bank account number' : 'MoMo number')}
+                  <input value={payout.account} onChange={(event) => setPayout((current) => ({ ...current, account: event.target.value }))} inputMode="numeric" placeholder={tx(payout.method === 'bank' ? 'Account number' : 'MoMo number')} className={fieldClass} style={{ color: '#fff', WebkitTextFillColor: '#fff' }} />
+                  <span className={`text-right text-[11px] ${payoutError ? 'text-red-400' : 'text-[#3ddc84]'}`}>{payoutError || (payout.accountName ? `${tx('Verified')} ${payout.accountName}` : tx('Verify on save'))}</span>
                 </label>
-                <label className="grid gap-1 text-[13px] text-white sm:col-span-2">Target audience
-                  <textarea value={targetAudience} onChange={(event) => setTargetAudience(event.target.value)} rows={3} placeholder="Who you sell to" className={`${fieldClass} h-auto py-2`} style={{ color: '#fff', WebkitTextFillColor: '#fff' }} />
+                <label className="grid gap-1 text-[13px] text-white sm:col-span-2">{tx('Target audience')}
+                  <textarea value={targetAudience} onChange={(event) => setTargetAudience(event.target.value)} rows={3} placeholder={tx('Who you sell to')} className={`${fieldClass} h-auto py-2`} style={{ color: '#fff', WebkitTextFillColor: '#fff' }} />
                 </label>
               </div>
-              <p className="mt-3 text-[12px] text-white/40">Changing payout details will require phone OTP verification before disbursement.</p>
-              <button type="button" onClick={() => void saveAccount()} disabled={!activeStore || saving} className="mt-3 h-8 rounded-lg bg-[#1f8f4a] px-3 text-[13px] text-white hover:bg-[#187a3e] disabled:opacity-50">{saving ? 'Saving...' : 'Save'}</button>
+              <p className="mt-3 text-[12px] text-white/40">{tx('Changing payout details will require phone OTP verification before disbursement.')}</p>
+              <button type="button" onClick={() => void saveAccount()} disabled={saving} className="mt-3 h-8 rounded-lg bg-[#1f8f4a] px-3 text-[13px] text-white hover:bg-[#187a3e] disabled:opacity-50">{tx(saving ? 'Saving...' : 'Save')}</button>
             </section>
           </div>
         )}
 
+        {settingsSection === 'agent' && (
+          <BuildAgentPermissionsPanel api={coreSettingsApi} />
+        )}
+
+        {settingsSection === 'advanced' && (
+          <AdvancedBuildSettingsPanel api={coreSettingsApi} />
+        )}
+
         {settingsSection === 'privacy' && (
           <div className="max-w-3xl">
-            <h2 className="border-b border-white/10 pb-3 text-[17px] font-semibold tracking-[-0.02em]">Privacy</h2>
+            <h2 className="border-b border-white/10 pb-3 text-[17px] font-semibold tracking-[-0.02em]">{tx('Privacy')}</h2>
             {([
-              ['protect', 'How we protect your data', 'Passwords are stored as hashes. Sign-in uses a one-time code sent to your inbox, and payout details stay on the merchant account that owns the store.'],
-              ['use', 'How we use your data', 'Your name, store, orders, and customers are used to run this workspace. Product emails are optional, and the unsubscribe link in those emails stops them.'],
+              ['protect', 'How we protect your data', [
+                'Passwords are stored as hashes. Sign-in uses a one-time code sent to your inbox, and payout details stay on the merchant account that owns the store.',
+                'You have control over your conversation data and can change your preferences any time.',
+                'When you request account deletion, Seltra Inc. deletes your account and blocks future sign-in.',
+                'Seltra Inc. does not sell your data to third parties.',
+              ]],
+              ['use', 'How we use your data', [
+                'Your name, store, orders, and customers are used to run this workspace. Product emails are optional, and the unsubscribe link in those emails stops them.',
+                'With your permission, we will use your chats and coding sessions to train and improve our AI agents and models. This helps us improve our models to make Seltra more helpful and accurate for everyone, and develop more robust safeguards against harmful outputs.',
+                'Seltra Inc. may use your email for account verification, billing, and Seltra-led communications and marketing (for example, emails sharing new product offerings and features).',
+                'Seltra Inc. may conduct aggregated, anonymized analysis of data to understand how people use Seltra.',
+                "Seltra Inc. may offer additional features that enable us to collect and use more of your data. You'll always be in control and can turn off these features in your account settings.",
+              ]],
             ] as const).map(([id, label, body]) => (
               <div key={id} className="border-b border-white/10">
                 <button type="button" onClick={() => setPrivacyOpen((current) => current === id ? null : id)} className="flex w-full items-center justify-between py-3 text-left text-[13px]">
-                  {label}
+                  {tx(label)}
                   <ChevronRight className={cn('h-4 w-4 text-white/40 transition-transform', privacyOpen === id && 'rotate-90')} />
                 </button>
-                {privacyOpen === id && <p className="pb-3 text-[12px] leading-relaxed text-white/50">{body}</p>}
+                {privacyOpen === id && (
+                  <ul className="list-disc space-y-2 pb-4 pl-5 text-[12px] leading-relaxed text-white/50">
+                    {body.map((point) => <li key={point}>{tx(point)}</li>)}
+                  </ul>
+                )}
               </div>
             ))}
+            <section className="settings-privacy-consent mt-5 border-t border-white/10 pt-5">
+              <div className="flex items-center justify-between gap-6 py-2">
+                <div className="min-w-0">
+                  <h3 className="text-[14px] font-medium">{tx('Help improve our AI agents and models')}</h3>
+                  <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-white/50">
+                    {tx('Allow the use of your chats and coding sessions to train and improve Seltra Inc. AI agents and models.')}{' '}
+                    <a href="/privacy" className="underline underline-offset-2 hover:text-foreground">{tx('Learn more.')}</a>
+                  </p>
+                </div>
+                <SettingsSwitch
+                  label="Help improve our AI models"
+                  on={allowAiTraining}
+                  onClick={() => {
+                    const next = !allowAiTraining
+                    setAllowAiTraining(next)
+                    void persistDashboardPreferences({ privacy: { allowAiTraining: next } })
+                  }}
+                />
+              </div>
+            </section>
           </div>
         )}
 
         {settingsSection === 'danger' && (
           <div className="max-w-3xl">
-            <h2 className="border-b border-white/10 pb-3 text-[17px] font-semibold tracking-[-0.02em]">Danger zone</h2>
+            <h2 className="border-b border-white/10 pb-3 text-[17px] font-semibold tracking-[-0.02em]">{tx('Danger zone')}</h2>
             <div className="flex items-center justify-between gap-6 py-3">
               <div className="min-w-0">
-                <div className="text-[13px]">Reset Everything</div>
-                <p className="text-[12px] text-white/40">Clears settings saved in this browser. Stores, orders, and the account stay in place.</p>
+                <div className="text-[13px]">{tx('Reset Everything')}</div>
+                <p className="text-[12px] text-white/40">{tx('Resets dashboard preferences for your account. Stores, orders, Core permissions, and your account stay in place.')}</p>
               </div>
-              <button type="button" onClick={() => { if (!window.confirm('Reset settings saved in this browser? Stores and orders will stay.')) return; localStorage.removeItem(APPEARANCE_KEY); localStorage.removeItem('seltra:work-label'); localStorage.removeItem('seltra:notify-chat'); setAppearance(DEFAULT_APPEARANCE); setWorkLabel('Other'); setNotifyChat(true); toast.success('Browser settings reset') }} className="h-8 rounded-lg bg-[#dc2626] px-3 text-[13px] text-white hover:bg-[#b91c1c]">Reset</button>
+              <button type="button" onClick={() => {
+                if (!window.confirm('Reset settings saved for your account? Stores and orders will stay.')) return
+                const reset = { appearance: DEFAULT_APPEARANCE, workLabel: 'Other', notifyChat: false }
+                setAppearance(DEFAULT_APPEARANCE)
+                setWorkLabel('Other')
+                setNotifyChat(false)
+                void persistDashboardPreferences(reset).then((saved) => {
+                  if (saved) toast.success('Dashboard preferences reset')
+                })
+              }} className={dangerActionButtonClass}>{tx('Reset')}</button>
+            </div>
+            <div className="mt-2 flex items-center justify-between gap-6 border-t border-white/10 pt-4">
+              <div className="min-w-0">
+                <div className="text-[13px]">{tx('Delete your account')}</div>
+                <p className="text-[12px] text-white/40">{tx('Deletes your account and signs out all devices. Your stores and orders are retained.')}</p>
+              </div>
+              <button type="button" onClick={() => void deleteAccount()} disabled={deletingAccount} className={dangerActionButtonClass}>
+                {tx(deletingAccount ? 'Deleting…' : 'Delete')}
+              </button>
             </div>
           </div>
         )}
@@ -8255,131 +9935,149 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
           <div className="max-w-3xl">
             <div className="flex items-start justify-between gap-4">
               <div className="min-w-0">
-                <h2 className="text-[17px] font-semibold tracking-[-0.02em]">Billing</h2>
-                <p className="mt-1 text-[13px] text-white/45">Plan, credits, and billing controls for your Seltra workspace.</p>
+                <h2 className="text-[17px] font-semibold tracking-[-0.02em]">{tx('Billing')}</h2>
+                <p className="mt-1 text-[13px] text-white/45">{tx('Plan, credits, and billing controls for your Seltra workspace.')}</p>
               </div>
-              {plan !== 'premium' && <button type="button" onClick={() => setUpgradeOpen(true)} className="h-8 shrink-0 rounded-lg bg-[#148754] px-3 text-[13px] font-medium text-white hover:bg-[#117a49]">Upgrade to Pro</button>}
+              {plan !== 'premium' && <button type="button" onClick={onUpgradePro} className="h-8 shrink-0 rounded-lg bg-[#148754] px-3 text-[13px] font-medium text-white hover:bg-[#117a49]">{tx('Upgrade to Pro')}</button>}
             </div>
-            <section className="mt-4 rounded-xl border border-white/10 bg-[#21211f] p-4">
-            <h3 className="text-[15px] font-semibold text-white">{plan === 'premium' ? 'Premium Plan' : 'Free Plan'}</h3>
-            <p className="mt-1 text-[13px] text-white/50">
-              {plan === 'premium' ? 'AI credit usage for the current window.' : 'Default monthly merchant credit limit for MVP operations.'}
-            </p>
-            <div className="mt-3 inline-flex rounded-full border border-[#1f8f4a] px-2.5 py-0.5 text-[12px] text-[#3ddc84]">
-              {plan === 'premium' ? '100 credits / month' : '10 credits / month'}
-            </div>
-            <div className="mt-3 grid grid-cols-3 gap-2.5">
-              {([
-                ['Used', credits ? String(credits.used) : '—'],
-                ['Limit', credits ? String(credits.limit) : '—'],
-                ['Resets', credits ? new Date(credits.resetsAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '—'],
-              ] as const).map(([label, value]) => (
-                <div key={label} className="rounded-lg border border-[#3a3a38] bg-[#1a1a1a] px-3 py-2.5">
-                  <div className="text-[10px] font-medium uppercase tracking-[0.06em] text-white/40">{label}</div>
-                  <div className="mt-1.5 text-[15px] font-semibold leading-none text-white">{value}</div>
-                </div>
-              ))}
-            </div>
-            <div className="mt-2.5 grid grid-cols-2 gap-2.5">
-              <div className={cn('rounded-lg border bg-[#1a1a1a] px-3 py-2.5', plan === 'free' ? 'border-[#30A66F]' : 'border-[#3a3a38]')}>
-                <div className="text-[10px] font-medium uppercase tracking-[0.06em] text-white/40">Free plan</div>
-                <div className="mt-1.5 flex items-center justify-between gap-2">
-                  <div className="text-[1.25rem] font-semibold leading-none text-white">$0<span className="text-[13px] font-medium text-white/70">/month</span></div>
-                  {plan === 'free' && <span className="rounded-full bg-[#14532d] px-2 py-0.5 text-[11px] text-[#86efac]">Your current tier</span>}
+            <section className="settings-billing-panel mt-4 rounded-xl border border-white/10 bg-[#181918] p-4 sm:p-5">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-[15px] font-semibold text-white">{tx(plan === 'premium' ? 'Premium Plan' : 'Free Plan')}</h3>
+                  <p className="mt-1 text-[13px] text-white/50">{tx('Your current credit allowance and plan usage.')}</p>
                 </div>
               </div>
-              <div className={cn('rounded-lg border bg-[#1a1a1a] px-3 py-2.5', plan === 'premium' ? 'border-[#30A66F]' : 'border-[#3a3a38]')}>
-                <div className="text-[10px] font-medium uppercase tracking-[0.06em] text-white/40">Premium plan</div>
-                <div className="mt-1.5 flex items-center justify-between gap-2">
-                  <div className="text-[1.25rem] font-semibold leading-none text-white">$15<span className="text-[13px] font-medium text-white/70">/month</span></div>
-                  {plan === 'premium' && <span className="rounded-full bg-[#14532d] px-2 py-0.5 text-[11px] text-[#86efac]">Your current tier</span>}
-                </div>
+              <div className="mt-3 inline-flex rounded-full border border-[#1f8f4a]/40 bg-[#14532d]/30 px-2.5 py-1 text-[12px] font-medium text-[#86efac]">
+                {credits ? `${credits.limit.toLocaleString()} ${tx('credits / day')}` : tx('Credit allowance unavailable')}
               </div>
-            </div>
-            <div className="mt-2.5 grid grid-cols-2 gap-2.5">
-              {([
-                ['Stores used', `${stores.length}/${storeLimit}`],
-                ['Products per store', String(productLimit)],
-              ] as const).map(([label, value]) => (
-                <div key={label} className="rounded-lg border border-[#3a3a38] bg-[#1a1a1a] px-3 py-2.5">
-                  <div className="text-[10px] font-medium uppercase tracking-[0.06em] text-white/40">{label}</div>
-                  <div className="mt-1.5 text-[15px] font-semibold leading-none text-white">{value}</div>
-                </div>
-              ))}
-            </div>
+              <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                {([
+                  ['Used', credits ? credits.used.toLocaleString() : '—'],
+                  ['Limit', credits ? credits.limit.toLocaleString() : '—'],
+                  ['Resets', credits ? new Date(credits.resetsAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '—'],
+                ] as const).map(([label, value]) => (
+                  <div key={label} className="settings-billing-card rounded-lg border border-white/10 bg-[#202120] px-3.5 py-3">
+                    <div className="text-[10px] font-medium uppercase tracking-[0.06em] text-white/40">{tx(label)}</div>
+                    <div className="mt-2 text-[15px] font-semibold leading-none text-white">{value}</div>
+                  </div>
+                ))}
+              </div>
+              <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                {([
+                  { name: 'Free Plan', price: '$0', current: plan === 'free' },
+                  { name: 'Premium Plan', price: '$15', current: plan === 'premium' },
+                ] as const).map((tier) => (
+                  <div key={tier.name} className={cn('settings-billing-card min-h-[82px] rounded-lg border bg-[#202120] px-3.5 py-3', tier.current ? 'settings-billing-card-current border-[#30A66F]' : 'border-white/10')}>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-white/60">{tx(tier.name)}</div>
+                      {tier.current && <span className="rounded-full bg-[#14532d]/70 px-2 py-1 text-[10px] font-medium text-[#86efac]">{tx('Your current tier')}</span>}
+                    </div>
+                    <div className="mt-3 text-[18px] font-semibold leading-none text-white">{tier.price}<span className="ml-1 text-[11px] font-normal text-white/45">/ {tx('month')}</span></div>
+                  </div>
+                ))}
+              </div>
+              <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                {([
+                  ['Stores used', `${stores.length}/${planCaps.maxStores}`],
+                  ['Products per plan', String(planCaps.maxProductsPerStore)],
+                ] as const).map(([label, value]) => (
+                  <div key={label} className="settings-billing-card rounded-lg border border-white/10 bg-[#202120] px-3.5 py-3">
+                    <div className="text-[10px] font-medium uppercase tracking-[0.06em] text-white/40">{tx(label)}</div>
+                    <div className="mt-2 text-[15px] font-semibold leading-none text-white">{value}</div>
+                  </div>
+                ))}
+              </div>
             </section>
           </div>
         )}
 
         {settingsSection === 'domain' && (
-          <section className="rounded-2xl border border-border bg-card/40 p-5">
-            <div>
-              <h2 className="text-sm font-semibold">Your Seltra subdomain</h2>
-              <p className="mt-1 text-sm text-muted-foreground">Every store gets a free, permanent subdomain the moment it launches.</p>
-            </div>
-
-            {activeStore ? (
-              <div className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-primary/30 bg-primary/5 px-4 py-3">
-                <div className="flex min-w-0 items-center gap-2">
-                  <Globe2 className="h-4 w-4 flex-shrink-0 text-primary" />
+          <div className="settings-domain rounded-2xl border border-white/10 bg-[#181918] p-4 sm:p-5">
+            <h2 className="mb-4 text-[17px] font-semibold tracking-[-0.02em]">{tx('Domain')}</h2>
+            <section className="settings-domain-panel border-b border-white/10 pb-4">
+              <h3 className="text-sm font-semibold">{tx('Your Seltra subdomain')}</h3>
+              <p className="mt-1 text-sm text-muted-foreground">{tx('Every store gets a free, permanent subdomain the moment it launches.')}</p>
+              {activeStore ? (
+                <div className="settings-domain-empty mt-4 flex min-h-[88px] items-center justify-between gap-3 rounded-lg border border-dashed border-border bg-[#101111] px-4 py-3">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <img src={DASH_ICONS.store} alt="" className="h-12 w-12 flex-shrink-0 object-contain" />
                     <a
-                    href={storefrontUrl(activeStore)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="truncate font-mono text-sm text-primary hover:underline"
-                  >
-                    {activeStore.slug}.{ROOT_DOMAIN}
-                  </a>
+                      href={storefrontUrl(activeStore)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="truncate font-mono text-sm text-primary hover:underline"
+                    >
+                      {activeStore.slug}.{ROOT_DOMAIN}
+                    </a>
+                  </div>
+                  <div className="flex flex-shrink-0 items-center gap-1.5">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-8 w-8 rounded-full p-0 text-muted-foreground hover:text-foreground"
+                      onClick={() => { setDomainSlug(activeStore.slug); setDomainError(''); setEditDomainOpen(true) }}
+                      aria-label={tx('Edit subdomain')}
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="rounded-full"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(storefrontUrl(activeStore))
+                        toast.success('Subdomain copied')
+                      }}
+                    >
+                      <Copy className="h-3.5 w-3.5" /> {tx('Copy')}
+                    </Button>
+                  </div>
                 </div>
-                <div className="flex flex-shrink-0 items-center gap-1.5">
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="h-8 w-8 rounded-full p-0 text-muted-foreground hover:text-foreground"
-                    onClick={() => { setDomainSlug(activeStore.slug); setDomainError(''); setEditDomainOpen(true) }}
-                    aria-label="Edit subdomain"
-                  >
-                    <Pencil className="h-3.5 w-3.5" />
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="rounded-full"
-                    onClick={() => {
-                      void navigator.clipboard.writeText(storefrontUrl(activeStore))
-                      toast.success('Subdomain copied')
-                    }}
-                  >
-                    <Copy className="h-3.5 w-3.5" /> Copy
-                  </Button>
+              ) : (
+                <div className="settings-domain-empty mt-4 grid min-h-[88px] place-items-center rounded-lg border border-dashed border-border bg-[#101111] p-4 text-center text-sm text-muted-foreground">
+                  <div className="flex items-center gap-3">
+                    <img src={DASH_ICONS.store} alt="" className="h-8 w-8 flex-shrink-0 object-contain" />
+                    <span>{tx('Create a store to get your subdomain.')}</span>
+                  </div>
                 </div>
-              </div>
-            ) : (
-              <div className="mt-4 rounded-xl border border-dashed border-border bg-background/50 p-6 text-center text-sm text-muted-foreground">
-                Create a store to get your subdomain.
-              </div>
-            )}
+              )}
+            </section>
 
-            <div className="mt-6 border-t border-border pt-5">
+            <section className="settings-domain-panel pt-4">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                  <h2 className="text-sm font-semibold">Custom domains</h2>
-                  <p className="mt-1 text-sm text-muted-foreground">Buy a domain here or connect one you already own.</p>
+                  <h3 className="text-sm font-semibold">{tx('Custom domains')}</h3>
+                  <p className="mt-1 text-sm text-muted-foreground">{tx('Buy a domain here or connect one you already own.')}</p>
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  <Button variant="outline" className="rounded-full" onClick={() => setUpgradeOpen(true)}>Transfer in</Button>
-                  <Button className="rounded-full" onClick={() => setUpgradeOpen(true)}>Buy a domain</Button>
+                  <Button variant="outline" className="h-8 rounded-lg border border-white/10 bg-[#0d0e0e] px-3 text-white hover:bg-[#262826]" onClick={onUpgradePro}>{tx('Transfer in')}</Button>
+                  <Button className="h-8 rounded-lg bg-[#1f8f4a] px-3 text-white hover:bg-[#187a3e]" onClick={onUpgradePro}>{tx('Buy a domain')}</Button>
                 </div>
               </div>
-              <div className="mt-5 grid min-h-40 place-items-center rounded-2xl border border-dashed border-border bg-background/50 p-8 text-center">
+              <div className="settings-domain-empty mt-4 grid min-h-[124px] place-items-center rounded-lg border border-dashed border-border bg-[#101111] p-6 text-center">
                 <div>
-                  <LockKeyhole className="mx-auto h-8 w-8 text-primary" />
-                  <p className="mt-3 text-sm font-medium">Custom domains require Premium.</p>
-                  <p className="mt-1 text-xs text-muted-foreground">Your subdomain above keeps working either way.</p>
+                  <svg aria-hidden="true" viewBox="0 0 36 36" className="mx-auto h-9 w-9">
+                    <defs>
+                      <linearGradient id="domain-lock-shackle" x1="11" y1="8" x2="25" y2="19" gradientUnits="userSpaceOnUse">
+                        <stop stopColor="#52DCEB" />
+                        <stop offset="1" stopColor="#87E8F0" />
+                      </linearGradient>
+                      <linearGradient id="domain-lock-body" x1="8" y1="15" x2="28" y2="33" gradientUnits="userSpaceOnUse">
+                        <stop stopColor="#B08AE9" />
+                        <stop offset="1" stopColor="#7442B5" />
+                      </linearGradient>
+                    </defs>
+                    <path d="M12 16v-4.5a6 6 0 0 1 12 0V16" fill="none" stroke="url(#domain-lock-shackle)" strokeLinecap="round" strokeWidth="3.5" />
+                    <rect x="7" y="15" width="22" height="19" rx="6" fill="url(#domain-lock-body)" />
+                    <circle cx="18" cy="22" r="2" fill="#35264D" />
+                    <rect x="17" y="22" width="2" height="5" rx="1" fill="#35264D" />
+                  </svg>
+                  <p className="mt-3 text-sm font-medium">{tx('Custom domains require Pro plan.')}</p>
+                  <p className="mt-1 text-xs text-muted-foreground">{tx('Your Seltra subdomain keeps working either way.')}</p>
                 </div>
               </div>
-            </div>
-          </section>
+            </section>
+          </div>
         )}
 
         {settingsSection === 'help' && (
@@ -8392,9 +10090,9 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
             ].map(([heading, body]) => (
               <section key={heading} className="rounded-2xl border border-border bg-card/40 p-5">
                 <HelpCircle className="h-5 w-5 text-primary" />
-                <h2 className="mt-3 text-sm font-semibold">{heading}</h2>
-                <p className="mt-1 text-sm text-muted-foreground">{body}</p>
-                <Button variant="outline" className="mt-4 rounded-full">Contact support</Button>
+                <h2 className="mt-3 text-sm font-semibold">{tx(heading)}</h2>
+                  <p className="mt-1 text-sm text-muted-foreground">{tx(body)}</p>
+                  <Button variant="outline" className="mt-4 rounded-full" onClick={() => { window.location.href = `mailto:hello@seltra.co?subject=${encodeURIComponent(`Seltra support: ${heading}`)}` }}>{tx('Contact support')}</Button>
               </section>
             ))}
           </div>
@@ -8406,8 +10104,8 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
           <div className="w-full max-w-md rounded-2xl border border-border bg-card p-6 shadow-2xl">
             <div className="flex items-start justify-between gap-4">
               <div>
-                <h2 className="text-lg font-semibold">Change subdomain</h2>
-                <p className="mt-1 text-sm text-muted-foreground">Your products, orders, and settings stay exactly the same — only the link changes.</p>
+                <h2 className="text-lg font-semibold">{tx('Change subdomain')}</h2>
+                <p className="mt-1 text-sm text-muted-foreground">{tx('Your products, orders, and settings stay exactly the same — only the link changes.')}</p>
               </div>
               <button
                 type="button"
@@ -8418,13 +10116,13 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
               </button>
             </div>
 
-            <label className="mt-5 grid gap-1.5 text-sm">Subdomain
+            <label className="mt-5 grid gap-1.5 text-sm">{tx('Subdomain')}
               <div className="flex items-center gap-1.5 rounded-xl border border-border bg-background px-3 py-2 focus-within:ring-2 focus-within:ring-ring">
                 <input
                   value={domainSlug}
                   onChange={(e) => { setDomainSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '')); setDomainError('') }}
                   className="min-w-0 flex-1 bg-transparent font-mono text-sm outline-none"
-                  placeholder="your-store-name"
+                  placeholder={tx('your-store-name')}
                   maxLength={63}
                   autoFocus
                 />
@@ -8434,7 +10132,7 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
             {domainError ? (
               <p className="mt-2 text-xs text-red-500">{domainError}</p>
             ) : (
-              <p className="mt-2 text-xs text-muted-foreground">Lowercase letters, numbers, and hyphens only. 3–63 characters.</p>
+              <p className="mt-2 text-xs text-muted-foreground">{tx('Lowercase letters, numbers, and hyphens only. 3–63 characters.')}</p>
             )}
 
             <div className="mt-5 flex justify-end gap-2">
@@ -8445,7 +10143,7 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
                 onClick={() => { setEditDomainOpen(false); setDomainSlug(activeStore.slug); setDomainError('') }}
                 disabled={savingDomain}
               >
-                Cancel
+                {tx('Cancel')}
               </Button>
               <Button
                 type="button"
@@ -8453,14 +10151,13 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
                 onClick={() => void saveDomainSlug()}
                 disabled={savingDomain || !domainSlug.trim() || domainSlug.trim().toLowerCase() === activeStore.slug}
               >
-                {savingDomain ? 'Saving…' : 'Save subdomain'}
+                {tx(savingDomain ? 'Saving…' : 'Save subdomain')}
               </Button>
             </div>
           </div>
         </div>
       )}
 
-      <AnimatePresence>{upgradeOpen && <BillingPlansModal plan={plan} credits={credits} onClose={() => setUpgradeOpen(false)} onUpgrade={() => { setUpgradeOpen(false); toast.message('Seltra Pro checkout will be available here soon.') }} />}</AnimatePresence>
       </div>
     </div>
   )

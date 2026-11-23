@@ -14,6 +14,11 @@ class AgentMessageDto {
   conversationId?: string
   attachments?: unknown[]
   hasAttachments?: boolean
+  language?: string
+}
+
+function responseLanguage(language: string | undefined): 'English' | 'French' | 'Arabic' {
+  return language === 'French' || language === 'Arabic' ? language : 'English'
 }
 
 @Controller('seltra/agent')
@@ -34,6 +39,7 @@ export class AgentController {
   sendMessage(@Body() body: AgentMessageDto) {
     return this.agentService.sendMessage(body.storeId, body.message, body.conversationId, {
       hasAttachments: Boolean(body.hasAttachments || body.attachments?.length),
+      language: responseLanguage(body.language),
     })
   }
 
@@ -50,7 +56,10 @@ export class AgentController {
       body.storeId,
       body.message,
       body.conversationId,
-      { hasAttachments: Boolean(body.hasAttachments || body.attachments?.length) },
+      {
+        hasAttachments: Boolean(body.hasAttachments || body.attachments?.length),
+        language: responseLanguage(body.language),
+      },
     )
 
     for (const chunk of result.reply.match(/.{1,32}(\s|$)/g) ?? [result.reply]) {

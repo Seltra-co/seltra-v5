@@ -1,0 +1,50 @@
+{
+  "gate": "step-2-seltra-integration",
+  "run": 9,
+  "gateRunNumber": 1,
+  "countsTowardGate": true,
+  "commit": { "root": "17855b1 (dirty)", "v5-core": "667fb8b (dirty, includes withInvocationCallbacks fix)" },
+  "journeyMode": "claude-in-chrome (owner-approved deviation from VS Code integrated browser)",
+  "headlessOrExternalBrowserUsed": false,
+  "browser": {
+    "toolsUsed": ["navigate", "computer(click/type/wait/screenshot)", "find", "read_network_requests", "read_console_messages"],
+    "authentication": "Owner's existing Chrome session; agent did not handle credentials",
+    "pollingIntervalMs": 10000,
+    "clockSource": "agent shell UTC + service logs",
+    "screenshots": "inline-only",
+    "toolRetries": [],
+    "limitations": []
+  },
+  "startedAt": "2026-11-21T10:47:03Z",
+  "promptSubmittedAt": "2026-11-21T10:47:35Z",
+  "planReadyAt": null,
+  "approveClickedAt": null,
+  "planApprovedAt": null,
+  "firstMeaningfulWriteAt": null,
+  "previewPassedAt": null,
+  "runTerminalAt": null,
+  "durationsMs": { "plan": null, "approvalLatency": null, "approvalToFirstWrite": null, "approvalToPreview": null, "approvalToIdle": null, "promptToPreview": null },
+  "counts": { "modelCalls": 0, "modelCallsBeforeFirstWrite": null, "toolCalls": 0, "filesCreated": 0, "filesModified": 0, "rpcCalls": 0, "rpcFailures": null },
+  "previewChecks": { "desktop": "not-run", "mobile": "not-run", "navigation": "not-run", "serviceDetail": "not-run", "contactOrCheckout": "not-run", "consoleErrors": [] },
+  "network": [
+    "GET /api/v5/seltra/store 200 (before outage)",
+    "GET /api/v5/notifications 500", "GET /api/v5/seltra/store 500", "GET /api/v5/builder/credits 500",
+    "POST /api/v5/seltra/store/core-workspace 500 (project create)",
+    "GET /api/v5/notifications 500", "GET /api/v5/builder/credits 500", "GET /api/v5/seltra/store 500"
+  ],
+  "result": "FAIL",
+  "failure": {
+    "observation": "Every Backend call returned 500 from the Next /api/v5 proxy; project create failed; UI showed 'Seltra could not prepare the app preview.' with Retry (no retry storm).",
+    "evidence": [
+      ".logs/next.log 10:47:03Z 'Failed to proxy http://localhost:3001/api/v5/notifications ... ECONNREFUSED ::1:3001'",
+      ".logs/backend.log: 13 'File change detected' recompiles 10:46:32Z-10:47:41Z under `nest start --watch`; app restarted (pid 15808 -> 19696); 'Nest application successfully started' 10:47:56Z",
+      "No file under backend/src, backend/prisma, backend root or backend/node_modules has a modification time inside 10:46-10:48",
+      "Backend DB after run: 0 tenants, 0 runs (nothing created)"
+    ],
+    "firstDivergence": "Backend dev process restarted by its file watcher during the run (environment), not an application request error",
+    "sourceLocation": "seltra-web/backend/package.json script 'dev' = 'nest start --watch' (launched by scripts/web-dev.mjs)",
+    "confidence": "proven (outage caused by watch restart); unknown (what triggered the 10:46:32 watch events)",
+    "contributingAgentAction": "Earlier restarts at 10:38:20Z and 10:40:23Z were caused by the agent writing new test files into backend/src/__tests__ (watched). No agent file write occurred in 10:46-10:48."
+  },
+  "cleanup": "Nothing created by this run (0 tenants, 0 runs)."
+}

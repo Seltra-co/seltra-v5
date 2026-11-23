@@ -1,0 +1,120 @@
+{
+  "gate": "step-2-seltra-integration",
+  "run": 7,
+  "status": "FAIL",
+  "authorization": "The owner authorized two fresh Step 2 builds. One was submitted; the second was not started after this run failed to produce a usable app or terminal state, per the recovery plan stop policy.",
+  "journeyMode": "vscode-integrated-browser",
+  "headlessOrExternalBrowserUsed": false,
+  "browser": {
+    "vsCodeVersion": "1.146.0",
+    "copilotExtensionVersion": "NOT VERIFIED",
+    "tools": [
+      "readPage",
+      "typeInPage",
+      "clickElement",
+      "screenshotPage"
+    ],
+    "signedInByOwner": true,
+    "page": "http://localhost:3000/dashboard",
+    "screenshot": "Captured inline only; no file-save destination was available."
+  },
+  "prompt": "Build BeeJu Service, a modern, trustworthy, mobile-first services marketplace for customers in Accra, Ghana, focused on web services. Include a welcoming homepage, service catalog and detail pages, customer accounts, and a clear contact or checkout path. Use a polished, friendly visual identity.",
+  "project": {
+    "id": "c43b156f-2b5d-41ce-b674-8ea81f98bbda",
+    "name": "Beeju Service Modern Project",
+    "fresh": true,
+    "retainedForInvestigation": true
+  },
+  "runId": "520646d2-b1e5-44cd-87bf-e23e953afe5c",
+  "conversationId": "1e99b586-15b2-414d-8952-6b7608622319",
+  "coreTraceId": "77b0d3ff-6b16-43cc-a4c2-9a880fa91944",
+  "environment": {
+    "frontendPort": 3000,
+    "backendPort": 3001,
+    "corePort": 8080,
+    "coreStateDirectory": "C:\\sw\\step2-20261119",
+    "tenantRuntimeDirectory": "C:\\sw\\7156e023345d-531a1fc4d93f59005fa5",
+    "backendCoreUrl": "http://127.0.0.1:8080",
+    "frontendCoreUrl": "http://localhost:8080"
+  },
+  "observations": {
+    "projectCreateRequestAt": "2026-11-19T12:14:40.398Z",
+    "projectCreateResponseAt": "2026-11-19T12:14:41.879Z",
+    "builderSessionResponseAt": "2026-11-19T12:14:47.472Z",
+    "runCreationResponseAt": "2026-11-19T12:14:50.381Z",
+    "webSocketTicketIssuedAt": "2026-11-19T12:14:53.682Z",
+    "webSocketTicketRedeemedAt": "2026-11-19T12:15:04.236Z",
+    "tenantRuntimeReadyAt": "2026-11-19T12:15:23.869Z",
+    "coreCreateApp": {
+      "status": 200,
+      "at": "2026-11-19T12:15:44.034Z",
+      "durationMs": 11226,
+      "appId": 1,
+      "chatId": 1
+    },
+    "coreChatStreamStartAt": "2026-11-19T12:15:50.740Z",
+    "usageReservationStatus": 201,
+    "usageSettlementStatus": 201,
+    "usageSettlementAt": "2026-11-19T12:16:07.925Z",
+    "runEventPostCountObserved": 7,
+    "runEventPostStatuses": "All observed POST requests returned HTTP 200.",
+    "browserConsole": [
+      "2026-11-19T12:15:44.043Z: unhandled Core channel window:query-invalidations",
+      "2026-11-19T12:15:44.052Z: Core event frame without a channel",
+      "2026-11-19T12:15:50.740Z: unhandled Core channel chat:stream:start",
+      "2026-11-19T12:15:50.742Z through 2026-11-19T12:16:02.989Z: repeated Core event frames without a channel"
+    ],
+    "lastBrowserObservationAt": "2026-11-19T12:20:07Z",
+    "lastBrowserState": "Waiting for v5-core progress; preview remained blank with 'Your app preview will appear here when it is ready.' Preview controls were disabled.",
+    "appSpecificSourceWriteConfirmed": false,
+    "previewReached": false,
+   "terminalOrIdleReached": true,
+    "terminalNote": "false terminal: run.failed CORE_NO_RESPONSE persisted 12:21:45.675, 5m46s after run.started seq 6; Core still active, aborted ~12:23:26",
+    "observations.runFailureEvidence": "Assistant message 'I'll start by asking a few focused questions' and 'Starting your build' rendered (screenshot 3). planning_questionnaire failed at the consent gate twice ('User denied permission'). No app source written (apps empty).",
+    "firstDivergence": {
+      "observation": "planning_questionnaire blocked at consent gate; no visible consent UI; frontend watchdog then failed the Backend run while Core was active",
+      "source": "tool_definitions.ts:342,924,971; page.tsx:1738,1766",
+      "confidence": "consent gate confirmed by persisted chat; event-framing mismatch hypothesis withdrawn"
+    }
+  },
+  "metrics": {
+    "promptToPlanMs": null,
+    "approvalLatencyMs": null,
+    "approvalToFirstWriteMs": null,
+    "approvalToPreviewMs": null,
+    "approvalToIdleMs": null,
+    "modelCallCount": "NOT MEASURED; a usage reserve/settle pair was observed.",
+    "agentToolCallCount": "NOT MEASURED",
+    "coreRpcCallsObserved": [
+      "agent-tool:set-consent",
+      "list-apps",
+      "create-app",
+      "distributed-machine:subscribe"
+    ],
+    "meaningfulFilesWritten": 0
+  },
+  "firstDivergence": {
+    "observation": "After create-app succeeded, the browser received chat:stream:start and repeated frames without a channel; no assistant response or build progress rendered.",
+    "source": "seltra-web/frontend/lib/core/events.ts:103-122",
+    "confidence": "strongly indicated event-framing/adapter mismatch; the exact relationship to the missing generated response is not proven.",
+    "smallestFixApplied": "None."
+  },
+  "cleanup": {
+    "projectDeleted": false,
+    "backendProjectAndRunRetained": true,
+    "coreAppAndChatRetained": true,
+    "retryClicked": false,
+    "secondBuildStarted": false
+  },
+  "gateAssessment": {
+    "step1Baseline": "NOT MEASURED",
+    "successfulIntegratedBuilds": 0,
+    "requiredStep2Builds": 2,
+    "status": "FAIL",
+    "remainingBlockers": [
+      "The UI receives Core event frames that lack a channel and does not render a response.",
+      "No app-specific source write, usable preview, or terminal/idle state was observed.",
+      "Step 1 has no completed baseline, so the performance comparison is unavailable."
+    ]
+  }
+}

@@ -80,6 +80,17 @@ export const writeFileTool: ToolDefinition<z.infer<typeof writeFileSchema>> = {
         throw new Error(`File write verification failed for ${operationPath}`);
       }
       logger.log(`Successfully wrote file: ${fullFilePath}`);
+      if (process.env.SELTRA_LIVE_BENCH === "1") {
+        logger.info(
+          `[live-bench] ${JSON.stringify({
+            event: "file_written",
+            at: new Date().toISOString(),
+            chatId: ctx.chatId,
+            appId: ctx.appId,
+            path: operationPath,
+          })}`,
+        );
+      }
       broadcastToRegisteredWindows(ctx.event.sender, "agent-tool:file-written", {
         chatId: ctx.chatId,
         appId: ctx.appId,

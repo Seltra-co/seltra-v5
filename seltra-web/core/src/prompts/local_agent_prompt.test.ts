@@ -572,6 +572,15 @@ describe("local_agent_prompt", () => {
     expect(prompt).toMatchSnapshot();
     expect(prompt).toContain('<app_blueprint mode="required">');
     expect(prompt).toContain("Required App Blueprint Gate");
+    expect(prompt).toContain(
+      "call `planning_questionnaire` first when it is available and the initial questionnaire is incomplete",
+    );
+    expect(prompt).toContain(
+      "Never begin app implementation until the blueprint has been approved",
+    );
+    expect(prompt).not.toContain(
+      "Do not call `planning_questionnaire` from the build agent",
+    );
     expectGitContextGuidance(prompt);
   });
 

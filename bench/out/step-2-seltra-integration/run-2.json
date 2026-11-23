@@ -1,0 +1,114 @@
+{
+  "gate": "step-2-seltra-integration",
+  "run": 2,
+  "status": "BLOCKED",
+  "startedAt": "2026-11-18T01:34:14.698Z",
+  "startedAtSemantics": "Backend project-create request timestamp; the exact integrated-browser Build click time was not captured.",
+  "journeyMode": "vscode-integrated-browser",
+  "headlessOrExternalBrowserUsed": false,
+  "environment": {
+    "frontend": "http://localhost:3000",
+    "core": "http://localhost:8080",
+    "backend": "http://localhost:3001",
+    "backendEnvironment": "Owner-confirmed test/staging"
+  },
+  "browser": {
+    "vscodeVersion": "1.146.0",
+    "copilotExtensionVersion": null,
+    "toolsUsed": [
+      "typeInPage",
+      "clickElement",
+      "readPage",
+      "runPlaywrightCode (visibility check, read-only diagnostics and recording only)"
+    ],
+    "viewportDesktop": "Not measured",
+    "viewportMobile": "Not attempted; stopped before a usable preview",
+    "screenshot": {
+      "result": "Not captured for this run"
+    },
+    "recording": {
+      "file": "step-2-run-2-prewarm-404.webm",
+      "script": "step-2-run-2-prewarm-404.mjs",
+      "location": "Session storage",
+      "content": "Visible builder UI remaining at Preparing your build status with no ready preview."
+    }
+  },
+  "prompt": "Build BeeJu Service, a modern, trustworthy, mobile-first services marketplace for customers in Accra, Ghana, focused on web services. Include a welcoming homepage, service catalog and detail pages, customer accounts, and a clear contact or checkout path. Use a polished, friendly visual identity.",
+  "project": {
+    "name": "Beeju Service Modern Project",
+    "id": "0fdd3b69-f651-424d-ba03-89253272bb54",
+    "fresh": true,
+    "retainedForInvestigation": true
+  },
+  "runId": "71953b48-7e31-4bb5-b0a1-5d0998d258ae",
+  "coreTraceId": "6095bd10-98e6-4ba5-93ae-8a3246e044ac",
+  "conversationId": "f62fa6a3-6c37-49f6-80b6-c9986e57bf35",
+  "timestampsUtc": {
+    "projectCreateRequest": "2026-11-18T01:34:14.698Z",
+    "builderSessionResponse": "2026-11-18T01:34:21.653Z",
+    "backendRunCreateRequest": "2026-11-18T01:34:29.180Z",
+    "webSocketTicketIssued": "2026-11-18T01:34:31.643Z",
+    "webSocketTicketRedeemed": "2026-11-18T01:34:40.541Z",
+    "firstObservedResource404": "2026-11-18T01:34:40.975Z",
+    "workspacePrewarmFailure": "2026-11-18T01:34:40.998Z",
+    "workflowDispatchFailure": "2026-11-18T01:35:37.725Z",
+    "latestObservedRunEventPost": "2026-11-18T01:35:45.003Z"
+  },
+  "models": {
+    "configuredAtRunStart": {
+      "default": "@cf/deepseek-ai/deepseek-v4.1-flash-1017",
+      "fallbacks": [
+        "@cf/zai-org/glm-5.3",
+        "@cf/zai-org/glm-4.7-flash"
+      ],
+      "toolFallbacks": [
+        "@cf/zai-org/glm-5.3",
+        "@cf/zai-org/glm-4.7-flash"
+      ],
+      "reasoning": "@cf/zai-org/glm-5.3",
+      "fast": "@cf/zai-org/glm-4.7-flash",
+      "vision": "@cf/zai-org/glm-5.3-flash",
+      "image": "@cf/stabilityai/stable-diffusion-xl-base-1.0"
+    },
+    "actualRequestRoute": "NOT MEASURED; no model response or model-call record was observed."
+  },
+  "metrics": {
+    "promptToPlanMs": null,
+    "approvalLatencyMs": null,
+    "approvalToFirstWriteMs": null,
+    "approvalToPreviewMs": null,
+    "approvalToIdleMs": null,
+    "modelCalls": null,
+    "toolCalls": null,
+    "filesCreatedOrModified": null,
+    "creditDelta": null
+  },
+  "observations": {
+    "backendRunCreated": true,
+    "planReached": false,
+    "planApproved": false,
+    "usablePreview": false,
+    "terminalIdle": false,
+    "initialCreditsDisplayed": "20,000 left",
+    "firstDivergence": "At 01:34:40Z the browser reported a 404 resource and a workspace-prewarm failure; resource timing included the legacy /api/workspace/prewarm URL, but the response-to-URL association was not captured. The frontend calls user-send prewarm fire-and-forget and catches its failure, so it is not the blocking error. At 01:35:37Z the frontend logged Core workflow dispatch failed. Its exact failing request and error details were not captured. The UI did not reach a plan, preview, or terminal state.",
+    "corsAndIntegrationEvidence": "No CORS denial appeared in the captured browser events. Backend builder-session, run-create, ticket-issue, ticket-redemption, entitlement, and run-event requests succeeded (HTTP 201/200). Core RPC list-apps and create-app requests were observed, but the exact response that caused the later dispatch failure was not preserved.",
+    "correlationAndTicketData": "Backend run ID and Core trace ID are recorded above. Ticket values were intentionally not retained."
+  },
+  "rootCause": {
+    "confidence": "unresolved",
+    "evidence": [
+      "The frontend's user-send prewarm call is fire-and-forget and catches its failure; v5-core does not provide the legacy /api/workspace/prewarm route.",
+      "The browser later logged [agent-stream] Core workflow dispatch failed.",
+      "The UI remained at Preparing your build status; no plan or preview was reached.",
+      "Backend session/run/ticket lifecycle requests and ticket redemption returned successful statuses, but this does not establish that the overall integration dispatch succeeded."
+    ],
+    "smallestNextAction": "Trace the exact Backend/Core integration request and response that triggered the frontend workflow-dispatch catch. Do not treat the optional prewarm 404 as the root cause or reuse this project."
+  },
+  "cleanup": {
+    "projectDeleted": false,
+    "reason": "Preserved as the failed retry project per the recovery plan.",
+    "secretRedactionChecked": true,
+    "secretsOrTicketValuesPersisted": false
+  },
+  "step1BaselineComparison": "NOT MEASURED; Step 1 has no completed three-run baseline, so Step 2 performance acceptance cannot be claimed."
+}

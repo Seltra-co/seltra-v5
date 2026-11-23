@@ -33,6 +33,7 @@ describe("Build mode tool profile", () => {
       "restart_app",
       "reinstall_and_restart_app",
       "update_todos",
+      "planning_questionnaire",
       "run_shell",
       "run_build",
       "read_guide",
@@ -186,6 +187,7 @@ describe("discovery versus invocation availability", () => {
       "explore_chat_history",
       "list_agents", "wait_agents", "cancel_agent", "send_message",
       "followup_task", "explore_code",
+      "planning_questionnaire",
     ];
     const ctx = {
       isDyadPro: false,

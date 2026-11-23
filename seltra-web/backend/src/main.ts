@@ -50,7 +50,12 @@ async function bootstrap() {
       '/api/v5/auth/me',
     ])
     res.on('finish', () => {
-      if (measuredPaths.has(req.path)) console.info(JSON.stringify({ event: 'request_db_metrics', requestId, method: req.method, path: req.path, status: res.statusCode, queryCount: dbMetrics.queryCount, sequentialRounds: dbMetrics.sequentialRounds, totalDbMs: Math.round(dbMetrics.totalDbMs) }))
+      const measuredRunRequest = req.method === 'POST' && (
+        req.path === '/api/v5/runs' ||
+        req.path === '/api/v5/builder/ws-ticket' ||
+        /^\/api\/v5\/runs\/(?:internal\/)?[^/]+\/events$/.test(req.path)
+      )
+      if (measuredPaths.has(req.path) || measuredRunRequest) console.info(JSON.stringify({ event: 'request_db_metrics', requestId, method: req.method, path: req.path, status: res.statusCode, queryCount: dbMetrics.queryCount, sequentialRounds: dbMetrics.sequentialRounds, totalDbMs: Math.round(dbMetrics.totalDbMs) }))
       if (req.path === '/health' || req.path === '/api/v5/health') return
       if (res.statusCode >= 400 || process.env.NODE_ENV !== 'production') {
         console.error(JSON.stringify({

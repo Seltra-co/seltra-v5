@@ -1,19 +1,50 @@
 import { spawn, spawnSync } from 'node:child_process'
+import { createRequire } from 'node:module'
 import fs from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
+import { resolveCoreIntegrationEnv } from './web-dev-config.mjs'
 
-const root = path.dirname(fileURLToPath(import.meta.url))
+// This file lives in <workspace>/scripts; service paths are workspace-relative.
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const logDir = path.join(root, '.logs')
 const npmCli = process.env.npm_execpath
 if (!npmCli) throw new Error('Run web:dev through npm so its package runner can be located.')
 
+const backendRoot = path.join(root, 'seltra-web', 'backend')
+const coreRoot = path.join(root, 'seltra-web', 'v5-core')
+const backendRequire = createRequire(path.join(backendRoot, 'package.json'))
+const { parse: parseDotenv } = backendRequire('dotenv')
+const readEnvFile = (file) => fs.existsSync(file) ? parseDotenv(fs.readFileSync(file, 'utf8')) : {}
+const coreIntegrationEnv = resolveCoreIntegrationEnv({
+  processEnv: process.env,
+  coreWebEnv: readEnvFile(path.join(coreRoot, '.env.web')),
+  backendEnv: readEnvFile(path.join(backendRoot, '.env')),
+})
+
 fs.mkdirSync(logDir, { recursive: true })
+
+// Stable mode (`npm run web:dev:stable`, or `--stable`) runs the Backend from a fresh build with no
+// file watcher, so a source edit cannot restart it in the middle of a long run or a manual test.
+// It builds first so the prebuilt dist is never silently older than the source; pass `--no-build`
+// to skip that. SELTRA_BACKEND_SCRIPT=start is still honoured for compatibility.
+const args = process.argv.slice(2)
+const stable = args.includes('--stable') || process.env.SELTRA_BACKEND_SCRIPT === 'start'
+if (stable && !args.includes('--no-build')) {
+  process.stdout.write('[web:dev] stable mode: building the Backend before starting (no file watcher)\n')
+  const build = spawnSync(process.execPath, [npmCli, 'run', 'build'], { cwd: backendRoot, stdio: 'inherit', windowsHide: true })
+  if (build.status !== 0) {
+    process.stderr.write('[web:dev] Backend build failed; not starting.\n')
+    process.exit(build.status ?? 1)
+  }
+} else if (stable) {
+  process.stdout.write('[web:dev] stable mode: using the existing Backend dist (--no-build); it may be older than the source\n')
+}
 const services = [
   { name: 'next', cwd: path.join(root, 'seltra-web', 'frontend'), script: 'dev' },
-  { name: 'core', cwd: path.join(root, 'seltra-web', 'core'), script: 'web:dev' },
-  { name: 'backend', cwd: path.join(root, 'seltra-web', 'backend'), script: 'dev' },
+  { name: 'core', cwd: coreRoot, script: 'web:dev' },
+  { name: 'backend', cwd: backendRoot, script: stable ? 'start' : 'dev' },
 ]
 const children = []
 const redact = (text) => text
@@ -49,7 +80,7 @@ for (const service of services) {
   const output = fs.createWriteStream(path.join(logDir, `${service.name}.log`), { flags: 'a' })
   const child = spawn(process.execPath, [npmCli, 'run', service.script], {
     cwd: service.cwd,
-    env: process.env,
+    env: service.name === 'core' ? { ...process.env, ...coreIntegrationEnv } : process.env,
     stdio: ['ignore', 'pipe', 'pipe'],
     detached: process.platform !== 'win32',
     windowsHide: true,

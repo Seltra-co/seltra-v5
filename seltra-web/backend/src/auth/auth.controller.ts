@@ -1,8 +1,8 @@
-import { Body, Controller, Delete, Get, Headers, Patch, Post, Query, Req, Res, UnauthorizedException } from '@nestjs/common'
+import { Body, Controller, Delete, Get, Headers, Param, Patch, Post, Query, Req, Res, UnauthorizedException } from '@nestjs/common'
 import type { Request, Response } from 'express'
 import { AuthService } from './auth.service'
 import { ApiExcludeController } from '@nestjs/swagger'
-import { IsBoolean, IsEmail, IsOptional, IsString, MaxLength, MinLength } from 'class-validator'
+import { IsBoolean, IsEmail, IsObject, IsOptional, IsString, MaxLength, MinLength } from 'class-validator'
 import { REFRESH_COOKIE_NAME, REFRESH_TOKEN_TTL_MS } from './auth.constants'
 
 class OnboardingPreferencesDto {
@@ -11,6 +11,16 @@ class OnboardingPreferencesDto {
 
   @IsOptional() @IsString() @MaxLength(80)
   dismissedAnnouncementVersion?: string
+}
+
+class UpdateProfileDto {
+  @IsString() @MinLength(1) @MaxLength(120)
+  name!: string
+}
+
+class DashboardPreferencesDto {
+  @IsObject()
+  preferences!: Record<string, unknown>
 }
 
 class SignupDto {
@@ -139,14 +149,14 @@ export class AuthController {
   }
 
   @Post('reset-password')
-  async resetPassword(@Body() body: ResetPasswordDto, @Res() response: Response) {
-    const result = await this.authService.resetPassword(body.email, body.code, body.password)
+  async resetPassword(@Body() body: ResetPasswordDto, @Req() req: Request, @Res() response: Response) {
+    const result = await this.authService.resetPassword(body.email, body.code, body.password, this.sessionMetadata(req))
     return this.sendSession(response, result)
   }
 
   @Post('otp/verify')
   async verifyOtp(@Body() body: OtpVerifyDto, @Req() req: Request, @Res() response: Response) {
-    const result = await this.authService.verifyOtp(body.merchantId, body.code, this.requestIp(req))
+    const result = await this.authService.verifyOtp(body.merchantId, body.code, this.requestIp(req), this.sessionMetadata(req))
     return this.sendSession(response, result)
   }
 
@@ -168,6 +178,50 @@ export class AuthController {
     const token = authorization?.replace(/^Bearer\s+/i, '')
     if (!token) throw new UnauthorizedException('Missing bearer token')
     return this.authService.updateOnboardingPreferences(token, body)
+  }
+
+  @Patch('profile')
+  updateProfile(@Headers('authorization') authorization: string | undefined, @Body() body: UpdateProfileDto) {
+    const token = authorization?.replace(/^Bearer\s+/i, '')
+    if (!token) throw new UnauthorizedException('Missing bearer token')
+    return this.authService.updateProfile(token, body.name)
+  }
+
+  @Patch('preferences/dashboard')
+  updateDashboardPreferences(@Headers('authorization') authorization: string | undefined, @Body() body: DashboardPreferencesDto) {
+    const token = authorization?.replace(/^Bearer\s+/i, '')
+    if (!token) throw new UnauthorizedException('Missing bearer token')
+    return this.authService.updateDashboardPreferences(token, body.preferences)
+  }
+
+  @Get('sessions')
+  listSessions(@Headers('authorization') authorization: string | undefined, @Req() req: Request) {
+    const token = authorization?.replace(/^Bearer\s+/i, '')
+    if (!token) throw new UnauthorizedException('Missing bearer token')
+    return this.authService.listSessions(token, this.readRefreshCookie(req))
+  }
+
+  @Delete('sessions')
+  async revokeAllSessions(@Headers('authorization') authorization: string | undefined, @Res() response: Response) {
+    const token = authorization?.replace(/^Bearer\s+/i, '')
+    if (!token) throw new UnauthorizedException('Missing bearer token')
+    const result = await this.authService.revokeAllSessions(token)
+    return response.clearCookie(REFRESH_COOKIE_NAME, this.refreshCookieOptions()).json(result)
+  }
+
+  @Delete('account')
+  async deleteAccount(@Headers('authorization') authorization: string | undefined, @Res() response: Response) {
+    const token = authorization?.replace(/^Bearer\s+/i, '')
+    if (!token) throw new UnauthorizedException('Missing bearer token')
+    const result = await this.authService.softDeleteAccount(token)
+    return response.clearCookie(REFRESH_COOKIE_NAME, this.refreshCookieOptions()).json(result)
+  }
+
+  @Delete('sessions/:sessionId')
+  revokeSession(@Headers('authorization') authorization: string | undefined, @Param('sessionId') sessionId: string) {
+    const token = authorization?.replace(/^Bearer\s+/i, '')
+    if (!token) throw new UnauthorizedException('Missing bearer token')
+    return this.authService.revokeSession(token, sessionId)
   }
 
   @Delete('logout')
@@ -216,5 +270,24 @@ export class AuthController {
 
   private requestIp(req: Request) {
     return req.ip
+  }
+
+  private sessionMetadata(req: Request) {
+    const header = (name: string) => {
+      const value = req.headers[name]
+      return Array.isArray(value) ? value[0] : value
+    }
+    const cityHeader = header('cf-ipcity')
+    let city = cityHeader?.trim() ?? ''
+    try {
+      city = decodeURIComponent(city.replace(/\+/g, ' '))
+    } catch {
+      city = cityHeader?.trim() ?? ''
+    }
+    const country = header('cf-ipcountry')?.trim() ?? ''
+    return {
+      userAgent: header('user-agent')?.slice(0, 512) ?? '',
+      location: [city, country].filter(Boolean).join(', ') || 'Unknown location',
+    }
   }
 }

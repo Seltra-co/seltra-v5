@@ -1,9 +1,9 @@
 //backend/src/credits/credits.service.ts
-import { Injectable } from '@nestjs/common'
+import { HttpException, Injectable } from '@nestjs/common'
 import { randomUUID } from 'node:crypto'
 import { prisma } from '../db'
 import { creditAllowanceForPlan, isCreditWindowExpired } from '../common/credit-plan'
-import { creditCost, type ModelRole } from '../ai/model-router'
+import { billableInputTokens, cachedInputCreditRate, creditCost, type ModelRole } from '../ai/model-router'
 import { mirrorWorkspaceCredit } from './workspace_credit_mirror'
 
 function canonicalPlan(plan?: string | null) {
@@ -89,6 +89,183 @@ export class CreditsService {
       })
       await mirrorWorkspaceCredit(tx, updated)
       return updated
+    }, CREDIT_TRANSACTION_OPTIONS)
+  }
+
+  async reserveCoreUsage(input: {
+    reservationId: string
+    userId: string
+    projectId: string
+    runId: string
+    role: ModelRole
+    maxTokensIn: number
+    maxTokensOut: number
+  }) {
+    if (![input.maxTokensIn, input.maxTokensOut].every((value) => Number.isSafeInteger(value) && value >= 0)) {
+      throw new HttpException('Invalid token reservation.', 400)
+    }
+    const reservedCredits = creditCost(input.maxTokensIn, input.maxTokensOut, input.role)
+    const reservationMeta = {
+      reservationId: input.reservationId,
+      role: input.role,
+      maxTokensIn: input.maxTokensIn,
+      maxTokensOut: input.maxTokensOut,
+      reservedCredits,
+      state: 'reserved',
+    }
+    const existing = await prisma.userCreditLedger.findUnique({ where: { id: input.reservationId } })
+    if (existing) {
+      const meta = existing.meta as Record<string, unknown> | null
+      if (
+        existing.userId !== input.userId ||
+        existing.projectId !== input.projectId ||
+        meta?.reservationId !== input.reservationId ||
+        meta.maxTokensIn !== input.maxTokensIn ||
+        meta.maxTokensOut !== input.maxTokensOut ||
+        meta.role !== input.role
+      ) {
+        throw new HttpException('Usage reservation ID conflicts with an existing ledger entry.', 409)
+      }
+      if (existing.kind !== 'core_usage_reservation') {
+        throw new HttpException('Usage reservation has already been settled.', 409)
+      }
+      const current = await prisma.userCredit.findUniqueOrThrow({ where: { userId: input.userId }, select: { balance: true } })
+      return { reservationId: input.reservationId, reservedCredits, balance: current.balance }
+    }
+
+    let balance: number
+    try {
+      balance = await prisma.$transaction(async (tx) => {
+        const changed = await tx.userCredit.updateMany({
+          where: { userId: input.userId, balance: { gte: reservedCredits } },
+          data: { balance: { decrement: reservedCredits } },
+        })
+        if (changed.count !== 1) {
+          throw new HttpException('Your Seltra account has insufficient credits for this request.', 402)
+        }
+        const updated = await tx.userCredit.findUniqueOrThrow({ where: { userId: input.userId } })
+        await tx.userCreditLedger.create({
+          data: {
+            id: input.reservationId,
+            userId: input.userId,
+            projectId: input.projectId,
+            runId: input.runId,
+            kind: 'core_usage_reservation',
+            delta: -reservedCredits,
+            balanceAfter: updated.balance,
+            modelRole: input.role,
+            meta: reservationMeta,
+          },
+        })
+        await mirrorWorkspaceCredit(tx, updated)
+        return updated.balance
+      }, CREDIT_TRANSACTION_OPTIONS)
+    } catch (error) {
+      if (!(typeof error === 'object' && error !== null && 'code' in error && error.code === 'P2002')) throw error
+      const concurrent = await prisma.userCreditLedger.findUnique({ where: { id: input.reservationId } })
+      const meta = concurrent?.meta as Record<string, unknown> | null
+      if (
+        concurrent?.kind === 'core_usage_reservation' &&
+        concurrent.userId === input.userId &&
+        concurrent.projectId === input.projectId &&
+        meta?.maxTokensIn === input.maxTokensIn &&
+        meta.maxTokensOut === input.maxTokensOut &&
+        meta.role === input.role
+      ) {
+        const current = await prisma.userCredit.findUniqueOrThrow({ where: { userId: input.userId }, select: { balance: true } })
+        return { reservationId: input.reservationId, reservedCredits, balance: current.balance }
+      }
+      throw error
+    }
+    return { reservationId: input.reservationId, reservedCredits, balance }
+  }
+
+  async settleCoreUsage(input: {
+    reservationId: string
+    userId: string
+    projectId: string
+    role: ModelRole
+    tokensIn: number
+    tokensOut: number
+    /** Part of tokensIn the model served from its prompt cache; billed at the cached rate. */
+    cachedTokensIn?: number
+    ok: boolean
+  }) {
+    if (![input.tokensIn, input.tokensOut].every((value) => Number.isSafeInteger(value) && value >= 0)) {
+      throw new HttpException('Invalid usage settlement.', 400)
+    }
+    const cachedTokensIn = input.cachedTokensIn ?? 0
+    if (!Number.isSafeInteger(cachedTokensIn) || cachedTokensIn < 0 || cachedTokensIn > input.tokensIn) {
+      throw new HttpException('Invalid cached token count.', 400)
+    }
+    return prisma.$transaction(async (tx) => {
+      const reservation = await tx.userCreditLedger.findUnique({ where: { id: input.reservationId } })
+      if (!reservation || reservation.userId !== input.userId || reservation.projectId !== input.projectId) {
+        throw new HttpException('Usage reservation was not found for this workspace.', 404)
+      }
+      const reservationMeta = reservation.meta as Record<string, unknown> | null
+      if (reservationMeta?.reservationId !== input.reservationId || reservation.modelRole !== input.role) {
+        throw new HttpException('Usage reservation does not match this request.', 409)
+      }
+      const actualCredits = input.ok ? creditCost(billableInputTokens(input.tokensIn, cachedTokensIn), input.tokensOut, input.role) : 0
+      if (reservation.kind !== 'core_usage_reservation') {
+        const alreadySettled =
+          (reservation.kind === 'usage' && input.ok && reservation.tokensIn === input.tokensIn && reservation.tokensOut === input.tokensOut) ||
+          (reservation.kind === 'usage_reservation_released' && !input.ok)
+        if (alreadySettled) {
+          const current = await tx.userCredit.findUniqueOrThrow({ where: { userId: input.userId }, select: { balance: true } })
+          return { recorded: true, balance: current.balance }
+        }
+        throw new HttpException('Usage reservation has already been settled differently.', 409)
+      }
+      const reservedCredits = -reservation.delta
+      if (!Number.isSafeInteger(reservedCredits) || reservedCredits < 1) {
+        throw new HttpException('Usage reservation is invalid.', 409)
+      }
+
+      if (actualCredits > reservedCredits) {
+        const changed = await tx.userCredit.updateMany({
+          where: { userId: input.userId, balance: { gte: actualCredits - reservedCredits } },
+          data: {
+            balance: { decrement: actualCredits - reservedCredits },
+            lifetimeUsed: { increment: actualCredits },
+          },
+        })
+        if (changed.count !== 1) {
+          throw new HttpException('Completed usage exceeded its reserved credit balance.', 402)
+        }
+      } else {
+        await tx.userCredit.update({
+          where: { userId: input.userId },
+          data: {
+            balance: { increment: reservedCredits - actualCredits },
+            lifetimeUsed: { increment: actualCredits },
+          },
+        })
+      }
+      const updated = await tx.userCredit.findUniqueOrThrow({ where: { userId: input.userId } })
+      const changedReservation = await tx.userCreditLedger.updateMany({
+        where: { id: input.reservationId, kind: 'core_usage_reservation' },
+        data: {
+          kind: actualCredits ? 'usage' : 'usage_reservation_released',
+          delta: actualCredits ? -actualCredits : 0,
+          balanceAfter: updated.balance,
+          tokensIn: input.ok ? input.tokensIn : 0,
+          tokensOut: input.ok ? input.tokensOut : 0,
+          meta: {
+            ...reservationMeta,
+            state: input.ok ? 'settled' : 'released',
+            settledCredits: actualCredits,
+            cachedTokensIn: input.ok ? cachedTokensIn : 0,
+            cachedInputCreditRate: cachedInputCreditRate(),
+          },
+        },
+      })
+      if (changedReservation.count !== 1) {
+        throw new HttpException('Usage reservation was settled concurrently.', 409)
+      }
+      await mirrorWorkspaceCredit(tx, updated)
+      return { recorded: true, balance: updated.balance }
     }, CREDIT_TRANSACTION_OPTIONS)
   }
 

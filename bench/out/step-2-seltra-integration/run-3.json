@@ -1,0 +1,58 @@
+{
+  "gate": "step-2-seltra-integration",
+  "run": 3,
+  "status": "BLOCKED",
+  "journeyMode": "vscode-integrated-browser",
+  "headlessOrExternalBrowserUsed": false,
+  "prompt": "Build BeeJu Service, a modern, trustworthy, mobile-first services marketplace for customers in Accra, Ghana, focused on web services. Include a welcoming homepage, service catalog and detail pages, customer accounts, and a clear contact or checkout path. Use a polished, friendly visual identity.",
+  "project": {
+    "id": "0e044fc7-30e8-4d18-8d0f-f8284b735fc0",
+    "fresh": true,
+    "retainedForInvestigation": true
+  },
+  "runId": "504470ed-58a3-4475-80f6-2d40e0e8ac71",
+  "coreTraceId": "3406325e-1a79-4bca-bbe8-58fefb9a6c1a",
+  "timing": {
+    "submissionUiTime": "Today at 10:13 AM as displayed in the integrated browser; exact click timestamp not captured.",
+    "dispatchFailureObserved": "2026-11-18T10:14:44.168 browser-local time",
+    "lastStateCheck": "60 seconds after submission"
+  },
+  "observations": {
+    "prewarmFailureObserved": false,
+    "preparingStatusAt60Seconds": true,
+    "planReached": false,
+    "usablePreview": false,
+    "terminalIdle": false,
+    "browserErrors": [
+      {
+        "time": "2026-11-18T10:14:26.439 browser-local time",
+        "status": 502,
+        "detail": "A browser request failed with Bad Gateway."
+      },
+      {
+        "time": "2026-11-18T10:14:44.168 browser-local time",
+        "status": 502,
+        "detail": "Core workflow dispatch failed."
+      }
+    ],
+    "otherOptionalRequest": "POST http://localhost:8080/api/builder/intent was aborted; its frontend failure is caught and falls back to deterministic intent text.",
+    "configurationMismatch": {
+      "backendCorePublicUrl": "https://core-dev.seltra.co",
+      "frontendNextPublicCoreUrl": "http://localhost:8080",
+      "assessment": "Potential target mismatch for the new Backend RPC proxy; not yet confirmed as the exact source of the 502 responses."
+    }
+  },
+  "metrics": {
+    "promptToPlanMs": null,
+    "modelCalls": null,
+    "toolCalls": null,
+    "filesCreatedOrModified": null,
+    "creditDelta": null
+  },
+  "cleanup": {
+    "projectDeleted": false,
+    "reason": "Preserved as the failed retest project.",
+    "secretsOrTicketValuesPersisted": false
+  },
+  "nextAction": "Resolve the Backend/Core target mismatch and capture the exact 502 response before requesting another integrated-browser build."
+}

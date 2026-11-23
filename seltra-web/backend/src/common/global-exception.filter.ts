@@ -38,6 +38,9 @@ export class GlobalExceptionFilter implements ExceptionFilter {
     const exceptionResponse = exception instanceof HttpException
       ? exception.getResponse()
       : undefined
+    const code = typeof exceptionResponse === 'object' && exceptionResponse && 'code' in exceptionResponse
+      ? (exceptionResponse as { code?: unknown }).code
+      : undefined
     if (status >= 400 && status < 500) {
       this.logger.warn(JSON.stringify({
         event: 'http_4xx_response',
@@ -55,6 +58,7 @@ export class GlobalExceptionFilter implements ExceptionFilter {
 
     response.status(status).json({
       statusCode: status,
+      ...(typeof code === 'string' ? { code } : {}),
       message: Array.isArray(message) ? message.join(', ') : message,
       requestId: request.headers['x-request-id'],
       timestamp: new Date().toISOString(),

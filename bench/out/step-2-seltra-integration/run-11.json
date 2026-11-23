@@ -1,0 +1,68 @@
+{
+  "label": "Run C (validation shakedown, NOT a counted gate)",
+  "recordedAt": "2026-11-22T10:30:00Z",
+  "browser": "Claude in Chrome, http://localhost:3000/dashboard",
+  "mode": "Build",
+  "prompt": "Build BeeJu Service, a modern, trustworthy, mobile-first services marketplace for customers in Accra, Ghana, focused on web services. Include a welcoming homepage, service catalog and detail pages, customer accounts, and a clear contact or checkout path. Use a polished, friendly visual identity.",
+  "questionnaire": "4 model-generated questions; first option chosen each time (catalog: website design and development; checkout: instant checkout with cart and payment step; accounts: light sign-in with saved favourites and past requests; visual personality: warm and friendly honey/amber). Answers were clicked by hand; one click pair drifted by a step on a taller card and was corrected.",
+  "ids": {
+    "projectId": "98acec54-451f-4d85-9823-30bbba23440e",
+    "runId": "28890b8b-0b54-49bb-98d8-a109f50b112b",
+    "coreStateDir": "C:\\sw\\c840ad7bce63-af5163c9d07336c3d408",
+    "appSlug": "beeju-service-modern-project",
+    "previewHost": "ws-c840ad7bce63-app-1.localhost:8080"
+  },
+  "stackAtTheTime": {
+    "launch": "SELTRA_BACKEND_SCRIPT=start npm run web:dev (Backend node dist/main, no watcher)",
+    "backendBuiltAt": "2026-11-21T23:22Z",
+    "coreServerBundleBuiltAt": "2026-11-22T10:07Z (includes the supervisor, gateway, cookie and CSP fixes)",
+    "note": "The stack was restarted at about 10:06 UTC (to apply the cookie/CSP gateway fix; Core bundle rebuilt 10:07) while the run's final events were still being written, and again at about 10:20 for the reopen test. The 10:06 restart is what left the run non-terminal."
+  },
+  "timeline_utc_2026-11-22": {
+    "promptSubmitted": "09:47",
+    "firstRunEventBatch": "09:47:27",
+    "imageProvider502": ["09:49:56", "09:50:52"],
+    "dependencyInstall": "about 10:03:27 to 10:03:53 (pnpm, 26.3 s)",
+    "devServerUp": "10:03:55 (http://localhost:32101)",
+    "previewProxyUp": "10:03:56 (http://app-1.localhost:42101)",
+    "lastEventBatchOfThisRun": "10:06:13 (then the stack was restarted at about 10:06-10:07)",
+    "observation": "The preview only becomes available at the very end of the build turn, after the agent has stopped writing files (about 16 minutes after submit here)."
+  },
+  "counts": {
+    "runEventBatchesAccepted200": 82,
+    "builderAgentEventsSeenInUi": "about 141",
+    "http409": 0,
+    "http401": 0
+  },
+  "backendFailures": [
+    { "at": "09:43:54", "path": "/api/v5/notifications?tenantId=<previous deleted project>", "status": 404, "meaning": "stale tenant id polled by the browser after the previous project was deleted; harmless" },
+    { "at": "09:49:56", "path": "/v1/images/generations", "status": 502, "meaning": "transient image provider error" },
+    { "at": "09:50:52", "path": "/v1/images/generations", "status": 502, "meaning": "transient image provider error" }
+  ],
+  "previewEvidence": {
+    "topLevelTab": "Opening the preview URL in its own tab rendered the full app (title 'BeeJu Service - Web design & development in Accra'; header, hero, Services, How it works, Contact, Sign in, generated imagery).",
+    "insideDashboardIframe": "After the gateway/cookie/CSP fixes and a Core restart, the right pane rendered the BeeJu homepage (hero 'Your business deserves a website that works as hard as you do.', footer with Accra address, WhatsApp, email, hours).",
+    "proxyHeader": "content-security-policy: frame-ancestors 'self' http://localhost:8080 http://localhost:3000",
+    "notValidated": "Deep routes (catalog, detail, checkout, account, contact, 404), mobile and desktop widths, and browser console were NOT checked on this run."
+  },
+  "reopenBehaviour": {
+    "requirement": "Reopening a built project must only start its dev server.",
+    "observed10_10": "Reopen ran pnpm install (2.4 s, reused node_modules), dev server, proxy. No model requests or file writes in the Core log; Backend touched only the existing run id, no new run.",
+    "observed10_25": "After a manual Stop, a stack restart and a reopen: dev server up in about 20 s (pnpm 2.7 s), preview rendered, no 'Working' indicator, 'Build stopped before completion / Retry' card shown (Retry is user-initiated).",
+    "defectFound": "At 10:10 the dashboard showed 'Working' (timer counting) for the restored run because its stored state was non-terminal (final events interrupted by the 10:07 restart). Fixed by treating a non-terminal run silent for over 3 minutes as interrupted (frontend/lib/builder/run-silence.ts, 4 tests). The fix was not exercised on a live stale run."
+  },
+  "runOutcome": {
+    "completedNormally": false,
+    "detail": "The build wrote all app files and the app ran, but the run was never marked completed in the Backend: it stayed active with no events until the owner-requested Stop at about 10:18, after which it was 'stopped'. The agent's final message said no build or browser-QA tool was available in the session, so 'run build and complete browser QA' was not done by the agent.",
+    "gateValue": "None. Not a gate run (code changed during and after it; stack restarted mid-run)."
+  },
+  "consoleNotes": [
+    "Dev-only 'Maximum update depth exceeded' warnings appeared in bursts during the run (stack: socket.onmessage -> DashboardPage.useEffect [as onFrameReceived] -> dispatchSetState); not isolated."
+  ],
+  "screenshotsSaved": false,
+  "cleanup": {
+    "status": "done 2026-11-22 ~10:35 UTC",
+    "projectDeletion": "project 98acec54-451f-4d85-9823-30bbba23440e deleted by the owner in the UI (native confirm dialog); the dashboard then showed no stores",
+    "coreDir": "C:\\sw\\c840ad7bce63-af5163c9d07336c3d408 removed by exact path after the stack was stopped; all dev ports free afterwards"
+  }
+}

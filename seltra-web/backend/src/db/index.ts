@@ -44,6 +44,7 @@ if (!globalForPrisma.prisma) {
     } else if (metrics && !safeReadActions.has(params.action)) {
       metrics.cache.clear()
     }
+    const queryStartedAt = performance.now()
     return retryDatabaseQuery(async () => {
       const startedAt = performance.now()
       if (metrics) {
@@ -61,7 +62,17 @@ if (!globalForPrisma.prisma) {
           metrics.totalDbMs += performance.now() - startedAt
         }
       }
-    }, retryableCodes)
+    }, retryableCodes).finally(() => {
+      const durationMs = performance.now() - queryStartedAt
+      if (process.env.DB_SLOW_QUERY_LOG === 'true' && durationMs > 200) {
+        console.warn(JSON.stringify({
+          event: 'db_slow_query',
+          model: params.model ?? 'raw',
+          action: params.action,
+          durationMs: Math.round(durationMs),
+        }))
+      }
+    })
   })
 }
 

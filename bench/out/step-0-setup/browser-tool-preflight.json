@@ -1,0 +1,132 @@
+{
+  "gate": "step-0-setup",
+  "status": "PASS",
+  "recordedAt": "2026-11-17T23:03:07Z",
+  "browser": {
+    "application": "Seltra Builder",
+    "url": "http://localhost:8080/chat?id=30&appId=26",
+    "vscodeVersion": "1.146.0",
+    "copilotExtensionVersion": null,
+    "copilotExtensionVersionStatus": "not verified; owner approved using the shared Builder as a substitution for this check",
+    "toolsDiscovered": [
+      "openBrowserPage",
+      "readPage",
+      "clickElement",
+      "typeInPage",
+      "screenshotPage",
+      "runPlaywrightCode"
+    ],
+    "workbenchBrowserEnableChatTools": "unset in the user settings file; owner approved using the shared Builder as a substitution for this check",
+    "organizationPolicy": "not verifiable from available settings or policy data; owner approved using the shared Builder as a substitution for this check",
+    "ownerApprovedException": {
+      "approval": "Approve Builder substitution and proceed",
+      "scope": "Use the shared Seltra Builder browser in place of verifying the VS Code setting, Copilot extension version, and organization policy. These values remain unverified and are not represented as passing."
+    },
+    "pageSharedWithSession": true,
+    "networkFilterStatus": "unknown; localhost:8080 was reachable from this browser session",
+    "viewportDesktop": {
+      "size": "1127x605",
+      "method": "integrated browser screenshot; restored after viewport check"
+    },
+    "viewportMobile": {
+      "size": "390x845 effective CSS viewport",
+      "method": "Integrated-browser runPlaywrightCode resized the shared preview page (requested 260x563; effective CSS viewport 390x845) and performed read-only observation; the reason for the size difference was not established",
+      "result": "Contact page remained readable; body clientWidth and scrollWidth were both 367 CSS pixels, no horizontal overflow, mobile menu present; viewport restored to 390x844 requested"
+    },
+    "screenshotCapture": {
+      "result": "captured inline",
+      "savedToFile": false,
+      "limitation": "screenshotPage exposes inline images only; no file-save destination is available"
+    },
+    "console": {
+      "readable": true,
+      "observations": [
+        "Current direct preview-page inspection reported two React Router future-flag warnings; no blocking runtime errors were observed",
+        "The Builder page reported a missing DialogContent description warning; it did not block the preview",
+        "Earlier 400/403 resource errors, a preview net::ERR_ABORTED request, and a cross-origin postMessage warning belong to the previous blocked attempt and were not reproduced as blocking failures in the resumed run"
+      ]
+    },
+    "previewIframe": "Same-project preview opened in a second integrated-browser tab at http://app-26.localhost:8080/contact and inspected; BeeJu contact page loaded. No preview token was saved.",
+    "uiJourney": {
+      "prompt": "canonical BeeJu prompt submitted through the UI",
+      "clarifications": [
+        "Book a service with a date/time request",
+        "Just a profile + order/booking history",
+        "Website design & development; SEO & digital marketing; Branding, logos & social media",
+        "Show Mobile Money (MTN/Telecel) + card options at checkout; demo only, no live processing"
+      ],
+      "approval": "Approve Plan was clicked in the original UI journey; the same project was later resumed by clicking Keep going",
+      "project": "BeeJu Service",
+      "state": "Final Builder response shown; Version 3, 24 modified files, and 3 of 3 current to-dos completed. The earlier 8-item artifact plan reported task-transition errors and was later replaced; this is not evidence that all eight original transitions passed."
+    },
+    "screenshots": [
+      "Homepage and contact-page screenshots captured inline; the integrated browser does not expose a screenshot file-save destination",
+      "Homepage WebM recording saved in session storage as beeju-gate0-preview-final3.webm (629321 bytes); script: beeju-gate0-preview-recording-final3.mjs"
+    ],
+    "headlessOrExternalBrowserUsed": false
+  },
+  "resumedRun": {
+    "result": "usable BeeJu-specific preview and terminal/idle Builder state",
+    "previewChecks": {
+      "homepage": "PASS; meaningful BeeJu hero and navigation observed",
+      "serviceCatalog": "PASS; multiple relevant services observed",
+      "serviceDetail": "PASS; Business Website Design page observed",
+      "navigation": "PASS; Home, Services, Contact, Cart paths reached through preview UI",
+      "contactOrCheckout": "PASS; contact methods, FAQ, and demo message form observed; no message submitted",
+      "cart": "PASS; empty cart displayed; no checkout/order submitted",
+      "desktop": "PASS",
+      "mobile": "PASS; effective CSS viewport 390x845, no horizontal overflow",
+      "runtimeErrors": [],
+      "consoleWarnings": [
+        "React Router future-flag notices",
+        "Builder DialogContent missing-description notice"
+      ]
+    },
+    "builderUi": {
+      "version": 3,
+      "modifiedFiles": 24,
+      "currentTodosCompleted": 3,
+      "currentTodosTotal": 3,
+      "originalEightTaskPlan": "Not fully validated; Builder reported artifact-plan transition errors and replaced the displayed list"
+    },
+    "modelStartupProbes": [
+      "@cf/deepseek-ai/deepseek-v4.1-flash-1017",
+      "@cf/zai-org/glm-5.3",
+      "@cf/zai-org/glm-4.7-flash"
+    ],
+    "actualRequestModelRoute": "not independently verified"
+  },
+  "repository": {
+    "root": "Seltra-co/seltra-v5",
+    "rootBranch": "wip/2026-11-17-snapshot",
+    "rootCommit": "17855b125c7f4b19075859e8c193a53f6ecf0027",
+    "rootWorkingTree": "dirty with pre-existing changes; preserved. Gate 0 report and preflight evidence are under bench/out/step-0-setup.",
+    "v5CorePath": "seltra-web/v5-core",
+    "v5CoreRemote": "https://github.com/Seltra-co/v5-core.git",
+    "v5CoreBranch": "main",
+    "v5CoreCommit": "667fb8bc76d1635af0d097268b9aff68d2de0a72",
+    "v5CoreWorkingTree": "tracked source clean; untracked SELTRA-V5-IMPLEMENTATION-ARCHITECTURE-REPORT.md present; ignored local .env.web contains configured model fallbacks"
+  },
+  "port8080": {
+    "status": "listening",
+    "address": "127.0.0.1",
+    "process": "node",
+    "pid": 15776,
+    "processStartedOrStoppedByThisTask": true
+  },
+  "checks": {
+    "browserToolsEnabledAndOrganizationPolicyVerified": "OWNER_APPROVED_EXCEPTION_NOT_VERIFIED",
+    "localhostOriginReachable": "PASS",
+    "applicationOpenInSharedIntegratedBrowser": "PASS",
+    "pageReadable": "PASS",
+    "typingAndApprovePlanInteraction": "PASS_UI_TRANSITIONS_OBSERVED; same project resumed with Keep going",
+    "screenshotsCaptured": "PASS_WITH_INLINE_ONLY_LIMITATION",
+    "browserConsoleReadable": "PASS_WITH_NON_BLOCKING_WARNINGS; earlier failed-attempt errors recorded as historical",
+    "previewIframeReadable": "PASS_SAME_PROJECT_PREVIEW_OPENED_IN_INTEGRATED_BROWSER_TAB",
+    "desktopAndMobileViewport": "PASS",
+    "pagePermission": "PASS"
+  },
+  "stopReason": null,
+  "nextGate": "Step 1 remains pending: investigate the historical /api/rpc/rename-app 504 and run three independent integrated-browser BeeJu baselines. Do not start Step 2 until Step 1 passes 3/3.",
+  "redaction": "No credentials, environment values, cookies, preview tokens, customer records, or browser request bodies were saved in evidence files."
+}

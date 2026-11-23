@@ -1,0 +1,1354 @@
+{
+  "runName": "v5core-beeju-1",
+  "baseUrl": "http://localhost:8080",
+  "prompt": "Build BeeJu Service, a modern, trustworthy, mobile-first services marketplace for customers in Accra, Ghana, focused on web services. Include a welcoming homepage, service catalog and detail pages, customer accounts, and a clear contact or checkout path. Use a polished, friendly visual identity.",
+  "startedAt": "2026-11-17T13:12:48.813Z",
+  "events": [
+    {
+      "step": "browser-launch",
+      "at": "2026-11-17T13:12:50.020Z",
+      "elapsedMs": 1206
+    },
+    {
+      "step": "login-page-loaded",
+      "at": "2026-11-17T13:12:50.611Z",
+      "elapsedMs": 1797
+    },
+    {
+      "step": "authenticated",
+      "at": "2026-11-17T13:12:51.685Z",
+      "elapsedMs": 2871
+    },
+    {
+      "step": "prompt-filled",
+      "at": "2026-11-17T13:12:52.618Z",
+      "elapsedMs": 3804,
+      "selector": "[role=\"textbox\"]"
+    },
+    {
+      "step": "send-click",
+      "at": "2026-11-17T13:12:59.373Z",
+      "elapsedMs": 10559,
+      "label": "Seltra Builder"
+    },
+    {
+      "step": "ui-status",
+      "at": "2026-11-17T13:12:59.667Z",
+      "elapsedMs": 10853,
+      "bodyPreview": "CC\ncozy-chameleon-slide\nCC\ncozy-chameleon-slide\nNew Chat\nToggle Menu\nApps\nSettings\nLibrary\nTemplates\nPlugins\nHelp\nNew Chat\nVersion 0\n\nBuild BeeJu Service, a modern, trustworthy, mobile-first services marketplace for customers in Accra, Ghana, focused on web services. Include a welcoming homepage, service catalog and detail pages, customer accounts, and a clear contact or checkout path. Use a polished, friendly visual identity.\n\nthinking...\nless than a minute ago\n\n\n\n\nAsk Seltra to build...\nBuild\n"
+    },
+    {
+      "step": "ui-status",
+      "at": "2026-11-17T13:13:04.901Z",
+      "elapsedMs": 16087,
+      "bodyPreview": "CC\ncozy-chameleon-slide\nCC\ncozy-chameleon-slide\nNew Chat\nToggle Menu\nApps\nSettings\nLibrary\nTemplates\nPlugins\nHelp\nNew Chat\nVersion 1\n\nBuild BeeJu Service, a modern, trustworthy, mobile-first services marketplace for customers in Accra, Ghana, focused on web services. Include a welcoming homepage, service catalog and detail pages, customer accounts, and a clear contact or checkout path. Use a polished, friendly visual identity.\n\npondmnopq...\nless than a minute ago\nQuestions\n1 of 4\nWhich web servi"
+    },
+    {
+      "step": "ui-status",
+      "at": "2026-11-17T13:13:09.992Z",
+      "elapsedMs": 21178,
+      "bodyPreview": "CC\ncozy-chameleon-slide\nCC\ncozy-chameleon-slide\nNew Chat\nToggle Menu\nApps\nSettings\nLibrary\nTemplates\nPlugins\nHelp\nNew Chat\nVersion 1\n\nBuild BeeJu Service, a modern, trustworthy, mobile-first services marketplace for customers in Accra, Ghana, focused on web services. Include a welcoming homepage, service catalog and detail pages, customer accounts, and a clear contact or checkout path. Use a polished, friendly visual identity.\n\nreasontuv...\nless than a minute ago\nQuestions\n1 of 4\nWhich web servi"
+    },
+    {
+      "step": "ui-status",
+      "at": "2026-11-17T13:13:15.042Z",
+      "elapsedMs": 26228,
+      "bodyPreview": "CC\ncozy-chameleon-slide\nCC\ncozy-chameleon-slide\nNew Chat\nToggle Menu\nApps\nSettings\nLibrary\nTemplates\nPlugins\nHelp\nNew Chat\nVersion 1\n\nBuild BeeJu Service, a modern, trustworthy, mobile-first services marketplace for customers in Accra, Ghana, focused on web services. Include a welcoming homepage, service catalog and detail pages, customer accounts, and a clear contact or checkout path. Use a polished, friendly visual identity.\n\nmullintuv...\nless than a minute ago\nQuestions\n1 of 4\nWhich web servi"
+    },
+    {
+      "step": "ui-status",
+      "at": "2026-11-17T13:13:20.102Z",
+      "elapsedMs": 31288,
+      "bodyPreview": "CC\ncozy-chameleon-slide\nCC\ncozy-chameleon-slide\nNew Chat\nToggle Menu\nApps\nSettings\nLibrary\nTemplates\nPlugins\nHelp\nNew Chat\nVersion 1\n\nBuild BeeJu Service, a modern, trustworthy, mobile-first services marketplace for customers in Accra, Ghana, focused on web services. Include a welcoming homepage, service catalog and detail pages, customer accounts, and a clear contact or checkout path. Use a polished, friendly visual identity.\n\nnoodling...\nless than a minute ago\nQuestions\n1 of 4\nWhich web servic"
+    },
+    {
+      "step": "ui-status",
+      "at": "2026-11-17T13:13:25.170Z",
+      "elapsedMs": 36356,
+      "bodyPreview": "CC\ncozy-chameleon-slide\nCC\ncozy-chameleon-slide\nNew Chat\nToggle Menu\nApps\nSettings\nLibrary\nTemplates\nPlugins\nHelp\nNew Chat\nVersion 1\n\nBuild BeeJu Service, a modern, trustworthy, mobile-first services marketplace for customers in Accra, Ghana, focused on web services. Include a welcoming homepage, service catalog and detail pages, customer accounts, and a clear contact or checkout path. Use a polished, friendly visual identity.\n\ncontemplzabcd...\nless than a minute ago\nQuestions\n1 of 4\nWhich web s"
+    },
+    {
+      "step": "ui-status",
+      "at": "2026-11-17T13:13:30.313Z",
+      "elapsedMs": 41499,
+      "bodyPreview": "CC\ncozy-chameleon-slide\nCC\ncozy-chameleon-slide\nNew Chat\nToggle Menu\nApps\nSettings\nLibrary\nTemplates\nPlugins\nHelp\nNew Chat\nVersion 1\n\nBuild BeeJu Service, a modern, trustworthy, mobile-first services marketplace for customers in Accra, Ghana, focused on web services. Include a welcoming homepage, service catalog and detail pages, customer accounts, and a clear contact or checkout path. Use a polished, friendly visual identity.\n\ndaydreaminefg...\nless than a minute ago\nQuestions\n1 of 4\nWhich web s"
+    },
+    {
+      "step": "ui-status",
+      "at": "2026-11-17T13:13:35.399Z",
+      "elapsedMs": 46585,
+      "bodyPreview": "CC\ncozy-chameleon-slide\nCC\ncozy-chameleon-slide\nNew Chat\nToggle Menu\nApps\nSettings\nLibrary\nTemplates\nPlugins\nHelp\nNew Chat\nVersion 1\n\nBuild BeeJu Service, a modern, trustworthy, mobile-first services marketplace for customers in Accra, Ghana, focused on web services. Include a welcoming homepage, service catalog and detail pages, customer accounts, and a clear contact or checkout path. Use a polished, friendly visual identity.\n\nmeditating...\nless than a minute ago\nQuestions\n1 of 4\nWhich web serv"
+    },
+    {
+      "step": "ui-status",
+      "at": "2026-11-17T13:13:40.423Z",
+      "elapsedMs": 51609,
+      "bodyPreview": "CC\ncozy-chameleon-slide\nCC\ncozy-chameleon-slide\nNew Chat\nToggle Menu\nApps\nSettings\nLibrary\nTemplates\nPlugins\nHelp\nNew Chat\nVersion 1\n\nBuild BeeJu Service, a modern, trustworthy, mobile-first services marketplace for customers in Accra, Ghana, focused on web services. Include a welcoming homepage, service catalog and detail pages, customer accounts, and a clear contact or checkout path. Use a polished, friendly visual identity.\n\nruminating...\nless than a minute ago\nQuestions\n1 of 4\nWhich web serv"
+    },
+    {
+      "step": "ui-status",
+      "at": "2026-11-17T13:13:45.443Z",
+      "elapsedMs": 56629,
+      "bodyPreview": "CC\ncozy-chameleon-slide\nCC\ncozy-chameleon-slide\nNew Chat\nToggle Menu\nApps\nSettings\nLibrary\nTemplates\nPlugins\nHelp\nNew Chat\nVersion 1\n\nBuild BeeJu Service, a modern, trustworthy, mobile-first services marketplace for customers in Accra, Ghana, focused on web services. Include a welcoming homepage, service catalog and detail pages, customer accounts, and a clear contact or checkout path. Use a polished, friendly visual identity.\n\nwondering...\nless than a minute ago\nQuestions\n1 of 4\nWhich web servi"
+    },
+    {
+      "step": "preview-iframe-found",
+      "at": "2026-11-17T13:13:45.447Z",
+      "elapsedMs": 56633,
+      "url": "http://app-28.localhost:8080/?preview_token=[redacted]"
+    },
+    {
+      "step": "screenshot-saved",
+      "at": "2026-11-17T13:13:45.626Z",
+      "elapsedMs": 56812,
+      "path": "C:\\Users\\Jenny\\Desktop\\P.O.WILLIAM\\Software Engineering\\2026\\engineering-at-seltra\\seltra-v5\\seltra-web\\v5-core\\bench\\out\\v5core-beeju-1.png"
+    },
+    {
+      "step": "end-of-run",
+      "at": "2026-11-17T13:13:45.634Z",
+      "elapsedMs": 56820
+    }
+  ],
+  "browserLogs": [
+    {
+      "type": "info",
+      "text": "🌐 i18next is made possible by our own product, Locize — consider powering your project with managed localization (AI, CDN, integrations): https://locize.com 💙",
+      "timestamp": "2026-11-17T13:12:51.563Z"
+    },
+    {
+      "type": "log",
+      "text": "Running in mode: production",
+      "timestamp": "2026-11-17T13:12:51.649Z"
+    },
+    {
+      "type": "info",
+      "text": "{\"event\":\"websocket_session_connected\",\"endpoint\":\"/api/events\"}",
+      "timestamp": "2026-11-17T13:12:52.042Z"
+    },
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 400 (Bad Request)",
+      "timestamp": "2026-11-17T13:12:52.579Z"
+    },
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 400 (Bad Request)",
+      "timestamp": "2026-11-17T13:12:59.329Z"
+    },
+    {
+      "type": "debug",
+      "text": "Running app (will start if not already running) 28",
+      "timestamp": "2026-11-17T13:12:59.710Z"
+    }
+  ],
+  "reqs": [
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/auth/login",
+      "timestamp": "2026-11-17T13:12:50.899Z"
+    },
+    {
+      "type": "response",
+      "status": 303,
+      "url": "http://localhost:8080/api/auth/login",
+      "timestamp": "2026-11-17T13:12:50.922Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-user-budget",
+      "timestamp": "2026-11-17T13:12:52.049Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/window-infrastructure%3Abootstrap",
+      "timestamp": "2026-11-17T13:12:52.049Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/window-infrastructure%3Abootstrap",
+      "timestamp": "2026-11-17T13:12:52.103Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/window-infrastructure%3Abootstrap",
+      "timestamp": "2026-11-17T13:12:52.314Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/window-infrastructure%3Aset-visible-entities",
+      "timestamp": "2026-11-17T13:12:52.314Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/user-input%3Aget-pending",
+      "timestamp": "2026-11-17T13:12:52.315Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/renderer%3Aerror-toast-ready",
+      "timestamp": "2026-11-17T13:12:52.315Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chats",
+      "timestamp": "2026-11-17T13:12:52.316Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/list-apps",
+      "timestamp": "2026-11-17T13:12:52.316Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-app-version",
+      "timestamp": "2026-11-17T13:12:52.317Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-user-settings",
+      "timestamp": "2026-11-17T13:12:52.317Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-env-vars",
+      "timestamp": "2026-11-17T13:12:52.317Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-system-platform",
+      "timestamp": "2026-11-17T13:12:52.317Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-language-model-providers",
+      "timestamp": "2026-11-17T13:12:52.317Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-language-models-by-providers",
+      "timestamp": "2026-11-17T13:12:52.317Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-user-budget",
+      "timestamp": "2026-11-17T13:12:52.370Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/window-infrastructure%3Abootstrap",
+      "timestamp": "2026-11-17T13:12:52.374Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/window-infrastructure%3Aset-visible-entities",
+      "timestamp": "2026-11-17T13:12:52.395Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/window-infrastructure%3Aset-visible-entities",
+      "timestamp": "2026-11-17T13:12:52.398Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/user-input%3Aget-pending",
+      "timestamp": "2026-11-17T13:12:52.399Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/renderer%3Aerror-toast-ready",
+      "timestamp": "2026-11-17T13:12:52.399Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chats",
+      "timestamp": "2026-11-17T13:12:52.400Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/list-apps",
+      "timestamp": "2026-11-17T13:12:52.400Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-app-version",
+      "timestamp": "2026-11-17T13:12:52.410Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-user-settings",
+      "timestamp": "2026-11-17T13:12:52.414Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-env-vars",
+      "timestamp": "2026-11-17T13:12:52.417Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-language-model-providers",
+      "timestamp": "2026-11-17T13:12:52.423Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-system-platform",
+      "timestamp": "2026-11-17T13:12:52.429Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/window-infrastructure%3Aset-chat-tab-ownership",
+      "timestamp": "2026-11-17T13:12:52.523Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/prompts%3Alist",
+      "timestamp": "2026-11-17T13:12:52.524Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/list-all-media",
+      "timestamp": "2026-11-17T13:12:52.525Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/app%3Alist-thumbnails",
+      "timestamp": "2026-11-17T13:12:52.527Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-language-models-by-providers",
+      "timestamp": "2026-11-17T13:12:52.552Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/window-infrastructure%3Aset-visible-entities",
+      "timestamp": "2026-11-17T13:12:52.552Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/window-infrastructure%3Aset-chat-tab-ownership",
+      "timestamp": "2026-11-17T13:12:52.565Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/prompts%3Alist",
+      "timestamp": "2026-11-17T13:12:52.578Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/list-all-media",
+      "timestamp": "2026-11-17T13:12:52.578Z"
+    },
+    {
+      "type": "response",
+      "status": 400,
+      "url": "http://localhost:8080/api/rpc/app%3Alist-thumbnails",
+      "timestamp": "2026-11-17T13:12:52.579Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/create-app",
+      "timestamp": "2026-11-17T13:12:52.754Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/create-app",
+      "timestamp": "2026-11-17T13:12:56.355Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/distributed-machine%3Asubscribe",
+      "timestamp": "2026-11-17T13:12:56.372Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/chat%3Aobserve-submission-stop-policy",
+      "timestamp": "2026-11-17T13:12:56.372Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/first-prompt%3Acommit-creation",
+      "timestamp": "2026-11-17T13:12:56.372Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/nodejs-status",
+      "timestamp": "2026-11-17T13:12:56.372Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/list-apps",
+      "timestamp": "2026-11-17T13:12:56.376Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chats",
+      "timestamp": "2026-11-17T13:12:56.376Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/distributed-machine%3Asubscribe",
+      "timestamp": "2026-11-17T13:12:56.418Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/chat%3Aobserve-submission-stop-policy",
+      "timestamp": "2026-11-17T13:12:56.423Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/distributed-machine%3Adispatch",
+      "timestamp": "2026-11-17T13:12:56.438Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/first-prompt%3Acommit-creation",
+      "timestamp": "2026-11-17T13:12:56.439Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/list-apps",
+      "timestamp": "2026-11-17T13:12:56.484Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chats",
+      "timestamp": "2026-11-17T13:12:56.489Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/distributed-machine%3Adispatch",
+      "timestamp": "2026-11-17T13:12:56.615Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/nodejs-status",
+      "timestamp": "2026-11-17T13:12:59.010Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/list-apps",
+      "timestamp": "2026-11-17T13:12:59.013Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/list-apps",
+      "timestamp": "2026-11-17T13:12:59.035Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chats",
+      "timestamp": "2026-11-17T13:12:59.036Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chats",
+      "timestamp": "2026-11-17T13:12:59.047Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/app%3Alist-thumbnails",
+      "timestamp": "2026-11-17T13:12:59.105Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/window-infrastructure%3Aattach-interest",
+      "timestamp": "2026-11-17T13:12:59.105Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/window-infrastructure%3Aset-visible-entities",
+      "timestamp": "2026-11-17T13:12:59.105Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/window-infrastructure%3Aattach-interest",
+      "timestamp": "2026-11-17T13:12:59.105Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/window-infrastructure%3Aset-visible-entities",
+      "timestamp": "2026-11-17T13:12:59.105Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/distributed-machine%3Asubscribe",
+      "timestamp": "2026-11-17T13:12:59.105Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/window-infrastructure%3Aset-chat-tab-ownership",
+      "timestamp": "2026-11-17T13:12:59.307Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-app",
+      "timestamp": "2026-11-17T13:12:59.307Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:12:59.307Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/tests%3Aget-active-run",
+      "timestamp": "2026-11-17T13:12:59.307Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/list-versions",
+      "timestamp": "2026-11-17T13:12:59.307Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chats",
+      "timestamp": "2026-11-17T13:12:59.309Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-current-branch",
+      "timestamp": "2026-11-17T13:12:59.309Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/distributed-machine%3Asubscribe",
+      "timestamp": "2026-11-17T13:12:59.309Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/distributed-machine%3Asubscribe",
+      "timestamp": "2026-11-17T13:12:59.309Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/select-app-for-preview",
+      "timestamp": "2026-11-17T13:12:59.309Z"
+    },
+    {
+      "type": "response",
+      "status": 400,
+      "url": "http://localhost:8080/api/rpc/app%3Alist-thumbnails",
+      "timestamp": "2026-11-17T13:12:59.329Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/window-infrastructure%3Aattach-interest",
+      "timestamp": "2026-11-17T13:12:59.600Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/window-infrastructure%3Aset-visible-entities",
+      "timestamp": "2026-11-17T13:12:59.601Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/window-infrastructure%3Aattach-interest",
+      "timestamp": "2026-11-17T13:12:59.601Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/window-infrastructure%3Aset-visible-entities",
+      "timestamp": "2026-11-17T13:12:59.601Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/distributed-machine%3Asubscribe",
+      "timestamp": "2026-11-17T13:12:59.607Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/window-infrastructure%3Aset-chat-tab-ownership",
+      "timestamp": "2026-11-17T13:12:59.607Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-app",
+      "timestamp": "2026-11-17T13:12:59.608Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:12:59.608Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/tests%3Aget-active-run",
+      "timestamp": "2026-11-17T13:12:59.617Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chats",
+      "timestamp": "2026-11-17T13:12:59.618Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/distributed-machine%3Asubscribe",
+      "timestamp": "2026-11-17T13:12:59.624Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/distributed-machine%3Asubscribe",
+      "timestamp": "2026-11-17T13:12:59.625Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/select-app-for-preview",
+      "timestamp": "2026-11-17T13:12:59.627Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-current-branch",
+      "timestamp": "2026-11-17T13:12:59.628Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/list-versions",
+      "timestamp": "2026-11-17T13:12:59.628Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/window-infrastructure%3Aset-visible-entities",
+      "timestamp": "2026-11-17T13:12:59.648Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/read-app-file",
+      "timestamp": "2026-11-17T13:12:59.701Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/distributed-machine%3Asubscribe",
+      "timestamp": "2026-11-17T13:12:59.711Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/window-infrastructure%3Aset-visible-entities",
+      "timestamp": "2026-11-17T13:12:59.723Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/read-app-file",
+      "timestamp": "2026-11-17T13:12:59.779Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/distributed-machine%3Asubscribe",
+      "timestamp": "2026-11-17T13:12:59.781Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/distributed-machine%3Adispatch",
+      "timestamp": "2026-11-17T13:12:59.793Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/distributed-machine%3Adispatch",
+      "timestamp": "2026-11-17T13:12:59.901Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.064Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.068Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.069Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.070Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.090Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.092Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.094Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.098Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.111Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.117Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.122Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.124Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.130Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.135Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.137Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.151Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.155Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.245Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.248Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.250Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.254Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.257Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.260Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.263Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.280Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.289Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.304Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.309Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.313Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.321Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.346Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.356Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.371Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.378Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.382Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.391Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.412Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.421Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.423Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.427Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.445Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.460Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.476Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.477Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.486Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.489Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.502Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.510Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.525Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.537Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.554Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.570Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.582Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.607Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.613Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.621Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.625Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.629Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.633Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.654Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.681Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.699Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.703Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.708Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.724Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.738Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.752Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.760Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.777Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.782Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.790Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.793Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.815Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.824Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.850Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.860Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.891Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.900Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.916Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.925Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.944Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.955Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.975Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.979Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.988Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:00.993Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:01.011Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:01.027Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:01.069Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:01.086Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:01.223Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:01.239Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:01.257Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:01.260Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:01.269Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:01.272Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:01.317Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:01.333Z"
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:03.181Z"
+    },
+    {
+      "type": "response",
+      "status": 200,
+      "url": "http://localhost:8080/api/rpc/get-chat",
+      "timestamp": "2026-11-17T13:13:03.222Z"
+    }
+  ],
+  "errors": [],
+  "screenshotPath": "C:\\Users\\Jenny\\Desktop\\P.O.WILLIAM\\Software Engineering\\2026\\engineering-at-seltra\\seltra-v5\\seltra-web\\v5-core\\bench\\out\\v5core-beeju-1.png",
+  "finalState": {
+    "bodySnippet": "CC\ncozy-chameleon-slide\nCC\ncozy-chameleon-slide\nNew Chat\nToggle Menu\nApps\nSettings\nLibrary\nTemplates\nPlugins\nHelp\nNew Chat\nVersion 1\n\nBuild BeeJu Service, a modern, trustworthy, mobile-first services marketplace for customers in Accra, Ghana, focused on web services. Include a welcoming homepage, service catalog and detail pages, customer accounts, and a clear contact or checkout path. Use a polished, friendly visual identity.\n\nwondering...\nless than a minute ago\nQuestions\n1 of 4\nWhich web services should BeeJu's catalog focus on?\n*\nWebsite design & build\nBranding & logo design\nSEO, hosting & maintenance\nBack\nNext\n\n\n\n\nAsk Seltra to build...\nBuild\nSeltra Builder\nPreview\nCode\nPublish\nConfigure\nProblems\nSecurity\nTests\napp-28.localhost:8080\nSystem Messages\n[dyad-proxy-server]started=[http://app-28.localhost:42128] original=[http://localhost:32128/] mode=[host]",
+    "iframeCount": 1,
+    "url": "http://localhost:8080/chat?id=32&appId=28"
+  },
+  "startedAtMs": 1794921168814
+}

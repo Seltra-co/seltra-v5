@@ -1,3 +1,5 @@
+import { isVisibleCoreFailureLine } from './assistant-stream-errors.mjs'
+
 const INTERNAL_STREAM_CHATTER = /\b(?:playwright|node_modules|no terminal|tool (?:errors?|failures?|failed)|tool call failed)\b/i
 const MODEL_PREVIEW_CLAIM = /\bpreview\s+ready\b/i
 const INTERNAL_CORE_CONTROL_MESSAGE = /^(?:a model-backed planning turn has already completed without runtime tools|continue from the completed plan in this conversation|the app blueprint has been approved\. please build the app based on the following approved blueprint)\b/i
@@ -9,7 +11,7 @@ export function projectAssistantStreamText(content: string): string {
   if (INTERNAL_CORE_CONTROL_MESSAGE.test(content.trim())) return ''
   return content
     .split(/\r?\n/)
-    .filter((line) => !INTERNAL_STREAM_CHATTER.test(line) && !MODEL_PREVIEW_CLAIM.test(line) && !PROMPT_CONTRACT.test(line))
+    .filter((line) => isVisibleCoreFailureLine(line) || !INTERNAL_STREAM_CHATTER.test(line) && !MODEL_PREVIEW_CLAIM.test(line) && !PROMPT_CONTRACT.test(line))
     .join('\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim()

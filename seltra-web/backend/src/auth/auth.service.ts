@@ -1,6 +1,7 @@
 //seltra/backend/src/auth/auth.service.ts
-import { BadRequestException, ForbiddenException, Injectable, Logger, UnauthorizedException } from '@nestjs/common'
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, UnauthorizedException } from '@nestjs/common'
 import { JwtService } from '@nestjs/jwt'
+import { Prisma } from '@prisma/client'
 import * as bcrypt from 'bcryptjs'
 import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'crypto'
 import { Resolver } from 'node:dns/promises'
@@ -12,6 +13,8 @@ import { resolveUserIdFromAuthorization } from './resolve-user'
 import { REFRESH_TOKEN_TTL_MS } from './auth.constants'
 import { creditAllowanceForPlan } from '../common/credit-plan'
 import { mirrorWorkspaceCredit } from '../credits/workspace_credit_mirror'
+import { dashboardPreferencePatch } from './dashboard-preferences'
+import { revokeCoreWorkspaceAccess } from '../store/workspace-cleanup'
 
 const NO_ACCOUNT_ERROR = 'No account for this email. Sign up to continue.'
 const WRONG_PASSWORD_ERROR = 'That password is incorrect.'
@@ -44,7 +47,9 @@ type AuthenticatedUser = {
   plan?: string | null
   completedTours?: string[]
   dismissedAnnouncements?: string[]
+  preferences?: Prisma.JsonValue | null
 }
+type SessionMetadata = { userAgent: string; location: string }
 
 @Injectable()
 export class AuthService {
@@ -320,6 +325,7 @@ export class AuthService {
     })
     if (!merchant) throw new UnauthorizedException(NO_ACCOUNT_ERROR)
     if (merchant.status !== 'approved' || !merchant.user) throw new UnauthorizedException(ACCOUNT_NOT_READY_ERROR)
+    if (merchant.user.deletedAt) throw new UnauthorizedException(NO_ACCOUNT_ERROR)
     if (!merchant.merchantId || merchant.merchantId.toUpperCase() !== merchantId) {
       throw new UnauthorizedException(WRONG_MERCHANT_ID_ERROR)
     }
@@ -339,7 +345,7 @@ export class AuthService {
     if (!email) throw new BadRequestException('Enter your email')
 
     const user = await prisma.user.findUnique({ where: { email } })
-    if (!user) throw new UnauthorizedException(NO_ACCOUNT_ERROR)
+    if (!user || user.deletedAt) throw new UnauthorizedException(NO_ACCOUNT_ERROR)
 
     const code = String(randomInt(100000, 1000000))
     const hashedCode = await bcrypt.hash(code, 12)
@@ -366,7 +372,7 @@ export class AuthService {
     return { ok: true }
   }
 
-  async resetPassword(emailInput: string, codeInput: string, password: string) {
+  async resetPassword(emailInput: string, codeInput: string, password: string, metadata?: SessionMetadata) {
     const email = emailInput?.trim().toLowerCase()
     const nextPassword = password?.trim() ?? ''
     if (nextPassword.length < 8) throw new BadRequestException('Password must be at least 8 characters')
@@ -382,14 +388,14 @@ export class AuthService {
       where: { userId: user.id, revokedAt: null },
       data: { revokedAt: new Date() },
     })
-    return { ...(await this.issueSession(user)), otpRequired: false }
+    return { ...(await this.issueSession(user, metadata)), otpRequired: false }
   }
 
   private async signinWithPassword(email: string, password: string, ip: string) {
     if (!password.trim()) throw new BadRequestException('Enter your password.')
 
     const prismaUser = await prisma.user.findUnique({ where: { email } })
-    if (!prismaUser) throw new UnauthorizedException(NO_ACCOUNT_ERROR)
+    if (!prismaUser || prismaUser.deletedAt) throw new UnauthorizedException(NO_ACCOUNT_ERROR)
 
     const valid = await bcrypt.compare(password, prismaUser.passwordHash)
     if (!valid) throw new UnauthorizedException(WRONG_PASSWORD_ERROR)
@@ -426,6 +432,8 @@ export class AuthService {
     const lockoutMinutes = Number(process.env.OTP_LOCKOUT_MINUTES || 15)
 
     if (!email || !code) throw new UnauthorizedException('Invalid verification code')
+    const user = await prisma.user.findUnique({ where: { email }, select: { id: true, deletedAt: true } })
+    if (!user || user.deletedAt) throw new UnauthorizedException(NO_ACCOUNT_ERROR)
 
     const otp = await prisma.otpCode.findFirst({
       where: { merchantId: this.resetKey(email), used: false },
@@ -465,7 +473,7 @@ export class AuthService {
     return otp
   }
 
-  async verifyOtp(merchantIdInput: string, codeInput: string, ip = 'unknown') {
+  async verifyOtp(merchantIdInput: string, codeInput: string, ip = 'unknown', metadata?: SessionMetadata) {
     this.enforceOtpRateLimit(ip)
     const merchantId = merchantIdInput?.trim().toUpperCase()
     const code = codeInput?.trim()
@@ -510,9 +518,9 @@ export class AuthService {
     const application = await prisma.merchantApplication.findFirst({
       where: { merchantId, status: 'approved' }, include: { user: true },
     })
-    if (!application?.user) throw new UnauthorizedException('Merchant account is not available.')
+    if (!application?.user || application.user.deletedAt) throw new UnauthorizedException('Merchant account is not available.')
     await this.recordLogin(application.email)
-    return { success: true, ...(await this.issueSession(application.user)) }
+    return { success: true, ...(await this.issueSession(application.user, metadata)) }
   }
 
   async refreshSession(refreshToken: string | undefined) {
@@ -524,22 +532,18 @@ export class AuthService {
         where: { tokenHash },
         include: { user: true },
       })
-      if (!current || current.revokedAt || current.expiresAt <= now) return null
-
-      const revoked = await tx.refreshToken.updateMany({
-        where: { id: current.id, revokedAt: null, expiresAt: { gt: now } },
-        data: { revokedAt: now },
-      })
-      if (revoked.count !== 1) return null
+      if (!current || current.revokedAt || current.expiresAt <= now || current.user.deletedAt) return null
 
       const nextToken = this.newRefreshToken()
-      await tx.refreshToken.create({
+      const rotated = await tx.refreshToken.updateMany({
+        where: { id: current.id, tokenHash, revokedAt: null, expiresAt: { gt: now } },
         data: {
-          userId: current.userId,
           tokenHash: this.hashRefreshToken(nextToken),
           expiresAt: new Date(now.getTime() + REFRESH_TOKEN_TTL_MS),
+          updatedAt: now,
         },
       })
+      if (rotated.count !== 1) return null
       return { user: current.user, refreshToken: nextToken }
     })
 
@@ -557,13 +561,15 @@ export class AuthService {
     return { success: true }
   }
 
-  private async issueSession(user: AuthenticatedUser) {
+  private async issueSession(user: AuthenticatedUser, metadata?: SessionMetadata) {
     const refreshToken = this.newRefreshToken()
     await prisma.refreshToken.create({
       data: {
         userId: user.id,
         tokenHash: this.hashRefreshToken(refreshToken),
         expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_MS),
+        userAgent: metadata?.userAgent || null,
+        location: metadata?.location || 'Unknown location',
       },
     })
     return { ...this.authPayload(user), refreshToken }
@@ -587,6 +593,105 @@ export class AuthService {
       select: { businessType: true, businessName: true, storeName: true, whatYouSell: true, basedIn: true },
     })
     return { user: { ...this.publicUser(user), merchantProfile: application } }
+  }
+
+  async updateProfile(token: string, nameInput: string) {
+    const name = nameInput.trim()
+    if (!name || name.length > 120) throw new BadRequestException('Enter a name between 1 and 120 characters.')
+    const userId = await resolveUserIdFromAuthorization(`Bearer ${token}`, this.jwtService, true)
+    const user = await prisma.user.update({ where: { id: userId! }, data: { name } })
+    return { user: this.publicUser(user) }
+  }
+
+  async updateDashboardPreferences(token: string, input: unknown) {
+    const patch = dashboardPreferencePatch(input)
+    const userId = await resolveUserIdFromAuthorization(`Bearer ${token}`, this.jwtService, true)
+    const user = await prisma.user.findUnique({ where: { id: userId! }, select: { preferences: true } })
+    if (!user) throw new UnauthorizedException('User not found')
+    const current = user.preferences && typeof user.preferences === 'object' && !Array.isArray(user.preferences)
+      ? user.preferences as Prisma.JsonObject
+      : {}
+    const currentAppearance = current.appearance && typeof current.appearance === 'object' && !Array.isArray(current.appearance)
+      ? current.appearance as Prisma.JsonObject
+      : {}
+    const currentPrivacy = current.privacy && typeof current.privacy === 'object' && !Array.isArray(current.privacy)
+      ? current.privacy as Prisma.JsonObject
+      : {}
+    const merged = {
+      ...current,
+      ...patch,
+      ...(patch.appearance ? { appearance: { ...currentAppearance, ...patch.appearance } } : {}),
+      ...(patch.privacy ? { privacy: { ...currentPrivacy, ...patch.privacy } } : {}),
+    }
+    const updated = await prisma.user.update({
+      where: { id: userId! },
+      data: { preferences: merged as Prisma.InputJsonValue },
+      select: { preferences: true },
+    })
+    return { preferences: updated.preferences ?? {} }
+  }
+
+  async listSessions(token: string, refreshToken?: string) {
+    const userId = await resolveUserIdFromAuthorization(`Bearer ${token}`, this.jwtService, true)
+    const sessions = await prisma.refreshToken.findMany({
+      where: { userId: userId!, revokedAt: null, expiresAt: { gt: new Date() } },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true, tokenHash: true, createdAt: true, updatedAt: true, expiresAt: true, userAgent: true, location: true },
+    })
+    const currentHash = refreshToken ? this.hashRefreshToken(refreshToken) : null
+    return {
+      sessions: sessions.map(({ tokenHash, ...session }) => ({
+        ...session,
+        current: tokenHash === currentHash,
+      })),
+    }
+  }
+
+  async revokeSession(token: string, sessionId: string) {
+    const userId = await resolveUserIdFromAuthorization(`Bearer ${token}`, this.jwtService, true)
+    const result = await prisma.refreshToken.updateMany({
+      where: { id: sessionId, userId: userId!, revokedAt: null },
+      data: { revokedAt: new Date() },
+    })
+    if (result.count !== 1) throw new NotFoundException('Session not found or already revoked')
+    return { success: true }
+  }
+
+  async revokeAllSessions(token: string) {
+    const userId = await resolveUserIdFromAuthorization(`Bearer ${token}`, this.jwtService, true)
+    const result = await prisma.refreshToken.updateMany({
+      where: { userId: userId!, revokedAt: null },
+      data: { revokedAt: new Date() },
+    })
+    return { success: true, revoked: result.count }
+  }
+
+  async softDeleteAccount(token: string) {
+    const userId = await resolveUserIdFromAuthorization(`Bearer ${token}`, this.jwtService, true)
+    const deletedAt = new Date()
+    let workspaceIds: string[] = []
+    await prisma.$transaction(async (tx) => {
+      const deleted = await tx.user.updateMany({
+        where: { id: userId!, deletedAt: null },
+        data: { deletedAt },
+      })
+      if (deleted.count !== 1) throw new UnauthorizedException('Account is unavailable')
+      await tx.refreshToken.updateMany({
+        where: { userId: userId!, revokedAt: null },
+        data: { revokedAt: deletedAt },
+      })
+      workspaceIds = (await tx.tenant.findMany({
+        where: { ownerId: userId },
+        select: { id: true },
+      })).map((tenant) => tenant.id)
+    })
+    try {
+      await revokeCoreWorkspaceAccess(workspaceIds)
+    } catch (error) {
+      const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : 'CORE_REVOKE_FAILED'
+      this.logger.error(JSON.stringify({ event: 'core_workspace_revocation_pending', code, workspaceCount: workspaceIds.length }))
+    }
+    return { success: true }
   }
 
   async updateOnboardingPreferences(token: string, preferences: { completedTourVersion?: string; dismissedAnnouncementVersion?: string }) {
@@ -812,6 +917,7 @@ export class AuthService {
       plan: user.plan ?? 'free',
       completedTours: user.completedTours ?? [],
       dismissedAnnouncements: user.dismissedAnnouncements ?? [],
+      preferences: user.preferences ?? {},
       created_at: user.createdAt?.toISOString(),
       createdAt: user.createdAt?.toISOString(),
       user_metadata: {

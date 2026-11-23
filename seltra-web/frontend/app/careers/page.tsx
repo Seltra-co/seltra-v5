@@ -6,7 +6,7 @@ import { RolesBoard } from '@/components/marketing/RolesBoard'
 import { SiteFooter } from '@/components/marketing/SiteFooter'
 import { SiteHeader } from '@/components/marketing/SiteHeader'
 import { SlashDivider } from '@/components/marketing/SlashDivider'
-import { SpinningGlobe } from '@/components/marketing/spinningGlobe'
+import { CareersPolaroidGlobe } from '@/components/marketing/CareersPolaroidGlobe'
 import { JOBS } from '@/lib/jobs'
 import { publicImages, publicPhoto } from '@/lib/public-asset'
 import { pageMeta } from '@/lib/seo'
@@ -43,7 +43,6 @@ export default function CareersPage() {
   const orderedJobs = [...JOBS.filter((job) => job.status === 'open'), ...JOBS.filter((job) => job.status === 'closed')]
   const teamPhoto = publicPhoto('/seltra/careers/team')
   const perksPhoto = publicPhoto('/seltra/careers/perks')
-  const globeImage = publicPhoto('/seltra/careers/globe')
   const gallery = publicImages('seltra/careers/gallery')
   const gallerySlots: (string | null)[] = gallery.length > 0 ? gallery : Array.from({ length: 8 }, () => null)
 
@@ -133,24 +132,18 @@ export default function CareersPage() {
         <section data-reveal className="site-dark-card mx-auto mb-20 grid w-[min(1264px,calc(100%-2.5rem))] items-center gap-8 rounded-[1.75rem] px-6 py-12 text-white sm:mb-24 sm:w-[min(1264px,calc(100%-4rem))] sm:px-12 sm:py-14 lg:grid-cols-2">
           <div>
             <h2 className="text-[1.75rem] font-semibold leading-tight tracking-[-0.035em] sm:text-[1.9rem]">
-              We work together,
+              Great things don't happen in one place,
               <br />
-              <span className="text-[#4ade80]">wherever we are.</span>
+              <span className="text-[#4ade80]">Neither should the people building them.</span>
             </h2>
             <p className="mt-5 max-w-lg text-[15px] leading-relaxed text-white/65">
-              Seltra was born remote, out of Accra. We are building for merchants across Ghana and Nigeria today, with our
-              sights set on Y Combinator and an eventual base in San Francisco. Wherever you are, if you can do the work at
-              a world-class bar, there is a seat here.
+             Seltra is built by a team that believes great ideas have no borders. Born in Accra, we're building technology for merchants across Africa and beyond, with a vision to make commerce work effortlessly for everyone, everywhere.
             </p>
             <p className="mt-4 max-w-lg text-[15px] leading-relaxed text-white/65">
-              We stay close over Slack, Notion, and weekly syncs — asynchronous by default, aligned on outcomes.
+             We stay connected through shared ideas, open communication, and a commitment to building things that matter. Remote by nature, ambitious by design, and aligned on one mission.
             </p>
           </div>
-          {globeImage ? (
-            <img src={globeImage} alt="" className="mx-auto w-full max-w-[380px] opacity-80 mix-blend-screen invert" />
-          ) : (
-            <SpinningGlobe />
-          )}
+          <CareersPolaroidGlobe />
         </section>
       </main>
 

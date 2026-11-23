@@ -1,3 +1,4 @@
+//seltra-web/core/src/ipc/utils/llm_engine_provider.ts
 import { OpenAICompatibleChatLanguageModel } from "@ai-sdk/openai-compatible";
 import { OpenAIResponsesLanguageModel } from "@ai-sdk/openai/internal";
 import { createAnthropic } from "@ai-sdk/anthropic";

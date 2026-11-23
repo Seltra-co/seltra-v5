@@ -1,4 +1,4 @@
-// seltra-web/core/server/src/publish/snapshot.ts
+//seltra-web/core/server/src/publish/snapshot.ts
 import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -24,6 +24,7 @@ export class WorkspaceDurability {
   private timer?: NodeJS.Timeout;
   private readonly inFlight = new Map<string, Promise<void>>();
   private readonly lastPersistAt = new Map<string, number>();
+  private readonly lastAttemptAt = new Map<string, number>();
   constructor(
     private readonly config: ResolvedPublishConfig,
     private readonly store: R2ObjectStore | undefined,
@@ -38,9 +39,18 @@ export class WorkspaceDurability {
     if (!this.config.persistenceEnabled) return;
     this.timer = setInterval(() => {
       for (const runtime of listRuntimes()) {
-        const idle = Date.now() - runtime.touchedAt >= this.config.snapshotIdleSeconds * 1000;
-        const periodic = Date.now() - (this.lastPersistAt.get(runtime.workspaceKey) || 0) >= this.config.snapshotIntervalMinutes * 60_000;
-        if (idle || periodic) void this.persist(runtime, idle ? "idle" : "periodic").catch(() => undefined);
+        const key = runtime.workspaceKey;
+        const now = Date.now();
+        if (runtime.streamActiveSince && now - runtime.streamActiveSince < 20 * 60_000) continue;
+        if ((this.failures.get(key) ?? 0) >= 4) continue;
+        const last = this.lastAttemptAt.get(key);
+        if (last === undefined) { this.lastAttemptAt.set(key, now); continue; }
+        if (now - last < 5 * 60_000) continue;
+        const idle = now - runtime.touchedAt >= this.config.snapshotIdleSeconds * 1000;
+        const periodic = now - (this.lastPersistAt.get(key) ?? last) >= this.config.snapshotIntervalMinutes * 60_000;
+        if (!idle && !periodic) continue;
+        this.lastAttemptAt.set(key, now);
+        void this.persist(runtime, idle ? "idle" : "periodic").catch(() => undefined);
       }
     }, 60_000);
     this.timer.unref();
@@ -76,13 +86,15 @@ export class WorkspaceDurability {
       assertWithin(path.resolve(this.workspaceRoot, "ws", runtime.workspaceKey, "tmp"), backupPath);
       const savedApps: SnapshotApp[] = [];
       for (const app of child.apps) {
-        stage = "preview_probe";
-        const previewStatus = await probeWorkspacePreviewStatus(runtime, app.coreAppId, this.fetcher);
-        if (previewStatus !== 200) {
-          throw Object.assign(
-            new Error("The app preview is not ready for a complete save point."),
-            { code: "PREVIEW_NOT_READY" },
-          );
+        if (reason === "turn_end" || reason === "manual") {
+          stage = "preview_probe";
+          const previewStatus = await probeWorkspacePreviewStatus(runtime, app.coreAppId, this.fetcher);
+          if (previewStatus !== 200) {
+            throw Object.assign(
+              new Error("The app preview is not ready for a complete save point."),
+              { code: "PREVIEW_NOT_READY" },
+            );
+          }
         }
         stage = "repository_info";
         const metadata = await this.backend<BackendApp>("publish/repository-info", { userId: runtime.userId, workspaceKey: runtime.workspaceKey, coreAppId: app.coreAppId });
@@ -174,7 +186,8 @@ export class WorkspaceDurability {
       this.clearRetry(runtime.workspaceKey);
       console.info(JSON.stringify({ event: "workspace_persisted", reason, appCount: savedApps.length }));
     } catch (error) {
-      const code = (error as { code?: string }).code || "PERSISTENCE_FAILED";
+      const raw = error as { code?: unknown; name?: string };
+      const code = raw?.name === "TimeoutError" ? "BACKEND_TIMEOUT" : String(raw?.code ?? "PERSISTENCE_FAILED");
       console.error(JSON.stringify({ event: "workspace_persist_failed", stage, code }));
       await this.backend("workspace-persistence/transition", { userId: runtime.userId, workspaceKey: runtime.workspaceKey, operationId, status: "DEGRADED", errorCode: code }).catch(() => undefined);
       await this.recordDegraded(runtime, code);
@@ -305,10 +318,17 @@ export class WorkspaceDurability {
   }
 
   private async backend<T = unknown>(route: string, body: unknown): Promise<T> {
-    const response = await this.fetcher(`${this.backendUrl.replace(/\/+$/, "")}/api/v5/internal/core/${route}`, {
-      method: "POST", headers: { "content-type": "application/json", "x-core-service-secret": this.coreServiceSecret },
-      body: JSON.stringify(body), signal: AbortSignal.timeout(15_000),
-    });
+    let response: Response;
+    try {
+      response = await this.fetcher(`${this.backendUrl.replace(/\/+$/, "")}/api/v5/internal/core/${route}`, {
+        method: "POST", headers: { "content-type": "application/json", "x-core-service-secret": this.coreServiceSecret },
+        body: JSON.stringify(body), signal: AbortSignal.timeout(15_000),
+      });
+    } catch (error) {
+      throw Object.assign(new Error("Backend request failed."), {
+        code: error instanceof Error && error.name === "TimeoutError" ? "BACKEND_TIMEOUT" : "BACKEND_UNAVAILABLE",
+      });
+    }
     if (!response.ok) throw Object.assign(new Error("Backend did not accept the workspace durability update."), { code: response.status === 403 ? "BACKEND_REJECTED" : "BACKEND_UNAVAILABLE" });
     return await response.json() as T;
   }

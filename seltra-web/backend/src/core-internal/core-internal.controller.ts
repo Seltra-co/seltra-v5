@@ -1,5 +1,7 @@
+//seltra-web/backend/src/core-internal/core-internal.controller.ts
 import { BadRequestException, Body, Controller, Get, Param, Post, UseGuards } from '@nestjs/common'
-import { IsBoolean, IsDateString, IsEnum, IsIn, IsInt, IsObject, IsOptional, IsString, MaxLength, Min } from 'class-validator'
+import { Transform } from 'class-transformer'
+import { IsBoolean, IsDateString, IsEnum, IsIn, IsInt, IsObject, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator'
 import { ApiExcludeController } from '@nestjs/swagger'
 import { BuilderService } from '../builder/builder.service'
 import { CoreServiceGuard } from './core-service.guard'
@@ -19,6 +21,29 @@ class CoreUsageDto {
   @IsBoolean() cached!: boolean
   @IsBoolean() ok!: boolean
   @IsString() runId!: string
+}
+
+class CoreUsageReservationDto {
+  @IsUUID() reservationId!: string
+  @IsString() tenantId!: string
+  @IsString() workspaceId!: string
+  @IsString() userId!: string
+  @IsString() runId!: string
+  @IsIn(['reasoning', 'default', 'fast', 'vision', 'image']) role!: 'reasoning' | 'default' | 'fast' | 'vision' | 'image'
+  @IsInt() @Min(0) @Max(2_000_000) maxTokensIn!: number
+  @IsInt() @Min(0) @Max(2_000_000) maxTokensOut!: number
+}
+
+class CoreUsageSettlementDto {
+  @IsUUID() reservationId!: string
+  @IsString() tenantId!: string
+  @IsString() workspaceId!: string
+  @IsString() userId!: string
+  @IsIn(['reasoning', 'default', 'fast', 'vision', 'image']) role!: 'reasoning' | 'default' | 'fast' | 'vision' | 'image'
+  @IsInt() @Min(0) @Max(2_000_000) tokensIn!: number
+  @IsInt() @Min(0) @Max(2_000_000) tokensOut!: number
+  @IsOptional() @IsInt() @Min(0) @Max(2_000_000) cachedTokensIn?: number
+  @IsBoolean() ok!: boolean
 }
 
 class WsTicketDto {
@@ -166,14 +191,14 @@ class WorkspacePersistenceLatestDto {
   @IsString() workspaceKey!: string
 }
 
-class WorkspacePersistenceTransitionDto extends WorkspacePersistenceIdentityDto {
+export class WorkspacePersistenceTransitionDto extends WorkspacePersistenceIdentityDto {
   @IsIn(['SOURCE_VERIFIED', 'SNAPSHOT_VERIFIED', 'SAFE_TO_DESTROY', 'DEGRADED']) status!: 'SOURCE_VERIFIED' | 'SNAPSHOT_VERIFIED' | 'SAFE_TO_DESTROY' | 'DEGRADED'
   @IsOptional() @IsObject() githubRevisions?: Record<string, string>
   @IsOptional() @IsString() snapshotVersion?: string
   @IsOptional() @IsString() manifestKey?: string
   @IsOptional() @IsString() bundleKey?: string
   @IsOptional() @IsString() bundleSha256?: string
-  @IsOptional() @IsString() errorCode?: string
+  @IsOptional() @Transform(({ value }) => (value == null ? undefined : String(value))) @IsString() errorCode?: string
 }
 
 @ApiExcludeController()
@@ -211,6 +236,16 @@ export class CoreInternalController {
   @Post('usage')
   usage(@Body() body: CoreUsageDto) {
     return this.builder.reportUsage(body)
+  }
+
+  @Post('usage/reserve')
+  reserveUsage(@Body() body: CoreUsageReservationDto) {
+    return this.builder.reserveCoreUsage(body)
+  }
+
+  @Post('usage/settle')
+  settleUsage(@Body() body: CoreUsageSettlementDto) {
+    return this.builder.settleCoreUsage(body)
   }
 
   @Post('ws-ticket/redeem')

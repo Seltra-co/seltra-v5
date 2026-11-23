@@ -1,3 +1,4 @@
+//core/server/src/config.ts
 import { z } from "zod";
 import { createPrivateKey } from "node:crypto";
 import os from "node:os";
@@ -16,6 +17,7 @@ const schema = z.object({
   CORE_SERVICE_SECRET: z.string().min(32),
   NEST_INTERNAL_URL: z.string().url(),
   EXECUTION_PROVIDER: z.enum(["cloudflare", "host"]).default("cloudflare"),
+  WORKSPACE_FILE_SYNC_MODE: z.enum(["off", "final", "live"]).default("final"),
   SANDBOX_GATEWAY_URL: z.string().url().optional(),
   SANDBOX_GATEWAY_SIGNING_SECRET: z.string().optional(),
   CORE_PUBLIC_URL: z.string().url().optional(),

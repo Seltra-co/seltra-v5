@@ -1,3 +1,4 @@
+//seltra-web/core/src/pro/main/ipc/handlers/themes_handlers.ts
 import { createLoggedHandler } from "../../../../ipc/handlers/safe_handle";
 import log from "electron-log";
 import path from "path";

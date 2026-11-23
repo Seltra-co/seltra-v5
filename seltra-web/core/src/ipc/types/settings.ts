@@ -8,6 +8,20 @@ export const ProviderApiKeyValidationProviderSchema = z.enum([
   "auto",
 ]);
 
+export const WebAdvancedSettingsSchema = z.object({
+  enableSandboxScriptExecution: z.boolean(),
+  blockUnsafeNpmPackages: z.boolean(),
+  autoApproveNonSchemaSql: z.boolean(),
+});
+
+export const WebAdvancedSettingsPatchSchema =
+  WebAdvancedSettingsSchema.partial().strict();
+
+export type WebAdvancedSettings = z.infer<typeof WebAdvancedSettingsSchema>;
+export type WebAdvancedSettingsPatch = z.infer<
+  typeof WebAdvancedSettingsPatchSchema
+>;
+
 // =============================================================================
 // Settings Contracts
 // =============================================================================
@@ -77,6 +91,18 @@ export const settingsContracts = {
     channel: "set-user-settings",
     input: UserSettingsSchema.partial(),
     output: UserSettingsSchema,
+  }),
+
+  getWebAdvancedSettings: defineContract({
+    channel: "get-web-advanced-settings",
+    input: z.void(),
+    output: WebAdvancedSettingsSchema,
+  }),
+
+  setWebAdvancedSettings: defineContract({
+    channel: "set-web-advanced-settings",
+    input: WebAdvancedSettingsPatchSchema,
+    output: WebAdvancedSettingsSchema,
   }),
 
   /**

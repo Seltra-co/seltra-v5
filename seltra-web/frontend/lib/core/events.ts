@@ -1,4 +1,7 @@
 import type { CoreClient } from './client'
+import { createCoreFrameRingBuffer, isKnownCoreChannel, parseCoreEventFrame } from './core-event.mjs'
+import { isSilentCoreChannel } from './core-silent-channels.mjs'
+import { connectionFailureMessage, isAccessDeniedError, isPermanentConnectionError } from './core-connection-errors.mjs'
 
 export class CoreEvents {
   private socket?: WebSocket
@@ -13,16 +16,22 @@ export class CoreEvents {
   private generation = 0
   private listenersAttached = false
   private authFailureCount = 0
+  // Set when the Backend/Core rejected this project permanently (404, repeated
+  // 401/403). Focus/online events must not restart the loop; only an explicit
+  // retryNow() from the UI clears it.
+  private permanentFailure = false
+  private readonly frameDiagnostics = createCoreFrameRingBuffer(50)
   private readonly resumeOnFocus = () => {
-    if (document.visibilityState === 'visible') this.retryNow()
+    if (!this.permanentFailure && document.visibilityState === 'visible') this.retryNow()
   }
 
   constructor(
     private readonly client: CoreClient,
-    private readonly onFrame: (frame: { channel: string; payload: unknown }) => void,
+    private readonly onFrame: (frame: { channel?: string; payload: unknown }) => void,
     private readonly onStatus: (connected: boolean) => void,
     private readonly onError: (message: string) => void = () => undefined,
     private readonly beforeConnect?: () => Promise<void>,
+    private readonly onFrameReceived: () => void = () => undefined,
   ) {}
 
   connect() {
@@ -40,6 +49,8 @@ export class CoreEvents {
 
   retryNow() {
     if (this.socket?.readyState === WebSocket.OPEN || this.socket?.readyState === WebSocket.CONNECTING) return
+    this.permanentFailure = false
+    this.authFailureCount = 0
     this.generation += 1
     if (this.timer) window.clearTimeout(this.timer)
     this.timer = undefined
@@ -92,18 +103,25 @@ export class CoreEvents {
       this.socket = socket
       socket.onmessage = async (event) => {
         if (generation !== this.generation) return
+        let source = ''
+        let diagnosticRecorded = false
         try {
-          let source: string
+          this.onFrameReceived()
           if (typeof event.data === 'string') source = event.data
           else if (event.data instanceof Blob) source = await event.data.text()
           else if (event.data instanceof ArrayBuffer) source = new TextDecoder().decode(event.data)
           else if (ArrayBuffer.isView(event.data)) source = new TextDecoder().decode(event.data)
           else throw new Error(`Unsupported websocket frame: ${Object.prototype.toString.call(event.data)}`)
-          const frame = JSON.parse(source) as { channel?: string; payload?: unknown }
-          if (frame.channel) {
-            this.lastEventId = (frame.payload as { cursor?: string } | null)?.cursor ?? this.lastEventId
-            this.onFrame({ channel: frame.channel, payload: frame.payload })
-            if (frame.channel === 'web:session') {
+          const { channel, payload } = parseCoreEventFrame(source)
+          this.frameDiagnostics.push(source, channel)
+          diagnosticRecorded = true
+          if (channel) {
+            if (!isKnownCoreChannel(channel) && !isSilentCoreChannel(channel, payload) && process.env.NODE_ENV !== 'production') {
+              console.warn('[core-events] Received an unhandled Core channel', { channel })
+            }
+            this.lastEventId = (payload as { cursor?: string } | null)?.cursor ?? this.lastEventId
+            this.onFrame({ channel, payload })
+            if (channel === 'web:session') {
               this.onStatus(true)
               this.onError('')
               this.reconnectStartedAt = Date.now()
@@ -114,8 +132,17 @@ export class CoreEvents {
                 if (generation === this.generation && socket.readyState === WebSocket.OPEN) this.retry = 500
               }, 30_000)
             }
+          } else {
+            if (process.env.NODE_ENV !== 'production') {
+              console.warn('[core-events] Received a frame without a channel')
+            }
+            this.onFrame({ payload })
           }
-        } catch {
+        } catch (error) {
+          if (source && !diagnosticRecorded) {
+            this.frameDiagnostics.push(source, undefined)
+          }
+          console.warn('[core-events] Could not process WebSocket frame', error)
           socket.close(1011, 'Invalid event frame')
         }
       }
@@ -140,11 +167,13 @@ export class CoreEvents {
           return
         }
         this.stopped = true
+        this.permanentFailure = true
         this.onError(connectionFailureMessage(error))
         return
       }
       if (isPermanentConnectionError(error)) {
         this.stopped = true
+        this.permanentFailure = true
         this.onError(connectionFailureMessage(error))
       } else if (!this.stopped) this.scheduleRetry()
     } finally {
@@ -169,6 +198,10 @@ export class CoreEvents {
     if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify({ channel, payload }))
   }
 
+  getFrameDiagnostics() {
+    return this.frameDiagnostics.snapshot()
+  }
+
   close() {
     this.generation += 1
     this.stopped = true
@@ -186,40 +219,4 @@ export class CoreEvents {
     }
   }
 
-}
-
-function isAccessDeniedError(error: unknown): boolean {
-  if (!error || typeof error !== 'object') return false
-  const failure = error as { status?: unknown; code?: unknown }
-  const status = typeof failure.status === 'number' ? failure.status : undefined
-  const code = typeof failure.code === 'string' ? failure.code.toUpperCase() : ''
-  return status === 401 || status === 403 || code === 'AUTH_REQUIRED' || code === 'UNAUTHORIZED'
-}
-
-function isPermanentConnectionError(error: unknown): boolean {
-  if (!error || typeof error !== 'object') return false
-  const failure = error as { status?: unknown; code?: unknown }
-  const status = typeof failure.status === 'number' ? failure.status : undefined
-  const code = typeof failure.code === 'string' ? failure.code.toUpperCase() : ''
-  return Boolean(
-    (status !== undefined && [400, 404, 410].includes(status)) ||
-    [
-      'APP_NOT_FOUND',
-      'INVALID_REQUEST',
-      'MANIFEST_NOT_VERIFIED',
-      'WORKSPACE_DESTROYED',
-      'WORKSPACE_KEY_MISMATCH',
-      'WORKSPACE_OWNER_MISMATCH',
-      'WORKSPACE_RESTORE_FAILED',
-      'STORE_SLUG_MISMATCH',
-    ].includes(code),
-  )
-}
-
-function connectionFailureMessage(error: unknown): string {
-  const failure = error && typeof error === 'object' ? error as { status?: unknown } : {}
-  if (failure.status === 401 || failure.status === 403) {
-    return 'You no longer have access to this project. Sign in again or contact support.'
-  }
-  return 'Seltra could not safely restore this project. Your saved work has been kept. Retry or contact support.'
 }

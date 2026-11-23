@@ -29,7 +29,7 @@ import {
 import { isWebChannelAllowed } from "../../src/web/channel_policy.js";
 import { isPrimaryGatewayHost } from "../../src/web/primary_gateway_host.js";
 import { rewritePreviewUrls } from "../../src/web/preview_urls.js";
-import { WorkspaceSupervisor, type WorkspaceRuntime } from "./workspace_supervisor.js";
+import { WorkspaceSupervisor, type WorkspaceRuntime, withTimeout } from "./workspace_supervisor.js";
 import { browserPreviewProbeUrl } from "./preview_probe.js";
 import { previewProxyOptions } from "./preview_proxy_options.js";
 import { frameAncestors as buildFrameAncestors } from "./frame_ancestors.js";
@@ -47,11 +47,16 @@ import { WorkspaceDurability } from "./publish/snapshot.js";
 import { EditLeaseClient } from "./publish/edit_lease.js";
 import { VercelPublisher } from "./publish/vercel.js";
 import { PublishOrchestrator } from "./publish/orchestrator.js";
-import { resolvePromptIntent } from "./prompt_intent.js";
-import { WorkspaceSyncState } from "./workspace_sync.js";
+import { resolvePromptIntentWithStatus } from "./prompt_intent.js";
+import { WorkspaceFileSyncQueue, WorkspaceSyncState, workspaceFileHashes, type WorkspaceSyncHash } from "./workspace_sync.js";
+import {
+  WEBSOCKET_HEARTBEAT_INTERVAL_MS,
+  WebSocketLiveness,
+} from "./websocket_liveness.js";
 import { probeWorkspacePreviewStatus } from "./publish/preview_probe.js";
 
 const encoder = new TextEncoder();
+const SCAFFOLD_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../scaffold");
 // Chat attachments are sent as base64 in the distributed-machine intent.
 // The UI permits 25 MiB of source files, which expands to ~33.4 MiB on the
 // wire before the prompt and RPC envelope are added.
@@ -61,6 +66,11 @@ const MAX_RPC_WEBSOCKET_PAYLOAD_BYTES = 1024 * 1024;
 const MAX_MODEL_BODY_BYTES = 10 * 1024 * 1024;
 const MAX_WORKSPACE_SYNC_BODY_BYTES = 10 * 1024 * 1024;
 const WS_TICKET_REDEEM_TIMEOUT_MS = 15_000;
+const WORKSPACE_RUNTIME_START_TIMEOUT_MS = 180_000;
+const CREDIT_ROLES = ["reasoning", "default", "fast", "vision", "image"] as const;
+type CreditRole = typeof CREDIT_ROLES[number];
+const creditRoleForGateway = (role: string): CreditRole =>
+  CREDIT_ROLES.find((candidate) => candidate === role) ?? "default";
 const WORKSPACE_SYNC_IGNORED_NAMES = new Set([
   ".git",
   ".next",
@@ -72,6 +82,33 @@ const WORKSPACE_SYNC_IGNORED_NAMES = new Set([
   "temp",
   "userdata",
 ]);
+
+function requestedSupervisorRoute(channel: string, body: Uint8Array): "planner" | "builder" | undefined {
+  if (channel !== "distributed-machine:dispatch") return undefined;
+  try {
+    const request: unknown = JSON.parse(Buffer.from(body).toString("utf8"));
+    if (!request || typeof request !== "object") return undefined;
+    const args = (request as Record<string, unknown>).args;
+    if (!Array.isArray(args) || !args[0] || typeof args[0] !== "object") return undefined;
+    const command = args[0] as Record<string, unknown>;
+    if (command.machineId !== "chat_stream" || !command.encodedEvent || typeof command.encodedEvent !== "object") return undefined;
+    const event = command.encodedEvent as Record<string, unknown>;
+    if (event.type !== "SUBMIT" || !event.intent || typeof event.intent !== "object") return undefined;
+    return (event.intent as Record<string, unknown>).requestedChatMode === "build" ? "builder" : "planner";
+  } catch {
+    return undefined;
+  }
+}
+
+function isAcceptedDispatchReceipt(value: unknown): boolean {
+  if (!value || typeof value !== "object") return false;
+  let result = value as Record<string, unknown>;
+  if (result.__dyadIpcEnvelope === "dyad-ipc-envelope-v1") {
+    if (result.ok !== true || !result.value || typeof result.value !== "object") return false;
+    result = result.value as Record<string, unknown>;
+  }
+  return result.kind === "applied" || result.kind === "replayed";
+}
 
 function isWorkspaceSyncPathAllowed(relativePath: string): boolean {
   const normalized = relativePath.replaceAll("\\", "/");
@@ -90,10 +127,6 @@ function isWorkspaceSyncPathAllowed(relativePath: string): boolean {
       !/\.(?:key|pem|p12|pfx)$/i.test(name) &&
       !/^(?:credentials|service-account)(?:\.|$)/i.test(name);
   });
-}
-
-function isRasterImagePath(relativePath: string): boolean {
-  return /\.(?:png|jpe?g|webp|gif|avif)$/i.test(relativePath);
 }
 
 type SessionClaims = { sub: string; email: string; workspaceId: string; creditWorkspaceId?: string; coreWorkspaceKey: string; storeSlug: string; plan: string };
@@ -117,9 +150,9 @@ type BudgetState = {
 };
 type EventSession = { userId: string; workspaceId: string; browser: WebSocket; runtime: WebSocket };
 // A workspace may have more than one browser/RPC socket. Share one durable
-// file snapshot sync across those sockets to avoid duplicate blob inserts and
-// connection-pool pressure. The periodic sync will pick up edits made mid-run.
-const workspaceFileSyncs = new Map<string, Promise<{ verified: boolean }>>();
+// final snapshot sync across those sockets to avoid duplicate blob inserts and
+// connection-pool pressure.
+const workspaceFileSyncQueue = new WorkspaceFileSyncQueue();
 const workspaceSyncStates = new Map<string, WorkspaceSyncState>();
 
 function workspaceSyncState(workspaceId: string): WorkspaceSyncState {
@@ -136,17 +169,15 @@ async function syncWorkspaceFileBatches(
   claims: Pick<SessionClaims, "workspaceId" | "creditWorkspaceId">,
   files: Array<{ path: string; content: string }>,
   appId?: number,
+  manifestFiles: WorkspaceSyncHash[] = [...workspaceFileHashes(files)].map(([filePath, sha256]) => ({ path: filePath, sha256 })),
+  scaffoldFiles: WorkspaceSyncHash[] = [],
+  deletedPaths: string[] = [],
 ): Promise<{ verified: boolean }> {
-  const key = `${claims.workspaceId}:${appId ?? "all"}`;
-  const active = workspaceFileSyncs.get(key);
-  if (active) return active;
-  const operation = performWorkspaceFileBatches(config, claims, files, appId);
-  workspaceFileSyncs.set(key, operation);
-  try {
-    return await operation;
-  } finally {
-    if (workspaceFileSyncs.get(key) === operation) workspaceFileSyncs.delete(key);
-  }
+  return workspaceFileSyncQueue.run(
+    claims.workspaceId,
+    appId === undefined ? "all" : `app:${appId}`,
+    () => performWorkspaceFileBatches(config, claims, files, appId, manifestFiles, scaffoldFiles, deletedPaths),
+  );
 }
 
 async function performWorkspaceFileBatches(
@@ -154,16 +185,25 @@ async function performWorkspaceFileBatches(
   claims: Pick<SessionClaims, "workspaceId" | "creditWorkspaceId">,
   files: Array<{ path: string; content: string }>,
   appId?: number,
+  manifestFiles: WorkspaceSyncHash[] = [...workspaceFileHashes(files)].map(([filePath, sha256]) => ({ path: filePath, sha256 })),
+  scaffoldFiles: WorkspaceSyncHash[] = [],
+  deletedPaths: string[] = [],
 ): Promise<{ verified: boolean }> {
+  const commonBody = {
+    tenantId: claims.workspaceId,
+    workspaceId: claims.creditWorkspaceId ?? claims.workspaceId,
+    ...(appId ? { coreAppId: appId } : {}),
+    ...(scaffoldFiles.length ? { scaffoldFiles } : {}),
+  };
   const batches: Array<Array<{ path: string; content: string }>> = [];
   let batch: Array<{ path: string; content: string }> = [];
   for (const file of files) {
     const candidate = [...batch, file];
-    const body = JSON.stringify({ tenantId: claims.workspaceId, workspaceId: claims.creditWorkspaceId ?? claims.workspaceId, ...(appId ? { coreAppId: appId } : {}), files: candidate });
+    const body = JSON.stringify({ ...commonBody, files: candidate });
     if (Buffer.byteLength(body, "utf8") > MAX_WORKSPACE_SYNC_BODY_BYTES) {
       if (batch.length) batches.push(batch);
       batch = [file];
-      const singleFileBody = JSON.stringify({ tenantId: claims.workspaceId, workspaceId: claims.creditWorkspaceId ?? claims.workspaceId, ...(appId ? { coreAppId: appId } : {}), files: batch });
+      const singleFileBody = JSON.stringify({ ...commonBody, files: batch });
       if (Buffer.byteLength(singleFileBody, "utf8") > MAX_WORKSPACE_SYNC_BODY_BYTES) {
         batch = [];
         throw Object.assign(new Error("Workspace file exceeds the sync request limit."), { code: "file_exceeds_sync_payload_limit" });
@@ -172,29 +212,34 @@ async function performWorkspaceFileBatches(
       batch = candidate;
     }
   }
-  if (batch.length || batches.length === 0) batches.push(batch);
+  if (batch.length) batches.push(batch);
+  if (batches.length === 0 && deletedPaths.length) batches.push([]);
 
-  for (const filesBatch of batches) {
+  for (const [index, filesBatch] of batches.entries()) {
+    const deleteBatch = index === 0 ? deletedPaths : [];
+    const body = JSON.stringify({
+      ...commonBody,
+      files: filesBatch,
+      ...(deleteBatch.length ? { deletePaths: deleteBatch } : {}),
+    });
+    if (Buffer.byteLength(body, "utf8") > MAX_WORKSPACE_SYNC_BODY_BYTES) {
+      throw Object.assign(new Error("Workspace sync metadata exceeds the request limit."), { code: "workspace_sync_payload_limit" });
+    }
     const response = await fetch(`${config.NEST_INTERNAL_URL.replace(/\/+$/, "")}/api/v5/builder/workspace/files-sync`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-core-service-secret": config.CORE_SERVICE_SECRET },
-      body: JSON.stringify({ tenantId: claims.workspaceId, workspaceId: claims.creditWorkspaceId ?? claims.workspaceId, ...(appId ? { coreAppId: appId } : {}), files: filesBatch }),
+      body,
       signal: AbortSignal.timeout(15_000),
     });
     if (!response.ok) {
       throw Object.assign(new Error("Backend rejected workspace file sync."), { code: "files_sync_rejected", status: response.status });
     }
   }
-  const verifiedFiles = files.filter((file) => file.content.startsWith("base64:") || !file.content.includes("\0")).map((file) => {
-    const bytes = file.content.startsWith("base64:")
-      ? Buffer.from(file.content.slice(7), "base64")
-      : Buffer.from(file.content, "utf8");
-    return { path: file.path.replaceAll("\\", "/"), sha256: createHash("sha256").update(bytes).digest("hex") };
-  });
+  const verifiedFiles = manifestFiles.map((file) => ({ path: file.path.replaceAll("\\", "/"), sha256: file.sha256 }));
   const verification = await fetch(`${config.NEST_INTERNAL_URL.replace(/\/+$/, "")}/api/v5/builder/workspace/files-verify`, {
     method: "POST",
     headers: { "content-type": "application/json", "x-core-service-secret": config.CORE_SERVICE_SECRET },
-    body: JSON.stringify({ tenantId: claims.workspaceId, files: verifiedFiles }),
+    body: JSON.stringify({ tenantId: claims.workspaceId, files: verifiedFiles, scaffoldFiles }),
     signal: AbortSignal.timeout(15_000),
   });
   if (!verification.ok) {
@@ -218,21 +263,33 @@ async function syncWorkspaceAppsNow(
 ): Promise<import("./workspace_sync.js").WorkspaceSyncResult> {
   const startedAt = Date.now();
   const operationId = randomUUID();
-  console.info(JSON.stringify({
-    event: "workspace_sync_started",
-    timestamp: new Date(startedAt).toISOString(),
-    operationId,
-    stage: "workspace_sync",
-    tenantId: claims.workspaceId,
-    workspaceKey: claims.coreWorkspaceKey,
-    ...(runId ? { runId } : {}),
-    ...(traceId ? { traceId } : {}),
-  }));
   return workspaceSyncState(claims.workspaceId).synchronize({
     appsRoot: path.resolve(config.WORKSPACE_ROOT, "ws", claims.coreWorkspaceKey, "apps"),
+    scaffoldRoot: SCAFFOLD_ROOT,
+    onStart: () => console.info(JSON.stringify({
+      event: "workspace_sync_started",
+      timestamp: new Date(startedAt).toISOString(),
+      operationId,
+      stage: "workspace_sync",
+      tenantId: claims.workspaceId,
+      workspaceKey: claims.coreWorkspaceKey,
+      ...(runId ? { runId } : {}),
+      ...(traceId ? { traceId } : {}),
+    })),
+    onCoalesced: () => console.info(JSON.stringify({
+      event: "workspace_sync_coalesced",
+      timestamp: new Date().toISOString(),
+      requestId: operationId,
+      stage: "workspace_sync",
+      tenantId: claims.workspaceId,
+      workspaceKey: claims.coreWorkspaceKey,
+      ...(runId ? { runId } : {}),
+      ...(traceId ? { traceId } : {}),
+    })),
     syncFromExecution: runtime.syncFromExecution,
     isAllowed: isWorkspaceSyncPathAllowed,
-    syncBackend: (files) => syncWorkspaceFileBatches(config, claims, files),
+    syncBackend: (changedFiles, manifest, scaffoldFiles, deletedPaths) =>
+      syncWorkspaceFileBatches(config, claims, changedFiles, undefined, manifest, scaffoldFiles, deletedPaths),
     forceVerify,
     onFailure: (reasonCode, error) => console.error(JSON.stringify({
       event: "workspace_sync_failed",
@@ -771,6 +828,44 @@ async function main(): Promise<void> {
     if (!result.ok) throw new HttpError(result.status, typeof body.code === "string" ? body.code : "BACKEND_REJECTED", typeof body.message === "string" ? body.message : "Backend rejected the request.");
     return body as T;
   };
+  const publishBillingRequest = async <T>(route: string, payload: Record<string, unknown>): Promise<T> => {
+    let lastError: unknown;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        return await publishBackend<T>(route, payload);
+      } catch (error) {
+        lastError = error;
+        if (error instanceof HttpError && error.status < 500) throw error;
+        if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 150 * (attempt + 1)));
+      }
+    }
+    throw lastError;
+  };
+  const releaseUnconfirmedUsageReservation = async (reservation: {
+    reservationId: string;
+    tenantId: string;
+    workspaceId: string;
+    userId: string;
+    role: CreditRole;
+  }): Promise<void> => {
+    try {
+      await publishBillingRequest("usage/settle", {
+        ...reservation,
+        tokensIn: 0,
+        tokensOut: 0,
+        ok: false,
+      });
+    } catch (error) {
+      if (error instanceof HttpError && error.status === 404) return;
+      console.error(JSON.stringify({
+        event: "usage_reservation_release_pending",
+        reservationId: reservation.reservationId,
+        workspaceId: reservation.tenantId,
+        code: error instanceof HttpError ? error.code : "USAGE_RELEASE_UNAVAILABLE",
+        status: error instanceof HttpError ? error.status : undefined,
+      }));
+    }
+  };
   const supervisor = new WorkspaceSupervisor({
     root: runtimeRoot,
     dataRoot: path.resolve(config.WORKSPACE_ROOT),
@@ -796,9 +891,11 @@ async function main(): Promise<void> {
   const entitlementCache = new Map<string, { expiresAt: number; active: boolean; reason?: string; engineApiKey: string }>();
   type EntitlementEntry = { expiresAt: number; active: boolean; reason?: string; engineApiKey: string };
   const entitlementInflight = new Map<string, Promise<EntitlementEntry>>();
-  const ENTITLEMENT_STALE_GRACE_MS = 10 * 60_000;
+  const ENTITLEMENT_TTL_MS = 60_000;
   const BUILDER_SESSION_MAX_AGE_MS = 20 * 60_000;
   const destroyingWorkspaceKeys = new Map<string, number>();
+  const revokedWorkspaces = new Map<string, number>();
+  const knownWorkspaces = new Set<string>();
   const sessionOwners = new Map<string, SessionClaims>();
   const modelTokens = new Map<string, SessionClaims>();
   const inflightModelCalls = new Map<string, Set<AbortController>>();
@@ -1071,7 +1168,11 @@ async function main(): Promise<void> {
         !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(payload.storeSlug) || typeof payload.plan !== "string") return null;
       const claims = payload as SessionClaims;
       await assertEntitlement(claims, true);
-      await store.getOrCreateWorkspace(claims.sub, claims.workspaceId, claims.email);
+      const workspaceKey = `${claims.sub}:${claims.workspaceId}`;
+      if (!knownWorkspaces.has(workspaceKey)) {
+        await store.getOrCreateWorkspace(claims.sub, claims.workspaceId, claims.email);
+        knownWorkspaces.add(workspaceKey);
+      }
       return claims;
     } catch (error) {
       // Preserve typed entitlement failures such as CREDITS_EXHAUSTED instead
@@ -1114,33 +1215,31 @@ async function main(): Promise<void> {
       throw new HttpError(403, "WORKSPACE_FORBIDDEN", "Builder token does not match this workspace.");
     if (typeof entitlement.engineApiKey !== "string" || !/^sk_seltra_[A-Za-z0-9_-]{40,}$/.test(entitlement.engineApiKey))
       throw new HttpError(503, "ENGINE_KEY_UNAVAILABLE", "A workspace-scoped Seltra Engine key is unavailable.");
-    return { active: entitlement.active === true, reason: entitlement.reason, engineApiKey: entitlement.engineApiKey, expiresAt: Date.now() + 60_000 };
+    return { active: entitlement.active === true, reason: entitlement.reason, engineApiKey: entitlement.engineApiKey, expiresAt: Date.now() + ENTITLEMENT_TTL_MS };
   }
 
   async function assertEntitlement(claims: SessionClaims, allowExhausted = false) {
+    const revokedUntil = revokedWorkspaces.get(claims.workspaceId);
+    if (revokedUntil && revokedUntil > Date.now()) {
+      throw new HttpError(403, "WORKSPACE_INACTIVE", "Builder access is not active for this workspace.");
+    }
+    if (revokedUntil) revokedWorkspaces.delete(claims.workspaceId);
     const destroyUntil = destroyingWorkspaceKeys.get(claims.coreWorkspaceKey);
     if (destroyUntil && destroyUntil > Date.now()) {
       throw new HttpError(410, "WORKSPACE_DESTROYED", "This project is being deleted.");
     }
     if (destroyUntil) destroyingWorkspaceKeys.delete(claims.coreWorkspaceKey);
+    const now = Date.now();
     const cached = entitlementCache.get(claims.workspaceId);
-    let result: EntitlementEntry | undefined = cached && cached.expiresAt > Date.now() ? cached : undefined;
+    let result: EntitlementEntry | undefined = cached && cached.expiresAt > now ? cached : undefined;
     if (!result) {
       let pending = entitlementInflight.get(claims.workspaceId);
       if (!pending) {
         pending = fetchEntitlement(claims).finally(() => entitlementInflight.delete(claims.workspaceId));
         entitlementInflight.set(claims.workspaceId, pending);
       }
-      try {
-        result = await pending;
-        entitlementCache.set(claims.workspaceId, result);
-      } catch (error) {
-        const transient = error instanceof HttpError && error.code === "ENTITLEMENT_UNAVAILABLE";
-        if (transient && cached?.active && Date.now() - cached.expiresAt < ENTITLEMENT_STALE_GRACE_MS) {
-          console.warn(JSON.stringify({ event: "entitlement_stale_served", tenantId: claims.workspaceId }));
-          result = cached;
-        } else throw error;
-      }
+      result = await pending;
+      entitlementCache.set(claims.workspaceId, result);
     }
     if (result.reason === "credits_exhausted" && !allowExhausted)
         throw new HttpError(402, "CREDITS_EXHAUSTED", "Seltra daily account token allowance is used. Your project and saved changes are safe; credits are shared across your projects and reset at midnight UTC.");
@@ -1148,6 +1247,17 @@ async function main(): Promise<void> {
       throw new HttpError(403, "WORKSPACE_INACTIVE", "Builder access is not active for this workspace.");
     }
     return { engineApiKey: result.engineApiKey };
+  }
+
+  function updateEntitlementBalance(workspaceId: string, balance: number): void {
+    const cached = entitlementCache.get(workspaceId);
+    if (!cached) return;
+    entitlementCache.set(workspaceId, {
+      ...cached,
+      active: balance > 0,
+      reason: balance > 0 ? undefined : "credits_exhausted",
+      expiresAt: Date.now() + ENTITLEMENT_TTL_MS,
+    });
   }
 
   async function runtimeFor(claims: Pick<SessionClaims, "sub" | "email" | "plan" | "workspaceId" | "creditWorkspaceId" | "coreWorkspaceKey" | "storeSlug">, caller = 'gateway_request', traceId?: string, intent: 'user_send' | 'user_approve' | 'preview_open' | 'restore' | 'e2e' = 'user_send'): Promise<WorkspaceRuntime> {
@@ -1703,6 +1813,43 @@ async function main(): Promise<void> {
       );
       return;
     }
+    const usageReservationId = randomUUID();
+    const usageRole = creditRoleForGateway(mapping.role);
+    const usageReservation = {
+      reservationId: usageReservationId,
+      tenantId: claimsWorkspace,
+      workspaceId: modelClaims.creditWorkspaceId ?? claimsWorkspace,
+      userId: modelClaims.sub,
+      role: usageRole,
+    };
+    let reservation: { balance: number };
+    try {
+      reservation = await publishBillingRequest<{ balance: number }>("usage/reserve", {
+        ...usageReservation,
+        runId,
+        maxTokensIn: inputTokensEstimate + contextSafetyMargin,
+        maxTokensOut: Number(body.max_tokens),
+      });
+      if (!Number.isSafeInteger(reservation.balance) || reservation.balance < 0) {
+        throw new HttpError(503, "USAGE_RESERVATION_UNAVAILABLE", "Usage could not be reserved.");
+      }
+    } catch (error) {
+      if (!(error instanceof HttpError && error.status < 500)) {
+        await releaseUnconfirmedUsageReservation(usageReservation);
+      }
+      const status = error instanceof HttpError && error.status < 500 ? error.status : 503;
+      const code = error instanceof HttpError ? error.code : "USAGE_RESERVATION_UNAVAILABLE";
+      openAiError(
+        response,
+        status,
+        code,
+        status === 402
+          ? "Your Seltra account has insufficient credits for this request."
+          : "Usage could not be reserved, so the model request was not sent. Please retry.",
+      );
+      return;
+    }
+    updateEntitlementBalance(claimsWorkspace, reservation.balance);
     const statefulBucket = bucket;
     bucket.requests++;
     state.day.requests++;
@@ -1731,6 +1878,7 @@ async function main(): Promise<void> {
     let cachedInputTokens = 0;
     let estimated = true;
     let succeeded = false;
+    let providerAccepted = false;
     let errorClass: string | undefined;
     let upstreamResponse: Response | undefined;
     let usedModel = mapping.model;
@@ -1898,6 +2046,7 @@ async function main(): Promise<void> {
       }
       if (!upstreamResponse)
         throw lastError ?? new Error("Model provider did not respond.");
+      providerAccepted = true;
       const upstreamUsage = (value: unknown) => {
         if (!value || typeof value !== "object") return;
         const usage = (value as { usage?: Record<string, unknown> }).usage;
@@ -2036,17 +2185,36 @@ async function main(): Promise<void> {
         estimated,
         createdAt: new Date().toISOString(),
       };
-      await store.appendUsage(usage).catch(() => undefined);
-      await fetch(`${config.NEST_INTERNAL_URL.replace(/\/+$/, "")}/api/v5/internal/core/usage`, {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-core-service-secret": config.CORE_SERVICE_SECRET },
-        body: JSON.stringify({ tenantId: claimsWorkspace, workspaceId: modelClaims.creditWorkspaceId ?? claimsWorkspace, userId: modelClaims.sub, role: mapping.role, model: usedModel, tokensIn: inputTokens, tokensOut: outputTokens, cached: cachedInputTokens > 0, ok: succeeded, runId }),
-        signal: AbortSignal.timeout(5_000),
-      }).then((result) => {
-        if (!result.ok) console.error(JSON.stringify({ event: "usage_report_failed", status: result.status }));
-      }).catch(() => console.error(JSON.stringify({ event: "usage_report_failed" })));
-      // The next model request must observe the just-committed account balance.
-      entitlementCache.delete(claimsWorkspace);
+      try {
+        await store.appendUsage(usage);
+      } catch {
+        console.error(JSON.stringify({ event: "usage_audit_append_failed", requestId, workspaceId: claimsWorkspace }));
+      }
+      try {
+        const settlement = await publishBillingRequest<{ recorded: boolean; balance: number }>("usage/settle", {
+          reservationId: usageReservationId,
+          tenantId: claimsWorkspace,
+          workspaceId: modelClaims.creditWorkspaceId ?? claimsWorkspace,
+          userId: modelClaims.sub,
+          role: usageRole,
+          tokensIn: inputTokens,
+          tokensOut: outputTokens,
+          ok: providerAccepted,
+        });
+        if (settlement.recorded !== true || !Number.isSafeInteger(settlement.balance) || settlement.balance < 0) {
+          throw new HttpError(503, "USAGE_SETTLEMENT_UNAVAILABLE", "Usage settlement response was invalid.");
+        }
+        updateEntitlementBalance(claimsWorkspace, settlement.balance);
+      } catch (error) {
+        console.error(JSON.stringify({
+          event: "usage_settlement_pending",
+          requestId,
+          reservationId: usageReservationId,
+          workspaceId: claimsWorkspace,
+          code: error instanceof HttpError ? error.code : "USAGE_SETTLEMENT_UNAVAILABLE",
+          status: error instanceof HttpError ? error.status : undefined,
+        }));
+      }
     }
   }
 
@@ -2099,6 +2267,34 @@ async function main(): Promise<void> {
 
     const runIdHeader = request.headers["x-seltra-run-id"];
     const runId = typeof runIdHeader === "string" && runIdHeader.length <= 128 ? runIdHeader : modelClaims.workspaceId + "-" + utcDay();
+    const usageReservationId = randomUUID();
+    const imageInputTokens = tokenCount(body.prompt);
+    const usageReservation = {
+      reservationId: usageReservationId,
+      tenantId: modelClaims.workspaceId,
+      workspaceId: modelClaims.creditWorkspaceId ?? modelClaims.workspaceId,
+      userId: modelClaims.sub,
+      role: "image" as const,
+    };
+    let reservation: { balance: number };
+    try {
+      reservation = await publishBillingRequest<{ balance: number }>("usage/reserve", {
+        ...usageReservation,
+        runId,
+        maxTokensIn: imageInputTokens + 512,
+        maxTokensOut: 0,
+      });
+      if (!Number.isSafeInteger(reservation.balance) || reservation.balance < 0) {
+        throw new HttpError(503, "USAGE_RESERVATION_UNAVAILABLE", "Usage could not be reserved.");
+      }
+    } catch (error) {
+      if (!(error instanceof HttpError && error.status < 500)) {
+        await releaseUnconfirmedUsageReservation(usageReservation);
+      }
+      if (error instanceof HttpError) throw error;
+      throw new HttpError(503, "USAGE_RESERVATION_UNAVAILABLE", "Usage could not be reserved, so image generation was not started.");
+    }
+    updateEntitlementBalance(modelClaims.workspaceId, reservation.balance);
     const controller = new AbortController();
     const liveCalls = inflightModelCalls.get(modelClaims.workspaceId) ?? new Set<AbortController>();
     liveCalls.add(controller);
@@ -2111,6 +2307,7 @@ async function main(): Promise<void> {
 
     const startedAt = Date.now();
     let ok = false;
+    let providerAccepted = false;
     let errorClass: string | undefined;
     try {
       const upstream = await fetch(endpoint, { ...init, signal: controller.signal });
@@ -2120,6 +2317,7 @@ async function main(): Promise<void> {
         console.error(JSON.stringify({ event: "image_generation_failed", model, status: upstream.status, detail }));
         throw new HttpError(upstream.status >= 500 ? 502 : upstream.status, "IMAGE_PROVIDER_ERROR", `Image provider returned ${upstream.status}: ${detail}`);
       }
+      providerAccepted = true;
       const contentType = upstream.headers.get("content-type") ?? "";
       let image: string | undefined;
       if (contentType.startsWith("image/")) {
@@ -2149,19 +2347,36 @@ async function main(): Promise<void> {
         userId: modelClaims.sub,
         role: "image",
         model,
-        tokensIn: tokenCount(body.prompt),
+        tokensIn: imageInputTokens,
         tokensOut: 0,
         cached: false,
         ok,
         runId,
       };
-      await fetch(`${config.NEST_INTERNAL_URL.replace(/\/+$/, "")}/api/v5/internal/core/usage`, {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-core-service-secret": config.CORE_SERVICE_SECRET },
-        body: JSON.stringify(usage),
-        signal: AbortSignal.timeout(5_000),
-      }).then((result) => { if (!result.ok) console.error(JSON.stringify({ event: "image_usage_report_failed", status: result.status })); })
-        .catch(() => console.error(JSON.stringify({ event: "image_usage_report_failed" })));
+      try {
+        const settlement = await publishBillingRequest<{ recorded: boolean; balance: number }>("usage/settle", {
+          reservationId: usageReservationId,
+          tenantId: usage.tenantId,
+          workspaceId: usage.workspaceId,
+          userId: usage.userId,
+          role: "image",
+          tokensIn: usage.tokensIn,
+          tokensOut: usage.tokensOut,
+          ok: providerAccepted,
+        });
+        if (settlement.recorded !== true || !Number.isSafeInteger(settlement.balance) || settlement.balance < 0) {
+          throw new HttpError(503, "USAGE_SETTLEMENT_UNAVAILABLE", "Usage settlement response was invalid.");
+        }
+        updateEntitlementBalance(modelClaims.workspaceId, settlement.balance);
+      } catch (error) {
+        console.error(JSON.stringify({
+          event: "image_usage_settlement_pending",
+          reservationId: usageReservationId,
+          workspaceId: modelClaims.workspaceId,
+          code: error instanceof HttpError ? error.code : "USAGE_SETTLEMENT_UNAVAILABLE",
+          status: error instanceof HttpError ? error.status : undefined,
+        }));
+      }
       console.log(JSON.stringify({ event: "image_generation_usage", workspaceId: modelClaims.workspaceId, runId, model, ok, errorClass, latencyMs: Date.now() - startedAt }));
     }
   }
@@ -2271,7 +2486,7 @@ async function main(): Promise<void> {
       if (!entitlement.active || !entitlement.userId || !entitlement.coreWorkspaceKey || !entitlement.storeSlug || !entitlement.email || !entitlement.plan || !entitlement.engineApiKey)
         throw new HttpError(403, "WORKSPACE_INACTIVE", "Workspace is not available for diagnostics.");
       const claims: SessionClaims = { workspaceId: body.workspaceId, creditWorkspaceId: entitlement.creditWorkspaceId, sub: entitlement.userId, coreWorkspaceKey: entitlement.coreWorkspaceKey, storeSlug: entitlement.storeSlug, email: entitlement.email, plan: entitlement.plan };
-      entitlementCache.set(body.workspaceId, { active: true, engineApiKey: entitlement.engineApiKey, expiresAt: Date.now() + 60_000 });
+      entitlementCache.set(body.workspaceId, { active: true, engineApiKey: entitlement.engineApiKey, expiresAt: Date.now() + ENTITLEMENT_TTL_MS });
       const runtime = await runtimeFor(claims);
       sendJson(response, 200, { token: runtime.modelToken });
       return;
@@ -2290,6 +2505,40 @@ async function main(): Promise<void> {
       for (const controller of inflightModelCalls.get(body.workspaceId) ?? []) { controller.abort(); aborted += 1; }
       console.info(JSON.stringify({ event: "run_stop_applied", tenantId: body.workspaceId, aborted }));
       sendJson(response, 200, { ok: true, aborted });
+      return;
+    }
+    if (request.method === "POST" && url.pathname === "/internal/workspaces/revoke") {
+      const suppliedHeader = request.headers["x-core-service-secret"];
+      const supplied = Buffer.from(Array.isArray(suppliedHeader) ? suppliedHeader[0] ?? "" : suppliedHeader ?? "");
+      const expected = Buffer.from(config.CORE_SERVICE_SECRET);
+      if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected))
+        throw new HttpError(401, "UNAUTHORIZED", "Core service authentication is required.");
+      let body: { workspaceIds?: unknown };
+      try { body = JSON.parse((await readBody(request, 64 * 1024)).toString("utf8")) as typeof body; }
+      catch { throw new HttpError(400, "INVALID_REQUEST", "A valid workspace revocation request is required."); }
+      if (
+        !Array.isArray(body.workspaceIds) ||
+        body.workspaceIds.length > 1000 ||
+        body.workspaceIds.some((id) => typeof id !== "string" || !/^[a-f0-9-]{36}$/i.test(id))
+      ) throw new HttpError(400, "INVALID_REQUEST", "A valid set of workspace IDs is required.");
+      let aborted = 0;
+      const revokedUntil = Date.now() + ENTITLEMENT_TTL_MS;
+      const workspaceIds = new Set(body.workspaceIds as string[]);
+      if (revokedWorkspaces.size + workspaceIds.size > 5000) {
+        for (const [workspaceId, expiresAt] of revokedWorkspaces) {
+          if (expiresAt <= Date.now()) revokedWorkspaces.delete(workspaceId);
+        }
+      }
+      for (const workspaceId of workspaceIds) {
+        revokedWorkspaces.set(workspaceId, revokedUntil);
+        entitlementCache.delete(workspaceId);
+        for (const controller of inflightModelCalls.get(workspaceId) ?? []) {
+          controller.abort();
+          aborted += 1;
+        }
+      }
+      console.info(JSON.stringify({ event: "workspace_access_revoked", workspaceCount: workspaceIds.size, aborted }));
+      sendJson(response, 200, { ok: true, revoked: workspaceIds.size, aborted });
       return;
     }
     if (request.method === 'POST' && url.pathname === '/internal/workspaces/destroy') {
@@ -2485,14 +2734,20 @@ async function main(): Promise<void> {
         if (typeof body.prompt !== "string" || !body.prompt.trim() || body.prompt.length > 4_000)
           throw new HttpError(400, "INVALID_REQUEST", "A prompt between 1 and 4000 characters is required.");
         const startedAt = Date.now();
-        const intent = await resolvePromptIntent({
+        const result = await resolvePromptIntentWithStatus({
           prompt: body.prompt,
           baseUrl: config.modelBaseUrl,
           model: config.AI_MODEL_FAST?.trim() || config.AI_MODEL_DEFAULT,
           apiKey: config.MODEL_API_KEY,
         });
-        console.info(JSON.stringify({ event: "prompt_intent_resolved", projectId: claims.workspaceId, durationMs: Date.now() - startedAt, source: intent.intent ? "model" : "fallback" }));
-        sendJson(response, 200, intent);
+        console.info(JSON.stringify({
+          event: "builder_intent_ready",
+          projectId: claims.workspaceId,
+          durationMs: Date.now() - startedAt,
+          source: result.source,
+          ...(result.source === "fallback" ? { fallbackReason: result.reason } : {}),
+        }));
+        sendJson(response, 200, result.intent);
         return;
       }
     if (url.pathname === "/api/auth/me" && request.method === "GET") {
@@ -2702,6 +2957,7 @@ async function main(): Promise<void> {
             "Runtime session does not belong to this user.",
           );
         const body = await readBody(request, MAX_RPC_BODY_BYTES);
+        const supervisorRoute = requestedSupervisorRoute(channel, body);
         const abort = new AbortController();
         request.once("aborted", () => abort.abort());
         response.once("close", () => {
@@ -2769,6 +3025,35 @@ async function main(): Promise<void> {
             };
           }
         }
+        const rpcResponse = result && typeof result === "object"
+          ? result as { ok?: unknown; result?: unknown }
+          : undefined;
+        if (
+          supervisorRoute &&
+          upstream.ok &&
+          rpcResponse?.ok === true &&
+          isAcceptedDispatchReceipt(rpcResponse.result)
+        ) {
+          const traceId = typeof request.headers["x-seltra-run-id"] === "string"
+            ? request.headers["x-seltra-run-id"]
+            : undefined;
+          console.info(JSON.stringify({
+            event: "core_project_phase",
+            projectId: claims.workspaceId,
+            ...(traceId ? { traceId } : {}),
+            phase: "run dispatched",
+            at: new Date().toISOString(),
+            durationMs: Date.now() - requestStartedAt,
+          }));
+          console.info(JSON.stringify({
+            event: "core_project_phase",
+            projectId: claims.workspaceId,
+            ...(traceId ? { traceId } : {}),
+            phase: `supervisor routed (${supervisorRoute})`,
+            at: new Date().toISOString(),
+            durationMs: Date.now() - requestStartedAt,
+          }));
+        }
         if ((channel === "create-app" || channel === "list-apps") && result && typeof result === "object") {
           const rpcResponse = result as { ok?: boolean; result?: unknown };
           if (channel === 'create-app' && rpcResponse.ok) console.info(JSON.stringify({ event: 'core_project_phase', projectId: claims.workspaceId, phase: 'create-app done', at: new Date().toISOString() }));
@@ -2800,51 +3085,8 @@ async function main(): Promise<void> {
               if (!sync.ok) console.error(JSON.stringify({ event: "tenant_app_sync_failed", tenantId: claims.workspaceId, appId: coreAppId, status: sync.status }));
             }).catch(() => console.error(JSON.stringify({ event: "tenant_app_sync_failed", tenantId: claims.workspaceId, appId: coreAppId })));
             const appPath = (candidate as { path?: unknown }).path
-            if (!workspaceRuntime.syncFromExecution && typeof appPath === "string" && (channel === "create-app" || channel === "list-apps")) {
-              const operationId = randomUUID();
-              void (async () => {
-                const files: Array<{ path: string; content: string }> = []
-                const walk = async (root: string, relative = ""): Promise<void> => {
-                  let entries: Array<import("node:fs").Dirent>
-                  try { entries = await fs.readdir(root, { withFileTypes: true }) }
-                  catch (error) { throw Object.assign(new Error("Workspace app directory could not be read."), { code: "workspace_directory_read_failed", cause: error }) }
-                  for (const entry of entries) {
-                    if ((entry.name.startsWith(".") && entry.name !== ".dyad") || files.length >= 2000) continue
-                    const absolute = path.join(root, entry.name)
-                    const relativePath = path.join(relative, entry.name).replaceAll("\\", "/")
-                    if (!isWorkspaceSyncPathAllowed(relativePath)) continue
-                    if (entry.isDirectory()) await walk(absolute, relativePath)
-                    else if (entry.isFile()) {
-                      try {
-                        const stat = await fs.stat(absolute)
-                        if (isRasterImagePath(relativePath)) {
-                          if (stat.size <= 6 * 1024 * 1024) {
-                            const content = `base64:${(await fs.readFile(absolute)).toString("base64")}`
-                            files.push({ path: path.join("apps", path.basename(appPath), relativePath).replaceAll("\\", "/"), content })
-                          }
-                          continue
-                        }
-                        if (stat.size > 10 * 1024 * 1024) continue
-                        const content = await fs.readFile(absolute, "utf8")
-                        files.push({ path: path.join("apps", path.basename(appPath), relativePath).replaceAll("\\", "/"), content })
-                      } catch (error) { throw Object.assign(new Error("Workspace app file could not be read."), { code: "workspace_file_read_failed", cause: error }) }
-                    }
-                  }
-                }
-                await walk(appPath)
-                if (!files.length) return
-                await syncWorkspaceFileBatches(config, claims, files, coreAppId)
-              })().catch((error) => console.error(JSON.stringify({
-                event: "workspace_sync_failed",
-                timestamp: new Date().toISOString(),
-                operationId,
-                stage: "local_app_path_scan",
-                tenantId: claims.workspaceId,
-                workspaceKey: claims.coreWorkspaceKey,
-                appId: coreAppId,
-                reasonCode: typeof (error as { code?: unknown })?.code === "string" ? (error as { code: string }).code : "workspace_sync_failed",
-                errorName: error instanceof Error ? error.name : undefined,
-              })))
+            if (!workspaceRuntime.syncFromExecution && typeof appPath === "string") {
+              void syncWorkspaceAppsNow(config, claims, workspaceRuntime, false).catch(() => undefined)
             }
           }
         }
@@ -2965,24 +3207,79 @@ async function main(): Promise<void> {
         }
         const claims: SessionClaims = { workspaceId: redeemed.workspaceId, creditWorkspaceId: redeemed.creditWorkspaceId, sub: redeemed.userId, coreWorkspaceKey: redeemed.coreWorkspaceKey, storeSlug: redeemed.storeSlug, email: redeemed.email, plan: redeemed.plan };
         console.info(JSON.stringify({ event: "core_project_phase", projectId: claims.workspaceId, ...(traceId ? { traceId } : {}), phase: "ticket redeemed", at: new Date().toISOString(), durationMs: Date.now() - redeemStartedAt }));
-        entitlementCache.set(redeemed.workspaceId, { active: true, engineApiKey: redeemed.engineApiKey, expiresAt: Date.now() + 60_000 });
+        entitlementCache.set(redeemed.workspaceId, { active: true, engineApiKey: redeemed.engineApiKey, expiresAt: Date.now() + ENTITLEMENT_TTL_MS });
         url.searchParams.delete("ticket");
         request.url = url.pathname + url.search;
         wss.handleUpgrade(request, socket, head, async (browser) => {
           let workspaceRuntime: WorkspaceRuntime;
+          const workspaceLookupStartedAt = Date.now();
+          let startupHeartbeat: NodeJS.Timeout | undefined;
           try {
             console.info(JSON.stringify({ event: "core_project_phase", projectId: claims.workspaceId, ...(traceId ? { traceId } : {}), phase: "browser WS accepted", at: new Date().toISOString() }));
             console.info(JSON.stringify({ event: "core_project_phase", projectId: claims.workspaceId, ...(traceId ? { traceId } : {}), phase: "workspace lookup requested", at: new Date().toISOString() }));
-            let existingRuntime = supervisor.getExisting(claims.workspaceId, claims.coreWorkspaceKey, claims.sub, claims.storeSlug)
-            const runtimeWaitUntil = Date.now() + 90_000
-            while (!existingRuntime && Date.now() < runtimeWaitUntil && browser.readyState === WebSocket.OPEN) {
-              await new Promise((resolve) => setTimeout(resolve, 500))
-              existingRuntime = supervisor.getExisting(claims.workspaceId, claims.coreWorkspaceKey, claims.sub, claims.storeSlug)
+            if (browser.readyState === WebSocket.OPEN) {
+              browser.send(JSON.stringify({ channel: "web:ready", payload: { projectId: claims.workspaceId, ...(traceId ? { traceId } : {}) } }));
+              console.info(JSON.stringify({
+                event: "core_project_phase",
+                projectId: claims.workspaceId,
+                ...(traceId ? { traceId } : {}),
+                phase: "ready sent",
+                at: new Date().toISOString(),
+                durationMs: Date.now() - workspaceLookupStartedAt,
+              }));
             }
-            if (!existingRuntime) throw new HttpError(503, 'WORKSPACE_RUNTIME_UNAVAILABLE', 'Send a message or restore this project to reconnect.');
-            workspaceRuntime = existingRuntime;
-            console.info(JSON.stringify({ event: "core_project_phase", projectId: claims.workspaceId, ...(traceId ? { traceId } : {}), phase: "workspace runtime ready", at: new Date().toISOString() }));
-          } catch {
+            startupHeartbeat = setInterval(() => {
+              if (browser.readyState === WebSocket.OPEN) browser.ping();
+            }, 15_000);
+            startupHeartbeat.unref();
+            const existingRuntime = supervisor.getExisting(claims.workspaceId, claims.coreWorkspaceKey, claims.sub, claims.storeSlug);
+            if (!existingRuntime) {
+              console.info(JSON.stringify({
+                event: "core_project_phase",
+                projectId: claims.workspaceId,
+                ...(traceId ? { traceId } : {}),
+                phase: "sandbox allocate requested",
+                at: new Date().toISOString(),
+                durationMs: Date.now() - workspaceLookupStartedAt,
+              }));
+            }
+            workspaceRuntime = await withTimeout(
+              "workspace_runtime_start",
+              WORKSPACE_RUNTIME_START_TIMEOUT_MS,
+              runtimeFor(claims, "browser_ws", traceId, "user_send"),
+            );
+            console.info(JSON.stringify({
+              event: "core_project_phase",
+              projectId: claims.workspaceId,
+              ...(traceId ? { traceId } : {}),
+              phase: "workspace lookup resolved",
+              at: new Date().toISOString(),
+              durationMs: Date.now() - workspaceLookupStartedAt,
+            }));
+            if (!existingRuntime) {
+              console.info(JSON.stringify({
+                event: "core_project_phase",
+                projectId: claims.workspaceId,
+                ...(traceId ? { traceId } : {}),
+                phase: "sandbox ready",
+                at: new Date().toISOString(),
+                durationMs: Date.now() - workspaceLookupStartedAt,
+              }));
+            }
+          } catch (error) {
+            if (startupHeartbeat) clearInterval(startupHeartbeat);
+            const failureCode = typeof (error as { code?: unknown })?.code === "string"
+              ? (error as { code: string }).code
+              : error instanceof Error ? error.name : "UnknownError";
+            console.error(JSON.stringify({
+              event: "core_project_phase",
+              projectId: claims.workspaceId,
+              ...(traceId ? { traceId } : {}),
+              phase: "workspace startup failed",
+              at: new Date().toISOString(),
+              durationMs: Date.now() - workspaceLookupStartedAt,
+              failureCode,
+            }));
             browser.close(1011, "Workspace runtime unavailable");
             return;
           }
@@ -3001,8 +3298,8 @@ async function main(): Promise<void> {
           let runtimeSessionId: string | undefined;
           const seenChannels = new Set<string>();
           let closed = false;
-          let browserAlive = true;
-          let runtimeAlive = true;
+          const browserLiveness = new WebSocketLiveness();
+          const runtimeLiveness = new WebSocketLiveness();
           let queuedRuntimeBytes = 0;
           let runtimeMessageQueue = Promise.resolve();
           let workspaceSyncInFlight = false;
@@ -3033,37 +3330,35 @@ async function main(): Promise<void> {
             }
           };
           const scheduleWorkspaceSync = () => {
+            if (config.WORKSPACE_FILE_SYNC_MODE !== "live") return;
             if (workspaceSyncDebounceTimer) clearTimeout(workspaceSyncDebounceTimer);
             workspaceSyncDebounceTimer = setTimeout(() => {
               workspaceSyncDebounceTimer = undefined;
               if (!closed) void syncWorkspaceFiles();
-            }, 750);
+            }, 15_000);
             workspaceSyncDebounceTimer.unref();
           };
-          void syncWorkspaceFiles();
-          const workspaceSyncTimer = setInterval(() => {
-            if (!closed) void syncWorkspaceFiles();
-          }, 30_000);
-          workspaceSyncTimer.unref();
           const workspaceLeaseTimer = setInterval(() => {
             if (!closed) supervisor.getByKey(claims.coreWorkspaceKey);
           }, 5_000);
           workspaceLeaseTimer.unref();
           const heartbeatTimer = setInterval(() => {
             if (closed) return;
-            if (!browserAlive || !runtimeAlive) {
-              closeBoth("gateway", 1011, "WebSocket heartbeat timed out");
+            if (browserLiveness.isTimedOut()) {
+              closeBoth("gateway", 1011, "Browser WebSocket heartbeat timed out");
               return;
             }
-            browserAlive = false;
-            runtimeAlive = false;
+            if (runtimeLiveness.isTimedOut()) {
+              closeBoth("gateway", 1011, "Runtime WebSocket heartbeat timed out");
+              return;
+            }
             try {
               if (browser.readyState === WebSocket.OPEN) browser.ping();
               if (runtime.readyState === WebSocket.OPEN) runtime.ping();
             } catch {
               closeBoth("gateway", 1011, "WebSocket heartbeat failed");
             }
-          }, 30_000);
+          }, WEBSOCKET_HEARTBEAT_INTERVAL_MS);
           heartbeatTimer.unref();
           const closeBoth = (
             who: "browser" | "runtime" | "gateway",
@@ -3085,12 +3380,15 @@ async function main(): Promise<void> {
             );
             if (closed) return;
             closed = true;
+            if (startupHeartbeat) {
+              clearInterval(startupHeartbeat);
+              startupHeartbeat = undefined;
+            }
             clearTimeout(authLifetimeTimer);
             clearTimeout(sessionReadyTimer);
             if (workspaceSyncDebounceTimer) clearTimeout(workspaceSyncDebounceTimer);
             clearInterval(workspaceLeaseTimer);
             clearInterval(heartbeatTimer);
-            clearInterval(workspaceSyncTimer);
             const forwardedCode =
               code === 1005 || code === 1006 || code === 1015 ? 1011 : code;
             if (browser.readyState < WebSocket.CLOSING)
@@ -3100,7 +3398,14 @@ async function main(): Promise<void> {
             if (runtimeSessionId) sessionOwners.delete(runtimeSessionId);
             eventSessions.delete(pair);
           };
+          runtime.once("open", () => {
+            if (startupHeartbeat) {
+              clearInterval(startupHeartbeat);
+              startupHeartbeat = undefined;
+            }
+          });
           runtime.on("message", (data, isBinary) => {
+            runtimeLiveness.markAlive();
             const size = isBinary
               ? Buffer.isBuffer(data)
                 ? data.byteLength
@@ -3137,6 +3442,10 @@ async function main(): Promise<void> {
                         seenChannels.add(frame.channel);
                         console.info(JSON.stringify({ event: "ws_frame_channel_seen", tenantId: claims.workspaceId, channel: frame.channel }));
                       }
+                      if (frame.channel === "chat:stream:start") workspaceRuntime.streamActiveSince = Date.now();
+                      if (frame.channel === "chat:stream:end" || frame.channel === "chat:response:end" || frame.channel === "chat:response:error") {
+                        workspaceRuntime.streamActiveSince = undefined;
+                      }
                       if (frame.channel === "agent-tool:file-written") scheduleWorkspaceSync();
                       if (
                         frame.channel === "web:session" &&
@@ -3153,7 +3462,7 @@ async function main(): Promise<void> {
                           : typeof frame.payload.chatId === "string"
                             ? frame.payload.chatId
                             : `preview-ready-${randomUUID()}`;
-                        void durability.persist(workspaceRuntime, "turn_end", turnId).catch((error) => {
+                        void durability.persist(workspaceRuntime, "periodic", turnId).catch((error) => {
                           console.error(JSON.stringify({
                             event: "workspace_persist_background_failed",
                             code: (error as { code?: string }).code || "SOURCE_NOT_SAVED",
@@ -3186,9 +3495,10 @@ async function main(): Promise<void> {
                 closeBoth("gateway", 1011, "WebSocket forwarding failed");
               });
           });
-          browser.on("pong", () => { browserAlive = true; });
-          runtime.on("pong", () => { runtimeAlive = true; });
+          browser.on("pong", () => browserLiveness.markAlive());
+          runtime.on("pong", () => runtimeLiveness.markAlive());
           browser.on("message", (data, isBinary) => {
+            browserLiveness.markAlive();
             if (
               browser.bufferedAmount > config.GATEWAY_WS_BUFFER_LIMIT ||
               runtime.bufferedAmount > config.GATEWAY_WS_BUFFER_LIMIT

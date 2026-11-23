@@ -1,3 +1,4 @@
+//core/scripts/web/seltra-engine-env.mjs
 /** Forward only the Seltra Engine connection values needed by Core. */
 export function getSeltraEngineEnv(config) {
   return {

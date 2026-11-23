@@ -1,5 +1,6 @@
 import { UnauthorizedException } from '@nestjs/common'
 import { JwtService } from '@nestjs/jwt'
+import { prisma } from '../db'
 
 export async function resolveUserIdFromAuthorization(
   authorization: string | undefined,
@@ -12,15 +13,29 @@ export async function resolveUserIdFromAuthorization(
     return null
   }
 
+  let payload: { sub?: string }
   try {
-    const payload = await jwtService.verifyAsync<{ sub: string }>(token, {
+    payload = await jwtService.verifyAsync<{ sub?: string }>(token, {
       secret: process.env.JWT_SECRET || 'change-me',
     })
-    if (payload?.sub) return payload.sub
   } catch {
-    // fall through
+    if (required) throw new UnauthorizedException('Invalid bearer token')
+    return null
   }
 
-  if (required) throw new UnauthorizedException('Invalid bearer token')
-  return null
+  if (!payload?.sub) {
+    if (required) throw new UnauthorizedException('Invalid bearer token')
+    return null
+  }
+
+  const user = await prisma.user.findUnique({
+    where: { id: payload.sub },
+    select: { id: true, deletedAt: true },
+  })
+  if (!user || user.deletedAt) {
+    if (required) throw new UnauthorizedException('Account is unavailable')
+    return null
+  }
+
+  return user.id
 }

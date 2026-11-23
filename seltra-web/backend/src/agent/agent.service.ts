@@ -704,7 +704,7 @@ export class AgentService {
     }
   }
 
- async sendMessage(storeId: string, message: string, conversationId?: string, options?: { hasAttachments?: boolean }) {
+ async sendMessage(storeId: string, message: string, conversationId?: string, options?: { hasAttachments?: boolean; language?: 'English' | 'French' | 'Arabic' }) {
     const nextConversationId = makeConversationId(conversationId)
     const store = await this.storeService.findByIdOrSlug(storeId)
     const productList = (store.products ?? []).map((p) => ({ id: p.id, name: p.name }))
@@ -802,6 +802,10 @@ export class AgentService {
     if (!forcedActions) try {
       result = await chat([
         { role: 'system', content: SELTRA_SYSTEM_PROMPT },
+        {
+          role: 'system',
+          content: `Respond to the merchant in ${options?.language ?? 'English'} unless they request another language. Keep code, identifiers, and API names unchanged.`,
+        },
         {
           role: 'user',
           content: [

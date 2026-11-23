@@ -1,3 +1,4 @@
+//seltra-web/core/src/ipc/services/distributed_machine_host.ts
 import { appRunDefinition } from "@/app_run/definition";
 import { chatStreamDefinition } from "@/chat_stream/definition";
 import { planHandoffDefinition } from "@/plan_handoff/definition";

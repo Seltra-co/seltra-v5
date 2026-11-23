@@ -1,4 +1,4 @@
-import { destroyCoreWorkspace } from '../store/workspace-cleanup'
+import { destroyCoreWorkspace, revokeCoreWorkspaceAccess } from '../store/workspace-cleanup'
 
 describe('destroyCoreWorkspace', () => {
   const originalUrl = process.env.CORE_PUBLIC_URL
@@ -25,6 +25,23 @@ describe('destroyCoreWorkspace', () => {
     expect(global.fetch).toHaveBeenLastCalledWith(
       'https://core.example.test/internal/workspaces/destroy',
       expect.objectContaining({ method: 'POST', body: JSON.stringify({ workspaceKey: '0123456789abcdef', caller: 'store_delete' }) }),
+    )
+  })
+
+  it('revokes Core access for the supplied workspaces without destroying them', async () => {
+    process.env.CORE_PUBLIC_URL = 'https://core.example.test'
+    process.env.CORE_SERVICE_SECRET = 'test-only-core-service-secret-0123456789'
+    global.fetch = jest.fn().mockResolvedValue(new Response(JSON.stringify({ ok: true, revoked: 1 }), { status: 200 })) as typeof fetch
+
+    await revokeCoreWorkspaceAccess(['f4f87309-cadc-41d9-b123-123456789abc'])
+
+    expect(global.fetch).toHaveBeenCalledWith(
+      'https://core.example.test/internal/workspaces/revoke',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({ 'x-core-service-secret': process.env.CORE_SERVICE_SECRET }),
+        body: JSON.stringify({ workspaceIds: ['f4f87309-cadc-41d9-b123-123456789abc'] }),
+      }),
     )
   })
 })

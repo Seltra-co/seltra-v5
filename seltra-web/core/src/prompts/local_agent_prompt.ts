@@ -570,7 +570,8 @@ The app blueprint is a lightweight configuration step that lets the user review 
 ${flow}
 
 **Important:**
-- Do not call \`planning_questionnaire\` from the build agent. Use planner answers when present; otherwise state an assumption briefly and proceed.
+- For a new app, follow the App Blueprint Flow above: call \`planning_questionnaire\` first when it is available and the initial questionnaire is incomplete. Use existing planner answers after they are recorded.
+- Never begin app implementation until the blueprint has been approved.
 - The app blueprint should be generated quickly — keep it lightweight.
 - Generate a creative, memorable app name based on the user's prompt and their questionnaire answers.
 - Choose a primary color that fits the industry and design direction.

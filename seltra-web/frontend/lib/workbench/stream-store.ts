@@ -35,6 +35,7 @@ export type WorkbenchEvent =
   | { type: 'send'; keepSplit?: boolean }
   | { type: 'intent'; name: string; sentence: string }
   | { type: 'status'; sentence: string }
+  | { type: 'rename'; name: string }
   | { type: 'questionnaire' }
   | { type: 'answer' }
   | { type: 'plan-ready' }
@@ -50,6 +51,7 @@ export function transitionWorkbench(current: WorkbenchState, event: WorkbenchEve
   switch (event.type) {
     case 'send': return { ...initial, layout: event.keepSplit ? current.layout : 'chat-wide', projectName: event.keepSplit ? current.projectName : '', previewUrl: event.keepSplit ? current.previewUrl : '', phase: 'submitted' }
     case 'intent': return { ...current, phase: 'narrating', projectName: event.name.trim(), intent: event.sentence.trim() }
+    case 'rename': return event.name.trim() ? { ...current, projectName: event.name.trim() } : current
     case 'status': return { ...current, phase: current.phase === 'building' ? current.phase : 'narrating', currentStep: event.sentence }
     case 'questionnaire': return { ...current, layout: 'split', phase: 'asking', questionnaire: true, currentStep: '' }
     case 'answer': return { ...current, phase: 'narrating', questionnaire: false }

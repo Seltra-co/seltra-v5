@@ -1,0 +1,53 @@
+{
+  "gate": "step-2-seltra-integration",
+  "run": 4,
+  "status": "BLOCKED",
+  "journeyMode": "vscode-integrated-browser",
+  "headlessOrExternalBrowserUsed": false,
+  "prompt": "Build BeeJu Service, a modern, trustworthy, mobile-first services marketplace for customers in Accra, Ghana, focused on web services. Include a welcoming homepage, service catalog and detail pages, customer accounts, and a clear contact or checkout path. Use a polished, friendly visual identity.",
+  "project": {
+    "id": "10c1a42d-ae62-44b2-93ca-32fce3bdbe1d",
+    "fresh": true,
+    "retainedForInvestigation": true
+  },
+  "runId": "c8e48286-cb57-4f66-9cf4-bab94770d1e3",
+  "conversationId": "4c9b1541-2d69-490c-b8ab-80be67fa1335",
+  "coreTraceId": "9c3ac556-8743-4df0-90ad-ac8779d0478b",
+  "environment": {
+    "frontendCoreUrl": "http://localhost:8080",
+    "backendCoreUrl": "http://127.0.0.1:8080",
+    "backendRestartedAfterConfigChange": true,
+    "backendCompilation": "0 errors"
+  },
+  "observations": {
+    "prewarmFailureObserved": false,
+    "prewarmRequestObservedInCapturedResourceTimings": false,
+    "backendSessionStatus": 201,
+    "runCreationStatus": 201,
+    "webSocketTicketStatus": 201,
+    "runEventStatus": 200,
+    "rpcResponses": [
+      { "channel": "agent-tool:set-consent", "status": 200 },
+      { "channel": "list-apps", "status": 200 },
+      { "channel": "create-app", "status": 200 }
+    ],
+    "dispatchRpcObserved": false,
+    "frontendFailure": "Core workflow dispatch failed; appId and chatId were undefined in the captured warning.",
+    "latestUiState": "Preparing your build status…; no plan or preview reached.",
+    "otherOptionalRequest": "POST http://localhost:8080/api/builder/intent was aborted; its failure is caught and falls back to deterministic intent text.",
+    "exactErrorResponse": "Not captured."
+  },
+  "metrics": {
+    "promptToPlanMs": null,
+    "modelCalls": null,
+    "toolCalls": null,
+    "filesCreatedOrModified": null,
+    "creditDelta": null
+  },
+  "cleanup": {
+    "projectDeleted": false,
+    "reason": "Preserved as the failed retest project.",
+    "secretsOrTicketValuesPersisted": false
+  },
+  "nextAction": "Capture the create-app response shape and the following client error without launching another build."
+}

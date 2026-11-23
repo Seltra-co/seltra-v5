@@ -2,13 +2,15 @@ import { createHash, createHmac } from 'node:crypto'
 import { JwtService } from '@nestjs/jwt'
 
 const mocks = {
-  tenant: { id: 'tenant-1', ownerId: 'user-1', creditWorkspaceId: 'user-1', coreWorkspaceKey: 'core-key-1', slug: 'rush-grab', status: 'active', owner: { plan: 'free', email: 'builder@example.test' } },
+  tenant: { id: 'tenant-1', ownerId: 'user-1', creditWorkspaceId: 'user-1', coreWorkspaceKey: 'core-key-1', slug: 'rush-grab', status: 'active', owner: { plan: 'free', email: 'builder@example.test', deletedAt: null as Date | null } },
   keys: [] as Array<Record<string, any>>,
   workspaceUpserts: [] as unknown[],
+  tickets: [] as Array<{ jti: string; tenantId: string; expiresAt: Date; usedAt: Date | null }>,
 }
 
 jest.mock('../db', () => ({
   prisma: {
+    user: { findUnique: jest.fn(async () => ({ id: 'user-1', deletedAt: null })) },
     tenant: {
       findUnique: jest.fn(async () => mocks.tenant),
       findFirst: jest.fn(async () => ({ ...mocks.tenant })),
@@ -27,6 +29,17 @@ jest.mock('../db', () => ({
       update: jest.fn(async () => ({})),
       create: jest.fn(async ({ data }: any) => { const key = { id: `key-${mocks.keys.length + 1}`, ...data, revokedAt: null }; mocks.keys.push(key); return key }),
     },
+    coreWsTicket: {
+      create: jest.fn(async ({ data }: any) => { mocks.tickets.push({ ...data, usedAt: null }); return data }),
+      deleteMany: jest.fn(async () => ({ count: 0 })),
+    },
+    $queryRaw: jest.fn(async (query: { values?: unknown[] }) => {
+      const [jti, tenantId] = query.values ?? []
+      const ticket = mocks.tickets.find((item) => item.jti === jti && item.tenantId === tenantId && item.usedAt === null && item.expiresAt > new Date())
+      if (!ticket) return []
+      ticket.usedAt = new Date()
+      return [{ tenantId: ticket.tenantId }]
+    }),
   },
 }))
 
@@ -47,12 +60,52 @@ beforeEach(() => {
   process.env.CORE_SERVICE_SECRET = 'core-service-secret-for-test-only'
   process.env.CORE_TOKEN_SECRET = 'core-token-secret-for-websocket-ticket-tests'
   process.env.JWT_SECRET = 'session-jwt-secret-for-websocket-ticket-tests'
-  mocks.tenant = { id: 'tenant-1', ownerId: 'user-1', creditWorkspaceId: 'user-1', coreWorkspaceKey: 'core-key-1', slug: 'rush-grab', status: 'active', owner: { plan: 'free', email: 'builder@example.test' } }
+  mocks.tenant = { id: 'tenant-1', ownerId: 'user-1', creditWorkspaceId: 'user-1', coreWorkspaceKey: 'core-key-1', slug: 'rush-grab', status: 'active', owner: { plan: 'free', email: 'builder@example.test', deletedAt: null } }
   mocks.keys = []
   mocks.workspaceUpserts = []
+  mocks.tickets = []
 })
 
 describe('workspace Engine keys', () => {
+  it('rejects Core entitlements for deleted workspace owners', async () => {
+    const credits = { getAccountSnapshot: jest.fn(async () => ({ windowAllowance: 100, balance: 100 })) }
+    const builder = new BuilderService({} as never, credits as never)
+    mocks.tenant = { ...mocks.tenant, owner: { ...mocks.tenant.owner, deletedAt: new Date() } }
+
+    await expect(builder.entitlement('tenant-1')).resolves.toMatchObject({
+      active: false,
+      reason: 'account_inactive',
+    })
+    expect(credits.getAccountSnapshot).not.toHaveBeenCalled()
+  })
+
+  it('reserves credits only for an active workspace owned by the authenticated user', async () => {
+    const credits = { reserveCoreUsage: jest.fn(async () => ({ reservationId: 'reservation-1', reservedCredits: 1, balance: 9 })) }
+    const builder = new BuilderService({} as never, credits as never)
+    const input = {
+      reservationId: 'f4f87309-cadc-41d9-b123-123456789abc',
+      tenantId: 'tenant-1',
+      workspaceId: 'user-1',
+      userId: 'user-1',
+      runId: 'run-1',
+      role: 'default' as const,
+      maxTokensIn: 100,
+      maxTokensOut: 200,
+    }
+
+    await expect(builder.reserveCoreUsage(input)).resolves.toMatchObject({ balance: 9, active: true })
+    expect(credits.reserveCoreUsage).toHaveBeenCalledWith(expect.objectContaining({
+      reservationId: input.reservationId,
+      projectId: 'tenant-1',
+      userId: 'user-1',
+      role: 'default',
+    }))
+
+    mocks.tenant = { ...mocks.tenant, owner: { ...mocks.tenant.owner, deletedAt: new Date() } }
+    await expect(builder.reserveCoreUsage(input)).rejects.toThrow('Workspace access is inactive.')
+    expect(credits.reserveCoreUsage).toHaveBeenCalledTimes(1)
+  })
+
   it('issues and redeems a signed websocket ticket through the Backend service flow', async () => {
     const jwt = new JwtService()
     const credits = {

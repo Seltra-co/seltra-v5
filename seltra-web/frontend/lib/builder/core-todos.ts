@@ -1,6 +1,6 @@
 export type CoreTodoStatus = "pending" | "in_progress" | "completed";
 export type CoreTodo = { id: string; content: string; status: CoreTodoStatus };
-export type PersistedRunEvent = { type: string; payload?: unknown };
+export type PersistedRunEvent = { id?: string; runId?: string; seq: number; eventKey?: string | null; ts: string; type: string; phase?: string | null; agent?: string | null; payload?: unknown };
 export type RunTodoSnapshot = { chatId?: number; todos: CoreTodo[] };
 export type CoreTodoRunOutcome = "running" | "ready" | "degraded" | "failed";
 export type TodoEvidence = {
