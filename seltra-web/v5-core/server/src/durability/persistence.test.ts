@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
-import { GithubApp } from "./github_app.js";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { GithubApp } from "./github_app.js";
 import {
   Durability,
   type DurabilityBackend,
@@ -7,12 +7,31 @@ import {
   type RepositoryInfo,
   type RuntimeApp,
 } from "./persistence.js";
-import type { ExecResult, SandboxRun } from "./sandbox_git.js";
+import { SandboxGitError, type SandboxRun } from "./sandbox_git.js";
+
+// The git steps have their own tests against real git; here only the orchestration is under test.
+const saveSourceMock = vi.fn();
+const restoreSourceMock = vi.fn();
+vi.mock("./sandbox_git.js", async (importOriginal) => {
+  const original = await importOriginal<typeof import("./sandbox_git.js")>();
+  return {
+    ...original,
+    saveSource: (...args: unknown[]) => saveSourceMock(...args),
+    restoreSource: (...args: unknown[]) => restoreSourceMock(...args),
+  };
+});
 
 const SHA_A = "a".repeat(40);
 const SHA_B = "b".repeat(40);
+const noRun: SandboxRun = async () => ({ exitCode: 0, stdout: "", stderr: "" });
 
-function fakeGithub(overrides: Partial<Record<keyof GithubApp, unknown>> = {}) {
+beforeEach(() => {
+  saveSourceMock.mockReset();
+  restoreSourceMock.mockReset();
+  restoreSourceMock.mockResolvedValue(undefined);
+});
+
+function fakeGithub() {
   const calls: string[] = [];
   const github = {
     repoName: (key: string, id: number) => `seltra-${key}-app${id}`,
@@ -27,27 +46,8 @@ function fakeGithub(overrides: Partial<Record<keyof GithubApp, unknown>> = {}) {
     revoke: vi.fn(async () => {
       calls.push("revoke");
     }),
-    ...overrides,
   } as unknown as GithubApp;
   return { github, calls };
-}
-
-/** A sandbox where `git` answers like a repo with one pending change and a verifying remote. */
-function fakeRun(sha: string, opts: { changed?: boolean; failPush?: boolean } = {}) {
-  const ran: string[][] = [];
-  const run: SandboxRun = async (argv): Promise<ExecResult> => {
-    ran.push(argv);
-    const joined = argv.join(" ");
-    const out = (stdout = "", exitCode = 0): ExecResult => ({ exitCode, stdout, stderr: "" });
-    if (joined.includes("--porcelain")) return out(opts.changed === false ? "" : " M a.txt\n");
-    if (joined.includes("ls-files")) return out("package.json\n");
-    if (joined.includes("rev-parse HEAD")) return out(sha + "\n");
-    if (joined.includes(" push ")) return opts.failPush ? out("", 1) : out();
-    if (joined.includes(" fetch ")) return out("", 1);
-    if (joined.includes("ls-remote")) return out(`${sha}\trefs/heads/main\n`);
-    return out();
-  };
-  return { run, ran };
 }
 
 function backend(info: Partial<RepositoryInfo> = {}) {
@@ -91,13 +91,16 @@ function target(apps: RuntimeApp[], over: Partial<DurabilityTarget> = {}): Durab
 
 const app1: RuntimeApp = { id: 1, name: "BeeJu Service", path: "beeju-service-modern-project" };
 
+function durability(github: GithubApp, api: DurabilityBackend, extra: Partial<ConstructorParameters<typeof Durability>[0]> = {}) {
+  return new Durability({ github, runFor: () => noRun, backend: api, author, log: () => {}, ...extra });
+}
+
 describe("Durability.saveNow", () => {
-  it("creates the private repo once, pushes, and reports the verified sha to the Backend", async () => {
+  it("creates the private repo once, saves, and reports the verified sha to the Backend", async () => {
     const { github, calls } = fakeGithub();
     const { api, state } = backend();
-    const { run } = fakeRun(SHA_A);
-    const d = new Durability({ github, runFor: () => run, backend: api, author, log: () => {} });
-    const outcome = await d.saveNow(target([app1]));
+    saveSourceMock.mockResolvedValue({ sha: SHA_A, changed: true });
+    const outcome = await durability(github, api).saveNow(target([app1]));
     expect(outcome).toEqual([{ appId: 1, status: "saved", sha: SHA_A, repo: `acme/seltra-${KEY}-app1` }]);
     expect(state.saved).toHaveLength(1);
     expect(state.pushes).toEqual([
@@ -106,39 +109,58 @@ describe("Durability.saveNow", () => {
     // A scoped token for just that repository is minted, used, and revoked.
     expect(calls).toContain(`token seltra-${KEY}-app1`);
     expect(calls.at(-1)).toBe("revoke");
+    expect(saveSourceMock.mock.calls[0][1]).toMatchObject({
+      appDir: "/workspace/apps/beeju-service-modern-project",
+      repoFullName: `acme/seltra-${KEY}-app1`,
+      branch: "main",
+      token: "ghs_token",
+    });
   });
 
   it("reuses a known repo and skips the Backend report when nothing changed", async () => {
     const { github } = fakeGithub();
     const { api, state } = backend({ githubRepoFullName: "acme/r", lastPushedSha: SHA_A });
-    const { run } = fakeRun(SHA_A, { changed: false });
-    const d = new Durability({ github, runFor: () => run, backend: api, author, log: () => {} });
-    const outcome = await d.saveNow(target([app1]));
+    saveSourceMock.mockResolvedValue({ sha: SHA_A, changed: false });
+    const outcome = await durability(github, api).saveNow(target([app1]));
     expect(outcome[0].status).toBe("unchanged");
     expect(github.ensureRepo).not.toHaveBeenCalled();
     expect(state.pushes).toHaveLength(0);
   });
 
+  it("reports an unchanged tree whose sha the Backend has not recorded yet", async () => {
+    const { github } = fakeGithub();
+    const { api, state } = backend({ githubRepoFullName: "acme/r", lastPushedSha: null });
+    saveSourceMock.mockResolvedValue({ sha: SHA_A, changed: false });
+    const outcome = await durability(github, api).saveNow(target([app1]));
+    expect(outcome[0].status).toBe("saved");
+    expect(state.pushes).toHaveLength(1);
+  });
+
   it("does nothing for a workspace with no app yet", async () => {
     const { github } = fakeGithub();
     const { api } = backend();
-    const { run, ran } = fakeRun(SHA_A);
-    const d = new Durability({ github, runFor: () => run, backend: api, author, log: () => {} });
-    expect(await d.saveNow(target([]))).toEqual([]);
-    expect(ran).toHaveLength(0);
+    expect(await durability(github, api).saveNow(target([]))).toEqual([]);
+    expect(saveSourceMock).not.toHaveBeenCalled();
     expect(github.installationToken).not.toHaveBeenCalled();
   });
 
   it("marks the save INTERRUPTED, never advances lastPushedSha, and still revokes the token on failure", async () => {
     const { github, calls } = fakeGithub();
     const { api, state } = backend({ githubRepoFullName: "acme/r", lastPushedSha: SHA_A });
-    const { run } = fakeRun(SHA_B, { failPush: true });
-    const d = new Durability({ github, runFor: () => run, backend: api, author, log: () => {} });
-    await expect(d.saveNow(target([app1]))).rejects.toMatchObject({ code: "GITHUB_PUSH_FAILED" });
+    saveSourceMock.mockRejectedValue(new SandboxGitError("GITHUB_PUSH_FAILED", "push failed"));
+    await expect(durability(github, api).saveNow(target([app1]))).rejects.toMatchObject({ code: "GITHUB_PUSH_FAILED" });
     expect(state.pushes).toEqual([
       { userId: "user-1", workspaceKey: KEY, coreAppId: 1, kind: "INTERRUPTED", error: "GITHUB_PUSH_FAILED" },
     ]);
     expect(calls.at(-1)).toBe("revoke");
+  });
+
+  it("does not let a failing Backend report hide the real save error", async () => {
+    const { github } = fakeGithub();
+    const { api } = backend({ githubRepoFullName: "acme/r" });
+    (api.pushResult as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("backend down"));
+    saveSourceMock.mockRejectedValue(new SandboxGitError("GITHUB_PUSH_FAILED", "push failed"));
+    await expect(durability(github, api).saveNow(target([app1]))).rejects.toMatchObject({ code: "GITHUB_PUSH_FAILED" });
   });
 });
 
@@ -146,9 +168,9 @@ describe("Durability.scheduleSave", () => {
   it("coalesces a burst of turn-end events into one save", async () => {
     const { github } = fakeGithub();
     const { api } = backend({ githubRepoFullName: "acme/r", lastPushedSha: SHA_A });
-    const { run } = fakeRun(SHA_A, { changed: false });
+    saveSourceMock.mockResolvedValue({ sha: SHA_A, changed: false });
     const t = target([app1]);
-    const d = new Durability({ github, runFor: () => run, backend: api, author, log: () => {} });
+    const d = durability(github, api);
     for (let i = 0; i < 5; i += 1) d.scheduleSave(t, 20);
     await d.idle();
     expect(t.listApps).toHaveBeenCalledTimes(1);
@@ -157,7 +179,7 @@ describe("Durability.scheduleSave", () => {
   it("runs one more save when a turn ends while a save is running, never two at once", async () => {
     const { github } = fakeGithub();
     const { api } = backend({ githubRepoFullName: "acme/r", lastPushedSha: SHA_A });
-    const { run } = fakeRun(SHA_A, { changed: false });
+    saveSourceMock.mockResolvedValue({ sha: SHA_A, changed: false });
     let concurrent = 0;
     let peak = 0;
     let calls = 0;
@@ -171,9 +193,9 @@ describe("Durability.scheduleSave", () => {
         return [app1];
       }),
     });
-    const d = new Durability({ github, runFor: () => run, backend: api, author, log: () => {} });
+    const d = durability(github, api);
     d.scheduleSave(t, 5);
-    await new Promise((resolve) => setTimeout(resolve, 30)); // first save is now running
+    await new Promise((resolve) => setTimeout(resolve, 30)); // the first save is now running
     d.scheduleSave(t, 5);
     await d.idle();
     expect(calls).toBe(2);
@@ -183,14 +205,10 @@ describe("Durability.scheduleSave", () => {
   it("retries a transient failure a bounded number of times, then stops", async () => {
     const { github } = fakeGithub();
     const { api } = backend({ githubRepoFullName: "acme/r", lastPushedSha: SHA_A });
-    const { run } = fakeRun(SHA_B, { failPush: true });
+    saveSourceMock.mockRejectedValue(new SandboxGitError("GITHUB_PUSH_FAILED", "push failed"));
     const sleeps: number[] = [];
     const logs: Array<Record<string, unknown>> = [];
-    const d = new Durability({
-      github,
-      runFor: () => run,
-      backend: api,
-      author,
+    const d = durability(github, api, {
       log: (r) => logs.push(r),
       sleep: async (ms) => {
         sleeps.push(ms);
@@ -202,29 +220,30 @@ describe("Durability.scheduleSave", () => {
     expect(logs.filter((l) => l.event === "durability_save_failed")).toHaveLength(4);
   });
 
+  it("recovers when a retry succeeds", async () => {
+    const { github } = fakeGithub();
+    const { api, state } = backend({ githubRepoFullName: "acme/r", lastPushedSha: SHA_A });
+    saveSourceMock
+      .mockRejectedValueOnce(new SandboxGitError("GITHUB_PUSH_FAILED", "blip"))
+      .mockResolvedValue({ sha: SHA_B, changed: true });
+    const sleeps: number[] = [];
+    const d = durability(github, api, { sleep: async (ms) => void sleeps.push(ms) });
+    d.scheduleSave(target([app1]), 0);
+    await d.idle();
+    expect(sleeps).toEqual([10_000]);
+    expect(state.pushes.at(-1)).toMatchObject({ sha: SHA_B, kind: "COMPLETE" });
+  });
+
   it("does not retry a failure that retrying cannot fix", async () => {
     const { github } = fakeGithub();
     const { api } = backend({ githubRepoFullName: "acme/r" });
-    const run: SandboxRun = async (argv) => {
-      const joined = argv.join(" ");
-      if (joined.includes("ls-files")) return { exitCode: 0, stdout: ".env\n", stderr: "" };
-      if (joined.includes("--porcelain")) return { exitCode: 0, stdout: "", stderr: "" };
-      return { exitCode: 0, stdout: SHA_A + "\n", stderr: "" };
-    };
+    saveSourceMock.mockRejectedValue(new SandboxGitError("SECRET_FILE_TRACKED", "secret"));
     const sleeps: number[] = [];
-    const d = new Durability({
-      github,
-      runFor: () => run,
-      backend: api,
-      author,
-      log: () => {},
-      sleep: async (ms) => {
-        sleeps.push(ms);
-      },
-    });
+    const d = durability(github, api, { sleep: async (ms) => void sleeps.push(ms) });
     d.scheduleSave(target([app1]), 0);
     await d.idle();
     expect(sleeps).toEqual([]);
+    expect(saveSourceMock).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -234,61 +253,73 @@ describe("Durability.restoreIfNeeded", () => {
   it("leaves a sandbox that already has an app alone", async () => {
     const { github } = fakeGithub();
     const { api } = backend(saved);
-    const d = new Durability({ github, runFor: () => fakeRun(SHA_A).run, backend: api, author, log: () => {} });
-    expect(await d.restoreIfNeeded(target([app1]))).toBe("skipped");
+    expect(await durability(github, api).restoreIfNeeded(target([app1]))).toBe("skipped");
     expect(api.repositoryInfo).not.toHaveBeenCalled();
+    expect(restoreSourceMock).not.toHaveBeenCalled();
   });
 
   it("treats a project that was never saved as nothing to restore, not an error", async () => {
     const { github } = fakeGithub();
     const never = backend();
-    const d1 = new Durability({ github, runFor: () => fakeRun(SHA_A).run, backend: never.api, author, log: () => {} });
-    expect(await d1.restoreIfNeeded(target([]))).toBe("nothing_saved");
-    const missing: DurabilityBackend = {
-      ...never.api,
-      repositoryInfo: vi.fn(async () => {
-        throw Object.assign(new Error("nf"), { status: 404 });
-      }),
-    };
-    const d2 = new Durability({ github, runFor: () => fakeRun(SHA_A).run, backend: missing, author, log: () => {} });
-    expect(await d2.restoreIfNeeded(target([]))).toBe("nothing_saved");
+    expect(await durability(github, never.api).restoreIfNeeded(target([]))).toBe("nothing_saved");
+    for (const status of [404, 403]) {
+      const missing: DurabilityBackend = {
+        ...never.api,
+        repositoryInfo: vi.fn(async () => {
+          throw Object.assign(new Error("nf"), { status });
+        }),
+      };
+      expect(await durability(github, missing).restoreIfNeeded(target([]))).toBe("nothing_saved");
+    }
+    expect(restoreSourceMock).not.toHaveBeenCalled();
   });
 
-  it("clones the saved revision, registers the app and revokes the token", async () => {
+  it("surfaces a real Backend failure instead of silently skipping the restore", async () => {
+    const { github } = fakeGithub();
+    const broken: DurabilityBackend = {
+      ...backend().api,
+      repositoryInfo: vi.fn(async () => {
+        throw Object.assign(new Error("backend down"), { status: 503 });
+      }),
+    };
+    await expect(durability(github, broken).restoreIfNeeded(target([]))).rejects.toThrow("backend down");
+  });
+
+  it("restores the saved revision, registers the app and revokes the token", async () => {
     const { github, calls } = fakeGithub();
     const { api } = backend(saved);
-    const ran: string[][] = [];
-    const run: SandboxRun = async (argv) => {
-      ran.push(argv);
-      const joined = argv.join(" ");
-      if (joined.includes("rev-parse HEAD")) return { exitCode: 0, stdout: SHA_A + "\n", stderr: "" };
-      return { exitCode: 0, stdout: "", stderr: "" };
-    };
     const t = target([]);
-    const d = new Durability({ github, runFor: () => run, backend: api, author, log: () => {} });
-    expect(await d.restoreIfNeeded(t)).toBe("restored");
+    expect(await durability(github, api).restoreIfNeeded(t)).toBe("restored");
+    expect(restoreSourceMock.mock.calls[0][1]).toEqual({
+      repoFullName: "acme/seltra-r",
+      sha: SHA_A,
+      branch: "main",
+      destination: "/workspace/apps/beeju-service-modern-project",
+      token: "ghs_token",
+    });
     expect(t.registerApp).toHaveBeenCalledWith({
       path: "/workspace/apps/beeju-service-modern-project",
       name: "BeeJu Service",
     });
-    expect(ran.some((argv) => argv.includes("clone"))).toBe(true);
-    expect(ran.some((argv) => argv.includes("checkout") && argv.includes(SHA_A))).toBe(true);
+    expect(calls.at(-1)).toBe("revoke");
+  });
+
+  it("revokes the token and does not register anything when the restore fails", async () => {
+    const { github, calls } = fakeGithub();
+    const { api } = backend(saved);
+    restoreSourceMock.mockRejectedValue(new SandboxGitError("WORKSPACE_RESTORE_FAILED", "clone failed"));
+    const t = target([]);
+    await expect(durability(github, api).restoreIfNeeded(t)).rejects.toMatchObject({ code: "WORKSPACE_RESTORE_FAILED" });
+    expect(t.registerApp).not.toHaveBeenCalled();
     expect(calls.at(-1)).toBe("revoke");
   });
 
   it("falls back to a safe folder name when the saved path is unusable", async () => {
     const { github } = fakeGithub();
     const { api } = backend({ ...saved, corePath: "../../etc" });
-    const ran: string[][] = [];
-    const run: SandboxRun = async (argv) => {
-      ran.push(argv);
-      return argv.join(" ").includes("rev-parse HEAD")
-        ? { exitCode: 0, stdout: SHA_A + "\n", stderr: "" }
-        : { exitCode: 0, stdout: "", stderr: "" };
-    };
     const t = target([]);
-    const d = new Durability({ github, runFor: () => run, backend: api, author, log: () => {} });
-    await d.restoreIfNeeded(t);
+    await durability(github, api).restoreIfNeeded(t);
     expect(t.registerApp).toHaveBeenCalledWith({ path: "/workspace/apps/beeju-service", name: "BeeJu Service" });
+    expect(restoreSourceMock.mock.calls[0][1]).toMatchObject({ destination: "/workspace/apps/beeju-service" });
   });
 });

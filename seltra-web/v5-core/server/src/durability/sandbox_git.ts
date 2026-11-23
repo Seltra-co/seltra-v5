@@ -27,7 +27,7 @@ const TEMPLATE_FILE = /\.(example|sample|template)$/i;
 const IGNORE_SCRIPT = [
   "touch .gitignore",
   // The negations come right after `.env.*` so templates such as .env.example are kept.
-  'for p in node_modules dist build .vite .next coverage .env ".env.*" "!.env.example" "!.env.sample" "!.env.template" "*.pem" "*.key" .DS_Store; do',
+  'for p in node_modules dist build .vite .next coverage .env ".env.*" "!.env.example" "!.env.sample" "!.env.template" "*.pem" "*.key" credentials.json .DS_Store; do',
   '  grep -qxF -- "$p" .gitignore || printf "%s\\n" "$p" >> .gitignore',
   "done",
 ].join("\n");
@@ -62,6 +62,24 @@ function repoUrl(fullName: string): string {
   return `https://github.com/${fullName}.git`;
 }
 
+/**
+ * Prints the tree of the working tree as it would be saved, built from a private temporary index so
+ * that nothing the runtime committed earlier (and nothing in `.gitignore`) can leak into it.
+ */
+const SNAPSHOT_SCRIPT = [
+  "set -e",
+  'idx="$(mktemp -u /workspace/tmp/seltra-save-index.XXXXXX)"',
+  "trap 'rm -f \"$idx\"' EXIT",
+  'GIT_INDEX_FILE="$idx" git add -A',
+  'GIT_INDEX_FILE="$idx" git write-tree',
+].join("\n");
+
+/**
+ * Saves the working tree as one commit on top of the remote branch (a fast-forward), without ever
+ * pushing the app's local git history. That history is written by the runtime's own auto-commits and
+ * can contain files that must not leave the sandbox, so it is deliberately not what gets pushed: each
+ * save is a clean snapshot, and the chain of saves is the history on GitHub.
+ */
 export async function saveSource(
   run: SandboxRun,
   input: {
@@ -90,75 +108,85 @@ export async function saveSource(
       );
     return done;
   };
+  const sha = (value: string, label: string): string => {
+    const trimmed = value.trim().split(/\s+/).pop() ?? "";
+    if (!SHA.test(trimmed))
+      throw new SandboxGitError("GIT_OPERATION_FAILED", `git ${label} returned an invalid revision.`);
+    return trimmed;
+  };
 
   await must("ignore rules", run(["sh", "-c", IGNORE_SCRIPT], appDir));
+  // A git directory is only needed as an object store for the snapshot.
   const inside = await git(["rev-parse", "--is-inside-work-tree"]);
   if (inside.exitCode !== 0) await must("init", git(["init", "-b", branch]));
-  await must("config", git(["config", "user.name", input.author.name]));
-  await must("config", git(["config", "user.email", input.author.email]));
 
-  const status = await must("status", git(["status", "--porcelain", "--untracked-files=all"]));
-  const changed = status.stdout.trim().length > 0;
-  if (changed) {
-    await must("add", git(["add", "-A"]));
-    await must("commit", git(["commit", "-m", input.message]));
-  }
+  const tree = sha((await must("snapshot", run(["sh", "-c", SNAPSHOT_SCRIPT], appDir))).stdout, "write-tree");
 
-  // Nothing that looks like a secret may leave the sandbox, whatever the agent committed.
-  const tracked = (await must("ls-files", git(["ls-files"]))).stdout
+  // Nothing that looks like a secret may leave the sandbox, whatever the agent wrote.
+  const flagged = (await must("ls-tree", git(["ls-tree", "-r", "--name-only", tree]))).stdout
     .split("\n")
     .map((line) => line.trim())
     .filter((file) => file && SECRET_FILE.test(file) && !TEMPLATE_FILE.test(file));
-  if (tracked.length)
+  if (flagged.length)
     throw new SandboxGitError(
       "SECRET_FILE_TRACKED",
-      `Refusing to push: ${tracked.slice(0, 3).join(", ")} look like secret files.`,
+      `Refusing to push: ${flagged.slice(0, 3).join(", ")} look like secret files.`,
     );
 
-  const readHead = async () => {
-    const head = (await must("rev-parse", git(["rev-parse", "HEAD"]))).stdout.trim();
-    if (!SHA.test(head))
-      throw new SandboxGitError("GIT_OPERATION_FAILED", "git returned an invalid revision.");
-    return head;
-  };
-  let sha = await readHead();
-
-  const pushArgs = [...authArgs(token), "push", url, `HEAD:refs/heads/${branch}`];
-  let pushed = await git(pushArgs);
-  if (pushed.exitCode !== 0) {
-    // The branch may have moved. Rebase once onto it; never force-push.
-    const fetched = await git([...authArgs(token), "fetch", url, branch]);
+  // Where the remote branch is now. GitHub is the source of truth for the chain of saves.
+  const remote = await git([...authArgs(token), "ls-remote", url, `refs/heads/${branch}`]);
+  if (remote.exitCode !== 0)
+    throw new SandboxGitError(
+      "GITHUB_PUSH_FAILED",
+      `Could not read the saved branch: ${tail(remote.stdout + " " + remote.stderr, secrets)}`,
+    );
+  const remoteHead = remote.stdout.trim().split(/\s+/)[0] ?? "";
+  let parent: string | undefined;
+  if (remoteHead) {
+    if (!SHA.test(remoteHead))
+      throw new SandboxGitError("GITHUB_PUSH_FAILED", "GitHub returned an invalid branch revision.");
+    const fetched = await git([...authArgs(token), "fetch", "--no-tags", url, branch]);
     if (fetched.exitCode !== 0)
       throw new SandboxGitError(
         "GITHUB_PUSH_FAILED",
-        `GitHub push failed: ${tail(pushed.stdout + " " + pushed.stderr, secrets)}`,
+        `Could not fetch the saved branch: ${tail(fetched.stdout + " " + fetched.stderr, secrets)}`,
       );
-    const rebased = await git(["rebase", "FETCH_HEAD"]);
-    if (rebased.exitCode !== 0) {
-      await git(["rebase", "--abort"]);
-      throw new SandboxGitError(
-        "SOURCE_DIVERGED",
-        "The GitHub branch has commits this workspace cannot rebase cleanly.",
-      );
-    }
-    sha = await readHead();
-    pushed = await git(pushArgs);
-    if (pushed.exitCode !== 0)
-      throw new SandboxGitError(
-        "GITHUB_PUSH_FAILED",
-        `GitHub push failed: ${tail(pushed.stdout + " " + pushed.stderr, secrets)}`,
-      );
+    const remoteTree = sha((await must("rev-parse", git(["rev-parse", `${remoteHead}^{tree}`]))).stdout, "rev-parse");
+    if (remoteTree === tree) return { sha: remoteHead, changed: false };
+    parent = remoteHead;
   }
 
-  // Durable only once GitHub itself reports the commit.
-  const remote = await git([...authArgs(token), "ls-remote", url, `refs/heads/${branch}`]);
-  const remoteSha = remote.stdout.trim().split(/\s+/)[0];
-  if (remote.exitCode !== 0 || remoteSha !== sha)
+  const created = await must(
+    "commit-tree",
+    git([
+      "-c",
+      `user.name=${input.author.name}`,
+      "-c",
+      `user.email=${input.author.email}`,
+      "commit-tree",
+      tree,
+      ...(parent ? ["-p", parent] : []),
+      "-m",
+      input.message,
+    ]),
+  );
+  const commit = sha(created.stdout, "commit-tree");
+  // Keeps the object reachable and records the save locally; the runtime's own branch is untouched.
+  await must("update-ref", git(["update-ref", "refs/seltra/saved", commit]));
+
+  // A fast-forward on top of the remote head: never forced.
+  const pushed = await git([...authArgs(token), "push", url, `${commit}:refs/heads/${branch}`]);
+  if (pushed.exitCode !== 0)
     throw new SandboxGitError(
-      "GITHUB_PUSH_UNVERIFIED",
-      "GitHub did not report the pushed commit.",
+      "GITHUB_PUSH_FAILED",
+      `GitHub push failed: ${tail(pushed.stdout + " " + pushed.stderr, secrets)}`,
     );
-  return { sha, changed };
+
+  // Durable only once GitHub itself reports the commit.
+  const verify = await git([...authArgs(token), "ls-remote", url, `refs/heads/${branch}`]);
+  if (verify.exitCode !== 0 || verify.stdout.trim().split(/\s+/)[0] !== commit)
+    throw new SandboxGitError("GITHUB_PUSH_UNVERIFIED", "GitHub did not report the pushed commit.");
+  return { sha: commit, changed: true };
 }
 
 export async function restoreSource(
