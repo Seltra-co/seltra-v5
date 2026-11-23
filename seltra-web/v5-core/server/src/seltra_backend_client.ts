@@ -34,6 +34,8 @@ export type UsageSettlement = Omit<
 > & {
   tokensIn: number;
   tokensOut: number;
+  /** Part of tokensIn served from the model's prompt cache; the Backend bills it at a reduced rate. */
+  cachedTokensIn?: number;
   ok: boolean;
 };
 

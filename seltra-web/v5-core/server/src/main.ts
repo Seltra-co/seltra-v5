@@ -1747,6 +1747,11 @@ async function main(): Promise<void> {
             role: usageReservation.role,
             tokensIn: inputTokens,
             tokensOut: outputTokens,
+            // Never more than the input, and never negative: the Backend rejects anything else.
+            cachedTokensIn: Math.min(
+              inputTokens,
+              Math.max(0, Math.floor(cachedInputTokens)),
+            ),
             ok: succeeded,
           });
         } catch (error) {

@@ -138,6 +138,7 @@ import {
   sanitizeStepMessages,
   type InjectedMessage,
 } from "./prepare_step_utils";
+import { ContextSlimmer, slimOptionsFromEnv } from "./context_slimming";
 import { deleteTodos, loadTodos, saveTodos } from "./todo_persistence";
 import { ensureDyadGitignored } from "@/ipc/handlers/gitignoreUtils";
 import { createExperimentResearchWriter } from "@/ipc/services/experiment_research";
@@ -1507,6 +1508,9 @@ export async function handleLocalAgentStream(
         const attemptBaseMessageCount = sanitizedAttemptMessages.length;
         injectionBaseMessageCount = attemptBaseMessageCount;
         let compactedBaseMessages: ModelMessage[] | undefined;
+        // Trims old file bodies and large tool results from what is re-sent each step, in occasional
+        // large steps so the model's prompt cache stays valid in between (see context_slimming.ts).
+        const contextSlimmer = new ContextSlimmer(slimOptionsFromEnv());
         // Step numbers restart on a retry; prior replay is already in the base.
         postMidTurnCompactionStartStep = null;
         const attemptToolInputIds = new Set<string>();
@@ -1594,6 +1598,7 @@ export async function handleLocalAgentStream(
 
                 if (compacted) {
                   compactedMidTurn = true;
+                  contextSlimmer.reset();
                   // Preserve only messages generated after this compaction boundary.
                   postMidTurnCompactionStartStep = options.stepNumber;
                   const compactedMessageHistory = buildChatMessageHistory(
@@ -1721,6 +1726,12 @@ export async function handleLocalAgentStream(
                   ...(result ?? stepOptions),
                   messages: normalizedTargetMessages,
                 };
+              }
+
+              const beforeSlimming = result?.messages ?? stepOptions.messages;
+              const afterSlimming = contextSlimmer.apply(beforeSlimming);
+              if (afterSlimming !== beforeSlimming) {
+                result = { ...(result ?? stepOptions), messages: afterSlimming };
               }
 
               return result;
