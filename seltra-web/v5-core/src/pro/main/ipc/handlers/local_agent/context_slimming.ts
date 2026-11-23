@@ -23,6 +23,13 @@ export type SlimOptions = {
   keepRecentMessages: number;
   /** Payloads shorter than this are left alone. */
   minChars: number;
+  /**
+   * A jump must remove at least this many tokens. A jump rebuilds the provider's prompt cache for
+   * everything after the first changed message, which costs roughly the whole history at the full
+   * input price once, while the saving is only a cached-rate fraction per later step. Measured on a
+   * real build: jumps that saved 6-13k tokens cost 24-31 credits for steps that cost 8-13 around them.
+   */
+  minSavingTokens: number;
 };
 
 export function slimOptionsFromEnv(env: NodeJS.ProcessEnv = process.env): SlimOptions {
@@ -32,9 +39,10 @@ export function slimOptionsFromEnv(env: NodeJS.ProcessEnv = process.env): SlimOp
   };
   return {
     enabled: env.AGENT_CONTEXT_SLIMMING?.trim() !== "0",
-    highTokens: positive(env.AGENT_SLIM_HIGH_TOKENS, 36_000),
+    highTokens: positive(env.AGENT_SLIM_HIGH_TOKENS, 64_000),
     keepRecentMessages: positive(env.AGENT_SLIM_KEEP_RECENT_MESSAGES, 14),
     minChars: positive(env.AGENT_SLIM_MIN_CHARS, 600),
+    minSavingTokens: positive(env.AGENT_SLIM_MIN_SAVING_TOKENS, 24_000),
   };
 }
 
@@ -181,7 +189,11 @@ export class ContextSlimmer {
         const candidate = this.slimPrefix(messages, next);
         // A jump invalidates the cached prefix, so it must be worth it. Without this, a history whose
         // floor (recent window plus accumulated stubs) sits near the mark would jump on every step.
-        if (current - estimateTokens(candidate) >= this.options.highTokens * MIN_SAVING_FRACTION) {
+        const saving = current - estimateTokens(candidate);
+        if (
+          saving >= this.options.highTokens * MIN_SAVING_FRACTION &&
+          saving >= this.options.minSavingTokens
+        ) {
           this.boundary = next;
           slimmed = candidate;
         }

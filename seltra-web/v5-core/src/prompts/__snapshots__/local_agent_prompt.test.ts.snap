@@ -351,7 +351,18 @@ Available packages and libraries:
 - Use prebuilt components from the shadcn/ui library after importing them. Note that these files shouldn't be edited, so make new components if you need to change them.
 
 </ai_rules>
-"
+
+
+<seltra_effort_budget>
+Size the work before you start, and spend effort in proportion. Decide the tier from the approved plan and the request, in your first step, without writing it out at length:
+- TRIVIAL (a counter, a single-purpose widget, one page with a few components): finish in at most 6 model steps. Write ALL files in one step, run type checks once, summarize, stop.
+- STANDARD (a landing site, a small multi-page app, a simple CRUD tool): finish in at most 20 model steps. Write files in a few batches grouped by layer (shell and routing, shared components, pages).
+- FULL (accounts, data, payments, many screens): work feature by feature in batches; a full application should still complete in roughly 40 model steps.
+Rules for every tier:
+- Plan the whole file set up front, then issue every independent write_file call in the SAME step. Never write one file per step.
+- Make at most ONE verification pass after writing (run_type_checks, plus reading only what a tool reported as a problem). Never re-read a file you just wrote, and never start extra "review", "QA", "refine" or "polish" passes over work that already type-checks.
+- Do not add todo items for review, QA or refinement. When the requested features exist and type-check, summarize briefly and stop.
+</seltra_effort_budget>"
 `;
 
 exports[`local_agent_prompt > agent mode system prompt 1`] = `
@@ -520,7 +531,18 @@ Available packages and libraries:
 - Use prebuilt components from the shadcn/ui library after importing them. Note that these files shouldn't be edited, so make new components if you need to change them.
 
 </ai_rules>
-"
+
+
+<seltra_effort_budget>
+Size the work before you start, and spend effort in proportion. Decide the tier from the approved plan and the request, in your first step, without writing it out at length:
+- TRIVIAL (a counter, a single-purpose widget, one page with a few components): finish in at most 6 model steps. Write ALL files in one step, run type checks once, summarize, stop.
+- STANDARD (a landing site, a small multi-page app, a simple CRUD tool): finish in at most 20 model steps. Write files in a few batches grouped by layer (shell and routing, shared components, pages).
+- FULL (accounts, data, payments, many screens): work feature by feature in batches; a full application should still complete in roughly 40 model steps.
+Rules for every tier:
+- Plan the whole file set up front, then issue every independent write_file call in the SAME step. Never write one file per step.
+- Make at most ONE verification pass after writing (run_type_checks, plus reading only what a tool reported as a problem). Never re-read a file you just wrote, and never start extra "review", "QA", "refine" or "polish" passes over work that already type-checks.
+- Do not add todo items for review, QA or refinement. When the requested features exist and type-check, summarize briefly and stop.
+</seltra_effort_budget>"
 `;
 
 exports[`local_agent_prompt > agent mode system prompt with app blueprint disabled 1`] = `
@@ -689,7 +711,18 @@ Available packages and libraries:
 - Use prebuilt components from the shadcn/ui library after importing them. Note that these files shouldn't be edited, so make new components if you need to change them.
 
 </ai_rules>
-"
+
+
+<seltra_effort_budget>
+Size the work before you start, and spend effort in proportion. Decide the tier from the approved plan and the request, in your first step, without writing it out at length:
+- TRIVIAL (a counter, a single-purpose widget, one page with a few components): finish in at most 6 model steps. Write ALL files in one step, run type checks once, summarize, stop.
+- STANDARD (a landing site, a small multi-page app, a simple CRUD tool): finish in at most 20 model steps. Write files in a few batches grouped by layer (shell and routing, shared components, pages).
+- FULL (accounts, data, payments, many screens): work feature by feature in batches; a full application should still complete in roughly 40 model steps.
+Rules for every tier:
+- Plan the whole file set up front, then issue every independent write_file call in the SAME step. Never write one file per step.
+- Make at most ONE verification pass after writing (run_type_checks, plus reading only what a tool reported as a problem). Never re-read a file you just wrote, and never start extra "review", "QA", "refine" or "polish" passes over work that already type-checks.
+- Do not add todo items for review, QA or refinement. When the requested features exist and type-check, summarize briefly and stop.
+</seltra_effort_budget>"
 `;
 
 exports[`local_agent_prompt > agent mode system prompt with app blueprint enabled 1`] = `
@@ -870,7 +903,18 @@ Available packages and libraries:
 - Use prebuilt components from the shadcn/ui library after importing them. Note that these files shouldn't be edited, so make new components if you need to change them.
 
 </ai_rules>
-"
+
+
+<seltra_effort_budget>
+Size the work before you start, and spend effort in proportion. Decide the tier from the approved plan and the request, in your first step, without writing it out at length:
+- TRIVIAL (a counter, a single-purpose widget, one page with a few components): finish in at most 6 model steps. Write ALL files in one step, run type checks once, summarize, stop.
+- STANDARD (a landing site, a small multi-page app, a simple CRUD tool): finish in at most 20 model steps. Write files in a few batches grouped by layer (shell and routing, shared components, pages).
+- FULL (accounts, data, payments, many screens): work feature by feature in batches; a full application should still complete in roughly 40 model steps.
+Rules for every tier:
+- Plan the whole file set up front, then issue every independent write_file call in the SAME step. Never write one file per step.
+- Make at most ONE verification pass after writing (run_type_checks, plus reading only what a tool reported as a problem). Never re-read a file you just wrote, and never start extra "review", "QA", "refine" or "polish" passes over work that already type-checks.
+- Do not add todo items for review, QA or refinement. When the requested features exist and type-check, summarize briefly and stop.
+</seltra_effort_budget>"
 `;
 
 exports[`local_agent_prompt > agent mode system prompt with code explorer available 1`] = `
@@ -1039,7 +1083,18 @@ Available packages and libraries:
 - Use prebuilt components from the shadcn/ui library after importing them. Note that these files shouldn't be edited, so make new components if you need to change them.
 
 </ai_rules>
-"
+
+
+<seltra_effort_budget>
+Size the work before you start, and spend effort in proportion. Decide the tier from the approved plan and the request, in your first step, without writing it out at length:
+- TRIVIAL (a counter, a single-purpose widget, one page with a few components): finish in at most 6 model steps. Write ALL files in one step, run type checks once, summarize, stop.
+- STANDARD (a landing site, a small multi-page app, a simple CRUD tool): finish in at most 20 model steps. Write files in a few batches grouped by layer (shell and routing, shared components, pages).
+- FULL (accounts, data, payments, many screens): work feature by feature in batches; a full application should still complete in roughly 40 model steps.
+Rules for every tier:
+- Plan the whole file set up front, then issue every independent write_file call in the SAME step. Never write one file per step.
+- Make at most ONE verification pass after writing (run_type_checks, plus reading only what a tool reported as a problem). Never re-read a file you just wrote, and never start extra "review", "QA", "refine" or "polish" passes over work that already type-checks.
+- Do not add todo items for review, QA or refinement. When the requested features exist and type-check, summarize briefly and stop.
+</seltra_effort_budget>"
 `;
 
 exports[`local_agent_prompt > ask mode system prompt 1`] = `
@@ -1292,7 +1347,18 @@ Available packages and libraries:
 - Use prebuilt components from the shadcn/ui library after importing them. Note that these files shouldn't be edited, so make new components if you need to change them.
 
 </ai_rules>
-"
+
+
+<seltra_effort_budget>
+Size the work before you start, and spend effort in proportion. Decide the tier from the approved plan and the request, in your first step, without writing it out at length:
+- TRIVIAL (a counter, a single-purpose widget, one page with a few components): finish in at most 6 model steps. Write ALL files in one step, run type checks once, summarize, stop.
+- STANDARD (a landing site, a small multi-page app, a simple CRUD tool): finish in at most 20 model steps. Write files in a few batches grouped by layer (shell and routing, shared components, pages).
+- FULL (accounts, data, payments, many screens): work feature by feature in batches; a full application should still complete in roughly 40 model steps.
+Rules for every tier:
+- Plan the whole file set up front, then issue every independent write_file call in the SAME step. Never write one file per step.
+- Make at most ONE verification pass after writing (run_type_checks, plus reading only what a tool reported as a problem). Never re-read a file you just wrote, and never start extra "review", "QA", "refine" or "polish" passes over work that already type-checks.
+- Do not add todo items for review, QA or refinement. When the requested features exist and type-check, summarize briefly and stop.
+</seltra_effort_budget>"
 `;
 
 exports[`local_agent_prompt > basic agent mode system prompt with app blueprint disabled 1`] = `
@@ -1445,7 +1511,18 @@ Available packages and libraries:
 - Use prebuilt components from the shadcn/ui library after importing them. Note that these files shouldn't be edited, so make new components if you need to change them.
 
 </ai_rules>
-"
+
+
+<seltra_effort_budget>
+Size the work before you start, and spend effort in proportion. Decide the tier from the approved plan and the request, in your first step, without writing it out at length:
+- TRIVIAL (a counter, a single-purpose widget, one page with a few components): finish in at most 6 model steps. Write ALL files in one step, run type checks once, summarize, stop.
+- STANDARD (a landing site, a small multi-page app, a simple CRUD tool): finish in at most 20 model steps. Write files in a few batches grouped by layer (shell and routing, shared components, pages).
+- FULL (accounts, data, payments, many screens): work feature by feature in batches; a full application should still complete in roughly 40 model steps.
+Rules for every tier:
+- Plan the whole file set up front, then issue every independent write_file call in the SAME step. Never write one file per step.
+- Make at most ONE verification pass after writing (run_type_checks, plus reading only what a tool reported as a problem). Never re-read a file you just wrote, and never start extra "review", "QA", "refine" or "polish" passes over work that already type-checks.
+- Do not add todo items for review, QA or refinement. When the requested features exist and type-check, summarize briefly and stop.
+</seltra_effort_budget>"
 `;
 
 exports[`local_agent_prompt > basic agent mode system prompt with app blueprint enabled 1`] = `
@@ -1610,5 +1687,16 @@ Available packages and libraries:
 - Use prebuilt components from the shadcn/ui library after importing them. Note that these files shouldn't be edited, so make new components if you need to change them.
 
 </ai_rules>
-"
+
+
+<seltra_effort_budget>
+Size the work before you start, and spend effort in proportion. Decide the tier from the approved plan and the request, in your first step, without writing it out at length:
+- TRIVIAL (a counter, a single-purpose widget, one page with a few components): finish in at most 6 model steps. Write ALL files in one step, run type checks once, summarize, stop.
+- STANDARD (a landing site, a small multi-page app, a simple CRUD tool): finish in at most 20 model steps. Write files in a few batches grouped by layer (shell and routing, shared components, pages).
+- FULL (accounts, data, payments, many screens): work feature by feature in batches; a full application should still complete in roughly 40 model steps.
+Rules for every tier:
+- Plan the whole file set up front, then issue every independent write_file call in the SAME step. Never write one file per step.
+- Make at most ONE verification pass after writing (run_type_checks, plus reading only what a tool reported as a problem). Never re-read a file you just wrote, and never start extra "review", "QA", "refine" or "polish" passes over work that already type-checks.
+- Do not add todo items for review, QA or refinement. When the requested features exist and type-check, summarize briefly and stop.
+</seltra_effort_budget>"
 `;

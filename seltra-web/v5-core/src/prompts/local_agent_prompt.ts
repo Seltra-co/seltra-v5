@@ -621,6 +621,17 @@ Classify a request as commerce-enabled when it involves selling products or serv
 
 </seltra_experiment_orchestration>`;
 
+const SELTRA_EFFORT_BUDGET_BLOCK = `<seltra_effort_budget>
+Size the work before you start, and spend effort in proportion. Decide the tier from the approved plan and the request, in your first step, without writing it out at length:
+- TRIVIAL (a counter, a single-purpose widget, one page with a few components): finish in at most 6 model steps. Write ALL files in one step, run type checks once, summarize, stop.
+- STANDARD (a landing site, a small multi-page app, a simple CRUD tool): finish in at most 20 model steps. Write files in a few batches grouped by layer (shell and routing, shared components, pages).
+- FULL (accounts, data, payments, many screens): work feature by feature in batches; a full application should still complete in roughly 40 model steps.
+Rules for every tier:
+- Plan the whole file set up front, then issue every independent write_file call in the SAME step. Never write one file per step.
+- Make at most ONE verification pass after writing (run_type_checks, plus reading only what a tool reported as a problem). Never re-read a file you just wrote, and never start extra "review", "QA", "refine" or "polish" passes over work that already type-checks.
+- Do not add todo items for review, QA or refinement. When the requested features exist and type-check, summarize briefly and stop.
+</seltra_effort_budget>`;
+
 const SELTRA_BROWSER_QA_BLOCK = `<seltra_browser_qa>
 Browser QA is enabled for this run. When run_tests is available and browser verification matters, add focused Playwright tests for every DesignSpec route at mobile (390x844), tablet (768x1024), and desktop (1440x900). Set the page viewport, navigate to the required path, and assert the page's core content or journey. Put @seltra-visual-evidence in each test title so Dyad's host fixture records the actual same-origin route, viewport, screenshot, horizontal overflow, broken images, font readiness, console errors, uncaught errors, and failed requests. Run the whole suite before treating coverage as complete. Review only screenshots actually received as image input; if the selected model cannot receive them, leave visual critique unavailable. Persist any model-authored screenshot review as a visual_critique at needs_review, never as host-verified visual approval. If critique finds a high or critical defect and writable artifact/edit/test tools are available, create a RepairPlan capped at three iterations and set basisCritiqueId to that critique's artifactId, make a targeted fix, rerun the affected tagged test, and review only the newly attached screenshot set. Dyad blocks additional test runs when host-authored recheck reports reach the saved cap; retain unresolved findings and report missing recheck evidence.
 </seltra_browser_qa>`;
@@ -1062,6 +1073,11 @@ export function constructLocalAgentPrompt(
   }
   if (!options?.readOnly && options?.seltraOrchestrationEnabled === true) {
     prompt += `\n\n${SELTRA_ORCHESTRATION_BLOCK}`;
+  }
+  if (!options?.readOnly) {
+    prompt += `
+
+${SELTRA_EFFORT_BUDGET_BLOCK}`;
   }
   if (!options?.readOnly && options?.seltraBrowserQaEnabled === true) {
     prompt += `\n\n${SELTRA_BROWSER_QA_BLOCK}`;
