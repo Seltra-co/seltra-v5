@@ -576,6 +576,16 @@ try {
     "SANDBOX_GATEWAY_SIGNING_SECRET",
     "SANDBOX_ENGINE_URL",
     "CORE_PUBLIC_URL",
+    // Durability (save a finished build to a private GitHub repo and restore it): the gateway mints
+    // the short-lived GitHub App tokens, so it needs the App settings. Never forwarded to the sandbox.
+    "GITHUB_ORG",
+    "GITHUB_APP_ID",
+    "GITHUB_INSTALLATION_ID",
+    "GITHUB_APP_PRIVATE_KEY",
+    "GITHUB_REPO_PREFIX",
+    "PUBLISH_GIT_AUTHOR_NAME",
+    "PUBLISH_GIT_AUTHOR_EMAIL",
+    "DURABILITY_ENABLED",
   ]) {
     if (config[name]?.trim()) gatewayEnv[name] = config[name].trim();
   }
