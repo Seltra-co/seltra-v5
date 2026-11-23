@@ -13,7 +13,13 @@ const fs = require("fs");
 const path = require("path");
 
 /* ──────────────────────────── worker code ─────────────────────────────── */
-const LISTEN_HOST = "127.0.0.1";
+// The Cloudflare sandbox Worker reaches container ports from outside the loopback interface, so the
+// preview proxy must listen on 0.0.0.0 there. Only the sandbox sets RUNTIME_RPC_HOST=0.0.0.0; the local
+// host-mode runtime (which also sets DYAD_WEB_RUNTIME=1) keeps the proxy on loopback.
+const LISTEN_HOST =
+  workerData?.webRuntime && process.env.RUNTIME_RPC_HOST === "0.0.0.0"
+    ? "0.0.0.0"
+    : "127.0.0.1";
 const LISTEN_PORT = workerData.port;
 const PREVIEW_HOSTNAME = workerData.hostname;
 // Keep this worker-side check aligned with shared/preview_hostname.ts's
