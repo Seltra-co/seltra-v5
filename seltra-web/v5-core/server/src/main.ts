@@ -53,6 +53,7 @@ import {
 import {
   PreviewProbeError,
   probeRegisteredPreview,
+  probeRemotePreview,
 } from "./preview_probe.js";
 import { createGatewayDurability } from "./durability/gateway.js";
 
@@ -2022,11 +2023,16 @@ async function main(): Promise<void> {
           sendJson(
             response,
             200,
-            await probeRegisteredPreview(
-              runtime,
-              body.appId,
-              config.GATEWAY_PORT,
-            ),
+            runtime.tenantRuntime?.remote
+              ? await probeRemotePreview(
+                  runtime.tenantRuntime.remote,
+                  body.appId,
+                )
+              : await probeRegisteredPreview(
+                  runtime,
+                  body.appId,
+                  config.GATEWAY_PORT,
+                ),
           );
         } catch (error) {
           if (error instanceof PreviewProbeError)

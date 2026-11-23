@@ -131,3 +131,34 @@ export async function probeRegisteredPreview(
     ? { ready: response.status === 200, status: response.status }
     : { ready: false, status: 0 }
 }
+
+/**
+ * Readiness of a preview that lives in a remote (sandbox) runtime. The registered port is inside the
+ * container, so the loopback probe above would test the gateway's own machine and never succeed.
+ * Instead ask the signed preview route on the gateway Worker, which reaches the app through the
+ * sandbox's proxy, exactly the way the browser will.
+ */
+export async function probeRemotePreview(
+  remote: {
+    previewBaseUrl(appId: number): string
+    signUrl(method: string, url: string): Record<string, string>
+  },
+  appId: number,
+  timeoutMs = 4_000,
+  fetchImpl: typeof fetch = fetch,
+): Promise<PreviewProbeResult> {
+  const url = `${remote.previewBaseUrl(appId)}/`
+  try {
+    const response = await fetchImpl(url, {
+      method: 'GET',
+      headers: remote.signUrl('GET', url),
+      redirect: 'manual',
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+    await response.body?.cancel().catch(() => undefined)
+    return { ready: response.status === 200, status: response.status }
+  } catch (error) {
+    if (isTransientNetworkError(error)) return { ready: false, status: 0 }
+    throw error
+  }
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { probeRegisteredPreview } from "./preview_probe.js";
+import { probeRegisteredPreview, probeRemotePreview } from "./preview_probe.js";
 
 const runtime = { baseUrl: "http://127.0.0.1:8081/", rpcSecret: "test-secret" };
 
@@ -128,5 +128,32 @@ describe("registered preview probe", () => {
     await expect(probeRegisteredPreview(runtime, 7, 8080)).rejects.toMatchObject({
       code: "PREVIEW_TARGET_INVALID",
     });
+  });
+});
+
+describe("remote preview probe", () => {
+  const remote = {
+    previewBaseUrl: (appId: number) => `https://gateway.example/v1/workspaces/abc/preview/${appId}`,
+    signUrl: vi.fn(() => ({ "x-sandbox-signature": "sig" })),
+  };
+
+  it("asks the signed preview route, not the gateway's loopback", async () => {
+    const fetchImpl = vi.fn(async () => new Response("<html></html>", { status: 200 }));
+    await expect(probeRemotePreview(remote, 3, 1_000, fetchImpl as never)).resolves.toEqual({ ready: true, status: 200 });
+    expect(fetchImpl).toHaveBeenCalledWith(
+      "https://gateway.example/v1/workspaces/abc/preview/3/",
+      expect.objectContaining({ method: "GET", headers: { "x-sandbox-signature": "sig" } }),
+    );
+    expect(remote.signUrl).toHaveBeenCalledWith("GET", "https://gateway.example/v1/workspaces/abc/preview/3/");
+  });
+
+  it("is not ready while the app answers anything but 200", async () => {
+    const fetchImpl = vi.fn(async () => new Response("", { status: 404 }));
+    await expect(probeRemotePreview(remote, 3, 1_000, fetchImpl as never)).resolves.toEqual({ ready: false, status: 404 });
+  });
+
+  it("treats a timeout or network error as not ready yet", async () => {
+    const fetchImpl = vi.fn(async () => { throw new TypeError("fetch failed"); });
+    await expect(probeRemotePreview(remote, 3, 1_000, fetchImpl as never)).resolves.toEqual({ ready: false, status: 0 });
   });
 });
