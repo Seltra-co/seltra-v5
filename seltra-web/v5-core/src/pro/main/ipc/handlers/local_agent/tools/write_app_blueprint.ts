@@ -117,6 +117,12 @@ const writeAppBlueprintSchema = z.object({
     .describe(
       "The primary/accent color for the app as a 6-digit hex code (e.g. '#3B82F6'). Choose based on the industry and design direction.",
     ),
+  complexity: z
+    .enum(["trivial", "standard", "full"])
+    .optional()
+    .describe(
+      "How big the app is; this sizes the build. 'trivial' = a single-purpose app with one page and a few components (a counter, a timer, a converter, a single form). 'standard' = a landing site or a small multi-page app without accounts or a database. 'full' = accounts, data storage, payments, an admin area or many screens. Pick the smallest tier that honestly fits the request.",
+    ),
   visuals: z
     .array(VisualEntrySchema)
     .min(1, "At least one visual must be planned")
@@ -240,6 +246,7 @@ export const writeAppBlueprintTool: ToolDefinition<
       designDirection: args.design_direction,
       primaryColor: args.primary_color,
       visuals,
+      complexity: args.complexity ?? "standard",
     };
 
     setAppBlueprintForChat(ctx.chatId, data);

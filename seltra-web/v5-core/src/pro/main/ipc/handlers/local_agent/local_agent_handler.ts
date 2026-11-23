@@ -91,6 +91,7 @@ import {
   deleteAppBlueprintForChat,
   getAppBlueprintForChat,
 } from "@/ipc/handlers/app_blueprint_handlers";
+import { buildSizingFor, effectiveStepLimit } from "./build_sizing";
 import {
   normalizeModelSelection,
   resolveDefaultModelSelection,
@@ -672,8 +673,14 @@ export async function handleLocalAgentStream(
   const buildMode = toolProfile === "build";
   let settings: UserSettings = storedSettings;
   let selectedModel: ModelSelection;
-  const maxToolCallSteps =
-    settings.maxToolCallSteps ?? DEFAULT_MAX_TOOL_CALL_STEPS;
+  // An approved, sized blueprint lowers the step ceiling for the build turn (see build_sizing.ts).
+  const buildSizing = buildMode
+    ? buildSizingFor(getAppBlueprintForChat(req.chatId))
+    : undefined;
+  const maxToolCallSteps = effectiveStepLimit(
+    settings.maxToolCallSteps ?? DEFAULT_MAX_TOOL_CALL_STEPS,
+    buildSizing,
+  );
   let fullResponse = "";
   let streamingPreview = ""; // Temporary preview for current tool, not persisted
   let streamingPreviewToolCallId: string | null = null;
@@ -1303,6 +1310,11 @@ export async function handleLocalAgentStream(
       estimateMcpInlineTokens(mcpDefs) > getMcpInlineTokenThreshold();
 
     const agentTools = buildAgentToolSet(ctx, buildOptions);
+    if (buildSizing) {
+      systemPrompt += `
+
+${buildSizing.prompt}`;
+    }
     if (agentTools.run_shell) {
       systemPrompt += `\n\n<shell_execution>\n${shellExecutionGuidance(process.platform, ctx.appPath)}\n</shell_execution>`;
     }

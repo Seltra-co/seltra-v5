@@ -39,6 +39,8 @@ export const AppBlueprintDataSchema = z.object({
   designDirection: z.string(),
   primaryColor: z.string(),
   visuals: z.array(AppBlueprintVisualSchema).optional().default([]),
+  /** How big the app is, decided by the planner; sizes the build turn (see build_sizing.ts). */
+  complexity: z.enum(["trivial", "standard", "full"]).optional(),
 });
 
 export type AppBlueprintData = z.infer<typeof AppBlueprintDataSchema>;
