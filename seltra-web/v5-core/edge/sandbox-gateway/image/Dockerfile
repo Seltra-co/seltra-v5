@@ -20,10 +20,12 @@ ENV DYAD_USER_DATA=/workspace/userData
 ENV DYAD_APPS_DIR=/workspace/apps
 ENV DYAD_TMP_DIR=/workspace/tmp
 ENV HOME=/workspace
-# @swc/core 1.16+ refuses its default cache roots here: "/" is owned by a non-root uid in the sandbox, which its
-# permission check treats as a parent writable by another user. Without this the app's dev server exits on start
-# and the preview never appears. A dedicated dir under the dyad-owned /workspace passes the check.
+# @swc/core 1.16+ validates its native-binding cache root and rejects every location in this sandbox: "/" is owned
+# by a non-root uid, which the check treats as a parent writable by another user (a custom cache dir alone still
+# fails; only the skip flag works). The app's dev server then exits on start and the preview never appears. The
+# check protects a cache shared between users; this container is single-user and single-tenant, so skip it.
 ENV SWC_NATIVE_BINDING_CACHE=/workspace/.swc-cache
+ENV SWC_NATIVE_BINDING_CACHE_SKIP_SECURITY_CHECK=1
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 WORKDIR /opt/dyad
 RUN apt-get update && apt-get install -y --no-install-recommends git procps ripgrep curl iproute2 ca-certificates && rm -rf /var/lib/apt/lists/* && groupadd --gid 10001 dyad && useradd --uid 10001 --gid dyad --home-dir /workspace --no-create-home --shell /usr/sbin/nologin dyad && mkdir -p /workspace/userData /workspace/apps /workspace/tmp /opt/dyad/tmp && chown -R dyad:dyad /workspace /opt/dyad
