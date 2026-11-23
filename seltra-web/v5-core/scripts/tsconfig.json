@@ -4,6 +4,8 @@
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
     "target": "ES2020",
+    "rootDir": "..",
+    "types": ["node"],
     "outDir": "../dist/scripts",
     "esModuleInterop": true,
     "allowSyntheticDefaultImports": true

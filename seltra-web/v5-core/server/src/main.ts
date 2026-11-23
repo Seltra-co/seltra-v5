@@ -2118,7 +2118,28 @@ async function main(): Promise<void> {
             signal: abort.signal,
           });
         };
-        let upstream = await callRuntime(runtimeTarget);
+        const rpcStartedAt = Date.now();
+        let upstream = await callRuntime(runtimeTarget).catch((error) => {
+          console.warn(
+            JSON.stringify({
+              event: "runtime_rpc_failed",
+              channel,
+              remote: Boolean(runtimeTarget.tenantRuntime?.remote),
+              durationMs: Date.now() - rpcStartedAt,
+              message: String((error as Error)?.message ?? error).slice(0, 200),
+            }),
+          );
+          throw error;
+        });
+        if (runtimeTarget.tenantRuntime?.remote)
+          console.info(
+            JSON.stringify({
+              event: "runtime_rpc",
+              channel,
+              status: upstream.status,
+              durationMs: Date.now() - rpcStartedAt,
+            }),
+          );
         if (upstream.status === 503 && runtimeTarget.tenantRuntime?.remote) {
           // The sandbox went to sleep (or is still waking). Allocation is idempotent on the Worker,
           // so ask again once; the retry reaches the same workspace, never a second one.
@@ -2211,6 +2232,13 @@ async function main(): Promise<void> {
   }
 
   server.on("upgrade", (request, socket, head) => {
+    const upgradeStartedAt = Date.now();
+    if ((request.url ?? "").startsWith("/api/events")) {
+      console.info(JSON.stringify({ event: "websocket_upgrade_start", path: "/api/events", host: request.headers.host, origin: request.headers.origin }));
+      socket.once("close", () =>
+        console.info(JSON.stringify({ event: "websocket_upgrade_socket_closed", path: "/api/events", afterMs: Date.now() - upgradeStartedAt })),
+      );
+    }
     void (async () => {
       try {
         const url = new URL(request.url ?? "/", "http://gateway.invalid");
@@ -2335,6 +2363,7 @@ async function main(): Promise<void> {
             "Authentication is required.",
           );
         const runtimeTarget = await runtimeFor(claims);
+        console.info(JSON.stringify({ event: "websocket_runtime_ready", remote: Boolean(runtimeTarget.tenantRuntime?.remote), elapsedMs: Date.now() - upgradeStartedAt, socketDestroyed: socket.destroyed }));
         const tenantRuntime = runtimeTarget.tenantRuntime;
         if (tenantRuntime) tenantRuntimes?.retain(tenantRuntime);
         const runId = url.searchParams.get("runId");
@@ -2487,12 +2516,52 @@ async function main(): Promise<void> {
           browser.once("error", () =>
             closeBoth("browser", 1011, "Browser connection failed"),
           );
-          runtime.once("error", () =>
-            closeBoth("runtime", 1011, "Runtime connection failed"),
+          runtime.once("error", (error) => {
+            console.warn(
+              JSON.stringify({
+                event: "runtime_websocket_error",
+                remote: Boolean(tenantRuntime?.remote),
+                message: String((error as Error)?.message ?? error).slice(0, 200),
+              }),
+            );
+            closeBoth("runtime", 1011, "Runtime connection failed");
+          });
+          runtime.once("unexpected-response", (_request, upstream) => {
+            console.warn(
+              JSON.stringify({
+                event: "runtime_websocket_rejected",
+                remote: Boolean(tenantRuntime?.remote),
+                status: upstream.statusCode,
+              }),
+            );
+            // With this listener attached, ws no longer emits "error" for a non-101 answer,
+            // so close both sides here or the browser socket would hang open.
+            _request.destroy();
+            closeBoth("runtime", 1011, "Runtime rejected connection");
+          });
+          runtime.once("open", () =>
+            console.info(
+              JSON.stringify({
+                event: "runtime_websocket_open",
+                remote: Boolean(tenantRuntime?.remote),
+                afterMs: Date.now() - openedAt,
+              }),
+            ),
           );
         });
       } catch (error) {
         const status = error instanceof HttpError ? error.status : 500;
+        console.warn(
+          JSON.stringify({
+            event: "websocket_upgrade_failed",
+            path: (request.url ?? "").split("?")[0].slice(0, 120),
+            status,
+            code: error instanceof HttpError ? error.code : undefined,
+            message: String((error as Error)?.message ?? error).slice(0, 200),
+            elapsedMs: Date.now() - upgradeStartedAt,
+            socketDestroyed: socket.destroyed,
+          }),
+        );
         socket.write(
           "HTTP/1.1 " +
             status +

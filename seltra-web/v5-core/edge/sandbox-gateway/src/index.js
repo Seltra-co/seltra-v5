@@ -315,7 +315,7 @@ export class WorkspaceSandbox extends DurableObject {
         return json({ code: reason, diagnostics: status }, 503);
       }
       console.info(JSON.stringify({ event: "sandbox_runtime_ready", workspaceKey: input.workspaceKey, createRequestCount, elapsedMs: Date.now() - createStartedAt }));
-      return json({ sandboxId: sandboxId(input.workspaceKey), ready: true });
+      return json({ sandboxId: await sandboxId(input.workspaceKey), ready: true });
     }
 
     if (url.pathname === "/__destroy" && request.method === "POST") {

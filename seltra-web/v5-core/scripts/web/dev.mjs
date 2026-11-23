@@ -568,6 +568,17 @@ try {
   if (config.FIGMA_ACCESS_TOKEN?.trim())
     gatewayEnv.FIGMA_ACCESS_TOKEN = config.FIGMA_ACCESS_TOKEN;
   if (config.DATABASE_URL) gatewayEnv.DATABASE_URL = config.DATABASE_URL;
+  // Step 3A: the launcher builds the gateway env from an explicit list, so the execution provider and the
+  // sandbox gateway settings must be forwarded here or the gateway silently falls back to `host`.
+  for (const name of [
+    "EXECUTION_PROVIDER",
+    "SANDBOX_GATEWAY_URL",
+    "SANDBOX_GATEWAY_SIGNING_SECRET",
+    "SANDBOX_ENGINE_URL",
+    "CORE_PUBLIC_URL",
+  ]) {
+    if (config[name]?.trim()) gatewayEnv[name] = config[name].trim();
+  }
   const gatewayLog = fs.createWriteStream(path.join(logsDir, "gateway.log"), {
     flags: isWebDeployment ? "a" : "w",
   });

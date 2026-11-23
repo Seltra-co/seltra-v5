@@ -164,6 +164,16 @@ describe("startRemote", () => {
     expect(connection.sandboxId).toBe("sbx_1");
   });
 
+  it("accepts a ready sandbox whose id the deployed Worker serialized as {}", async () => {
+    // Worker builds before the `await sandboxId(...)` fix answer exactly this body.
+    const legacy = new Response(JSON.stringify({ sandboxId: {}, ready: true }), { status: 200 });
+    const connection = await provider(
+      vi.fn().mockResolvedValue(legacy) as unknown as typeof fetch,
+    ).startRemote(request);
+    const { createHash } = await import("node:crypto");
+    expect(connection.sandboxId).toBe(createHash("sha256").update(KEY).digest("hex"));
+  });
+
   it("maps gateway failures to explicit codes instead of success", async () => {
     const limited = new Response(JSON.stringify({ code: "PROJECT_CREATE_LIMIT" }), { status: 429 });
     await expect(

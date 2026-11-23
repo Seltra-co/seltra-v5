@@ -1,4 +1,4 @@
-import { createHmac, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 
 /**
  * Workspace execution boundary (Step 3A).
@@ -261,8 +261,15 @@ export class CloudflareSandboxProvider implements WorkspaceExecutionProvider {
         `Cloudflare sandbox create failed (${response.status}${code ? `, ${code}` : ""}).`,
       );
     }
-    const result = (await response.json().catch(() => ({}))) as { sandboxId?: unknown };
-    if (typeof result.sandboxId !== "string" || !result.sandboxId)
+    const result = (await response.json().catch(() => ({}))) as { sandboxId?: unknown; ready?: unknown };
+    let sandboxIdValue = typeof result.sandboxId === "string" ? result.sandboxId : "";
+    if (!sandboxIdValue && result.ready === true) {
+      // Workers deployed before the `await sandboxId(...)` fix serialize the id as `{}`.
+      // The id is only SHA-256(workspaceKey), so derive it rather than fail a ready sandbox.
+      sandboxIdValue = createHash("sha256").update(workspaceKey).digest("hex");
+      console.warn(JSON.stringify({ event: "sandbox_create_id_derived", workspace: workspaceKey.slice(0, 12) }));
+    }
+    if (!sandboxIdValue)
       throw new SandboxGatewayError(503, "SANDBOX_CREATE_INVALID", "Cloudflare sandbox create returned an invalid response.");
     const base = `${this.gatewayUrl}/v1/workspaces/${workspaceKey}`;
     return {
@@ -273,7 +280,7 @@ export class CloudflareSandboxProvider implements WorkspaceExecutionProvider {
           throw new Error("Invalid app id.");
         return `${base}/preview/${appId}`;
       },
-      sandboxId: result.sandboxId,
+      sandboxId: sandboxIdValue,
       createDurationMs: this.now() - startedAt,
     };
   }
@@ -378,6 +385,7 @@ export class CloudflareSandboxProvider implements WorkspaceExecutionProvider {
           event: "sandbox_gateway_call",
           method,
           route: routeLabel(route),
+          workspace: /^\/v1\/workspaces\/([a-f0-9]{12})\//i.exec(route)?.[1],
           status: status || "network_error",
           durationMs,
           ...(trace?.traceId ? { traceId: trace.traceId } : {}),
