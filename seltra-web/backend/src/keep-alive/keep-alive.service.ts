@@ -40,4 +40,30 @@ export class KeepAliveService {
       this.logger.error(`[KeepAlive] ✗ Ping failed: ${message}`)
     }
   }
+
+  /**
+   * The Core gateway runs as its own Render service and spins down after 15 minutes without inbound
+   * requests, which would drop sandbox model calls and builder sockets. Ping its health endpoint every
+   * 10 minutes (under the threshold, with margin). Production only; set KEEP_CORE_ALIVE=0 to turn it off,
+   * for example once Core runs on a plan that does not sleep.
+   */
+  @Cron('0 */10 * * * *')
+  async keepCoreAlive() {
+    if (process.env.NODE_ENV !== 'production' || process.env.KEEP_CORE_ALIVE === '0') return
+    const base = (process.env.CORE_PUBLIC_URL ?? '').trim().replace(/\/+$/, '')
+    if (!/^https:\/\//i.test(base)) return
+    const url = `${base}/healthz`
+    try {
+      const controller = new AbortController()
+      // A sleeping instance needs a while to wake, so allow far longer than the Backend's own ping.
+      const timeoutId = setTimeout(() => controller.abort(), 90_000)
+      const res = await fetch(url, { method: 'GET', signal: controller.signal, headers: { 'x-ping-source': 'seltra-keep-alive' } })
+      clearTimeout(timeoutId)
+      if (res.ok) this.logger.log(`[KeepAlive] ✓ Core is awake — responded ${res.status}`)
+      else this.logger.warn(`[KeepAlive] ⚠ Core health check returned ${res.status}`)
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err)
+      this.logger.error(`[KeepAlive] ✗ Core ping failed: ${message}`)
+    }
+  }
 }
