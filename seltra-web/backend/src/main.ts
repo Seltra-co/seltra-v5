@@ -108,6 +108,13 @@ async function bootstrap() {
     'https://seltra-merchant.vercel.app',
     'https://seltra-v5-merchant.vercel.app',
     'https://seltra-v5-merchant-pi.vercel.app',
+    // Production merchant dashboard.
+    'https://commerce.seltra.co',
+    // More origins without a code change: CORS_ALLOWED_ORIGINS=https://a.example,https://b.example
+    ...(process.env.CORS_ALLOWED_ORIGINS ?? '')
+      .split(',')
+      .map((origin) => origin.trim().replace(/\/+$/, ''))
+      .filter((origin) => /^https?:\/\/[^/\s]+$/i.test(origin)),
   ])
 
   // Matches any merchant storefront subdomain, e.g. https://glow-luxe-skincare.seltra.co
