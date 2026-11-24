@@ -10,7 +10,7 @@ const Index = () => {
         <h1 className="text-4xl font-bold mb-4">Welcome to Your Blank App</h1>
         <img src="/placeholder.svg" alt="Hero image" className="mx-auto mb-4 w-64 h-64" />
         <p className="text-xl text-gray-600">
-          Start building your amazing project here!
+          Seltra is building your amazing projec here!
         </p>
       </div>
       <MadeWithDyad />

@@ -35,7 +35,7 @@ export async function brandWebBlankScaffold(
     await fs.access(badgePath);
     await fs.writeFile(
       badgePath,
-      `export const MadeWithDyad = () => (\n  <div className="p-4 text-center text-sm text-gray-500">\n    Made with Seltra\n  </div>\n);\n`,
+      `export const MadeWithDyad = () => (\n  <div className="p-4 text-center text-sm text-gray-500">\n    Powered by Seltra\n  </div>\n);\n`,
       "utf8",
     );
   } catch {
@@ -55,7 +55,7 @@ export async function brandWebBlankScaffold(
       .replace("</head>", `  ${favicon}\n</head>`)
       .replace(
         "</body>",
-        `  <div id="seltra-attribution" class="seltra-attribution" role="group" aria-label="Built with Seltra" hidden><img src="/seltra-mark.png" alt="" /><span>Built with Seltra</span><button id="seltra-attribution-close" type="button" aria-label="Dismiss Built with Seltra"><span aria-hidden="true">×</span></button></div>
+        `  <div id="seltra-attribution" class="seltra-attribution" role="group" aria-label="Built with Seltra" hidden><img src="/seltra-mark.png" alt="" /><span>Powered by Seltra</span><button id="seltra-attribution-close" type="button" aria-label="Dismiss Powered by Seltra"><span aria-hidden="true">×</span></button></div>
   <style>.seltra-attribution:not([hidden]){position:fixed;z-index:2147483000;right:16px;bottom:16px;display:flex;align-items:center;gap:8px;height:36px;padding:0 7px 0 10px;border:1px solid #3b3b3b;border-radius:8px;background:#191919;color:#fff;font:500 12px/1.2 system-ui,sans-serif;box-shadow:0 2px 8px #0003}.seltra-attribution img{width:16px;height:16px;object-fit:contain}.seltra-attribution button{display:grid;width:20px;height:20px;place-items:center;border:0;border-radius:5px;background:transparent;color:#aaa;font:18px/1 system-ui;cursor:pointer}.seltra-attribution button:hover{background:#ffffff18;color:#fff}</style>
   <script>(()=>{const key="seltra-attribution-seen";const handoff="__seltra_attribution_dismissed";const badge=document.getElementById("seltra-attribution");if(!badge)return;const dismissFromHost=new URLSearchParams(location.search).get(handoff)==="1";if(dismissFromHost){try{localStorage.setItem(key,"1")}catch{}badge.remove();const cleanUrl=new URL(location.href);cleanUrl.searchParams.delete(handoff);history.replaceState(null,"",cleanUrl);return}const reveal=()=>{try{if(localStorage.getItem(key))return;localStorage.setItem(key,"1")}catch{}badge.hidden=false};const close=()=>{try{localStorage.setItem(key,"1")}catch{}badge.remove();if(window.top!==window)window.parent.postMessage({type:"seltra:attribution-dismissed"},"*")};document.getElementById("seltra-attribution-close")?.addEventListener("click",close);if(window.top===window){if(document.readyState==="complete")reveal();else window.addEventListener("load",reveal,{once:true})}else{window.addEventListener("message",event=>{if(event.source===window.parent&&event.data?.type==="seltra:build-complete")reveal()})}})()</script>
 </body>`,
