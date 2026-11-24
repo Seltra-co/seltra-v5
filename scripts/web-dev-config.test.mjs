@@ -9,7 +9,7 @@ const backendEnv = {
   DATABASE_URL: 'postgres://must-not-be-forwarded',
 }
 
-test('resolves only the Backend integration settings for v5-core', () => {
+test('resolves only the Backend integration settings for core', () => {
   assert.deepEqual(
     resolveCoreIntegrationEnv({ processEnv: {}, coreWebEnv: {}, backendEnv }),
     {

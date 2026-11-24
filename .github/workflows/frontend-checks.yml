@@ -4,17 +4,17 @@ on:
   pull_request:
     paths:
       - "seltra-web/frontend/**"
-      - "seltra-web/v5-core/server/src/**"
-      - "seltra-web/v5-core/edge/sandbox-gateway/**"
+      - "seltra-web/core/server/src/**"
+      - "seltra-web/core/edge/sandbox-gateway/**"
       - ".github/workflows/frontend-checks.yml"
-      - ".github/workflows/deploy-v5-core-sandbox-gateway.yml"
+      - ".github/workflows/deploy-core-sandbox-gateway.yml"
   push:
     paths:
       - "seltra-web/frontend/**"
-      - "seltra-web/v5-core/server/src/**"
-      - "seltra-web/v5-core/edge/sandbox-gateway/**"
+      - "seltra-web/core/server/src/**"
+      - "seltra-web/core/edge/sandbox-gateway/**"
       - ".github/workflows/frontend-checks.yml"
-      - ".github/workflows/deploy-v5-core-sandbox-gateway.yml"
+      - ".github/workflows/deploy-core-sandbox-gateway.yml"
 
 permissions:
   contents: read
@@ -32,6 +32,6 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: seltra-web/frontend/package-lock.json
-      - run: bash ../v5-core/scripts/npm-ci-retry.sh
+      - run: bash ../core/scripts/npm-ci-retry.sh
       - run: npm run typecheck
       - run: npm run lint:core-globals

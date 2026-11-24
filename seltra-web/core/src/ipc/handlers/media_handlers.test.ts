@@ -123,7 +123,7 @@ describe("get-media-file-data", () => {
 
   it("returns the base64 data and MIME type of a generated media file", async () => {
     // Regression for Step 2 run 10: the web builder called this channel and
-    // got HTTP 500 because v5-core did not define it.
+    // got HTTP 500 because core did not define it.
     const app = seedApp();
     await expect(
       harness.invokeHandler("get-media-file-data", {

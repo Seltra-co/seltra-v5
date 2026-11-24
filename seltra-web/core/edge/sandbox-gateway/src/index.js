@@ -1,4 +1,4 @@
-// v5-core/edge/sandbox-gateway/src/index.js (ported from seltra-web/edge/sandbox-gateway for v5-core, Step 3A)
+// core/edge/sandbox-gateway/src/index.js (ported from seltra-web/edge/sandbox-gateway for core, Step 3A)
 import { DurableObject } from "cloudflare:workers";
 import { sandboxId, signRequest, verifyRequest } from "../auth.mjs";
 
@@ -10,7 +10,7 @@ const INACTIVITY_TIMEOUT_MS = 10 * 60 * 1000;
 const CREATE_LIMIT_PER_HOUR = 3;
 const CREATE_WINDOW_MS = 60 * 60 * 1000;
 const CREATE_INTENTS = new Set(["user_send", "user_approve", "preview_open", "restore", "e2e"]);
-// Keep identical to SANDBOX_RUNTIME_ENV_NAMES in v5-core/server/src/execution_provider.ts (a test compares them).
+// Keep identical to SANDBOX_RUNTIME_ENV_NAMES in core/server/src/execution_provider.ts (a test compares them).
 const ALLOWED_RUNTIME_ENV = new Set([
   "NODE_ENV", "CI", "DYAD_WEB_RUNTIME", "DYAD_WEB_RUNTIME_ENTRY", "DYAD_WORKSPACE_ID",
   "DYAD_USER_DATA", "DYAD_APPS_DIR", "DYAD_TMP_DIR", "RUNTIME_RPC_HOST",
@@ -441,7 +441,7 @@ export class WorkspaceSandbox extends DurableObject {
       const targetResponse = await container.getTcpPort(8787).fetch(`http://container/internal/preview-target/${appId}`, { headers: { authorization: `Bearer ${env?.RUNTIME_RPC_SECRET ?? ""}` } });
       if (!targetResponse.ok) return new Response("Preview not found", { status: 404 });
       const target = await targetResponse.json();
-      // v5-core's runtime names the field `hostname`; /core's runtime named it `previewHost`. Accept both.
+      // core's runtime names the field `hostname`; /core's runtime named it `previewHost`. Accept both.
       const previewHostName = target.hostname ?? target.previewHost;
       const validPreviewHost = previewHostName === "localhost" || previewHostName === `app-${appId}.localhost`;
       if (target.appId !== Number(appId) || target.host !== "127.0.0.1" || !validPreviewHost || !Number.isInteger(target.port) || target.port < 1024 || target.port > 65535) return json({ code: "PREVIEW_INVALID" }, 502);

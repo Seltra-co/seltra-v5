@@ -1,12 +1,12 @@
 # Seltra v5 core integration architecture
 
-**Purpose:** document the current `v5-core` system and recommend a low-risk path to use its AI and generated-app runtime from `seltra-web`, while keeping the Seltra web product UI and business backend authoritative.
+**Purpose:** document the current `core` system and recommend a low-risk path to use its AI and generated-app runtime from `seltra-web`, while keeping the Seltra web product UI and business backend authoritative.
 
 **Assessment date:** 2026-10-22. This is a source-tree and design-document review, not a production security audit or proof that deployment settings match source.
 
 ## Executive recommendation
 
-Keep `seltra-web/frontend` as the only customer-facing product UI and `seltra-web/backend` as the system of record for identity, tenants, stores, merchants, billing, and payments. Treat `v5-core` as a separately deployed AI/build/preview service behind a narrow, versioned API. Do not merge its full renderer or desktop application into the Next.js app, and do not make Vercel run generated projects or package installs.
+Keep `seltra-web/frontend` as the only customer-facing product UI and `seltra-web/backend` as the system of record for identity, tenants, stores, merchants, billing, and payments. Treat `core` as a separately deployed AI/build/preview service behind a narrow, versioned API. Do not merge its full renderer or desktop application into the Next.js app, and do not make Vercel run generated projects or package installs.
 
 For the first integration, have the Seltra backend authenticate/authorize each operation and call the core service using a short-lived service credential with explicit user, workspace, app, and entitlement claims. Stream generation status to the browser through the backend or a deliberately authenticated core stream. The core should own model orchestration, generated source/workspace execution, and preview lifecycle. Seltra should own customer and commerce data. Keep preview origins isolated from the Seltra application origin.
 
@@ -26,7 +26,7 @@ seltra-v5/                         # current workspace/repository
             ├── store/, orders/, payment/, invoices/, products/... # business domains
             └── db/                # Prisma and database integration
 
-../backend/v5-core/                # separate checkout/repository
+../backend/core/                # separate checkout/repository
 ├── src/                           # shared renderer, app/core runtime and Electron code
 ├── server/                        # browser-runtime gateway/control plane (Node)
 ├── runtime/                       # runtime container scaffold and native modules
@@ -41,7 +41,7 @@ seltra-v5/                         # current workspace/repository
 
 `seltra-web/frontend` does not use `src/` in this checkout; its Next routes live under `app/`, with additional UI code in feature folders. The Nest backend already contains a sizable AI implementation under `backend/src/ai` (planning, design, products, storefront code generation, validation, image sourcing, context/memory). This is an existing capability to map against core before routing traffic; do not accidentally run both stacks as competing builders.
 
-## `v5-core` architecture and responsibilities
+## `core` architecture and responsibilities
 
 ### Two different products in one source tree
 
@@ -177,7 +177,7 @@ This is an example target, not a request to move files now. The core may stay in
 
 ## Decisions required before production cutover
 
-- Is `v5-core` intended to replace parts of `backend/src/ai`, or should its runtime only execute code produced by Seltra's existing agents?
+- Is `core` intended to replace parts of `backend/src/ai`, or should its runtime only execute code produced by Seltra's existing agents?
 - What is the canonical durable location for each app's source, history, generated assets and chat/build history?
 - Should the initial API stream pass through Nest or use a short-lived direct core stream token?
 - Which core modules are licensed for server deployment and redistribution, especially `src/pro`?

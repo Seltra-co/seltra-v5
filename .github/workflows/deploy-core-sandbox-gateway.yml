@@ -1,17 +1,17 @@
-name: Deploy Cloudflare sandbox gateway (v5-core runtime)
+name: Deploy Cloudflare sandbox gateway (core runtime)
 
 # Step 3A. Building and deploying the image changes the Cloudflare account, so it runs only for the
-# dedicated ci/v5-core-sandbox-gateway/** branches or by hand. The Worker is the existing dev gateway.
+# dedicated ci/core-sandbox-gateway/** branches or by hand. The Worker is the existing dev gateway.
 on:
-  # Pushing a branch named ci/v5-core-sandbox-gateway/<anything> deploys it (a workflow can only be
+  # Pushing a branch named ci/core-sandbox-gateway/<anything> deploys it (a workflow can only be
   # dispatched by hand once it exists on the default branch).
   push:
     branches:
-      - "ci/v5-core-sandbox-gateway/**"
+      - "ci/core-sandbox-gateway/**"
   workflow_dispatch:
     inputs:
       worker_name:
-        description: Worker to deploy (the dev gateway for v5-core)
+        description: Worker to deploy (the dev gateway for core)
         type: string
         default: seltra-sandbox-gateway-dev
         required: true
@@ -25,7 +25,7 @@ jobs:
     timeout-minutes: 60
     defaults:
       run:
-        working-directory: seltra-web/v5-core
+        working-directory: seltra-web/core
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -44,7 +44,7 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: seltra-web/v5-core/package-lock.json
+          cache-dependency-path: seltra-web/core/package-lock.json
       - name: Validate deployment secrets (names only)
         shell: bash
         run: |
@@ -91,14 +91,14 @@ jobs:
           echo "== node-pty binaries in the staged image context"; find "$image/node_modules/node-pty" -name '*.node' | sort
           du -sh "$image"
       - name: Build Linux amd64 image
-        working-directory: seltra-web/v5-core/edge/sandbox-gateway/image
+        working-directory: seltra-web/core/edge/sandbox-gateway/image
         shell: bash
         run: |
           set -euo pipefail
           docker build --platform linux/amd64 --build-arg BUILD_SHA="$BUILD_SHA" -t seltra-sandbox-runtime:ci .
           docker image ls seltra-sandbox-runtime:ci --format 'image={{.Repository}} size={{.Size}}'
       - name: In-image boot, native modules, scaffold and preview checks
-        working-directory: seltra-web/v5-core/edge/sandbox-gateway/image
+        working-directory: seltra-web/core/edge/sandbox-gateway/image
         shell: bash
         run: |
           set -euo pipefail
@@ -133,13 +133,13 @@ jobs:
           docker builder prune -af >/dev/null 2>&1 || true
           df -h / | tail -1
       - name: Set container build SHA
-        working-directory: seltra-web/v5-core/edge/sandbox-gateway
+        working-directory: seltra-web/core/edge/sandbox-gateway
         run: |
           node -e 'const fs=require("node:fs");const p="wrangler.jsonc";const c=JSON.parse(fs.readFileSync(p,"utf8"));const image=c.containers?.find(x=>x.class_name==="WorkspaceSandbox")?.images?.base;if(!image)throw new Error("WorkspaceSandbox base image config missing");image.build_vars={...image.build_vars,BUILD_SHA:process.env.BUILD_SHA};fs.writeFileSync(p,JSON.stringify(c,null,2)+"\n")'
       - name: Deploy Worker and container image
-        working-directory: seltra-web/v5-core/edge/sandbox-gateway
+        working-directory: seltra-web/core/edge/sandbox-gateway
         run: npx --yes wrangler@4.161.0 deploy --config wrangler.jsonc --name "$WORKER_NAME"
       - name: Set the gateway signing secret
-        working-directory: seltra-web/v5-core/edge/sandbox-gateway
+        working-directory: seltra-web/core/edge/sandbox-gateway
         shell: bash
         run: printf '%s' "$SIGNING_SECRET" | npx --yes wrangler@4.161.0 secret put SANDBOX_GATEWAY_SIGNING_SECRET --config wrangler.jsonc --name "$WORKER_NAME"

@@ -30,7 +30,7 @@ const schema = z.object({
   ),
   WORKSPACE_ROOT: z
     .string()
-    .default(path.join(os.tmpdir(), "seltra-v5-core-workspaces")),
+    .default(path.join(os.tmpdir(), "seltra-core-workspaces")),
   MAX_ACTIVE_WORKSPACES: z.coerce.number().int().positive().default(4),
   WORKSPACE_IDLE_TTL_SECONDS: z.coerce.number().int().positive().default(1800),
   GATEWAY_ALLOWED_ORIGINS: z.string().default("http://localhost:8080"),

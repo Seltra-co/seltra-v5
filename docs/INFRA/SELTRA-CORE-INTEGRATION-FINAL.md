@@ -246,7 +246,7 @@ Three distinct secrets; never in `NEXT_PUBLIC_*`; rotate independently.
 
 ## 12. Execution order (one item at a time to Codex/Copilot)
 
-1. Move `v5-core` â†’ `seltra-web/core`; run it standalone (baseline works exactly as before) - I have already done that manually. Move to 2.
+1. Move `core` â†’ `seltra-web/core`; run it standalone (baseline works exactly as before) - I have already done that manually. Move to 2.
 2. Apply `PATCH.md` preview-session fix; verify preview > 5 min and frame embedding from a different origin.
 3. Nest: `Tenant.coreWorkspaceKey`, `TenantApp`, `BuilderModule`, `CoreInternalModule`, entitlement/usage endpoints + tests.
 4. Gateway: replace auth (Â§2.2), CORS, ticketed WS; delete login/admin. Tests: bad sig, wrong aud/iss, expired, replayed ticket, wrong workspace, other user's `x-runtime-session`.

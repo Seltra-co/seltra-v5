@@ -6,6 +6,7 @@ const mockFindMany = jest.fn()
 
 jest.mock('../db', () => ({
   prisma: {
+    user: { findUnique: async () => ({ id: 'user-1', deletedAt: null }) },
     tenant: { findFirst: (...args: unknown[]) => mockFindFirst(...args) },
     tenantApp: { findMany: (...args: unknown[]) => mockFindMany(...args) },
   },

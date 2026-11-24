@@ -1,4 +1,4 @@
-# Gate 2 — Seltra / v5-core integration
+# Gate 2 — Seltra / core integration
 
 Status: **FAIL**  
 Environment: local frontend and Core gateway with owner-confirmed test/staging Backend  
@@ -32,7 +32,7 @@ The authorized fresh Run 5 created project `41d85810-4d27-411b-bd39-f3a867d3661c
 ## Run 2 — workflow dispatch
 
 - The fresh run advanced through Backend builder-session creation, run creation, ticket issuance, ticket redemption, entitlement lookup, and run-event posts. Core `list-apps` and `create-app` RPC requests were also observed.
-- At `2026-11-18T01:34:40Z`, the browser reported a 404 resource and `[builder] Workspace prewarm failed`; resource timing included `/api/workspace/prewarm`, but the exact response-to-URL association was not captured. This is a legacy frontend call: it is fire-and-forget for `user_send`, its failure is caught, and v5-core does not provide that route. It is not the blocking error.
+- At `2026-11-18T01:34:40Z`, the browser reported a 404 resource and `[builder] Workspace prewarm failed`; resource timing included `/api/workspace/prewarm`, but the exact response-to-URL association was not captured. This is a legacy frontend call: it is fire-and-forget for `user_send`, its failure is caught, and core does not provide that route. It is not the blocking error.
 - At `2026-11-18T01:35:37Z`, the browser logged `[agent-stream] Core workflow dispatch failed`. The UI remained at **Preparing your build status…**. The Backend session/run/ticket lifecycle requests succeeded, but the exact Backend/Core request and response that triggered the frontend catch were not preserved.
 - No CORS denial appeared in the captured browser events. The underlying dispatch failure remains **unresolved**; investigate the Backend/Core integration boundary, not the optional prewarm route. Preserve this project and do not retry it.
 
@@ -59,7 +59,7 @@ The authorized fresh Run 5 created project `41d85810-4d27-411b-bd39-f3a867d3661c
 
 ## Run 6 — short-state-root retest
 
-- The owner authorized exactly one new project and the browser remained visible and signed in. The short permanent state root `C:\sw` was configured for the user and current Core shell. The existing `seltra-web/v5-core/.web-dev` directory was not moved, deleted or modified.
+- The owner authorized exactly one new project and the browser remained visible and signed in. The short permanent state root `C:\sw` was configured for the user and current Core shell. The existing `seltra-web/core/.web-dev` directory was not moved, deleted or modified.
 - `C:\sw` contains `apps`, `tmp`, and `tenant-workspaces` plus Core data directories. The Core process received the short root and created the tenant at `C:\sw\9e3e16a6bcd9-e0fcae7612891f1c8fca`. The expected Git object path was 94 characters. `.git/index` exists and `git status --short --branch` reports `main`.
 - Health passed: Frontend `/dashboard` returned 200, unauthenticated Backend `/api/v5/builder/credits` returned 401, and Core `/` returned 302. `NEST_INTERNAL_URL=http://127.0.0.1:3001` was added to Backend `.env`; the Backend was restarted and compiled with 0 errors.
 - The new project is `2b08d1a6-3d86-425d-97a6-95b471021c8a`. Its run is `afc649bd-2a1e-41af-8b99-aa773c14231a`; Core trace ID is `fd8b006a-3eb5-4529-996d-a7a941a73bbd`.
@@ -73,7 +73,7 @@ The authorized fresh Run 5 created project `41d85810-4d27-411b-bd39-f3a867d3661c
 
 - The owner authenticated in the integrated browser. A fresh project, `c43b156f-2b5d-41ce-b674-8ea81f98bbda` (`Beeju Service Modern Project`), was created through the UI and the canonical prompt was submitted through the composer. Backend run: `520646d2-b1e5-44cd-87bf-e23e953afe5c`; conversation: `1e99b586-15b2-414d-8952-6b7608622319`; Core trace: `77b0d3ff-6b16-43cc-a4c2-9a880fa91944`.
 - Backend project/session/run creation and WebSocket ticket issue/redemption succeeded. Core created app `1` and chat `1`; `create-app` returned HTTP 200 in 11.226 seconds. Core then emitted `chat:stream:start`, and Backend recorded usage reservation and settlement.
-- The integrated browser logged unhandled `window:query-invalidations` and `chat:stream:start` channels plus repeated Core frames without a channel. The UI stayed at **Waiting for v5-core progress...**. The preview remained blank at the last observation (`2026-11-19T12:20:07Z`); no app-specific source write, usable preview, or terminal/idle state was confirmed.
+- The integrated browser logged unhandled `window:query-invalidations` and `chat:stream:start` channels plus repeated Core frames without a channel. The UI stayed at **Waiting for core progress...**. The preview remained blank at the last observation (`2026-11-19T12:20:07Z`); no app-specific source write, usable preview, or terminal/idle state was confirmed.
 - The observed frontend parser logs frames without a channel and does not pass them to its handler in [events.ts](../../../seltra-web/frontend/lib/core/events.ts). This strongly indicates an event-framing/adapter mismatch, but the exact causal relationship to the absent generated response is not proven. No fix was applied.
 - Run 7 is a failed attempt. Run 8 was not started because the recovery plan requires stopping after a failed run and diagnosing the first divergence. Full data is in [run-7.json](./run-7.json). The screenshot was captured inline only; no screenshot file was saved.
 
@@ -95,7 +95,7 @@ Step 2 is **FAIL** after Run 7: Core `create-app` succeeded, but the Core event 
 Run 4 used the temporary Backend RPC proxy. The captured evidence shows
 `create-app` returned HTTP 200, but did not include its response body; the
 frontend warning had no `appId` or `chatId`, and no actor subscription or
-dispatch followed. v5-core's `create-app` contract returns `{ app, chatId }`,
+dispatch followed. core's `create-app` contract returns `{ app, chatId }`,
 and the frontend requires positive numeric IDs. Without the body, the precise
 failure cannot be narrowed to the response shape versus an earlier RPC error.
 

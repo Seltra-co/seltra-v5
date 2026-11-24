@@ -1,4 +1,4 @@
-# Step 2: Seltra / v5-core integration contract
+# Step 2: Seltra / core integration contract
 
 ## Existing request and response contracts
 
@@ -39,7 +39,7 @@ issuing the Core token and handling authenticated tenant, run/event, ticket,
 and business-logic operations.
 
 The event WebSocket remains a direct frontend-to-Core connection authenticated
-through the Backend-issued single-use ticket described below. The v5-core
+through the Backend-issued single-use ticket described below. The core
 integration does not issue workspace-prewarm or app-prewarm RPCs; runtime
 lifecycle and availability remain Core responsibilities.
 
@@ -106,7 +106,7 @@ forwards to Core. It does not interpret workflow channels, create runtime
 sessions, or replace Core's runtime/agent behavior. Core owns RPC authorization,
 runtime-session binding, workflow execution, and preview/event production.
 
-## Minimum adapter boundary in v5-core
+## Minimum adapter boundary in core
 
 Add a gateway-side Seltra adapter that:
 
@@ -125,7 +125,7 @@ Explicitly out of scope: Sandbox or workspace-storage replacement, GitHub/R2/
 Neon durability, publishing, completion-gate changes, and model/prompt/tool
 routing changes.
 
-## Current v5-core gap
+## Current core gap
 
 `server/src/main.ts` currently verifies the local `seltra_session` cookie,
 associates the gateway with one `GATEWAY_WORKSPACE_ID`, and forwards all RPC,

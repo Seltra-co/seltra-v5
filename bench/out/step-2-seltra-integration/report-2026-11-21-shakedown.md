@@ -10,7 +10,7 @@ Project `0ddfc777-8398-4806-8c07-55a8329d3d03`, run `e6eebd3e-d724-4eac-9ef3-bf4
 
 | # | Finding | Evidence | Cause | Status |
 |---|---|---|---|---|
-| 1 | Preview pane shows the browser's failed-frame icon | App dev server 200; proxy answered with `content-security-policy: frame-ancestors 'self' http://localhost:8080` | Tenant runtime launcher (`v5-core/server/src/tenant_runtime_supervisor.ts`) did not pass `WEB_RUNTIME_FRAME_ANCESTORS`, so the preview proxy worker used its default (Core origin only) and the dashboard origin (`:3000`) was refused | **Fixed**, test `server/src/tenant_runtime_env.test.ts` (2 pass). Needs a look in a real run (Run B) |
+| 1 | Preview pane shows the browser's failed-frame icon | App dev server 200; proxy answered with `content-security-policy: frame-ancestors 'self' http://localhost:8080` | Tenant runtime launcher (`core/server/src/tenant_runtime_supervisor.ts`) did not pass `WEB_RUNTIME_FRAME_ANCESTORS`, so the preview proxy worker used its default (Core origin only) and the dashboard origin (`:3000`) was refused | **Fixed**, test `server/src/tenant_runtime_env.test.ts` (2 pass). Needs a look in a real run (Run B) |
 | 2 | Backend 409 `File-write evidence is invalid`, 8 times 23:09 to 23:14, whole event batches dropped | Backend log | Dashboard persisted an unverified `file.written` (no `bytes`/`sha256`) from the `telemetry:event` frame; Backend requires both | **Fixed** in `frontend/app/(dashboard)/dashboard/page.tsx` (the verified copy from `agent-tool:file-written` is kept). No 409 seen in Run B so far (52 batches accepted at 23:44) |
 | 3 | `asset.failed` / 503 `Stock image sourcing failed. Unsplash search returned HTTP 404` (2x) | Backend log | Sentence-length queries return no results from Unsplash | **Fixed**: `backend/src/builder/stock-image.ts` retries with a short keyword query. Test added (`stock-image.test.ts`, 3 pass) |
 | 4 | Raw rows `agent-tool:run-activity`, `agent-tool:todos-update`, `run.heartbeat` with stuck spinners | Left pane | `coreFrameActivity` used the channel name as the label when the payload had no `toolName`; heartbeat events were listed in the timeline | **Fixed**: `frontend/lib/core/core-activity.ts` ignores `agent-tool:*` frames without a tool name; `RunActivityPanel.tsx` hides `run.heartbeat`. Tests extended (`core-activity.test.mjs`, all pass) |
@@ -29,12 +29,12 @@ Project `401b5979-4f26-4428-9709-77c68d4e7afe`, run `1a393524-0d9a-4cb9-85a9-e9a
 - **Not yet observed:** build completion, preview rendering, final-card UI. Do not claim the preview fix works until this is seen.
 
 ## Code changed (uncommitted)
-- `seltra-web/v5-core/server/src/tenant_runtime_supervisor.ts` (allowlist + `export runtimeEnvironment`), new `server/src/tenant_runtime_env.test.ts`
+- `seltra-web/core/server/src/tenant_runtime_supervisor.ts` (allowlist + `export runtimeEnvironment`), new `server/src/tenant_runtime_env.test.ts`
 - `seltra-web/backend/src/builder/stock-image.ts`, `backend/src/__tests__/stock-image.test.ts`
 - `seltra-web/frontend/app/(dashboard)/dashboard/page.tsx` (telemetry `file.written` removal)
 - `seltra-web/frontend/lib/core/core-activity.ts` + `core-activity.test.mjs`
 - `seltra-web/frontend/components/dashboard/RunActivityPanel.tsx`, `CoreAgentMessage.tsx`
-Checks: frontend `tsc --noEmit` clean; frontend activity/tool-presentation tests 9/9; stock-image 3/3; supervisor env 2/2. The v5-core server test needs a temporary vitest config (the repo runner does not include `server/`); the temp file was deleted.
+Checks: frontend `tsc --noEmit` clean; frontend activity/tool-presentation tests 9/9; stock-image 3/3; supervisor env 2/2. The core server test needs a temporary vitest config (the repo runner does not include `server/`); the temp file was deleted.
 
 ## Notes for the next session
 - Any code change after a counted run starts invalidates it. Run B is a validation run, not a gate.
@@ -45,7 +45,7 @@ Checks: frontend `tsc --noEmit` clean; frontend activity/tool-presentation tests
 
 **Run B (project `401b5979-...`, run `1a393524-...`)** did not finish cleanly. The browser session expired overnight (one 401 `Invalid Bearer` on a run-event batch at 23:45:51) and the machine appeared to sleep; the run ended `Checkpoint preserved, LEASE_EXPIRED, lease 900s` and the preview was a blank frame. Re-signing in needs an emailed one-time code, so a gate run must start with a fresh sign-in.
 
-**Why the preview stayed blank after the first fix.** Four independent causes, found one at a time by probing the proxy, the gateway and a top-level tab (all in `v5-core`, uncommitted):
+**Why the preview stayed blank after the first fix.** Four independent causes, found one at a time by probing the proxy, the gateway and a top-level tab (all in `core`, uncommitted):
 1. The tenant runtime did not receive `WEB_RUNTIME_FRAME_ANCESTORS`, so the preview proxy's CSP allowed only `http://localhost:8080`. First attempt (pass-through only) did not help because the Core server's own env carries only `GATEWAY_ALLOWED_ORIGINS`; the supervisor now derives the list from it. Verified: proxy header is `frame-ancestors 'self' http://localhost:8080 http://localhost:3000`.
 2. `validatePreviewAccess` returned local claims for tenant labels in dev, so the gateway answered `PREVIEW_NOT_FOUND` even with a valid token. Verified by opening the preview URL in its own tab (JSON `PREVIEW_NOT_FOUND`), and by the same tab rendering the app after the fix.
 3. The gateway forwarded `Host: ws-<key>-app-N.localhost`, which the app proxy rejects with 421; it now forwards the hostname the runtime reports (`app-<id>.localhost:<port>`).

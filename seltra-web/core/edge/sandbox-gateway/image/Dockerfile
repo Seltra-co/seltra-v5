@@ -1,4 +1,4 @@
-# v5-core runtime image for the Cloudflare Sandbox (Step 3A). Built from the staged context produced by
+# core runtime image for the Cloudflare Sandbox (Step 3A). Built from the staged context produced by
 # .github/workflows/deploy-sandbox-gateway.yml; see edge/sandbox-gateway/README.md.
 # Native modules that compile (node-pty, better-sqlite3, ssh2, cpu-features) are built in this stage, on the
 # same Debian release as the runtime stage. Compiling them on the CI runner links against the runner's newer glibc
@@ -40,14 +40,14 @@ COPY --from=native /build/node_modules/ssh2 ./node_modules/ssh2
 RUN echo '== node-pty binaries after COPY node_modules' && find node_modules/node-pty -name '*.node' | sort
 # Browser QA: the agent installs @playwright/test into the generated app and downloads Chromium on first use
 # (src/ipc/utils/playwright_bootstrap.ts). The image only supplies Chromium's OS libraries and a writable
-# browser cache. v5-core has no playwright-core dependency to bake the browser itself (verify in Step 3A).
+# browser cache. core has no playwright-core dependency to bake the browser itself (verify in Step 3A).
 RUN npx --yes playwright-core@1.52.0 install-deps chromium && mkdir -p /ms-playwright && chown -R dyad:dyad /ms-playwright
 RUN echo '== node-pty binaries after install-deps' && find node_modules/node-pty -name '*.node' | sort
 COPY bootstrap.mjs ./bootstrap.mjs
 COPY dist/runtime/runtime_main.js ./dist/runtime/runtime_main.js
 COPY --chown=dyad:dyad worker ./worker
 COPY drizzle ./drizzle
-# v5-core resolves the scaffold as <cwd>/scaffold (cwd = /opt/dyad); dependencies are preinstalled in it.
+# core resolves the scaffold as <cwd>/scaffold (cwd = /opt/dyad); dependencies are preinstalled in it.
 COPY --chown=dyad:dyad scaffold ./scaffold
 COPY --chown=dyad:dyad assets/icon/seltra-mark.png ./assets/icon/seltra-mark.png
 USER dyad:dyad

@@ -13,7 +13,7 @@ const npmCli = process.env.npm_execpath
 if (!npmCli) throw new Error('Run web:dev through npm so its package runner can be located.')
 
 const backendRoot = path.join(root, 'seltra-web', 'backend')
-const coreRoot = path.join(root, 'seltra-web', 'v5-core')
+const coreRoot = path.join(root, 'seltra-web', 'core')
 const backendRequire = createRequire(path.join(backendRoot, 'package.json'))
 const { parse: parseDotenv } = backendRequire('dotenv')
 const readEnvFile = (file) => fs.existsSync(file) ? parseDotenv(fs.readFileSync(file, 'utf8')) : {}

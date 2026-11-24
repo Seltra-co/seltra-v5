@@ -8,7 +8,7 @@ const require = createRequire(path.join(root, 'seltra-web/backend/package.json')
 const { parse } = require('dotenv')
 const [backendText, coreText] = await Promise.all([
   readFile(path.join(root, 'seltra-web/backend/.env'), 'utf8'),
-  readFile(path.join(root, 'seltra-web/v5-core/.env.web'), 'utf8'),
+  readFile(path.join(root, 'seltra-web/core/.env.web'), 'utf8'),
 ])
 const env = { ...parse(coreText), ...parse(backendText), ...process.env }
 const backendUrl = new URL(process.env.SELTRA_BACKEND_URL || 'http://127.0.0.1:3001')

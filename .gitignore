@@ -23,9 +23,9 @@ bin-release/
 **/.env*
 !**/.env.example
 !**/.env.web.example
-seltra-web/v5-core/.web-dev/
-seltra-web/v5-core/out/
-seltra-web/v5-core/.sandbox-gateway-secrets/
+seltra-web/core/.web-dev/
+seltra-web/core/out/
+seltra-web/core/.sandbox-gateway-secrets/
 
 # Root-level planning and reference documents stay local; nested Markdown is unaffected.
 /*.md

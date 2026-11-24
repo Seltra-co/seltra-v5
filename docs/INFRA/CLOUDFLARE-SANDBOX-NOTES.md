@@ -29,10 +29,10 @@ Do this once in the platform GitHub repository and Render Core service:
 
 ## GitHub CLI
 
-Once `.github/workflows/deploy-v5-core-sandbox-gateway.yml` exists and the four platform-repository secrets are configured, trigger the dev deployment from the feature branch with:
+Once `.github/workflows/deploy-core-sandbox-gateway.yml` exists and the four platform-repository secrets are configured, trigger the dev deployment from the feature branch with:
 
 ```sh
-gh workflow run deploy-v5-core-sandbox-gateway.yml --ref <your-branch>
+gh workflow run deploy-core-sandbox-gateway.yml --ref <your-branch>
 ```
 
 Production must be triggered manually with `environment=prod` from `main`; the workflow first deploys and self-tests the dev gateway from that same commit, then requires GitHub's protected `production` Environment approval before production deployment.

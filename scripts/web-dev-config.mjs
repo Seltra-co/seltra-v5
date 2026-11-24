@@ -24,7 +24,7 @@ export function resolveCoreIntegrationEnv({ processEnv, coreWebEnv, backendEnv }
   }
 
   if (missing.length) {
-    throw new Error(`Integrated web:dev requires ${missing.join(', ')} in backend/.env or v5-core/.env.web.`)
+    throw new Error(`Integrated web:dev requires ${missing.join(', ')} in backend/.env or core/.env.web.`)
   }
 
   if (secretKeys.some((key) => result[key].length < 32)) {

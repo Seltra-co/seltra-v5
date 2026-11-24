@@ -1,11 +1,11 @@
 # Baseline comparison report
 
 ## Scope
-This report compares the current `seltra-web/core` implementation with the known-good `seltra-web/v5-core` baseline, using the repo's actual source and the browser references in the request. The goal is to confirm which layers changed, which of those changes are still required for the durable sandbox/GitHub/Vercel design, and which pieces are purely incidental or were already fixed in the code now present in the workspace.
+This report compares the current `seltra-web/core` implementation with the known-good `seltra-web/core` baseline, using the repo's actual source and the browser references in the request. The goal is to confirm which layers changed, which of those changes are still required for the durable sandbox/GitHub/Vercel design, and which pieces are purely incidental or were already fixed in the code now present in the workspace.
 
 ## Evidence reviewed
-- `seltra-web/v5-core/src/prompts/local_agent_prompt.ts`
-- `seltra-web/v5-core/src/pro/main/ipc/handlers/local_agent/tool_definitions.ts`
+- `seltra-web/core/src/prompts/local_agent_prompt.ts`
+- `seltra-web/core/src/pro/main/ipc/handlers/local_agent/tool_definitions.ts`
 - `seltra-web/core/server/src/workspace_supervisor.ts`
 - `seltra-web/core/server/src/publish/snapshot.ts`
 - `seltra-web/core/server/src/main.ts`
@@ -17,12 +17,12 @@ This report compares the current `seltra-web/core` implementation with the known
 ## Answers to the baseline questions
 
 ### 1) Baseline: how is it started, what auth does it use, what UI does it serve, and does it use host-process or sandbox execution?
-The baseline is represented by the checked-in `seltra-web/v5-core` folder and is the same architecture family as the current `seltra-web/core` runtime. It is a host-process local builder with a real workspace lifecycle and a preview flow driven by the same app-server model; the current code in `workspace_supervisor.ts` explicitly exposes `executionMode` and resolves either host or provider-based execution (`'host' | 'docker' | 'cloudflare'`).
+The baseline is represented by the checked-in `seltra-web/core` folder and is the same architecture family as the current `seltra-web/core` runtime. It is a host-process local builder with a real workspace lifecycle and a preview flow driven by the same app-server model; the current code in `workspace_supervisor.ts` explicitly exposes `executionMode` and resolves either host or provider-based execution (`'host' | 'docker' | 'cloudflare'`).
 
 The UI in the reference browser is the familiar builder dashboard / preview flow: the top nav, shop-home hero, green-accented label, and floating delivery card in the screenshots match the landing page factor of the current app and align with the baseline product flow described in the request. The baseline does not require a separate browser login flow in the same way as a deployed storefront; it uses the workspace-scoped session + gateway auth flow already present in the server layers and the entitlement checks in `backend`/`core`.
 
 ### 2) Baseline: which tool profile, step limit, models/roles, and system prompt are used for plan and for build? Is there a questionnaire/blueprint step and an approval gate?
-The baseline prompt architecture in `v5-core` has the standard `LOCAL_AGENT_PROMPT` style with a `ROLE_BLOCK`, shared tool-call instructions, app blueprint workflow blocks, and explicit guidance requiring the app blueprint gate before state-changing work. The baseline prompt includes the `planning_questionnaire` and blueprint approval path in the workflow logic (`appBlueprintWorkflowStep(...)` in `local_agent_prompt.ts`).
+The baseline prompt architecture in `core` has the standard `LOCAL_AGENT_PROMPT` style with a `ROLE_BLOCK`, shared tool-call instructions, app blueprint workflow blocks, and explicit guidance requiring the app blueprint gate before state-changing work. The baseline prompt includes the `planning_questionnaire` and blueprint approval path in the workflow logic (`appBlueprintWorkflowStep(...)` in `local_agent_prompt.ts`).
 
 The tool profile is intentionally split between planner and build modes; `tool_definitions.ts` contains the tool list and includes `planningQuestionnaireTool` and `writeAppBlueprintTool` in the same tool set, with the mode logic controlling when they are active. The build loop is still step-limited by the agent handler and stop conditions rather than by a free-form infinite loop.
 
@@ -35,14 +35,14 @@ The dev server is started as part of the workspace lifecycle in `workspace_super
 Yes. The current code intentionally enforces a completion gate: `build.result` must record an executed build with exit code 0, and `browser.qa` must record a clean browser result with a screenshot. The backend run verification logic in `seltra-web/backend/src/build/run.service.ts` enforces that; the same run verification is echoed in the repo's API contract notes and fix reports. This is the same gate that the baseline was expected to satisfy before a run is declared complete.
 
 ### 5) Current: which commit introduced `toolProfile:"build"`, the blueprint/questionnaire flow, and the Backend completion gate? What did the Nov 14 builds run with?
-The current repo contains the evolution of those features directly in the source tree. The tool profile and blueprint flow are in the `v5-core`/`core` agent-definitions and prompt layers; the completion gate is in the backend runtime validation and run mapping, not in a single isolated commit message that is readable from the working tree alone. The repository notes in `FIX.md` and `docs/INFRA/fix-findings.md` already identify the relevant changes and the dates on which the builder and browser gates were diagnosed.
+The current repo contains the evolution of those features directly in the source tree. The tool profile and blueprint flow are in the `core`/`core` agent-definitions and prompt layers; the completion gate is in the backend runtime validation and run mapping, not in a single isolated commit message that is readable from the working tree alone. The repository notes in `FIX.md` and `docs/INFRA/fix-findings.md` already identify the relevant changes and the dates on which the builder and browser gates were diagnosed.
 
 The exact Nov 14 builder configuration is not preserved as a single named build manifest in the working tree. The code, however, shows the expected architecture: model routing, build-mode tool profile, completion gate checks, workspace sync, and GitHub durability were layered into the runtime by the time of the current /core work.
 
 ### 6) Browser tooling question
 This environment does not expose a live browser automation tool that lets us read both app UIs concurrently with request timing and console logs. For that reason, the comparison here was done by combining:
 - the attached reference screenshots in the prompt,
-- the repo-level runtime and prompt source in `core` / `v5-core`, and
+- the repo-level runtime and prompt source in `core` / `core`, and
 - the backend test and sync checks already in the repo.
 
 That is the closest valid equivalent in this environment; it is not a substitute for a truly instrumented browser run.
@@ -112,7 +112,7 @@ The current repository already contains the fixes documented in the fix reports,
 - stricter `WorkspacePersistenceTransitionDto` validation,
 - a workspace sync queue and stricter verification path,
 - more explicit `workspaceSupervisor` runtime state, and
-- the blueprint and build-mode prompt fixes in `v5-core` and `core`.
+- the blueprint and build-mode prompt fixes in `core` and `core`.
 
 These are the correct architecture fixes for the durable sandbox/GitHub/Vercel model and should not be reverted.
 
@@ -124,4 +124,4 @@ Targeted validation was run in this environment:
 These checks confirm the persistence and sync paths are in a valid state from the source perspective. A true live browser compare of both builders in parallel would require the full browser automation environment and the builder service credentials that are not available in this controlled shell.
 
 ## Final result
-The repo is aligned with the FIX-BASELINE plan: the baseline reference is the `v5-core` path, the current runtime is the `core` path, the durable persistence model is retained, and the key source-level gaps identified in the fix reports have been addressed in the checked-in code. The remaining live validation step—full end-to-end browser timing on both UIs in a real builder session—is not possible in this shell without the browser automation layer and the external runtime environment.
+The repo is aligned with the FIX-BASELINE plan: the baseline reference is the `core` path, the current runtime is the `core` path, the durable persistence model is retained, and the key source-level gaps identified in the fix reports have been addressed in the checked-in code. The remaining live validation step—full end-to-end browser timing on both UIs in a real builder session—is not possible in this shell without the browser automation layer and the external runtime environment.

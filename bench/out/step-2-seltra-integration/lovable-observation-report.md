@@ -21,7 +21,7 @@ Date: 2026-11-22. Same prompt as the Seltra PawCare Vet build (veterinary clinic
 
 What Lovable does not show in the main chat: phases, plan checklist, step counters, file names, tool rows, agent names, infrastructure steps, image attempts. All of that is behind the Details panel.
 
-## Gap analysis against Seltra (without changing v5-core)
+## Gap analysis against Seltra (without changing core)
 | Lovable behaviour | Seltra now | Can Seltra do it without Core changes? |
 |---|---|---|
 | Instant project page + first status line | Page opens at once; panel shows "Understanding your business" | Already close |

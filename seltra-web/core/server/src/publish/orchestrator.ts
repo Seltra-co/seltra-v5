@@ -1,7 +1,7 @@
 import type { VercelDeployment, VercelPublisher } from "./vercel.js";
 
 /**
- * Publish for v5-core (Step 3E). The source of truth is the sha-verified save to the private GitHub
+ * Publish for core (Step 3E). The source of truth is the sha-verified save to the private GitHub
  * repository (Durability); this file only turns that sha into a Vercel deployment and records each step
  * with the Backend, which owns the deployment rows, quotas, idempotency and history.
  *
