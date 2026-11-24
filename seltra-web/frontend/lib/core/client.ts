@@ -178,6 +178,18 @@ export class CoreClient {
     return { ready: result.ready, status: result.status, ...(typeof result.previewUrl === 'string' ? { previewUrl: result.previewUrl } : {}) }
   }
 
+  /** Ask the gateway to start this project's sandbox in the background; resolves as soon as it is accepted. */
+  async warm(): Promise<void> {
+    const session = await this.currentSession()
+    await fetch(`${this.baseUrl}/api/runtime/warm`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${session.coreToken}`, 'content-type': 'application/json' },
+      body: '{}',
+      cache: 'no-store',
+      signal: AbortSignal.timeout(8_000),
+    })
+  }
+
   async syncNow(runId?: string): Promise<{ ok: true; verified: true }> {
     for (let attempt = 0; ; attempt += 1) {
       try {

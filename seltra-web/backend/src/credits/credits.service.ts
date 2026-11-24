@@ -3,7 +3,7 @@ import { HttpException, Injectable } from '@nestjs/common'
 import { randomUUID } from 'node:crypto'
 import { prisma } from '../db'
 import { creditAllowanceForPlan, isCreditWindowExpired } from '../common/credit-plan'
-import { billableInputTokens, cachedInputCreditRate, creditCost, type ModelRole } from '../ai/model-router'
+import { billableInputTokens, cachedInputCreditRate, creditCost, roleTokenWeight, type ModelRole } from '../ai/model-router'
 import { mirrorWorkspaceCredit } from './workspace_credit_mirror'
 
 function canonicalPlan(plan?: string | null) {
@@ -11,6 +11,31 @@ function canonicalPlan(plan?: string | null) {
 }
 
 const CREDIT_TRANSACTION_OPTIONS = { maxWait: 10_000, timeout: 20_000 }
+
+/** Credits a run budget must be able to hold before a build is allowed to start. */
+const MIN_RUN_HOLD = 20
+/** A run budget still held after this long belongs to a gateway that died mid-run; it is released. */
+const STALE_RUN_BUDGET_MS = 45 * 60_000
+const MODEL_ROLES: ModelRole[] = ['reasoning', 'default', 'fast', 'vision', 'image']
+
+export type RunUsageItem = { role: ModelRole; calls: number; tokensIn: number; tokensOut: number; cachedTokensIn?: number }
+
+/** The metering rules the gateway needs to count a run locally with exactly the Backend's formulas. */
+export function runMeteringRates() {
+  return {
+    minCharge: Math.max(1, Number(process.env.CREDITS_MIN_CHARGE_PER_CALL ?? 1) || 1),
+    cachedRate: cachedInputCreditRate(),
+    weights: Object.fromEntries(MODEL_ROLES.map((role) => [role, roleTokenWeight(role)])) as Record<ModelRole, number>,
+  }
+}
+
+/** Credits for one aggregated role bucket: the same rule as creditCost, with the per-call minimum. */
+export function runItemCost(item: RunUsageItem): number {
+  const minimum = Math.max(1, Number(process.env.CREDITS_MIN_CHARGE_PER_CALL ?? 1) || 1)
+  const billable = billableInputTokens(item.tokensIn, item.cachedTokensIn ?? 0)
+  const metered = Math.ceil(((billable + Math.max(0, item.tokensOut)) / 1000) * roleTokenWeight(item.role))
+  return Math.max(item.calls * minimum, metered)
+}
 
 @Injectable()
 export class CreditsService {
@@ -266,6 +291,118 @@ export class CreditsService {
       }
       await mirrorWorkspaceCredit(tx, updated)
       return { recorded: true, balance: updated.balance }
+    }, CREDIT_TRANSACTION_OPTIONS)
+  }
+
+  /**
+   * One credit hold for a whole build run instead of one reservation per model call. The gateway meters
+   * the run locally against this hold and settles once at the end, so the build is not slowed by a
+   * database round trip on every step. The hold is never more than the balance, so a run can never
+   * spend credits the account does not have.
+   */
+  async reserveRunBudget(input: { reservationId: string; userId: string; projectId: string; runId: string; requestedCredits: number }) {
+    if (!Number.isSafeInteger(input.requestedCredits) || input.requestedCredits < 1 || input.requestedCredits > 200_000) {
+      throw new HttpException('Invalid run budget.', 400)
+    }
+    const rates = runMeteringRates()
+    const existing = await prisma.userCreditLedger.findUnique({ where: { id: input.reservationId } })
+    if (existing) {
+      if (existing.userId !== input.userId || existing.projectId !== input.projectId) throw new HttpException('Run budget ID conflicts with an existing ledger entry.', 409)
+      if (existing.kind !== 'core_run_budget') throw new HttpException('Run budget has already been settled.', 409)
+      const current = await prisma.userCredit.findUniqueOrThrow({ where: { userId: input.userId }, select: { balance: true } })
+      return { reservationId: input.reservationId, held: -existing.delta, balance: current.balance, rates }
+    }
+    const result = await prisma.$transaction(async (tx) => {
+      await this.releaseStaleRunBudgets(tx, input.userId)
+      const account = await tx.userCredit.findUniqueOrThrow({ where: { userId: input.userId } })
+      const held = Math.min(input.requestedCredits, account.balance)
+      if (held < MIN_RUN_HOLD) throw new HttpException('Your Seltra account has insufficient credits for this request.', 402)
+      const changed = await tx.userCredit.updateMany({ where: { userId: input.userId, balance: { gte: held } }, data: { balance: { decrement: held } } })
+      if (changed.count !== 1) throw new HttpException('Your Seltra account has insufficient credits for this request.', 402)
+      const updated = await tx.userCredit.findUniqueOrThrow({ where: { userId: input.userId } })
+      await tx.userCreditLedger.create({
+        data: {
+          id: input.reservationId, userId: input.userId, projectId: input.projectId, runId: input.runId,
+          kind: 'core_run_budget', delta: -held, balanceAfter: updated.balance,
+          meta: { state: 'held', heldCredits: held, runId: input.runId },
+        },
+      })
+      await mirrorWorkspaceCredit(tx, updated)
+      return { held, balance: updated.balance }
+    }, CREDIT_TRANSACTION_OPTIONS)
+    return { reservationId: input.reservationId, ...result, rates }
+  }
+
+  /** Releases holds left behind by a gateway that stopped before it could settle. */
+  private async releaseStaleRunBudgets(tx: any, userId: string) {
+    const stale = await tx.userCreditLedger.findMany({
+      where: { userId, kind: 'core_run_budget', createdAt: { lt: new Date(Date.now() - STALE_RUN_BUDGET_MS) } },
+    })
+    for (const row of stale as Array<{ id: string; delta: number; meta: Record<string, unknown> | null }>) {
+      const held = -row.delta
+      const flipped = await tx.userCreditLedger.updateMany({
+        where: { id: row.id, kind: 'core_run_budget' },
+        data: { kind: 'usage_reservation_released', delta: 0, meta: { ...(row.meta ?? {}), state: 'released_stale' } },
+      })
+      if (flipped.count === 1 && held > 0) await tx.userCredit.update({ where: { userId }, data: { balance: { increment: held } } })
+    }
+  }
+
+  /**
+   * Settles a run budget once, from the usage the gateway counted: refunds what was not used, or charges
+   * the overrun up to what the account can still pay (the remainder is recorded as a shortfall, never
+   * a negative balance). Repeating the same settlement changes nothing.
+   */
+  async settleRunBudget(input: { reservationId: string; userId: string; projectId: string; items: RunUsageItem[] }) {
+    if (!Array.isArray(input.items) || input.items.length > MODEL_ROLES.length) throw new HttpException('Invalid run usage.', 400)
+    for (const item of input.items) {
+      const numbers = [item.calls, item.tokensIn, item.tokensOut, item.cachedTokensIn ?? 0]
+      if (!MODEL_ROLES.includes(item.role) || !numbers.every((value) => Number.isSafeInteger(value) && value >= 0) || (item.cachedTokensIn ?? 0) > item.tokensIn) {
+        throw new HttpException('Invalid run usage.', 400)
+      }
+    }
+    const actual = input.items.reduce((sum, item) => sum + runItemCost(item), 0)
+    const tokensIn = input.items.reduce((sum, item) => sum + item.tokensIn, 0)
+    const tokensOut = input.items.reduce((sum, item) => sum + item.tokensOut, 0)
+    return prisma.$transaction(async (tx) => {
+      const row = await tx.userCreditLedger.findUnique({ where: { id: input.reservationId } })
+      if (!row || row.userId !== input.userId || row.projectId !== input.projectId) throw new HttpException('Run budget was not found for this workspace.', 404)
+      if (row.kind !== 'core_run_budget') {
+        if (row.kind === 'usage' || row.kind === 'usage_reservation_released') {
+          const current = await tx.userCredit.findUniqueOrThrow({ where: { userId: input.userId }, select: { balance: true } })
+          return { recorded: true, balance: current.balance, charged: -row.delta, idempotent: true }
+        }
+        throw new HttpException('Run budget cannot be settled.', 409)
+      }
+      const held = -row.delta
+      let charged = Math.min(actual, held)
+      let shortfall = 0
+      if (actual > held) {
+        const account = await tx.userCredit.findUniqueOrThrow({ where: { userId: input.userId } })
+        const take = Math.min(actual - held, account.balance)
+        if (take > 0) {
+          const changed = await tx.userCredit.updateMany({ where: { userId: input.userId, balance: { gte: take } }, data: { balance: { decrement: take } } })
+          if (changed.count === 1) charged += take
+        }
+        shortfall = actual - charged
+      } else if (held > actual) {
+        await tx.userCredit.update({ where: { userId: input.userId }, data: { balance: { increment: held - actual } } })
+      }
+      await tx.userCredit.update({ where: { userId: input.userId }, data: { lifetimeUsed: { increment: charged } } })
+      const updated = await tx.userCredit.findUniqueOrThrow({ where: { userId: input.userId } })
+      const flipped = await tx.userCreditLedger.updateMany({
+        where: { id: input.reservationId, kind: 'core_run_budget' },
+        data: {
+          kind: charged ? 'usage' : 'usage_reservation_released',
+          delta: charged ? -charged : 0,
+          balanceAfter: updated.balance,
+          tokensIn, tokensOut,
+          meta: { ...((row.meta as Record<string, unknown> | null) ?? {}), state: 'settled', heldCredits: held, settledCredits: charged, shortfall, items: input.items, cachedInputCreditRate: cachedInputCreditRate() },
+        },
+      })
+      if (flipped.count !== 1) throw new HttpException('Run budget was settled concurrently.', 409)
+      await mirrorWorkspaceCredit(tx, updated)
+      return { recorded: true, balance: updated.balance, charged, shortfall }
     }, CREDIT_TRANSACTION_OPTIONS)
   }
 

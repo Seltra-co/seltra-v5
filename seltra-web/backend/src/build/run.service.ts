@@ -14,6 +14,8 @@ const RUN_EVENT_TRANSACTION_OPTIONS = { maxWait: 10_000, timeout: 20_000 }
 export type PersistedRunState = 'queued' | 'running' | 'waiting_for_user' | 'stopping' | 'stopped' | 'interrupted' | 'failed' | 'paused_no_credits' | 'completed'
 
 type WorkflowPhase = 'planning' | 'awaiting_approval' | 'preparing' | 'building' | 'verifying' | 'ready' | 'failed'
+const STREAM_SAFETY_POLL_MS = 20_000
+const STREAM_HEARTBEAT_MS = 15_000
 const TERMINAL_RUN_STATES = new Set<PersistedRunState>(['completed', 'failed', 'stopped'])
 const COMPLETED_PREVIEW_GRACE_MS = 90_000
 
@@ -817,7 +819,6 @@ export class RunService implements OnModuleInit, OnModuleDestroy {
               },
             })
           }
-          if (pulse % 3 === 0) observer.next({ type: 'heartbeat', data: { ts: new Date().toISOString(), cursor } })
           if (run.state === 'completed') {
             completedAt ??= Date.now()
             const previewSettled = run.events.some((event) => event.type === 'preview.ready' || event.type === 'preview.failed')
@@ -838,10 +839,14 @@ export class RunService implements OnModuleInit, OnModuleDestroy {
       void poll()
       const wake = () => void poll()
       this.runWake.on(runId, wake)
-      const timer = setInterval(() => void poll(), 5_000)
+      // Writes wake this stream immediately (runWake); the timer is only a safety net for a missed wake,
+      // so it is slow. The heartbeat keeps the connection alive without touching the database.
+      const timer = setInterval(() => void poll(), STREAM_SAFETY_POLL_MS)
+      const heartbeat = setInterval(() => { if (!closed) observer.next({ type: 'heartbeat', data: { ts: new Date().toISOString(), cursor } }) }, STREAM_HEARTBEAT_MS)
       return () => {
         closed = true
         clearInterval(timer)
+        clearInterval(heartbeat)
         this.runWake.off(runId, wake)
       }
     })

@@ -12,6 +12,8 @@ jest.mock('../db', () => ({
     publishEvent: { create: jest.fn(), findMany: jest.fn() },
     publishProviderEvent: { findUnique: jest.fn(), upsert: jest.fn() },
     workspacePersistenceOperation: { findUnique: jest.fn(), findFirst: jest.fn(), create: jest.fn(), update: jest.fn() },
+    run: { findMany: jest.fn() },
+    runEvent: { findFirst: jest.fn() },
     $transaction: jest.fn(),
   },
 }))
@@ -256,5 +258,26 @@ describe('PublishService', () => {
     await service.finish({ deploymentId: 'deployment-2', outcome: 'LIVE' })
     expect(db.deployment.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'deployment-1', tenantAppId: app.id, status: DeploymentStatus.LIVE }, data: { status: DeploymentStatus.SUPERSEDED } }))
     expect(db.tenantApp.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ liveDeploymentId: 'deployment-2', lastKnownGoodDeploymentId: 'deployment-2', lastCommitSha: 'sha2', publicationStatus: PublishPublicationStatus.PUBLISHED }) }))
+  })
+  describe('assertNoActiveRun', () => {
+    const input = { userId: 'user-1', workspaceKey: 'workspace-1' }
+    const longAgo = new Date(Date.now() - 10 * 60_000)
+
+    it('blocks publishing while a build is genuinely running', async () => {
+      db.run.findMany.mockResolvedValue([{ id: 'run-1', state: 'running', updatedAt: new Date(), lastHeartbeatAt: new Date() }])
+      await expect(service.assertNoActiveRun(input)).rejects.toMatchObject({ response: { code: 'AGENT_RUN_ACTIVE' } })
+    })
+
+    it('allows publishing when the worker finished and the run has been quiet', async () => {
+      db.run.findMany.mockResolvedValue([{ id: 'run-1', state: 'running', updatedAt: longAgo, lastHeartbeatAt: longAgo }])
+      db.runEvent.findFirst.mockResolvedValue({ id: 'event-1' })
+      await expect(service.assertNoActiveRun(input)).resolves.toEqual({ active: false })
+    })
+
+    it('still blocks a quiet run whose worker never reported completion', async () => {
+      db.run.findMany.mockResolvedValue([{ id: 'run-1', state: 'running', updatedAt: longAgo, lastHeartbeatAt: longAgo }])
+      db.runEvent.findFirst.mockResolvedValue(null)
+      await expect(service.assertNoActiveRun(input)).rejects.toMatchObject({ response: { code: 'AGENT_RUN_ACTIVE' } })
+    })
   })
 })

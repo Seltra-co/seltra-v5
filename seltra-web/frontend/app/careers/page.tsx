@@ -140,7 +140,7 @@ export default function CareersPage() {
              Seltra is built by a team that believes great ideas have no borders. Born in Accra, we're building technology for merchants across Africa and beyond, with a vision to make commerce work effortlessly for everyone, everywhere.
             </p>
             <p className="mt-4 max-w-lg text-[15px] leading-relaxed text-white/65">
-             We stay connected through shared ideas, open communication, and a commitment to building things that matter. Remote by nature, ambitious by design, and aligned on one mission.
+             We stay connected through shared ideas, open communication, and a commitment to building things that matter. Remote by nature, ambitious by design, and aligned on one mission - to build commerce that runs itself.
             </p>
           </div>
           <CareersPolaroidGlobe />

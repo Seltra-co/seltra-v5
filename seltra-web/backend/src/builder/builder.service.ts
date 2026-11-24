@@ -751,6 +751,28 @@ export class BuilderService {
     })
   }
 
+  private async ownedCreditTenant(input: { tenantId: string; workspaceId: string; userId: string }) {
+    const tenant = await prisma.tenant.findFirst({
+      where: { id: input.tenantId, ownerId: input.userId },
+      select: { id: true, ownerId: true, status: true, creditWorkspaceId: true, coreWorkspaceKey: true, owner: { select: { deletedAt: true } } },
+    })
+    if (!tenant || !tenant.ownerId) throw new UnauthorizedException('Workspace ownership could not be verified.')
+    if (tenant.owner?.deletedAt || tenant.status !== 'active') throw new ForbiddenException('Workspace access is inactive.')
+    const validWorkspaceIds = new Set([tenant.id, tenant.ownerId, tenant.creditWorkspaceId, tenant.coreWorkspaceKey].filter((value): value is string => Boolean(value)))
+    if (!validWorkspaceIds.has(input.workspaceId)) throw new UnauthorizedException('The reported credit account does not match the authenticated user.')
+    return { id: tenant.id, ownerId: tenant.ownerId }
+  }
+
+  async reserveRunBudget(input: { reservationId: string; tenantId: string; workspaceId: string; userId: string; runId: string; requestedCredits: number }) {
+    const tenant = await this.ownedCreditTenant(input)
+    return this.credits.reserveRunBudget({ reservationId: input.reservationId, userId: tenant.ownerId, projectId: tenant.id, runId: input.runId, requestedCredits: input.requestedCredits })
+  }
+
+  async settleRunBudget(input: { reservationId: string; tenantId: string; workspaceId: string; userId: string; items: Array<{ role: ModelRole; calls: number; tokensIn: number; tokensOut: number; cachedTokensIn?: number }> }) {
+    const tenant = await this.ownedCreditTenant(input)
+    return this.credits.settleRunBudget({ reservationId: input.reservationId, userId: tenant.ownerId, projectId: tenant.id, items: input.items })
+  }
+
   async reportUsage(input: { tenantId: string; workspaceId?: string; userId: string; runId?: string; role?: string; tokens?: number; tokensIn?: number; tokensOut?: number; ok: boolean }) {
     const tenant = await prisma.tenant.findFirst({
       where: { id: input.tenantId, ownerId: input.userId },

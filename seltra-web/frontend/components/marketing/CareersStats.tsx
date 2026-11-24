@@ -20,7 +20,7 @@ export function CareersStats({ stats }: { stats: { value: string; label: string 
       }
     }
     void refresh()
-    const interval = window.setInterval(() => void refresh(), 10_000)
+    const interval = window.setInterval(() => { if (document.visibilityState === "visible") void refresh() }, 120_000)
     return () => {
       active = false
       window.clearInterval(interval)

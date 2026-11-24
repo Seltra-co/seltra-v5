@@ -1,7 +1,7 @@
 //seltra-web/backend/src/core-internal/core-internal.controller.ts
 import { BadRequestException, Body, Controller, Get, Param, Post, UseGuards } from '@nestjs/common'
-import { Transform } from 'class-transformer'
-import { IsBoolean, IsDateString, IsEnum, IsIn, IsInt, IsObject, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator'
+import { Transform, Type } from 'class-transformer'
+import { IsArray, IsBoolean, IsDateString, IsEnum, IsIn, IsInt, IsObject, IsOptional, IsString, IsUUID, Max, MaxLength, Min, ValidateNested } from 'class-validator'
 import { ApiExcludeController } from '@nestjs/swagger'
 import { BuilderService } from '../builder/builder.service'
 import { CoreServiceGuard } from './core-service.guard'
@@ -44,6 +44,31 @@ class CoreUsageSettlementDto {
   @IsInt() @Min(0) @Max(2_000_000) tokensOut!: number
   @IsOptional() @IsInt() @Min(0) @Max(2_000_000) cachedTokensIn?: number
   @IsBoolean() ok!: boolean
+}
+
+class RunBudgetReserveDto {
+  @IsUUID() reservationId!: string
+  @IsString() tenantId!: string
+  @IsString() workspaceId!: string
+  @IsString() userId!: string
+  @IsString() runId!: string
+  @IsInt() @Min(1) @Max(200_000) requestedCredits!: number
+}
+
+class RunUsageItemDto {
+  @IsIn(['reasoning', 'default', 'fast', 'vision', 'image']) role!: 'reasoning' | 'default' | 'fast' | 'vision' | 'image'
+  @IsInt() @Min(0) calls!: number
+  @IsInt() @Min(0) tokensIn!: number
+  @IsInt() @Min(0) tokensOut!: number
+  @IsOptional() @IsInt() @Min(0) cachedTokensIn?: number
+}
+
+class RunBudgetSettleDto {
+  @IsUUID() reservationId!: string
+  @IsString() tenantId!: string
+  @IsString() workspaceId!: string
+  @IsString() userId!: string
+  @Type(() => RunUsageItemDto) @ValidateNested({ each: true }) @IsArray() items!: RunUsageItemDto[]
 }
 
 class WsTicketDto {
@@ -241,6 +266,16 @@ export class CoreInternalController {
   @Post('usage/reserve')
   reserveUsage(@Body() body: CoreUsageReservationDto) {
     return this.builder.reserveCoreUsage(body)
+  }
+
+  @Post('usage/run/reserve')
+  reserveRunBudget(@Body() body: RunBudgetReserveDto) {
+    return this.builder.reserveRunBudget(body)
+  }
+
+  @Post('usage/run/settle')
+  settleRunBudget(@Body() body: RunBudgetSettleDto) {
+    return this.builder.settleRunBudget(body)
   }
 
   @Post('usage/settle')

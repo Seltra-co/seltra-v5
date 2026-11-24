@@ -113,3 +113,52 @@ test('legacy fallback strips spoofed control/forwarding headers and sanitizes pr
   assert.equal(response.headers.get('x-seltra-deployment'), null)
   assert.doesNotMatch(response.headers.get('set-cookie') || '', /domain=/i)
 })
+
+test('a published app serves its own /favicon.ico and /robots.txt instead of the shared storefront ones', async () => {
+  route = validRoute()
+  globalThis.fetch = async (request) => { calls.push(request.url); return new Response('icon', { headers: { 'content-type': 'image/png' } }) }
+  for (const path of ['/favicon.ico', '/robots.txt']) {
+    const response = await worker.fetch(new Request(`https://shop.seltra.co${path}`), env())
+    assert.equal(response.headers.get('x-seltra-deployment'), 'dep_123456')
+  }
+  assert.deepEqual(calls, ['https://shop-abc123.vercel.app/favicon.ico', 'https://shop-abc123.vercel.app/robots.txt'])
+})
+
+function visitsEnv() {
+  const points = []
+  return { points, env: { ...env(), VISITS: { writeDataPoint: (point) => points.push(point) } } }
+}
+const pageRequest = (headers = {}) => new Request('https://shop.seltra.co/menu', { headers: { 'sec-fetch-dest': 'document', 'user-agent': 'Mozilla/5.0 (iPhone) Mobile Safari', referer: 'https://www.google.com/', ...headers } })
+const htmlUpstream = () => new Response('<html></html>', { headers: { 'content-type': 'text/html' } })
+const settle = () => new Promise((resolve) => setTimeout(resolve, 10))
+
+test('a real page load of a published app is counted once, with source, device and a hashed visitor', async () => {
+  route = validRoute()
+  globalThis.fetch = async () => htmlUpstream()
+  const { points, env: withVisits } = visitsEnv()
+  const pending = []
+  await worker.fetch(pageRequest(), withVisits, { waitUntil: (promise) => pending.push(promise) })
+  await Promise.all(pending)
+  assert.equal(points.length, 1)
+  assert.deepEqual(points[0].indexes, ['shop'])
+  const [slug, path, source, country, device, hash] = points[0].blobs
+  assert.deepEqual([slug, path, source, country, device], ['shop', '/menu', 'search', 'XX', 'mobile'])
+  assert.match(hash, /^[0-9a-f]{16}$/)
+})
+
+test('bots, assets, non-GET requests and failed pages are not counted, and a missing binding is harmless', async () => {
+  route = validRoute()
+  const { points, env: withVisits } = visitsEnv()
+  globalThis.fetch = async () => htmlUpstream()
+  await worker.fetch(pageRequest({ 'user-agent': 'Googlebot/2.1' }), withVisits, undefined)
+  await worker.fetch(pageRequest({ 'sec-fetch-dest': 'image' }), withVisits, undefined)
+  await worker.fetch(new Request('https://shop.seltra.co/', { method: 'POST', headers: { 'user-agent': 'Mozilla/5.0' } }), withVisits, undefined)
+  globalThis.fetch = async () => new Response('missing', { status: 404, headers: { 'content-type': 'text/html' } })
+  await worker.fetch(pageRequest(), withVisits, undefined)
+  await settle()
+  assert.equal(points.length, 0)
+  globalThis.fetch = async () => htmlUpstream()
+  const response = await worker.fetch(pageRequest(), env(), undefined)
+  assert.equal(response.status, 200)
+})
+

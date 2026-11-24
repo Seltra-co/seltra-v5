@@ -47,6 +47,8 @@ import { enqueueBrowserQaEvent, previewOverlayTransition, takePendingBrowserQaEv
 import { hasUnfinishedRunTodos, latestRunTodoSnapshot, projectTodoStatuses, runTodoOutcome, type CoreTodoRunOutcome, type CoreTodoStatus, type PersistedRunEvent } from '@/lib/builder/core-todos'
 import { takePendingBuild } from '@/lib/builder/pending'
 import { isRunSilent } from '@/lib/builder/run-silence'
+import { decideRunCompletion } from '@/lib/core/run-completion.mjs'
+import { CREDITS_TTL_MS, NOTIFICATIONS_TTL_MS, STORE_LIST_TTL_MS, cacheKey, clearDashboardCache, dedupe, readCache, writeCache } from '@/lib/dashboard-cache'
 import { persistWithRetry } from '@/lib/builder/persist-retry'
 import { notifyBuildFinished } from '@/lib/builder/finish-notify'
 import { FinishNotifyCard } from '@/components/dashboard/FinishNotifyCard'
@@ -123,6 +125,19 @@ function getSafeErrorDetails(error: unknown) {
       .slice(0, 200)
   }
   return details
+}
+
+/**
+ * A thread restored from Core replaces what is on screen only when it already contains it. While a new
+ * prompt is being sent, the stored chat is older than the screen: replacing would make the user's own
+ * message and the first reply vanish when the workspace finally connects.
+ */
+function adoptRestoredThread<T extends { role: string; content: string }>(current: T[], restored: T[]): T[] {
+  if (current.length === 0) return restored
+  const lastUser = [...current].reverse().find((message) => message.role === 'user')
+  if (!lastUser) return restored
+  const wanted = lastUser.content.trim()
+  return restored.some((message) => message.role === 'user' && message.content.trim() === wanted) ? restored : current
 }
 
 function rememberRecentStore(store: StoreData) {
@@ -424,7 +439,7 @@ function getActivityStageDuration(stage: ActivityStage, phase: ActivityPhase): n
 
 // ── Business Planner Agent types (mirrors backend/src/ai/agents/business-planner.agent.ts) ──
 type PlannerQuestion = { id: string; question: string; why: string; options?: string[] }
-type PlannerResult = { readyToBuild: boolean; questions: PlannerQuestion[]; inferredSummary: string }
+type PlannerResult = { readyToBuild: boolean; questions: PlannerQuestion[]; inferredSummary: string; source?: 'model' | 'fallback' }
 
 type MessageAttachment = {
   type: 'image'
@@ -1053,6 +1068,11 @@ export default function DashboardPage() {
   // a double click (or a second submit before that render) cannot start two runs.
   const corePromptInFlightRef = useRef(false)
   const coreAppRef = useRef<number>()
+  // Dynamic questions generated from the prompt by the Backend planner while the sandbox is still booting.
+  const prePlanRef = useRef<{ promise: Promise<Record<string, string> | null>; resolve: (answers: Record<string, string> | null) => void } | null>(null)
+  const preAnswersRef = useRef<Record<string, string> | null>(null)
+  const preAnsweredRef = useRef(false)
+  const preQuestionTextRef = useRef<Record<string, string>>({})
   const coreAppSourceWrittenRef = useRef(false)
   const coreSourceEditsRef = useRef(0)
   const coreRetryAssetRef = useRef<(prompt: string) => Promise<void>>(async () => undefined)
@@ -1250,6 +1270,7 @@ export default function DashboardPage() {
     setClientRunSteps((current) => [...current.filter((step) => step.id !== `timing:${phase}`), { id: `timing:${phase}`, label: phase.replaceAll('_', ' '), at, source: 'client' }])
   }
 
+  const respondToCoreQuestionnaireRef = useRef<(answers: Record<string, string> | null) => Promise<void>>(async () => undefined)
   const respondToCoreQuestionnaire = async (answers: Record<string, string> | null) => {
     const questionnaire = coreQuestionnaire
     const client = coreClientRef.current
@@ -1274,6 +1295,18 @@ export default function DashboardPage() {
           )
         }
       }
+      return
+    }
+    if (questionnaire?.requestId === 'pre-plan') {
+      // Skip accepts Seltra's picks; the run continues either way, nothing here waits on the sandbox.
+      const picked = answers ?? Object.fromEntries(questionnaire.questions.flatMap((question) => question.options?.length ? [[question.id, question.options[0]]] : []))
+      const cleaned = Object.fromEntries(Object.entries(picked).filter(([, value]) => typeof value === 'string' && value.trim()))
+      preAnswersRef.current = Object.keys(cleaned).length ? cleaned : null
+      preAnsweredRef.current = Boolean(preAnswersRef.current)
+      coreQuestionnaireRef.current = null
+      setCoreQuestionnaire(null)
+      setAgentStreamPhase('narrating')
+      prePlanRef.current?.resolve(preAnswersRef.current)
       return
     }
     if (questionnaire?.requestId === 'replay-question') {
@@ -1842,6 +1875,23 @@ export default function DashboardPage() {
     return result.data
   }, [activeStore?.id])
 
+  // Visits to the published site for the publish panel's eye icon (Backend reads Cloudflare Analytics Engine).
+  const getSiteVisits = useCallback(async (): Promise<{ configured: boolean; unavailable?: boolean; total: number } | null> => {
+    if (!activeStore?.id) return null
+    const result = await apiFetch<{ configured: boolean; unavailable?: boolean; total: number }>(`/api/v5/seltra/store/${encodeURIComponent(activeStore.id)}/visits?days=7`)
+    return result.data
+  }, [activeStore?.id])
+
+  // Subdomain rename for the publish panel: the Backend validates and de-duplicates the slug; the list is updated in place.
+  const renameStoreSubdomain = useCallback(async (nextSlug: string): Promise<string> => {
+    if (!activeStore?.id) throw new Error('Select an app first.')
+    const result = await apiFetch<{ slug?: string }>(`/api/v5/seltra/store/${encodeURIComponent(activeStore.id)}`, { method: 'PATCH', body: JSON.stringify({ slug: nextSlug }) })
+    if (!result.data) throw new Error(result.error || 'That address is not available.')
+    const saved = typeof result.data.slug === 'string' && result.data.slug ? result.data.slug : nextSlug
+    setStores((current) => current.map((store) => store.id !== activeStore.id ? store : { ...store, slug: saved }))
+    return saved
+  }, [activeStore?.id])
+
   const [user, setUser] = useState<{ id?: string; email: string; name: string; joinedAt?: string; plan?: 'free' | 'premium'; preferences?: Record<string, unknown> } | null>(null)
   const { setTheme: setDashboardTheme } = useTheme()
   const [activeSessions, setActiveSessions] = useState<SessionInfo[]>([])
@@ -1901,6 +1951,8 @@ export default function DashboardPage() {
     void approveBlueprintRef.current().catch(() => undefined)
   }, [coreBlueprint, builderMode, activeStore?.id])
   const [sending, setSending] = useState(false)
+  const sendingRef = useRef(false)
+  sendingRef.current = sending
   const [nowTick, setNowTick] = useState(() => Date.now())
   useEffect(() => {
     if (!sending) return
@@ -2180,7 +2232,7 @@ export default function DashboardPage() {
   const settingsReturn = useRef('mission')
   const setTab = (next: string) => {
     setTabState((current) => {
-      const settingsTabs = ['account', 'billing', 'domains', 'help', 'agent', 'advanced']
+      const settingsTabs = ['account', 'billing', 'domains', 'help', 'agent', 'advanced', 'site-analytics']
       const openingSettings = settingsTabs.includes(next)
       const alreadySettings = settingsTabs.includes(current)
       if (openingSettings && !alreadySettings) settingsReturn.current = current
@@ -2347,7 +2399,7 @@ export default function DashboardPage() {
           const content = projectCoreConversationMessage(message.role, message.content)
           return content ? [{ role: message.role, content, createdAt: safeISOString(message.createdAt, Date.now()) }] : []
         })
-        setMsgs(visibleMessages)
+        setMsgs((current) => adoptRestoredThread(current, visibleMessages))
         coreReplyRef.current = visibleMessages.filter((message) => message.role === 'assistant').at(-1)?.content ?? ''
         void client.invoke('distributed-machine:subscribe', [{ protocolVersion: 1, machineId: 'chat_stream', encodedKey: { chatId: latest.id } }], runtimeId).catch(() => undefined)
       } catch { /* A Core app can exist before its first chat is created. */ }
@@ -2917,6 +2969,20 @@ export default function DashboardPage() {
           descriptor.chatId !== undefined &&
           descriptor.chatId === coreChatRef.current &&
           descriptor.kind === 'questionnaire' &&
+          Array.isArray(descriptor.questions) &&
+          preAnsweredRef.current
+        ) {
+          // The merchant already answered dynamic questions for this prompt: do not ask a second set.
+          const summary = Object.values(preAnswersRef.current ?? {}).join('; ')
+          const answers = Object.fromEntries(descriptor.questions.map((question) => [question.id, question.options?.length ? question.options[0] : summary || 'Use your best judgement.']))
+          const answerClient = coreClientRef.current
+          const answerRuntime = coreRuntimeRef.current
+          if (answerClient && answerRuntime) void answerClient.invoke('user-input:respond', [{ requestId: descriptor.requestId, response: { kind: 'questionnaire', answers } }], answerRuntime).catch(() => undefined)
+        } else if (
+          descriptor.requestId &&
+          descriptor.chatId !== undefined &&
+          descriptor.chatId === coreChatRef.current &&
+          descriptor.kind === 'questionnaire' &&
           Array.isArray(descriptor.questions)
         ) {
           logCorePhase('questionnaire emitted')
@@ -3025,7 +3091,7 @@ export default function DashboardPage() {
                 const content = projectCoreConversationMessage(message.role, message.content)
                 return content ? [{ role: message.role, content, createdAt: safeISOString(message.createdAt, Date.now()) }] : []
               })
-              setMsgs(visibleMessages)
+              setMsgs((current) => adoptRestoredThread(current, visibleMessages))
               setConvId(undefined)
               coreReplyRef.current = visibleMessages.filter((message) => message.role === 'assistant').at(-1)?.content ?? ''
             }).catch(() => undefined)
@@ -3298,11 +3364,23 @@ export default function DashboardPage() {
                 const remainingTodos = currentTodos && currentTodos.chatId === coreChatRef.current
                   ? currentTodos.todos.filter((todo) => todo.status !== 'completed')
                   : []
-                const hasUnfinishedWork = remainingTodos.length > 0
-                setResumeProjectAvailable(hasUnfinishedWork)
-                persistAppState(hasUnfinishedWork ? 'app.build.incomplete' : 'app.build.completed', {
-                  status: hasUnfinishedWork || !corePreviewUrlRef.current ? 'building' : 'preview_ready',
+                // One rule decides what a finished turn is (lib/core/run-completion.mjs): completed needs app
+                // source, a finished plan and a live preview; anything less is incomplete and resumable.
+                const decision = decideRunCompletion({
+                  outcome: completion.outcome,
+                  awaitingUser,
+                  hasBlueprint: Boolean(coreBlueprintRef.current),
+                  approved: !coreBlueprintRef.current,
+                  hasSource: coreAppSourceWrittenRef.current || coreSourceEditsRef.current > 0 || Boolean(corePreviewUrlRef.current),
+                  previewVerified: Boolean(corePreviewUrlRef.current),
+                  unfinishedTodos: remainingTodos.length,
+                })
+                const buildDone = decision.state === 'completed'
+                setResumeProjectAvailable(remainingTodos.length > 0)
+                persistAppState(buildDone ? 'app.build.completed' : 'app.build.incomplete', {
+                  status: buildDone ? 'preview_ready' : 'building',
                   name: coreBlueprintRef.current?.appName,
+                  ...(!buildDone && decision.reason ? { errorDetail: decision.reason.slice(0, 200) } : {}),
                 })
               }
               if (terminalFailure) {
@@ -3553,6 +3631,12 @@ export default function DashboardPage() {
       const routeMode = routeParams.get('mode') === 'plan' || routeParams.get('mode') === 'chat' ? routeParams.get('mode') as 'plan' | 'chat' : 'build'
       const routeOption = routeParams.get('figma') === '1' ? 'figma' as const : undefined
       const routeAutoStart = routeParams.get('autostart') === '1'
+      // Paint the project cards from the cache straight away, and fetch the list and the conversations
+      // in parallel (they used to load one after the other).
+      const storesCacheKey = cacheKey('stores', profileUser?.id || resolvedUser?.id)
+      const cachedStores = readCache<StoreData[]>(storesCacheKey, STORE_LIST_TTL_MS)
+      if (cachedStores && Array.isArray(cachedStores.value)) { setStores(cachedStores.value); setStoresLoading(false) }
+      const storeListPromise = cachedStores?.fresh && cachedStores.value.length > 0 && !pending && !legacyPending && !routePrompt ? null : fetchStoreList()
       await loadConversations()
       let preferredStore: StoreData | null = null
       try {
@@ -3561,8 +3645,9 @@ export default function DashboardPage() {
       } catch {
         preferredStore = null
       }
-      setStoresLoading(true)
-      const { data } = await fetchStoreList()
+      if (!cachedStores) setStoresLoading(true)
+      const { data } = storeListPromise ? await storeListPromise : { data: cachedStores?.value ?? null }
+      if (storeListPromise && Array.isArray(data)) writeCache(storesCacheKey, data)
       const fromApi = Array.isArray(data) ? data : []
       const showPreviewStores = DEV_PREVIEW && fromApi.length === 0 && new URLSearchParams(window.location.search).get('preview') === 'stores'
       const existing = showPreviewStores ? DEV_PREVIEW_STORES : fromApi
@@ -3645,33 +3730,37 @@ export default function DashboardPage() {
   useEffect(() => {
     let cancelled = false
     let inFlight = false
+    type CreditsData = { used: number; limit: number; balance: number; resetsAt: string }
+    const key = cacheKey('credits', user?.id)
     const loadCredits = async () => {
-      if (cancelled || inFlight || sending || buildId || document.visibilityState !== 'visible') return
+      if (cancelled || inFlight || sending || buildId) return
       inFlight = true
-      let data: { used: number; limit: number; balance: number; resetsAt: string } | null = null
+      let data: CreditsData | null = null
       try {
-        data = (await apiFetch<{ used: number; limit: number; balance: number; resetsAt: string }>('/api/v5/builder/credits', { cache: 'no-store' })).data ?? null
+        data = (await dedupe('credits', () => apiFetch<CreditsData>('/api/v5/builder/credits', { cache: 'no-store' }))).data ?? null
       } finally { inFlight = false }
       if (cancelled || !data) return
+      writeCache(key, data)
       setCredits((current) => current?.balance === data.balance && current.limit === data.limit && current.resetsAt === data.resetsAt ? current : data)
     }
-    void loadCredits()
-    const timer = window.setInterval(() => { void loadCredits() }, 300_000)
-    const refreshOnVisible = () => { if (document.visibilityState === 'visible') void loadCredits() }
-    document.addEventListener('visibilitychange', refreshOnVisible)
-    return () => {
-      cancelled = true
-      window.clearInterval(timer)
-      document.removeEventListener('visibilitychange', refreshOnVisible)
-    }
+    // Credits load once per login (shown instantly from the cache afterwards) and again only when a
+    // build has just finished, which is the only time the balance moves. No timer, no focus refetch.
+    const cached = readCache<CreditsData>(key, CREDITS_TTL_MS)
+    if (cached) setCredits((current) => current ?? cached.value)
+    if (!cached?.fresh || creditsDirtyRef.current) { creditsDirtyRef.current = false; void loadCredits() }
+    return () => { cancelled = true }
   }, [sending, buildId, user?.id])
+  const creditsDirtyRef = useRef(false)
+  useEffect(() => { if (sending || buildId) creditsDirtyRef.current = true }, [sending, buildId])
 
   useEffect(() => {
     if (!coreWorkspaceOpened) return
     const projectId = activeRunProjectId
     if (coreRunProjectRef.current !== projectId) {
       coreRunProjectRef.current = projectId
-      if (localRunProjectRef.current?.projectId !== projectId) {
+      // While a prompt from this page is being sent its run record may not exist yet; resetting here
+      // would blank the live status line a few seconds after the user pressed send.
+      if (localRunProjectRef.current?.projectId !== projectId && !sendingRef.current) {
         coreRunRef.current = undefined
         coreTodoProgressRef.current = undefined
         setCoreTodoOutcomeState(null)
@@ -3690,6 +3779,9 @@ export default function DashboardPage() {
     let cancelled = false
     void apiFetch<{ id: string; state: string; events?: PersistedRunEvent[] }>(`/api/v5/projects/${encodeURIComponent(projectId)}/active-run`).then(({ data }) => {
       if (cancelled) return
+      // A prompt sent from this page is already driving the run. This lookup started before it and
+      // describes an older state, so it must not reset the live run (that blanked the status line).
+      if (sendingRef.current) return
       const localRun = localRunProjectRef.current
       if (localRun?.projectId === projectId && (!data?.id || data.id !== localRun.runId)) return
       if (!data?.id) {
@@ -3707,7 +3799,10 @@ export default function DashboardPage() {
       // restarted near the end of a build). Restore it as interrupted instead of "Working".
       const silentRun = isRunSilent(data.state, data.events)
       if (silentRun || data.state === 'stopped' || data.state === 'interrupted' || data.state === 'paused_no_credits' || data.state === 'failed') {
-        setCoreTodoOutcomeState({ runId: data.id, chatId: coreChatRef.current ?? -1, outcome: eventOutcome ?? 'failed' })
+        // The gateway records the end of every agent turn on the run, so a run whose worker finished but whose
+        // final events the browser never saved (a reload at the wrong moment) is a finished build, not a stopped one.
+        const workerFinished = silentRun && data.state === 'running' && Boolean(data.events?.some((event) => event.type === 'run.worker.completed'))
+        setCoreTodoOutcomeState({ runId: data.id, chatId: coreChatRef.current ?? -1, outcome: eventOutcome ?? (workerFinished ? 'ready' : 'failed') })
         setSending(false)
         setCoreStartupStatus('')
         if (data.state === 'failed' && data.events?.some((event) => event.type === 'run.failed')) {
@@ -3829,27 +3924,47 @@ export default function DashboardPage() {
     return () => { cancelled = true; window.clearInterval(timer) }
   }, [sending, coreRunRef.current?.id])
 
+  // The store list is loaded once per login and cached. It is refetched only when something changed it
+  // (a finished build, a delete, the Refresh button) or when the cached copy is older than its TTL.
+  // It is NOT refetched on window focus or tab switches; that polling was loading the free-tier DB.
+  // Keep a text-only copy of the thread so reopening a project paints it instantly.
+  useEffect(() => {
+    const projectId = activeStore?.id
+    if (!projectId || sending || workbenchRestoring || !msgs.length) return
+    const plain = msgs
+      .filter((message): message is typeof message & { role: 'user' | 'assistant' } => (message.role === 'user' || message.role === 'assistant') && Boolean(message.content?.trim()))
+      .slice(-40)
+      .map((message) => ({ role: message.role, content: message.content.slice(0, 8000), createdAt: message.createdAt }))
+    if (plain.length) writeCache(cacheKey(`thread:${projectId}`, user?.id), plain)
+  }, [msgs, sending, workbenchRestoring, activeStore?.id, user?.id])
+  const userIdRef = useRef<string | undefined>(undefined)
+  userIdRef.current = user?.id
+  const wasSendingRef = useRef(false)
   const loadStores = useCallback(async () => {
-    setStoresLoading(true)
     const { data } = await fetchStoreList()
-    const stores = Array.isArray(data) ? data : []
-    if (Array.isArray(data)) setStores(stores)
+    if (Array.isArray(data)) {
+      setStores(data)
+      writeCache(cacheKey('stores', userIdRef.current), data)
+    }
     setStoresLoading(false)
   }, [])
 
   useEffect(() => {
-    if (!getToken()) return
-    const reloadOnReturn = () => {
-      if (!sending && document.visibilityState === 'visible') void loadStores()
-    }
-    window.addEventListener('focus', reloadOnReturn)
-    document.addEventListener('visibilitychange', reloadOnReturn)
-    if (!sending) void loadStores()
-    return () => {
-      window.removeEventListener('focus', reloadOnReturn)
-      document.removeEventListener('visibilitychange', reloadOnReturn)
-    }
-  }, [loadStores, sending])
+    if (!getToken() || sending) return
+    // A build that just finished changed the project (preview, thumbnail), so refresh once.
+    const justFinished = wasSendingRef.current
+    wasSendingRef.current = false
+    const cached = readCache<StoreData[]>(cacheKey('stores', user?.id), STORE_LIST_TTL_MS)
+    // An empty list is never trusted as fresh: a project may have been created since it was cached.
+    if (cached?.fresh && cached.value.length > 0 && !justFinished) return
+    void loadStores()
+  }, [loadStores, sending, user?.id])
+  // The cache always mirrors the list on screen (creates, deletes and finished builds all update it).
+  useEffect(() => {
+    if (storesLoading || !user?.id) return
+    writeCache(cacheKey('stores', user.id), stores, { keepAge: true })
+  }, [stores, storesLoading, user?.id])
+  useEffect(() => { if (sending) wasSendingRef.current = true }, [sending])
 
   const dismissAnnouncement = useCallback(() => {
     setAnnouncementVisible(false)
@@ -3860,7 +3975,7 @@ export default function DashboardPage() {
   }, [])
 
   const loadConversations = async () => {
-    const { data } = await apiFetch<Conversation[]>('/api/v5/conversations?order=updated_at:desc')
+    const { data } = await dedupe('conversations', () => apiFetch<Conversation[]>('/api/v5/conversations?order=updated_at:desc'))
     setConversations(data ?? [])
   }
 
@@ -4147,6 +4262,7 @@ export default function DashboardPage() {
     await beginBuild(plannerPrompt, convId, undefined, signal)
   }
 
+  respondToCoreQuestionnaireRef.current = respondToCoreQuestionnaire
   const runCorePrompt = async (text: string, requestedMode: 'build' | 'plan' | 'chat', store: StoreData, stagedFiles: File[] = [], resumeExistingChat = false, optimistic = false) => {
     if (corePromptInFlightRef.current) return
     corePromptInFlightRef.current = true
@@ -4209,8 +4325,13 @@ export default function DashboardPage() {
     setCoreUnderstanding('')
     setBuildProgress(null)
     previewProbeGenerationRef.current += 1
-    previewProbeUrlRef.current = ''
-    setCorePreviewUrl('')
+    // An edit to a project that already has a live preview keeps that preview on screen (it hot reloads);
+    // only a first build starts from an empty pane.
+    const keepsLivePreview = Boolean(corePreviewUrlRef.current && coreAppRef.current)
+    if (!keepsLivePreview) {
+      previewProbeUrlRef.current = ''
+      setCorePreviewUrl('')
+    }
     setCorePreviewScreenshot('')
     setCorePreviewError('')
     setCoreConnectionError('')
@@ -4218,6 +4339,47 @@ export default function DashboardPage() {
     void getSession().catch((error) => {
       console.warn('[builder] Project session request failed; technical detail is in the backend log.', { projectId: tenantId, errorClass: error instanceof Error ? error.name : typeof error })
     })
+    // A brand-new project: generate the real questions from THIS prompt right now, in the Backend, so the
+    // merchant answers while the sandbox boots instead of waiting for the agent to produce its own.
+    preAnsweredRef.current = false
+    preAnswersRef.current = null
+    prePlanRef.current = null
+    const isNewProjectBuild = requestedMode === 'build' && !resumeExistingChat && !coreAppRef.current && !store.dashboardApp && localStorage.getItem(`seltra:core:blueprint-approved:${tenantId}`) !== '1' && text.trim().length > 0
+    if (isNewProjectBuild) {
+      let resolveAnswers: (answers: Record<string, string> | null) => void = () => undefined
+      const promise = new Promise<Record<string, string> | null>((resolve) => { resolveAnswers = resolve })
+      prePlanRef.current = { promise, resolve: resolveAnswers }
+      void (async () => {
+        const plan = await Promise.race([
+          apiFetch<PlannerResult>('/api/v5/seltra/store/plan', { method: 'POST', body: JSON.stringify({ prompt: text }) }).then((result) => result.data),
+          new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 30_000)),
+        ]).catch(() => null)
+        // Only questions a model wrote for THIS prompt are shown; the canned fallback is never presented as a questionnaire.
+        const usable = plan && plan.source === 'model' && Array.isArray(plan.questions) ? plan.questions.filter((question) => question?.id && question.question).slice(0, 4) : []
+        if (!usable.length || coreQuestionnaireRef.current || prePlanRef.current?.promise !== promise) { resolveAnswers(null); return }
+        preQuestionTextRef.current = Object.fromEntries(usable.map((question) => [question.id, question.question]))
+        const questions: CoreQuestionnaire['questions'] = usable.map((question) => ({
+          id: question.id,
+          type: question.options?.length ? 'radio' : 'text',
+          question: question.question,
+          why: question.why,
+          options: question.options?.length ? question.options : undefined,
+          required: false,
+          placeholder: question.options?.length ? undefined : 'Your answer (or leave empty and Seltra will decide)',
+        }))
+        const questionnaire = { requestId: 'pre-plan', chatId: coreChatRef.current ?? -1, questions }
+        coreQuestionnaireRef.current = questionnaire
+        setCoreQuestionnaire(questionnaire)
+        setAgentStreamPhase('asking')
+        setSidebarOpen(false)
+        if (plan?.inferredSummary && !/^Building a first version based on/i.test(plan.inferredSummary)) updateCoreAssistantMessage(plan.inferredSummary)
+        // Never leave the run hanging on an unanswered question.
+        window.setTimeout(() => {
+          if (coreQuestionnaireRef.current?.requestId !== 'pre-plan') return
+          void respondToCoreQuestionnaireRef.current(null)
+        }, 180_000)
+      })()
+    }
     // Intent starts on send without waiting for project session or workspace.
     void fastIntentPromiseRef.current?.then(({ name }) => localStorage.setItem(`seltra:core:project-title:${tenantId}`, name))
     const imageFiles = files.filter((file) => file.type.startsWith('image/'))
@@ -4443,6 +4605,12 @@ export default function DashboardPage() {
       const operationId = crypto.randomUUID()
       const intentId = crypto.randomUUID()
       const userPrompt = text || 'Use the attached files as context for this app.'
+      // The questions were generated and shown while the workspace booted; their answers go in the first prompt.
+      const preAnswers = prePlanRef.current ? await prePlanRef.current.promise : null
+      prePlanRef.current = null
+      const promptWithAnswers = preAnswers
+        ? `${userPrompt}\n\nThe merchant answered these planning questions:\n${Object.entries(preAnswers).map(([id, answer]) => `- ${preQuestionTextRef.current[id] ?? id}: ${answer}`).join('\n')}`
+        : userPrompt
       setCoreStreamingPreview('')
       const blueprintApproved = localStorage.getItem(`seltra:core:blueprint-approved:${tenantId}`) === '1'
       const prompt = resumeExistingChat
@@ -4451,6 +4619,8 @@ export default function DashboardPage() {
         ? `Continue from the completed plan in this conversation. The planning questionnaire has already been answered in this chat; do not ask it again. First call write_app_blueprint to present the initial app blueprint for approval. Do not create todos, edit files, or call implementation tools before the user approves the blueprint. After approval, implement the completed plan and carry it through to a working preview.\n\n${userPrompt}`
         : coreMode === 'build' && continuingPlan
           ? `Continue from the completed plan in this conversation and implement it now. Use the plan as the implementation specification, create/update the todo list, and carry the work through to a working preview.\n\n${userPrompt}`
+          : coreMode === 'build' && !blueprintApproved && preAnswers
+            ? `The merchant has already answered the planning questions (their answers are below). Do not call planning_questionnaire. First call write_app_blueprint to present the initial app blueprint for approval. Do not create todos, edit files, or call implementation tools before the user approves the blueprint. After approval, implement the app and carry it through to a working preview.\n\n${promptWithAnswers}`
           : coreMode === 'build' && !blueprintApproved
             ? `This app still needs its initial blueprint. Make planning_questionnaire your first tool call. Seltra's fast model will generate 3-5 distinct questions grounded in the request. Do not call update_todos, write files, or use implementation tools until the user answers and approves the blueprint.\n\n${userPrompt}`
           : userPrompt
@@ -4734,8 +4904,13 @@ const send = async () => {
     return [...current, { role: 'user', content: text || 'Use the attached files as context for my app.', attachments, createdAt }, { role: 'assistant', content: '' }]
   }))
   requestAnimationFrame(() => logAgentTiming('assistant_skeleton_visible'))
-  const fallbackIntent = () => `I’ll use your request as the starting point: ${corePrompt.replace(/\s+/g, ' ').trim()}`.slice(0, 180)
-  const intent = { name: deterministicProjectName(corePrompt), intent: fallbackIntent() }
+  // A short, complete first reply that never quotes (and so never truncates) the user's own prompt.
+  // On a project that already exists it is a plain edit: keep the project's name and say so.
+  const existingProject = Boolean(coreAppRef.current || activeStore?.dashboardApp)
+  const fallbackIntent = () => existingProject
+    ? 'On it. I’ll make that change now.'
+    : 'Got it. I’m getting your workspace ready, then I’ll ask a couple of quick questions so I build exactly what you need.'
+  const intent = { name: existingProject && activeStore?.name ? activeStore.name : deterministicProjectName(corePrompt), intent: fallbackIntent() }
   fastIntentPromiseRef.current = Promise.resolve(intent)
   const intentEvent = { type: 'intent' as const, name: intent.name, sentence: intent.intent }
   captureWorkbenchEvent(intentEvent)
@@ -4849,8 +5024,40 @@ const send = async () => {
     setResumeProjectAvailable(false)
   }
 
+  // Start the project's sandbox before the click, so reopening a project that went to sleep does not
+  // wait for a cold start. Once per project per page load; the gateway call is idempotent and instant.
+  const warmedProjectsRef = useRef(new Set<string>())
+  const warmStoreSandbox = useCallback((store: StoreData) => {
+    const id = store.id
+    if (!id || !getToken() || warmedProjectsRef.current.has(id) || coreTenantRef.current === id) return
+    if (!store.dashboardApp) return
+    warmedProjectsRef.current.add(id)
+    void new CoreClient(() => getCoreSession(id), () => getCoreSession(id, true)).warm().catch(() => warmedProjectsRef.current.delete(id))
+  }, [])
+  // Warm the most recent project in the background shortly after the project list is ready.
+  useEffect(() => {
+    if (storesLoading || coreWorkspaceOpened || !stores.length) return
+    const recentId = readRecentStoreIds()[0]
+    const target = stores.find((store) => store.id === recentId || store.slug === recentId) ?? stores[0]
+    const idle = (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback
+    const run = () => warmStoreSandbox(target)
+    const handle = idle ? idle(run, { timeout: 4000 }) : window.setTimeout(run, 1500)
+    return () => { if (!idle) window.clearTimeout(handle) }
+  }, [storesLoading, coreWorkspaceOpened, stores, warmStoreSandbox])
+
   const openStoreProject = (store: StoreData) => {
     rememberRecentStore(store)
+    // Coming back to the project that is already loaded (for example from Store or Payments): the thread,
+    // plan, preview and runtime connection are all still in memory, so show them as they are. No reset,
+    // no replay, no reconnect.
+    if (
+      activeStore?.id === store.id && coreWorkspaceOpened && projectSessionActive && coreTenantRef.current === store.id
+      && coreAppRef.current && (msgs.length > 0 || corePreviewUrl) && !workbenchRestoring
+    ) {
+      setPreviewOpen(true)
+      setTab('home')
+      return
+    }
     setWorkbenchRestoring(true)
     setPreviewOpen(true)
     setCoreWorkspaceOpened(true)
@@ -4862,6 +5069,9 @@ const send = async () => {
     resetProjectSurface()
     coreAppRef.current = undefined
     coreChatRef.current = undefined
+    // Paint the last known thread immediately (text only, no tokens); the live conversation replaces it.
+    const cachedThread = readCache<Array<{ role: 'user' | 'assistant'; content: string; createdAt?: string }>>(cacheKey(`thread:${store.id}`, user?.id), Number.MAX_SAFE_INTEGER)
+    if (cachedThread && Array.isArray(cachedThread.value) && cachedThread.value.length) setMsgs(cachedThread.value)
     try {
       const saved = JSON.parse(localStorage.getItem(`seltra:core:last-app:${store.id}`) ?? 'null') as { appId?: number; chatId?: number } | null
       if (saved?.appId && Number.isSafeInteger(saved.appId)) coreAppRef.current = saved.appId
@@ -4944,7 +5154,7 @@ const send = async () => {
     setSidebarOpen(true)
   }
 
-  const signOut = () => { clearAuth(); setCoreWorkspaceOpened(false); setProjectSessionActive(false); storeContext.setActiveStore(null); router.push('/auth') }
+  const signOut = () => { clearAuth(); clearDashboardCache(); setCoreWorkspaceOpened(false); setProjectSessionActive(false); storeContext.setActiveStore(null); router.push('/auth') }
 
   const storeTitle = workbench.projectName ?? activeStore?.name ?? 'New project'
   const handleBuildPreview = useCallback((store?: StoreData | null) => {
@@ -5239,6 +5449,10 @@ const handleAgentAttach = async (f: File) => {
     }
   }
 
+  // Hooks must run on every render, so this one lives above the `tab !== 'home'` early return below. Declared
+  // after it, React saw fewer hooks on every non-Home tab and crashed with "Rendered fewer hooks than expected".
+  const revealedPreviewProjectsRef = useRef(new Set<string>())
+
   if (tab !== 'home') {
     return (
       <DashboardFrame
@@ -5298,6 +5512,18 @@ const handleAgentAttach = async (f: File) => {
   }
 
   const structuredWorkflow = Boolean(activeStore && coreLastPromptRef.current?.mode === 'build' && (sending || workflowRunId))
+  // The first build of a project renders its preview in the background and reveals it only when the run is
+  // finished. Later edits keep the finished app on screen with the "Applying changes" pill.
+  const firstBuildHold = Boolean(
+    structuredWorkflow && sending && activeStore?.id
+    && !revealedPreviewProjectsRef.current.has(activeStore.id)
+    && !((activeStore.dashboardApp?.version ?? 0) > 0),
+  )
+  // The pane itself stays open (it shows the tips and suggestions while the app is built); only the app inside
+  // it is held back until the run is finished, so the merchant never sees a half-written scaffold.
+  const previewPaneOpen = previewOpen
+  const previewRevealed = corePreviewLoaded && !firstBuildHold
+  if (activeStore?.id && previewPaneOpen && corePreviewLoaded) revealedPreviewProjectsRef.current.add(activeStore.id)
   const latestPreviewEvent = [...workflowEvents].reverse().find((event) => ['preview.restoring', 'preview.failed', 'preview.ready'].includes(event.sourceType ?? ''))
   const previewActivityState = latestPreviewEvent?.sourceType === 'preview.failed' ? 'failed' : latestPreviewEvent?.sourceType === 'preview.restoring' ? 'restoring' : latestPreviewEvent?.sourceType === 'preview.ready' ? 'ready' : structuredWorkflow ? 'building' : undefined
   const previewActivityPayload = latestPreviewEvent?.sourcePayload && typeof latestPreviewEvent.sourcePayload === 'object' ? latestPreviewEvent.sourcePayload as Record<string, unknown> : {}
@@ -5337,6 +5563,7 @@ const handleAgentAttach = async (f: File) => {
             showUpgrade={user?.plan !== 'premium'}
             activeStore={activeStore}
             onOpenStore={openStoreProject}
+            onWarmStore={warmStoreSandbox}
             onSeeAllStores={() => setTab('store')}
             onAttach={handleAgentAttach}
             builderMode={builderMode}
@@ -5357,8 +5584,8 @@ const handleAgentAttach = async (f: File) => {
           />
         ) : (
           <div className="relative flex min-h-0 flex-1 flex-col">
-            {workbenchRestoring && <WorkbenchSkeleton showPreview={previewOpen} />}
-            <div className={cn('relative z-20 flex h-12 shrink-0 items-center justify-between gap-3 px-3', previewOpen && mobileView === 'chat' && 'lg:w-[clamp(300px,25%,380px)]')}>
+            {workbenchRestoring && <WorkbenchSkeleton showPreview={previewPaneOpen} />}
+            <div className={cn('relative z-20 flex h-12 shrink-0 items-center justify-between gap-3 px-3', previewPaneOpen && mobileView === 'chat' && 'lg:w-[clamp(300px,25%,380px)]')}>
               <div className="flex min-w-0 items-center gap-2">
                 <button type="button" onClick={() => setMobileSidebar(true)} className="grid h-8 w-8 place-items-center rounded-lg border border-white/10 text-white lg:hidden" aria-label="Open menu">
                   <Menu className="h-4 w-4" />
@@ -5392,7 +5619,7 @@ const handleAgentAttach = async (f: File) => {
                 )}
               </div>
               <div className="flex items-center gap-2">
-                {!previewOpen && (
+                {!previewPaneOpen && (
                   <button type="button" onClick={() => setPreviewOpen(true)} className="grid h-8 w-8 place-items-center rounded-lg border border-white/10 text-white/80 hover:text-white" aria-label="Open app preview" title="Open app preview">
                     <Expand className="h-4 w-4" />
                   </button>
@@ -5400,7 +5627,7 @@ const handleAgentAttach = async (f: File) => {
               </div>
             </div>
 
-            <div data-workbench-layout={workbench.layout} className={cn('grid min-h-0 min-w-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)] overflow-x-clip transition-[grid-template-columns,gap] duration-300 ease-in-out motion-reduce:transition-none', previewOpen && mobileView === 'chat' ? 'gap-0 lg:-mt-12 lg:grid-cols-[clamp(300px,25%,380px)_minmax(0,1fr)]' : 'gap-0 px-3 pb-4 sm:px-5 sm:pb-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,0fr)]')}>
+            <div data-workbench-layout={workbench.layout} className={cn('grid min-h-0 min-w-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)] overflow-x-clip transition-[grid-template-columns,gap] duration-300 ease-in-out motion-reduce:transition-none', previewPaneOpen && mobileView === 'chat' ? 'gap-0 lg:-mt-12 lg:grid-cols-[clamp(300px,25%,380px)_minmax(0,1fr)]' : 'gap-0 px-3 pb-4 sm:px-5 sm:pb-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,0fr)]')}>
               {buildId && (
                 <AgentBuildStream
                   headless
@@ -5414,7 +5641,7 @@ const handleAgentAttach = async (f: File) => {
                   onConnection={reportConnection}
                 />
               )}
-              <section className={cn('flex h-full min-h-0 min-w-0 flex-col overflow-x-clip', previewOpen && mobileView === 'chat' && 'lg:pt-12', mobileView === 'store' && 'hidden lg:flex')}>
+              <section className={cn('flex h-full min-h-0 min-w-0 flex-col overflow-x-clip', previewPaneOpen && mobileView === 'chat' && 'lg:pt-12', mobileView === 'store' && 'hidden lg:flex')}>
                 <div className="workbench-content relative mx-auto flex min-h-0 w-full min-w-0 flex-1 flex-col">
                 {coreGatewayError && <div role="status" className="mx-3 mt-3 flex items-center justify-between gap-3 rounded-xl border border-amber-300/20 bg-amber-300/5 px-3 py-2 text-xs text-amber-100"><span>{coreGatewayError}</span><button type="button" className="shrink-0 rounded-lg bg-amber-200/10 px-2.5 py-1.5 font-medium hover:bg-amber-200/20" onClick={() => void retryCoreConnection()}>Retry connection</button></div>}
                 <div ref={scrollRef} onScroll={(event) => { const viewport = event.currentTarget; shouldFollowStreamRef.current = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 96; if (shouldFollowStreamRef.current) setHasNewActivity(false) }} className="workbench-scroll flex min-h-0 w-full min-w-0 flex-1 flex-col gap-4 overflow-x-clip overflow-y-auto overscroll-y-contain px-5 py-3">
@@ -5460,7 +5687,7 @@ const handleAgentAttach = async (f: File) => {
                         <AgentReply
                           content={message.content}
                           streamingPreview={isLatestAssistant && coreStreamingPreview ? coreStreamingPreview : undefined}
-                          isStreaming={isLatestAssistant && sending && !workbench.currentStep}
+                          isStreaming={isLatestAssistant && sending && !workbench.currentStep && !(structuredWorkflow && !message.content.trim())}
                           statusText={!structuredWorkflow && isLatestAssistant && !workbench.currentStep ? coreStartupStatus : undefined}
                           phase={isLatestAssistant ? agentStreamPhase : undefined}
                           todos={!structuredWorkflow && isLatestAssistant && coreTodos && coreTodos.chatId === coreChatRef.current ? coreTodos.todos : undefined}
@@ -5562,17 +5789,13 @@ const handleAgentAttach = async (f: File) => {
                     </section>
                   )}
                   {sending && !structuredWorkflow && <div className="w-full max-w-[680px]"><AgentOrbit state={pendingUserInputVisible ? 'waiting' : coreWatchdog?.status === 'stalled' ? 'stalled' : 'working'} secondsSinceFrame={Math.max(0, Math.floor((nowTick - (coreLastFrameAtRef.current ?? nowTick)) / 1000))} elapsedSeconds={Math.max(0, Math.floor((nowTick - (coreRunRef.current?.startedAt ?? nowTick)) / 1000))} /></div>}
-                  {structuredWorkflow && <RunActivityPanel events={workflowEvents} active={sending} connection={runEventStream.connection} clientSteps={clientRunSteps} liveItems={coreActivity.map((item) => ({ id: item.id, label: item.label, detail: item.detail, status: item.status, at: item.lastEventAt }))} onRetry={retryCoreTodoRun} onOpenLogs={() => { setPreviewOpen(true); setCorePreviewConsoleOpen(true) }} onContinue={() => { const last = coreLastPromptRef.current; if (last?.store) void runCorePrompt(last.text, last.mode, last.store, [], true, true) }} />}
+                  {structuredWorkflow && (workflowEvents.length > 0 || sending) && <RunActivityPanel startupLabel={!workflowRunId ? 'Getting started' : !coreConnected ? 'Starting your workspace' : 'Reading your request'} events={workflowEvents} active={sending} connection={runEventStream.connection} clientSteps={clientRunSteps} liveItems={coreActivity.map((item) => ({ id: item.id, label: item.label, detail: item.detail, status: item.status, at: item.lastEventAt }))} onRetry={retryCoreTodoRun} onOpenLogs={() => { setPreviewOpen(true); setCorePreviewConsoleOpen(true) }} onContinue={() => { const last = coreLastPromptRef.current; if (last?.store) void runCorePrompt(last.text, last.mode, last.store, [], true, true) }} />}
                   {structuredWorkflow && sending && <FinishNotifyCard userId={user?.id} />}
                   {coreGenericEvents.length > 0 && <details className="w-full max-w-[680px] rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2"><summary className="cursor-pointer text-xs text-white/60">Additional agent events ({coreGenericEvents.length})</summary><div className="mt-2 max-h-64 overflow-auto space-y-2">{coreGenericEvents.map((event) => <pre key={event.id} className="whitespace-pre-wrap break-words text-xs text-white/45">{event.payload}</pre>)}</div></details>}
                   {coreQuestionnaire && coreQuestionnaire.questions.length > 0 && <button type="button" onClick={() => document.querySelector("[aria-label='Build questionnaire']")?.scrollIntoView({ block: "nearest", behavior: "smooth" })} className="flex w-fit items-center gap-1 rounded-md px-1 py-0.5 text-[13px] text-white/55 hover:text-white/85" aria-label="Waiting for answers">Waiting for answers<ChevronRight className="h-3.5 w-3.5" /></button>}
                   {coreQuestionnaireSummary?.length && !structuredWorkflow ? <section className="w-full max-w-[680px] rounded-xl border border-white/[0.08] bg-[#171b19] p-3" aria-label="Answered questions"><p className="mb-2 text-xs font-medium text-white/55">Your answers</p>{coreQuestionnaireSummary.map((item) => <p key={item.question} className="py-1 text-sm text-white/75"><span className="text-white/45">{item.question} </span>{item.answer}</p>)}</section> : null}
                   {!sending && agentStreamPhase === 'ready' && corePreviewUrl && corePreviewDisplayUrl ? <FinishedBuildingCard previewUrl={corePreviewDisplayUrl} appName={(workflowBlueprint ?? coreBlueprint)?.appName} onOpenPreview={() => setPreviewOpen(true)} /> : null}
-                  {structuredWorkflow ? workflowEvents.length > 0
-                    ? null
-                    : sending || workflowRunId
-                      ? <section className="w-full max-w-[680px] rounded-xl border border-white/[0.08] bg-[#171b19] p-4 text-sm text-white/55" aria-live="polite">Preparing workspace…</section>
-                      : null
+                  {structuredWorkflow ? null
                     : workbench.steps.map((step) => <WorkbenchStepCard key={step.id} step={step} onPreview={() => setPreviewOpen(true)} />)}
         {workbench.phase === 'error' && <section className="w-full max-w-[680px] rounded-xl border border-rose-300/15 bg-[#171b19] p-3" role="alert"><p className="text-sm text-white/75">{workbench.error || 'Seltra couldn’t finish this request. Retry to continue.'}</p><button type="button" className="mt-2 rounded-lg bg-emerald-400 px-3 py-1.5 text-sm font-semibold text-[#082012]" onClick={() => { const last = coreLastPromptRef.current; if (last?.store) { dispatchWorkbench({ type: 'send', keepSplit: Boolean(corePreviewUrl) }); void runCorePrompt(last.text, last.mode, last.store, [], false, true) } }}>Retry</button></section>}
                   {!structuredWorkflow && workbench.phase === 'planReady' && !coreBlueprint && <section className="w-full max-w-[680px] rounded-2xl border border-emerald-400/20 bg-[#171b19] p-4" aria-label="App plan"><p className="font-semibold text-white">Your app plan is ready</p><p className="mt-1 text-sm text-white/55">A focused services catalog with clear tiers and contact details.</p><button type="button" onClick={() => { setAgentStreamPhase('building'); setPreviewOpen(true); setSidebarOpen(false); replayApprovalResolveRef.current?.(); replayApprovalResolveRef.current = null }} className="mt-3 rounded-xl bg-emerald-400 px-4 py-2.5 text-sm font-semibold text-[#082012]">Approve and build</button></section>}
@@ -5627,7 +5850,7 @@ const handleAgentAttach = async (f: File) => {
               </section>
 
               {(
-                <WorkbenchPreviewDock open={previewOpen} className={cn('h-full min-h-0 min-w-0 w-full flex-col overflow-hidden transition-opacity duration-300 lg:flex lg:w-auto', !previewOpen && 'pointer-events-none opacity-0', mobileView === 'chat' ? 'hidden lg:flex' : 'flex')}>
+                <WorkbenchPreviewDock open={previewPaneOpen} className={cn('h-full min-h-0 min-w-0 w-full flex-col overflow-hidden transition-opacity duration-300 lg:flex lg:w-auto', !previewPaneOpen && 'pointer-events-none opacity-0', mobileView === 'chat' ? 'hidden lg:flex' : 'flex')}>
                   <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[oklch(0.2474_0.002_107)]">
                     <div className="flex h-12 shrink-0 items-center justify-between gap-2 px-3">
                       <div className="flex min-w-0 items-center gap-1.5">
@@ -5665,8 +5888,8 @@ const handleAgentAttach = async (f: File) => {
                       </div>
                     </div>
                     <div className="relative mb-2 mr-2 min-h-0 flex-1 overflow-hidden rounded-2xl bg-[oklch(0.2474_0.002_107)]">
-                      {structuredWorkflow && sending && corePreviewLoaded && corePreviewUrl && corePreviewUrl !== 'about:blank#seltra-replay' && <div role="status" className="pointer-events-none absolute left-1/2 top-3 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full border border-white/15 bg-black/70 px-3.5 py-1.5 text-xs text-white/85 shadow-lg backdrop-blur"><span aria-hidden="true" className="h-3 w-3 animate-spin rounded-full border-2 border-white/25 border-t-emerald-300 motion-reduce:animate-none" />Applying changes…</div>}
-                      {corePreviewUrl && corePreviewLoaded && corePreviewUrl !== 'about:blank#seltra-replay' && <div className="absolute bottom-4 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1 rounded-full border border-white/10 bg-[#202422]/95 p-1 shadow-xl backdrop-blur" role="toolbar" aria-label="Preview tools">
+                      {structuredWorkflow && sending && previewRevealed && corePreviewUrl && corePreviewUrl !== 'about:blank#seltra-replay' && <div role="status" className="pointer-events-none absolute left-1/2 top-3 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full border border-white/15 bg-black/70 px-3.5 py-1.5 text-xs text-white/85 shadow-lg backdrop-blur"><span aria-hidden="true" className="h-3 w-3 animate-spin rounded-full border-2 border-white/25 border-t-emerald-300 motion-reduce:animate-none" />Applying changes…</div>}
+                      {corePreviewUrl && previewRevealed && corePreviewUrl !== 'about:blank#seltra-replay' && <div className="absolute bottom-4 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1 rounded-full border border-white/10 bg-[#202422]/95 p-1 shadow-xl backdrop-blur" role="toolbar" aria-label="Preview tools">
                         <button type="button" onClick={toggleCoreElementPicker} className={cn('grid h-9 w-9 place-items-center rounded-full text-white/70 hover:bg-white/10 hover:text-white', coreElementPickerActive && 'bg-emerald-400/15 text-emerald-300')} aria-label="Select an element to edit" title="Select an element to edit"><MousePointer2 className="h-4 w-4" /></button>
                         <button type="button" onClick={() => setCorePreviewConsoleOpen((open) => !open)} className={cn('grid h-9 w-9 place-items-center rounded-full text-white/70 hover:bg-white/10 hover:text-white', corePreviewConsoleOpen && 'bg-white/10 text-white')} aria-label="Toggle preview console" title="Preview console"><Type className="h-4 w-4" /></button>
                         <button type="button" onClick={captureCorePreview} className="grid h-9 w-9 place-items-center rounded-full text-white/70 hover:bg-white/10 hover:text-white" aria-label="Annotate preview" title="Annotate preview"><Pencil className="h-4 w-4" /></button>
@@ -5675,9 +5898,9 @@ const handleAgentAttach = async (f: File) => {
                       {corePreviewUrl && corePreviewUrl !== 'about:blank#seltra-replay' ? (
                         <div className="relative h-full min-w-0 overflow-hidden">
                           <div className="absolute inset-y-0 left-1/2 -translate-x-1/2 overflow-hidden rounded-2xl shadow-[0_0_0_1px_rgba(119,119,113,0.32)] transition-[width] duration-150 ease-out motion-reduce:transition-none" style={{ width: previewDevice === 'mobile' ? 'min(393px, 100%)' : previewDevice === 'tablet' ? 'min(834px, 100%)' : '100%' }}>
-                          <iframe ref={corePreviewFrameRef} key={previewReloadKey} title="Seltra app preview" src={corePreviewDisplayUrl} onLoad={() => { setCorePreviewLoaded(true); setCorePreviewError(''); setCoreConnectionError('') }} sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-modals allow-orientation-lock allow-pointer-lock allow-presentation allow-downloads" className={cn('h-full w-full border-0 bg-white transition-opacity duration-500', !corePreviewLoaded && 'opacity-0')} allow="clipboard-read; clipboard-write; fullscreen; microphone; camera; display-capture; geolocation; autoplay; picture-in-picture" />
+                          <iframe ref={corePreviewFrameRef} key={previewReloadKey} title="Seltra app preview" src={corePreviewDisplayUrl} onLoad={() => { setCorePreviewLoaded(true); setCorePreviewError(''); setCoreConnectionError('') }} sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-modals allow-orientation-lock allow-pointer-lock allow-presentation allow-downloads" className={cn('h-full w-full border-0 bg-white transition-opacity duration-500', !previewRevealed && 'opacity-0')} allow="clipboard-read; clipboard-write; fullscreen; microphone; camera; display-capture; geolocation; autoplay; picture-in-picture" />
                           </div>
-                          {(!corePreviewLoaded || previewActivityState === 'failed') && <div className="absolute inset-0 z-10"><WorkbenchPreviewSurface questionnaire={Boolean(coreQuestionnaire)} planReady={Boolean(coreBlueprint)} replay={!coreQuestionnaire && !coreBlueprint} tip={previewTipIndex} paused={previewTipPaused} dismissed={previewTipsDismissed} onPause={() => setPreviewTipPaused((value) => !value)} onDismiss={() => setPreviewTipsDismissed(true)} onTip={setPreviewTipIndex} previewState={previewActivityState} previewMessage={typeof previewActivityPayload.error === 'string' ? previewActivityPayload.error : undefined} previewAttempt={typeof previewActivityPayload.attempt === 'number' ? previewActivityPayload.attempt : typeof previewActivityPayload.attempts === 'number' ? previewActivityPayload.attempts : undefined} onRetryPreview={() => setPreviewReloadKey((key) => key + 1)} onOpenLogs={() => setCorePreviewConsoleOpen(true)} /></div>}
+                          {(!previewRevealed || previewActivityState === 'failed') && <div className="absolute inset-0 z-10"><WorkbenchPreviewSurface questionnaire={Boolean(coreQuestionnaire)} planReady={Boolean(coreBlueprint)} replay={!coreQuestionnaire && !coreBlueprint} tip={previewTipIndex} paused={previewTipPaused} dismissed={previewTipsDismissed} onPause={() => setPreviewTipPaused((value) => !value)} onDismiss={() => setPreviewTipsDismissed(true)} onTip={setPreviewTipIndex} previewState={previewActivityState} previewMessage={typeof previewActivityPayload.error === 'string' ? previewActivityPayload.error : undefined} previewAttempt={typeof previewActivityPayload.attempt === 'number' ? previewActivityPayload.attempt : typeof previewActivityPayload.attempts === 'number' ? previewActivityPayload.attempts : undefined} onRetryPreview={() => setPreviewReloadKey((key) => key + 1)} onOpenLogs={() => setCorePreviewConsoleOpen(true)} /></div>}
                           {(previewRecovering || previewRecoveryError) && <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-[#141615]/95 px-6 text-center text-white backdrop-blur-sm" role={previewRecoveryError && !previewRecovering ? 'alert' : 'status'}>
                             <div className="grid h-12 w-12 place-items-center rounded-2xl bg-emerald-400/10 text-emerald-300">{previewRecovering ? <Loader2 className="h-5 w-5 animate-spin" /> : <RefreshCw className="h-5 w-5" />}</div>
                             <p className="text-sm font-medium">{previewRecovering ? 'Restoring preview' : 'Preview needs to reconnect'}</p>
@@ -5688,8 +5911,8 @@ const handleAgentAttach = async (f: File) => {
                           {(corePreviewError || coreConnectionError) && <div role="alert" className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-[#141615]/95 px-6 text-center"><img src="/assets/brand/mark.png" alt="" className="h-12 w-12 object-contain"/><p className="max-w-sm text-sm text-white/80">Seltra couldn’t start the app preview.</p><button type="button" className="rounded-xl bg-emerald-400 px-4 py-2 text-sm font-semibold text-[#082012] hover:bg-emerald-300" onClick={() => { setCorePreviewError(''); setCoreConnectionError(''); setCorePreviewLoaded(false); if (corePreviewUrl) { setPreviewReloadKey((key) => key + 1); void recoverCorePreview() } else void retryCoreConnection() }}>Retry preview</button></div>}
                           {corePreviewConsoleOpen && <section aria-label="Core preview console" className="absolute inset-x-0 bottom-0 z-10 flex h-[38%] min-h-28 flex-col border-t border-white/15 bg-[#111312]/95 text-[11px] text-white backdrop-blur"><div className="flex items-center justify-between border-b border-white/10 px-3 py-2"><span>Core preview console</span><button type="button" onClick={() => setCorePreviewConsole([])} className="text-white/55 hover:text-white">Clear</button></div><div className="min-h-0 flex-1 overflow-y-auto p-2 font-mono">{corePreviewConsole.length ? corePreviewConsole.map((entry, index) => <p key={`${entry.timestamp}-${index}`} className={cn('whitespace-pre-wrap break-words py-0.5', entry.level === 'error' ? 'text-red-300' : entry.level === 'warn' ? 'text-amber-200' : 'text-white/70')}><span className="mr-2 text-white/35">{new Date(entry.timestamp).toLocaleTimeString()}</span>{entry.message || `[${entry.level}]`}</p>) : <p className="p-2 text-white/40">No console messages yet.</p>}</div></section>}
                           {corePreviewScreenshot && <CorePreviewAnnotator screenshot={corePreviewScreenshot} onCancel={() => setCorePreviewScreenshot('')} onAttach={(file) => { setCoreFiles((current) => [...current, file]); setCorePreviewScreenshot(''); toast.success('Annotated Core preview attached to your next message.') }} />}
-                          {publishPanelOpen && FF_PUBLISH && activeStore && <div className="absolute inset-0 z-30 flex items-start justify-end bg-slate-950/10 p-3 backdrop-blur-[1px] sm:p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) setPublishPanelOpen(false) }}>
-                            <PublishPanel open store={activeStore} isAgentBusy={sending} getCoreSession={getPublishCoreSession} onClose={() => setPublishPanelOpen(false)} onFixWithSeltra={(logTail) => {
+                          {publishPanelOpen && FF_PUBLISH && activeStore && <div className="absolute inset-0 z-30 flex items-start justify-end p-3 sm:p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) setPublishPanelOpen(false) }}>
+                            <PublishPanel open store={activeStore} isAgentBusy={sending} getCoreSession={getPublishCoreSession} onClose={() => setPublishPanelOpen(false)} onRenameSubdomain={renameStoreSubdomain} getVisits={getSiteVisits} onOpenAnalytics={() => { setPublishPanelOpen(false); setTab('site-analytics') }} onAskSeltra={(prompt) => { void runCorePrompt(prompt, 'build', activeStore) }} onFixWithSeltra={(logTail) => {
                               void runCorePrompt(`Fix the failed production deployment. Build log tail:\n${logTail}`, 'build', activeStore)
                               setPublishPanelOpen(false)
                             }} />
@@ -5848,38 +6071,37 @@ function NotificationBell({ activeStore, tone = 'dark', runActive = false }: { a
   const [loadError, setLoadError] = useState<string | null>(null)
   const tenantId = storeIdOf(activeStore)
 
+  // Notifications load once per login and are cached; they are refreshed only when the bell is opened
+  // with a stale copy or a run has just ended. No timer and no focus/visibility refetch.
+  const runWasActiveRef = useRef(false)
+  const loadingRef = useRef(false)
+  const loadNotifications = useCallback(async (force: boolean) => {
+    if (loadingRef.current || !getToken()) return
+    const key = cacheKey(`notifications:${tenantId ?? 'all'}`, getUser()?.id as string | undefined)
+    const cached = readCache<NotificationRecord[]>(key, NOTIFICATIONS_TTL_MS)
+    if (cached && !force) {
+      setItems((current) => (current.length ? current : cached.value))
+      if (cached.fresh) return
+    }
+    loadingRef.current = true
+    try {
+      const path = `/api/v5/notifications${tenantId ? `?tenantId=${encodeURIComponent(tenantId)}` : ''}`
+      const { data, error } = await apiFetch<NotificationRecord[]>(path)
+      if (error) { setLoadError(error); return }
+      setLoadError(null)
+      setItems(data ?? [])
+      writeCache(key, data ?? [])
+    } finally {
+      loadingRef.current = false
+    }
+  }, [tenantId])
+
   useEffect(() => {
-    let cancelled = false
-    let loading = false
-    const load = async () => {
-      if (cancelled || loading || runActive || !getToken() || document.visibilityState !== 'visible') return
-      loading = true
-      try {
-        const path = `/api/v5/notifications${tenantId ? `?tenantId=${encodeURIComponent(tenantId)}` : ''}`
-        const { data, error } = await apiFetch<NotificationRecord[]>(path)
-        if (cancelled) return
-        if (error) {
-          setLoadError(error)
-          return
-        }
-        setLoadError(null)
-        setItems(data ?? [])
-      } finally {
-        loading = false
-      }
-    }
-    void load()
-    const timer = window.setInterval(() => void load(), 300_000)
-    const refreshOnFocus = () => { if (!runActive && document.visibilityState === 'visible') void load() }
-    window.addEventListener('focus', refreshOnFocus)
-    document.addEventListener('visibilitychange', refreshOnFocus)
-    return () => {
-      cancelled = true
-      window.clearInterval(timer)
-      window.removeEventListener('focus', refreshOnFocus)
-      document.removeEventListener('visibilitychange', refreshOnFocus)
-    }
-  }, [tenantId, runActive])
+    if (runActive) { runWasActiveRef.current = true; return }
+    const justEnded = runWasActiveRef.current
+    runWasActiveRef.current = false
+    void loadNotifications(justEnded)
+  }, [loadNotifications, runActive])
 
   const unreadCount = items.filter((item) => !item.readAt).length
   const markAllRead = async () => {
@@ -5890,7 +6112,11 @@ function NotificationBell({ activeStore, tone = 'dark', runActive = false }: { a
       return
     }
     const readAt = new Date().toISOString()
-    setItems((current) => current.map((item) => ({ ...item, readAt: item.readAt ?? readAt })))
+    setItems((current) => {
+      const next = current.map((item) => ({ ...item, readAt: item.readAt ?? readAt }))
+      writeCache(cacheKey(`notifications:${tenantId ?? 'all'}`, getUser()?.id as string | undefined), next)
+      return next
+    })
   }
 
   return (
@@ -5930,7 +6156,7 @@ function NotificationBell({ activeStore, tone = 'dark', runActive = false }: { a
             {loadError ? (
               <div className="px-4 py-5 text-[13px] leading-relaxed text-white/65">
                 <p>{tx('Notifications could not be loaded:')} {loadError}</p>
-                <button type="button" onClick={() => window.dispatchEvent(new Event('focus'))} className="mt-2 text-[#4ade80] hover:underline">{tx('Try again')}</button>
+                <button type="button" onClick={() => void loadNotifications(true)} className="mt-2 text-[#4ade80] hover:underline">{tx('Try again')}</button>
               </div>
             ) : items.length === 0 ? (
               <div className="px-4 py-5 text-[13px] leading-relaxed text-white/65">{tx('Orders, payments, logins, security alerts, and announcements will appear here.')}</div>
@@ -6434,7 +6660,7 @@ function ProjectCardPreview({ store, cover }: {
 function EmptyState({
   input, setInput, send, sending, name, userId, merchantProfile, onAttach, pendingAttachment, onClearAttachment, coreFiles = [], onRemoveCoreFile,
   builderMode = 'build', onBuilderModeChange, onOpenCoreComposer,
-  stores, storesLoading = false, sidebarOpen, onToggleSidebar, onMenu, onUpgrade, showUpgrade, activeStore, onOpenStore, onSeeAllStores,
+  stores, storesLoading = false, sidebarOpen, onToggleSidebar, onMenu, onUpgrade, showUpgrade, activeStore, onOpenStore, onWarmStore, onSeeAllStores,
   announcementVisible, onDismissAnnouncement, runActive = false,
 }: {
   input: string; setInput: (v: string) => void; send: () => void
@@ -6454,6 +6680,7 @@ function EmptyState({
   showUpgrade: boolean
   activeStore: StoreData | null
   onOpenStore: (store: StoreData) => void
+  onWarmStore?: (store: StoreData) => void
   onSeeAllStores: () => void
   announcementVisible?: boolean
   onDismissAnnouncement?: () => void
@@ -6822,7 +7049,7 @@ function EmptyState({
                 {visibleStores.map((store) => {
                   const cover = storeCover(store)
                   return (
-                    <button key={store.dashboardApp ? `${store.id}:${store.dashboardApp.coreAppId}` : store.id ?? store.slug} type="button" onClick={() => onOpenStore(store)} className="overflow-hidden rounded-2xl bg-[#242624] text-left transition-colors hover:bg-[#2c2e2c]">
+                    <button key={store.dashboardApp ? `${store.id}:${store.dashboardApp.coreAppId}` : store.id ?? store.slug} type="button" onClick={() => onOpenStore(store)} onPointerEnter={() => onWarmStore?.(store)} onFocus={() => onWarmStore?.(store)} className="overflow-hidden rounded-2xl bg-[#242624] text-left transition-colors hover:bg-[#2c2e2c]">
                       <div className="relative h-36 bg-[#101211] sm:h-[168px]">
                         {store.dashboardApp ? <ProjectCardPreview store={store} cover={cover} /> : cover ? (
                           <img src={cover} alt="" className="h-full w-full object-cover" />
@@ -7116,10 +7343,10 @@ function TabContent({
   if (tab === 'invoices') return <InvoicesTab activeStore={activeStore} />
   if (tab === 'customers' || tab === 'marketing') return <CustomersTab activeStore={activeStore} mode={tab} />
   if (tab === 'analytics') return <AnalyticsTab activeStore={activeStore} />
-  if (['account', 'billing', 'domains', 'help', 'agent', 'advanced'].includes(tab)) {
+  if (['account', 'billing', 'domains', 'help', 'agent', 'advanced', 'site-analytics'].includes(tab)) {
     return (
       <ProfileCenterTab
-        mode={tab as 'account' | 'billing' | 'domains' | 'help' | 'agent' | 'advanced'}
+        mode={tab as 'account' | 'billing' | 'domains' | 'help' | 'agent' | 'advanced' | 'site-analytics'}
         activeStore={activeStore}
         user={user}
         stores={stores}
@@ -8942,7 +9169,7 @@ function AnalyticsTab({ activeStore }: { activeStore: StoreData | null }) {
   )
 }
 
-type SettingsSection = 'general' | 'account' | 'billing' | 'workflow' | 'agent' | 'advanced' | 'domain' | 'privacy' | 'danger' | 'help'
+type SettingsSection = 'general' | 'account' | 'billing' | 'workflow' | 'agent' | 'advanced' | 'domain' | 'analytics' | 'privacy' | 'danger' | 'help'
 type AppearancePrefs = {
   theme: 'system' | 'light' | 'dark'
   font: string
@@ -9042,12 +9269,14 @@ const SETTINGS_NAV: { id: SettingsSection; label: string; icon: typeof Settings 
   { id: 'agent', label: 'Build & Agent', icon: ShieldCheck },
   { id: 'advanced', label: 'Advanced', icon: Wrench },
   { id: 'domain', label: 'Domain', icon: Globe2 },
+  { id: 'analytics', label: 'Analytics', icon: BarChart3 },
   { id: 'privacy', label: 'Privacy', icon: Shield },
   { id: 'danger', label: 'Danger zone', icon: AlertTriangle },
   { id: 'help', label: 'Help', icon: HelpCircle },
 ]
 
-function sectionForMode(mode: 'account' | 'billing' | 'domains' | 'help' | 'agent' | 'advanced'): SettingsSection {
+function sectionForMode(mode: 'account' | 'billing' | 'domains' | 'help' | 'agent' | 'advanced' | 'site-analytics'): SettingsSection {
+  if (mode === 'site-analytics') return 'analytics'
   if (mode === 'billing') return 'billing'
   if (mode === 'domains') return 'domain'
   if (mode === 'help') return 'help'
@@ -9227,8 +9456,161 @@ function filledText(...values: Array<string | null | undefined>) {
   return ''
 }
 
+type SiteVisitsData = {
+  configured: boolean
+  unavailable?: boolean
+  days: number
+  total: number
+  daily: Array<{ day: string; visits: number }>
+  sources: Array<{ name: string; visits: number }>
+  pages: Array<{ name: string; visits: number }>
+  countries: Array<{ name: string; visits: number }>
+  devices: Array<{ name: string; visits: number }>
+}
+
+const SOURCE_TILES: Array<[string, string]> = [['search', 'Search'], ['social', 'Social'], ['referral', 'Referral'], ['direct', 'Direct']]
+
+function regionName(code: string) {
+  try { return new Intl.DisplayNames(['en'], { type: 'region' }).of(code.toUpperCase()) || code } catch { return code }
+}
+
+/** Settings > Analytics: visits to the published site (counted by the subdomain router, read through the Backend). */
+const siteVisitsCache = new Map<string, SiteVisitsData>()
+
+/** One point per day of the range (zero when nothing was counted), so a single busy day still draws a line. */
+function fillDays(daily: Array<{ day: string; visits: number }>, days: number) {
+  const byDay = new Map(daily.map((row) => [row.day, row.visits]))
+  const out: Array<{ day: string; visits: number }> = []
+  const today = new Date()
+  for (let i = days - 1; i >= 0; i--) {
+    const day = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() - i)).toISOString().slice(0, 10)
+    out.push({ day, visits: byDay.get(day) ?? 0 })
+  }
+  return out
+}
+
+function SiteAnalyticsSettings({ store }: { store: StoreData | null }) {
+  const [days, setDays] = useState(7)
+  const storeId = store?.id
+  const [data, setData] = useState<SiteVisitsData | null>(() => (storeId ? siteVisitsCache.get(`${storeId}:7`) ?? null : null))
+  const [loading, setLoading] = useState(false)
+  const published = Boolean(store?.dashboardApp?.publishedUrl)
+  const address = (store?.dashboardApp?.publishedUrl || '').replace(/^https?:\/\//, '').replace(/\/$/, '')
+  useEffect(() => {
+    if (!storeId || !published) { setData(null); return }
+    let cancelled = false
+    const cached = siteVisitsCache.get(`${storeId}:${days}`)
+    setData(cached ?? null)
+    setLoading(true)
+    void apiFetch<SiteVisitsData>(`/api/v5/seltra/store/${encodeURIComponent(storeId)}/visits?days=${days}`).then((result) => {
+      if (cancelled) return
+      if (result.data && result.data.configured && !result.data.unavailable) siteVisitsCache.set(`${storeId}:${days}`, result.data)
+      setData(result.data ?? cached ?? null)
+      setLoading(false)
+    })
+    return () => { cancelled = true }
+  }, [storeId, published, days])
+
+  const card = 'rounded-xl border border-white/10 bg-[#2c2c2a] p-4'
+  const max = Math.max(1, ...(data?.daily.map((point) => point.visits) ?? [1]))
+  const points = data?.configured && !data.unavailable ? fillDays(data.daily, days) : []
+  const width = 560
+  const height = 140
+  const step = points.length > 1 ? width / (points.length - 1) : width
+  const path = points.map((point, index) => `${index === 0 ? 'M' : 'L'}${(index * step).toFixed(1)},${(height - (point.visits / max) * (height - 12) - 4).toFixed(1)}`).join(' ')
+  const sourceCount = (name: string) => data?.sources.find((row) => row.name === name)?.visits ?? 0
+  const deviceTotal = data?.devices.reduce((sum, row) => sum + row.visits, 0) ?? 0
+  const list = (title: string, rows: Array<{ name: string; visits: number }> | undefined, label: (name: string) => string = (name) => name) => (
+    <div className={card}>
+      <p className="text-[13px] font-semibold text-white/80">{title}</p>
+      {rows && rows.length ? (
+        <ul className="mt-3 space-y-1.5">
+          {rows.map((row) => (
+            <li key={row.name} className="relative flex items-center justify-between overflow-hidden rounded-md px-2.5 py-1.5 text-[13px]">
+              <span aria-hidden="true" className="absolute inset-y-0 left-0 rounded-md bg-white/[0.07]" style={{ width: `${Math.max(4, (row.visits / Math.max(1, rows[0].visits)) * 100)}%` }} />
+              <span className="relative min-w-0 truncate">{label(row.name)}</span>
+              <span className="relative ml-3 tabular-nums text-white/70">{row.visits}</span>
+            </li>
+          ))}
+        </ul>
+      ) : <p className="mt-3 text-[13px] text-white/40">No data yet</p>}
+    </div>
+  )
+
+  return (
+    <div className="max-w-[760px]">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="text-[17px] font-semibold tracking-[-0.02em]">Analytics</h2>
+          <p className="mt-1 text-[13px] text-white/50">{published ? address : 'Your site is not published yet'}</p>
+        </div>
+        {published && (
+          <select value={days} onChange={(event) => setDays(Number(event.target.value))} aria-label="Date range" className="h-9 rounded-lg border border-white/10 bg-[#2c2c2a] px-3 text-[13px] text-white outline-none">
+            <option value={7}>Last 7 days</option>
+            <option value={30}>Last 30 days</option>
+            <option value={90}>Last 90 days</option>
+          </select>
+        )}
+      </div>
+
+      {!published && <div className={`${card} mt-5 text-[13px] text-white/60`}>Publish your app to start counting visits. Every visit to your published address shows up here.</div>}
+      {published && loading && !data && (
+        <div className="mt-5 animate-pulse" aria-busy="true" aria-label="Loading visits">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">{[0, 1, 2, 3, 4].map((n) => <div key={n} className="h-[78px] rounded-xl bg-white/[0.06]" />)}</div>
+          <div className="mt-3 h-[220px] rounded-xl bg-white/[0.06]" />
+          <div className="mt-3 grid gap-3 sm:grid-cols-2"><div className="h-[120px] rounded-xl bg-white/[0.06]" /><div className="h-[120px] rounded-xl bg-white/[0.06]" /></div>
+        </div>
+      )}
+      {published && !loading && !data && <div className={`${card} mt-5 text-[13px] text-white/60`}>Visits could not be loaded right now. Try again in a moment.</div>}
+      {published && data && !data.configured && <div className={`${card} mt-5 text-[13px] text-white/60`}>Visit tracking is not set up for this workspace yet.</div>}
+      {published && data?.configured && data.unavailable && <div className={`${card} mt-5 text-[13px] text-white/60`}>Visits could not be loaded right now. Try again in a moment.</div>}
+
+      {published && data?.configured && !data.unavailable && (
+        <>
+          <div className="mt-5 grid grid-cols-2 gap-2 sm:grid-cols-5">
+            <div className={card}><p className="text-[12px] text-white/50">All</p><p className="mt-1 text-[20px] font-semibold tabular-nums">{data.total}</p></div>
+            {SOURCE_TILES.map(([id, label]) => <div key={id} className={card}><p className="text-[12px] text-white/50">{label}</p><p className="mt-1 text-[20px] font-semibold tabular-nums">{sourceCount(id)}</p></div>)}
+          </div>
+          <div className={`${card} mt-3`}>
+            <div className="flex items-baseline justify-between"><p className="text-[13px] font-semibold text-white/80">Visits</p><p className="text-[20px] font-semibold tabular-nums">{data.total}</p></div>
+            {points.length ? (
+              <>
+                <svg viewBox={`0 0 ${width} ${height}`} className="mt-3 h-[140px] w-full" preserveAspectRatio="none" role="img" aria-label={`Visits per day, ${data.total} in total`}>
+                  <path d={`${path} L${((points.length - 1) * step).toFixed(1)},${height} L0,${height} Z`} fill="rgba(52,211,153,0.12)" />
+                  <path d={path} fill="none" stroke="rgb(52,211,153)" strokeWidth="2" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+                </svg>
+                <div className="mt-1 flex justify-between text-[11px] text-white/40"><span>{points[0].day}</span><span>{points[points.length - 1].day}</span></div>
+              </>
+            ) : <p className="mt-3 text-[13px] text-white/40">No visits in this period yet.</p>}
+          </div>
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            {list('Sources', data.sources, (name) => name.charAt(0).toUpperCase() + name.slice(1))}
+            {list('Pages', data.pages)}
+          </div>
+          <div className="mt-3">
+            <p className="mb-2 text-[13px] font-semibold text-white/80">Visitor profile</p>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {list('Countries', data.countries, (name) => (name === 'XX' ? 'Unknown' : regionName(name)))}
+              <div className={card}>
+                <p className="text-[13px] font-semibold text-white/80">Devices</p>
+                {data.devices.length ? (
+                  <ul className="mt-3 space-y-1.5">
+                    {data.devices.map((row) => (
+                      <li key={row.name} className="flex items-center justify-between rounded-md px-2.5 py-1.5 text-[13px]"><span className="capitalize">{row.name}</span><span className="tabular-nums text-white/70">{deviceTotal ? `${((row.visits / deviceTotal) * 100).toFixed(1)}%` : '0%'}</span></li>
+                    ))}
+                  </ul>
+                ) : <p className="mt-3 text-[13px] text-white/40">No data yet</p>}
+              </div>
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
 function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantProfile, coreSettingsApi, onStoreUpdated, onProfileUpdated, onPreferencesUpdated, onUpgradePro, sessions, sessionsLoading, onSessionsUpdated, onClose }: {
-  mode: 'account' | 'billing' | 'domains' | 'help' | 'agent' | 'advanced'
+  mode: 'account' | 'billing' | 'domains' | 'help' | 'agent' | 'advanced' | 'site-analytics'
   activeStore: StoreData | null
   user: { id?: string; email: string; name: string; joinedAt?: string; plan?: 'free' | 'premium'; preferences?: Record<string, unknown> } | null
   stores: StoreData[]
@@ -9842,6 +10224,8 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
         {settingsSection === 'agent' && (
           <BuildAgentPermissionsPanel api={coreSettingsApi} />
         )}
+
+        {settingsSection === 'analytics' && <SiteAnalyticsSettings store={activeStore} />}
 
         {settingsSection === 'advanced' && (
           <AdvancedBuildSettingsPanel api={coreSettingsApi} />

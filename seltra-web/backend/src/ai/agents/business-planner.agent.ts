@@ -13,6 +13,8 @@ export interface PlannerResult {
   readyToBuild: boolean
   questions: PlannerQuestion[]
   inferredSummary: string // what the planner already understood, so merchant can correct it
+  /** 'model' = written by a model for this prompt. 'fallback' = canned text; callers must not present it as a questionnaire. */
+  source?: 'model' | 'fallback'
 }
 
 const SYSTEM_PROMPT = `You are Seltra's Project Planner Agent. A user just typed a prompt describing the website or app they want
@@ -35,7 +37,8 @@ Rules:
   generation should infer sensible launch-ready defaults.
 - Never ask for WhatsApp, phone, or merchant contact details during this planner step.
 - Every question needs a one-line "why" so it doesn't feel like an interrogation.
-- Where sensible, provide 2-4 short "options" as quick picks, but the merchant can always type free text.
+- Give EVERY question 2-4 short, distinct "options" the merchant can pick with one tap (the merchant can still
+  type their own answer). Options must be concrete answers to that question, specific to THIS prompt.
 - Write inferredSummary as 1-3 sentences describing what you already understood from their prompt, so
   they can correct you instead of repeating themselves.
 - Return ONLY valid JSON, no markdown, matching exactly:
@@ -85,31 +88,13 @@ function fallbackPlan(prompt: string): PlannerResult {
   }
 }
 
-export async function planFromPrompt(prompt: string): Promise<PlannerResult> {
-  let result
-  try {
-    if (isModelAvailable(CF_MODELS.PLANNER_FAST)) {
-      result = await callCloudflare(
-        [{ role: 'user', content: `${SYSTEM_PROMPT}\n\nMerchant prompt:\n${prompt}` }],
-        { model: CF_MODELS.PLANNER_FAST, maxTokens: 500, temperature: 0.3 },
-      )
-    } else {
-      result = await callCloudflare(
-        [{ role: 'user', content: `${SYSTEM_PROMPT}\n\nMerchant prompt:\n${prompt}` }],
-        { model: CF_MODELS.PLANNER_FALLBACK, maxTokens: 500, temperature: 0.3 },
-      )
-    }
-  } catch {
-    try {
-      result = await chat([{ role: 'user', content: `${SYSTEM_PROMPT}\n\nMerchant prompt:\n${prompt}` }], { maxTokens: 500 })
-    } catch {
-      return fallbackPlan(prompt)
-    }
-  }
+/** Models tried in order. A model that is deprecated or slow must never turn into a canned questionnaire. */
+const PLANNER_MODELS = [CF_MODELS.PLANNER_FAST, CF_MODELS.CODEGEN_REASONING, CF_MODELS.CODEGEN_QWEN3, CF_MODELS.PLANNER_FALLBACK]
 
+function parsePlan(content: string, prompt: string): PlannerResult | null {
   try {
-    const parsed = JSON.parse(cleanJSON(result.content)) as PlannerResult
-    if (!Array.isArray(parsed.questions)) throw new Error('bad shape')
+    const parsed = JSON.parse(cleanJSON(content)) as PlannerResult
+    if (!Array.isArray(parsed.questions)) return null
     const questions = parsed.questions
       .filter((q): q is PlannerQuestion => Boolean(q && typeof q === 'object' && typeof q.id === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(q.id) && typeof q.question === 'string' && q.question.trim() && typeof q.why === 'string'))
       .filter((q) => q.id !== 'contact_number')
@@ -117,18 +102,36 @@ export async function planFromPrompt(prompt: string): Promise<PlannerResult> {
       .map((q) => ({ ...q, question: q.question.trim().slice(0, 240), why: q.why.trim().slice(0, 180), options: Array.isArray(q.options) ? q.options.filter((option): option is string => typeof option === 'string' && Boolean(option.trim())).slice(0, 4).map((option) => option.trim().slice(0, 120)) : undefined }))
       .slice(0, 4)
     if (/portfolio|graphic designer|photographer|freelance|artist|personal website/i.test(prompt) &&
-      questions.some((question) => /product|storefront|store|delivery|pickup|inventory|launch offer/i.test(question.question))) {
-      return fallbackPlan(prompt)
-    }
-    if (!questions.length || parsed.readyToBuild) return fallbackPlan(prompt)
-    return {
-      readyToBuild: false,
-      questions,
-      inferredSummary: parsed.inferredSummary || fallbackPlan(prompt).inferredSummary,
-    }
+      questions.some((question) => /product|storefront|store|delivery|pickup|inventory|launch offer/i.test(question.question))) return null
+    if (!questions.length) return null
+    return { readyToBuild: false, questions, inferredSummary: typeof parsed.inferredSummary === 'string' ? parsed.inferredSummary : '', source: 'model' }
   } catch {
-    return fallbackPlan(prompt)
+    return null
   }
+}
+
+export async function planFromPrompt(prompt: string): Promise<PlannerResult> {
+  for (const model of PLANNER_MODELS) {
+    if (!isModelAvailable(model)) continue
+    try {
+      const result = await callCloudflare(
+        [{ role: 'user', content: `${SYSTEM_PROMPT}\n\nMerchant prompt:\n${prompt}` }],
+        { model, maxTokens: 1200, temperature: 0.3 },
+      )
+      const plan = parsePlan(result.content, prompt)
+      if (plan) return plan
+    } catch {
+      // try the next model
+    }
+  }
+  try {
+    const result = await chat([{ role: 'user', content: `${SYSTEM_PROMPT}\n\nMerchant prompt:\n${prompt}` }], { maxTokens: 1200 })
+    const plan = parsePlan(result.content, prompt)
+    if (plan) return plan
+  } catch {
+    // fall through
+  }
+  return { ...fallbackPlan(prompt), source: 'fallback' }
 }
 
 // Merges the merchant's answers back into a single enriched prompt string

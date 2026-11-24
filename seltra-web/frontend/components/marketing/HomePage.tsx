@@ -1024,7 +1024,7 @@ function Stats() {
     }
     void refresh()
     const refreshWhenVisible = () => { if (document.visibilityState === 'visible') void refresh() }
-    const timer = window.setInterval(refreshWhenVisible, 10_000)
+    const timer = window.setInterval(refreshWhenVisible, 120_000)
     document.addEventListener('visibilitychange', refreshWhenVisible)
     return () => { alive = false; window.clearInterval(timer); document.removeEventListener('visibilitychange', refreshWhenVisible) }
   }, [])

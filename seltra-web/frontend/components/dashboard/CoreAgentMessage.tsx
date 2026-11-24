@@ -32,7 +32,12 @@ function attributes(source: string) {
   return result
 }
 
-function parseMessage(source: string): MessageBlock[] {
+function parseMessage(rawSource: string): MessageBlock[] {
+  // Some models close their reasoning with </think> without ever opening it. Everything before that
+  // orphan closing tag is reasoning, so treat it as one thought block instead of showing it as chat.
+  const firstClose = rawSource.search(/<\/think\s*>/i)
+  const firstOpen = rawSource.search(/<think\s*>/i)
+  const source = firstClose >= 0 && (firstOpen < 0 || firstClose < firstOpen) ? `<think>${rawSource}` : rawSource
   const blocks: MessageBlock[] = []
   const token = /<(think)\s*>([\s\S]*?)(?:<\/think>|$)|<((?:dyad|seltra)-[a-z-]+)\b([^>]*)>([\s\S]*?)(?:<\/\3>|$)/gi
   const pushText = (content: string) => {
@@ -121,6 +126,13 @@ function parseMessage(source: string): MessageBlock[] {
       last.content = last.content.slice(0, partialTag)
     }
   }
+  // Some models narrate their reasoning as lone bold titles ("**Planning the layout**") between tool calls.
+  // Hide those titles everywhere except the final text block, so the closing summary keeps its headings.
+  const lastTextIndex = blocks.map((block) => block.kind).lastIndexOf('text')
+  blocks.forEach((block, index) => {
+    if (block.kind !== 'text' || index === lastTextIndex) return
+    block.content = block.content.replace(/(^|\n)[ \t]*\*\*[^*\n]{3,90}\*\*[ \t]*(?=\n|$)/g, '$1')
+  })
   const visibleBlocks = blocks.filter((block) =>
     block.kind !== 'text' || block.content.trim(),
   ).filter((block) =>

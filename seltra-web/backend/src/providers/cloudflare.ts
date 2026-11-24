@@ -96,12 +96,12 @@ export const CF_MODELS = {
   CHAT_LIGHT:             '@cf/meta/llama-3.2-3b-instruct',
   CHAT_FAST:             '@cf/openai/gpt-oss-20b',
   CHAT_REASONING:        '@cf/deepseek-ai/deepseek-r1-distill-qwen-32b',
-  PLANNER_FAST:          '@cf/qwen/qwq-32b',
+  PLANNER_FAST:          '@cf/openai/gpt-oss-20b',
   PLANNER_FALLBACK:      '@cf/zai-org/glm-4.7-flash',
   DESIGN_PRIMARY:        '@cf/nvidia/nemotron-3-120b-a12b',
   DESIGN_REASONING:      '@cf/openai/gpt-oss-120b',
-  DESIGN_FALLBACK:       '@cf/qwen/qwq-32b',
-  NAV_DESIGN_FAST:       '@cf/qwen/qwq-32b',
+  DESIGN_FALLBACK:       '@cf/openai/gpt-oss-20b',
+  NAV_DESIGN_FAST:       '@cf/openai/gpt-oss-20b',
   NAV_DESIGN_FALLBACK:   '@cf/zai-org/glm-4.7-flash',
 } as const
 

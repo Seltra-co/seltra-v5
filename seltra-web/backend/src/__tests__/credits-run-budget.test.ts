@@ -1,0 +1,123 @@
+const ledger = new Map<string, Record<string, any>>()
+const account = { userId: 'user-1', balance: 1000, lifetimeUsed: 0 }
+
+const transactionClient = {
+  userCredit: {
+    updateMany: jest.fn(async ({ where, data }: any) => {
+      if (account.balance < where.balance.gte) return { count: 0 }
+      account.balance -= data.balance.decrement
+      return { count: 1 }
+    }),
+    update: jest.fn(async ({ data }: any) => {
+      if (data.balance?.increment) account.balance += data.balance.increment
+      if (data.lifetimeUsed?.increment) account.lifetimeUsed += data.lifetimeUsed.increment
+      return { ...account }
+    }),
+    findUniqueOrThrow: jest.fn(async () => ({ ...account })),
+  },
+  userCreditLedger: {
+    findUnique: jest.fn(async ({ where }: any) => ledger.get(where.id) ?? null),
+    findMany: jest.fn(async ({ where }: any) => [...ledger.values()].filter((row) => row.kind === where.kind && row.userId === where.userId && row.createdAt < where.createdAt.lt)),
+    create: jest.fn(async ({ data }: any) => {
+      if (ledger.has(data.id)) throw Object.assign(new Error('duplicate key'), { code: 'P2002' })
+      ledger.set(data.id, { createdAt: new Date(), ...data })
+      return data
+    }),
+    updateMany: jest.fn(async ({ where, data }: any) => {
+      const current = ledger.get(where.id)
+      if (!current || current.kind !== where.kind) return { count: 0 }
+      ledger.set(where.id, { ...current, ...data })
+      return { count: 1 }
+    }),
+  },
+}
+
+const mockPrisma = {
+  userCreditLedger: transactionClient.userCreditLedger,
+  userCredit: transactionClient.userCredit,
+  $transaction: jest.fn(async (operation: (tx: typeof transactionClient) => Promise<unknown>) => operation(transactionClient)),
+}
+
+jest.mock('../db', () => ({ prisma: mockPrisma }))
+jest.mock('../credits/workspace_credit_mirror', () => ({ mirrorWorkspaceCredit: jest.fn() }))
+
+import { CreditsService } from '../credits/credits.service'
+
+const id = 'f4f87309-cadc-41d9-b123-123456789abc'
+const base = { reservationId: id, userId: 'user-1', projectId: 'tenant-1', runId: 'run-1' }
+
+describe('run credit budget', () => {
+  beforeEach(() => {
+    jest.clearAllMocks()
+    ledger.clear()
+    account.balance = 1000
+    account.lifetimeUsed = 0
+    process.env.CREDITS_MIN_CHARGE_PER_CALL = '1'
+    for (const role of ['REASONING', 'DEFAULT', 'FAST', 'VISION', 'IMAGE']) process.env[`CREDIT_WEIGHT_${role}`] = '1'
+    process.env.CACHED_INPUT_CREDIT_RATE = '0.1'
+  })
+
+  it('holds one budget up front and refunds what the run did not use', async () => {
+    const credits = new CreditsService()
+    const held = await credits.reserveRunBudget({ ...base, requestedCredits: 400 })
+    expect(held).toMatchObject({ held: 400, balance: 600 })
+    expect(held.rates.weights.default).toBe(1)
+    const settled = await credits.settleRunBudget({ ...base, items: [{ role: 'default', calls: 3, tokensIn: 20_000, tokensOut: 5_000 }] })
+    expect(settled).toMatchObject({ charged: 25, balance: 975 })
+    expect(account.lifetimeUsed).toBe(25)
+    expect(ledger.get(id)).toMatchObject({ kind: 'usage', delta: -25, tokensIn: 20_000, tokensOut: 5_000 })
+  })
+
+  it('bills cached input at the cached rate and never below one credit per call', async () => {
+    const credits = new CreditsService()
+    await credits.reserveRunBudget({ ...base, requestedCredits: 100 })
+    const settled = await credits.settleRunBudget({ ...base, items: [{ role: 'fast', calls: 5, tokensIn: 1000, tokensOut: 0, cachedTokensIn: 1000 }] })
+    expect(settled.charged).toBe(5)
+  })
+
+  it('never holds more than the balance and refuses to start below the minimum hold', async () => {
+    const credits = new CreditsService()
+    account.balance = 50
+    expect(await credits.reserveRunBudget({ ...base, requestedCredits: 400 })).toMatchObject({ held: 50, balance: 0 })
+    ledger.clear()
+    account.balance = 5
+    await expect(credits.reserveRunBudget({ ...base, requestedCredits: 400 })).rejects.toMatchObject({ status: 402 })
+  })
+
+  it('charges an overrun only up to the remaining balance and records the shortfall', async () => {
+    const credits = new CreditsService()
+    account.balance = 120
+    await credits.reserveRunBudget({ ...base, requestedCredits: 100 })
+    const settled = await credits.settleRunBudget({ ...base, items: [{ role: 'default', calls: 10, tokensIn: 100_000, tokensOut: 40_000 }] })
+    expect(settled).toMatchObject({ charged: 120, balance: 0, shortfall: 20 })
+  })
+
+  it('is idempotent for both reserve and settle', async () => {
+    const credits = new CreditsService()
+    await credits.reserveRunBudget({ ...base, requestedCredits: 400 })
+    expect(await credits.reserveRunBudget({ ...base, requestedCredits: 400 })).toMatchObject({ held: 400 })
+    expect(account.balance).toBe(600)
+    const items = [{ role: 'default' as const, calls: 1, tokensIn: 1000, tokensOut: 1000 }]
+    await credits.settleRunBudget({ ...base, items })
+    const balanceAfter = account.balance
+    expect(await credits.settleRunBudget({ ...base, items })).toMatchObject({ idempotent: true })
+    expect(account.balance).toBe(balanceAfter)
+  })
+
+  it('rejects another user and malformed usage', async () => {
+    const credits = new CreditsService()
+    await credits.reserveRunBudget({ ...base, requestedCredits: 100 })
+    await expect(credits.settleRunBudget({ ...base, userId: 'user-2', items: [] })).rejects.toMatchObject({ status: 404 })
+    await expect(credits.settleRunBudget({ ...base, items: [{ role: 'default', calls: 1, tokensIn: 10, tokensOut: 0, cachedTokensIn: 99 }] })).rejects.toMatchObject({ status: 400 })
+  })
+
+  it('releases a hold that a dead gateway never settled', async () => {
+    const credits = new CreditsService()
+    await credits.reserveRunBudget({ ...base, requestedCredits: 300 })
+    ledger.get(id)!.createdAt = new Date(Date.now() - 2 * 60 * 60_000)
+    expect(account.balance).toBe(700)
+    await credits.reserveRunBudget({ ...base, reservationId: 'a4f87309-cadc-41d9-b123-123456789abc', requestedCredits: 100 })
+    expect(ledger.get(id)).toMatchObject({ kind: 'usage_reservation_released' })
+    expect(account.balance).toBe(900)
+  })
+})

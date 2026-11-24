@@ -200,7 +200,21 @@ export class PublishService implements OnModuleInit {
     this.requireEnabled()
     const tenant = await prisma.tenant.findFirst({ where: { ownerId: input.userId, coreWorkspaceKey: input.workspaceKey }, select: { id: true } })
     if (!tenant) throw new ForbiddenException('You do not own this workspace.')
-    const run = await prisma.run.findFirst({ where: { projectId: tenant.id, state: { in: ['queued', 'running', 'waiting_for_user', 'stopping', 'paused_no_credits'] } }, select: { id: true } })
+    const open = await prisma.run.findMany({ where: { projectId: tenant.id, state: { in: ['queued', 'running', 'waiting_for_user', 'stopping', 'paused_no_credits'] } }, select: { id: true, state: true, updatedAt: true, lastHeartbeatAt: true } })
+    // A Core run is only closed by the browser tab that watched it, so a finished build can stay `running`
+    // until the reaper sweeps it. A run whose worker reported completion and that has been quiet for
+    // 90 seconds is finished work, not an active build.
+    const quietMs = 90_000
+    let run: { id: string } | undefined
+    for (const candidate of open) {
+      const idleMs = Date.now() - Math.max(candidate.updatedAt.getTime(), candidate.lastHeartbeatAt.getTime())
+      if (candidate.state === 'running' && idleMs > quietMs) {
+        const finished = await prisma.runEvent.findFirst({ where: { runId: candidate.id, type: 'run.worker.completed' }, select: { id: true } })
+        if (finished) continue
+      }
+      run = candidate
+      break
+    }
     if (run) throw httpError(HttpStatus.CONFLICT, 'AGENT_RUN_ACTIVE', 'Wait for the current app build to finish before publishing.')
     return { active: false }
   }
@@ -398,13 +412,14 @@ export class PublishService implements OnModuleInit {
     await prisma.$transaction(async (tx) => {
       if (deployment.previousDeploymentId) await tx.deployment.updateMany({ where: { id: deployment.previousDeploymentId, tenantAppId: deployment.tenantAppId, status: DeploymentStatus.LIVE }, data: { status: DeploymentStatus.SUPERSEDED } })
       await tx.deployment.update({ where: { id: deployment.id, ...leaseWhere }, data: { status: DeploymentStatus.LIVE, liveAt: now, publicVerifiedAt: now, finishedAt: now, lastEventSeq: deployment.lastEventSeq + 1, queueLeaseOwner: null, queueLeaseToken: null, queueLeaseExpiresAt: null } })
-      await tx.publishEvent.create({ data: { deploymentId: deployment.id, seq: deployment.lastEventSeq + 1, status: DeploymentStatus.LIVE, message: 'Publish completed and the public hostname was verified.' } })
+      await tx.publishEvent.create({ data: { deploymentId: deployment.id, seq: deployment.lastEventSeq + 1, status: DeploymentStatus.LIVE, message: process.env.PUBLISH_DIRECT_URL === 'true' ? 'Publish completed and the deployment was verified.' : 'Publish completed and the public hostname was verified.' } })
       await tx.tenantApp.update({ where: { id: deployment.tenantAppId }, data: {
         activePublishId: null,
         liveDeploymentId: deployment.id,
         lastKnownGoodDeploymentId: deployment.id,
         publicationStatus: PublishPublicationStatus.PUBLISHED,
-        publishedUrl: `https://${deployment.slug}.${process.env.PUBLISH_ROOT_DOMAIN || 'seltra.co'}`,
+        // PUBLISH_DIRECT_URL=true (dev): the shareable address is the Vercel deployment itself; no store hostname is claimed.
+        publishedUrl: process.env.PUBLISH_DIRECT_URL === 'true' ? `https://${deployment.vercelOrigin}` : `https://${deployment.slug}.${process.env.PUBLISH_ROOT_DOMAIN || 'seltra.co'}`,
         lastCommitSha: deployment.sourceCommitSha,
         deploymentUrl: deployment.vercelOrigin,
       } })

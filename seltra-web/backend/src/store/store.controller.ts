@@ -153,6 +153,16 @@ export class StoreController {
     }
   }
 
+  @Get(':id/visits')
+  siteVisits(
+    @Param('id') id: string,
+    @Query('days') days?: string,
+    @Headers('authorization') authorization?: string,
+  ) {
+    const range = Number(days)
+    return this.storeService.siteVisits(id, Number.isFinite(range) && range > 0 ? Math.min(90, Math.trunc(range)) : 7, authorization)
+  }
+
   @Patch(':id')
   update(
     @Param('id') id: string,

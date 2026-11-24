@@ -137,8 +137,61 @@ async function legacyRequest(request, url, host, subdomain) {
   } catch { return unavailable() }
 }
 
+// Page-view counting for published apps (optional): when the Worker has an Analytics Engine binding named VISITS
+// it writes one data point per real page load. Layout: index1 = slug, blob1 = slug, blob2 = path, blob3 = source,
+// blob4 = country, blob5 = device, blob6 = visitor hash. Nothing identifies a person: the hash mixes the day, the
+// slug, the IP and the browser string (plus the optional VISIT_SALT secret) and changes every day.
+const BOT_RE = /bot|crawl|spider|slurp|headless|monitor|uptime|lighthouse|preview|curl|wget|python-requests|go-http-client/i
+const SEARCH_RE = /(^|\.)(google|bing|duckduckgo|yahoo|baidu|ecosia|yandex|brave)\./i
+const SOCIAL_RE = /(^|\.)(facebook|instagram|t\.co|twitter|x\.com|linkedin|tiktok|whatsapp|youtube|pinterest|reddit|snapchat|telegram)(\.|$)/i
+
+function classifySource(referrer, host) {
+  if (!referrer) return 'direct'
+  let referrerHost
+  try { referrerHost = new URL(referrer).hostname.toLowerCase() } catch { return 'direct' }
+  if (referrerHost === host) return 'direct'
+  if (SEARCH_RE.test(referrerHost)) return 'search'
+  if (SOCIAL_RE.test(referrerHost)) return 'social'
+  return 'referral'
+}
+
+function classifyDevice(userAgent) {
+  if (/ipad|tablet/i.test(userAgent)) return 'tablet'
+  if (/mobi|iphone|android/i.test(userAgent)) return 'mobile'
+  return 'desktop'
+}
+
+async function visitorHash(request, slug, salt) {
+  const day = new Date().toISOString().slice(0, 10)
+  const material = [day, slug, request.headers.get('cf-connecting-ip') || '', request.headers.get('user-agent') || '', salt || ''].join('|')
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(material))
+  return [...new Uint8Array(digest)].slice(0, 8).map((byte) => byte.toString(16).padStart(2, '0')).join('')
+}
+
+function isPageView(request, response) {
+  if (request.method !== 'GET' || response.status !== 200) return false
+  if (!(response.headers.get('content-type') || '').toLowerCase().includes('text/html')) return false
+  const dest = request.headers.get('sec-fetch-dest')
+  if (dest) return dest === 'document'
+  return (request.headers.get('accept') || '').includes('text/html')
+}
+
+function trackVisit(env, ctx, request, response, slug, url) {
+  if (!env.VISITS || typeof env.VISITS.writeDataPoint !== 'function' || !isPageView(request, response)) return
+  const userAgent = request.headers.get('user-agent') || ''
+  if (!userAgent || BOT_RE.test(userAgent)) return
+  const job = visitorHash(request, slug, env.VISIT_SALT).then((hash) => {
+    env.VISITS.writeDataPoint({
+      indexes: [slug],
+      blobs: [slug, url.pathname.slice(0, 200), classifySource(request.headers.get('referer'), url.hostname), (request.cf && request.cf.country) || 'XX', classifyDevice(userAgent), hash],
+      doubles: [1],
+    })
+  }).catch(() => undefined)
+  if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(job)
+}
+
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url)
     const host = url.hostname.toLowerCase()
     if (host !== ROOT_DOMAIN && !host.endsWith(`.${ROOT_DOMAIN}`)) return fetch(request)
@@ -146,12 +199,18 @@ export default {
     const subdomain = host.slice(0, -(ROOT_DOMAIN.length + 1))
     const reserved = RESERVED.has(subdomain) || subdomain.includes('.')
     const isStatic = STATIC_PREFIXES.some((prefix) => url.pathname.startsWith(prefix))
-    if (!reserved && !isStatic && SLUG_RE.test(subdomain) && env.ROUTES) {
+    // A published app owns every path on its hostname, /favicon.ico and /robots.txt included. The static-path
+    // exception only protects the old shared storefront (legacyRequest), whose assets live at one shared origin.
+    if (!reserved && SLUG_RE.test(subdomain) && env.ROUTES) {
       const route = await getRoute(env, subdomain)
-      if (route) return proxyToApp(request, url, host, route)
+      if (route) {
+        const response = await proxyToApp(request, url, host, route)
+        trackVisit(env, ctx, request, response, subdomain, url)
+        return response
+      }
     }
     return legacyRequest(request, url, host, subdomain)
   },
 }
 
-export { getRoute, proxyToApp, routeCache, validateRoute }
+export { classifyDevice, classifySource, getRoute, proxyToApp, routeCache, trackVisit, validateRoute }

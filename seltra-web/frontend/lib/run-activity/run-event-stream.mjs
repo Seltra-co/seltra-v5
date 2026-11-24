@@ -8,14 +8,17 @@ function lastSequence(events) {
   return Array.isArray(events) ? events.reduce((last, event) => Math.max(last, Number(event?.seq) || 0), 0) : 0
 }
 
-export function createRunEventStream({ runId, fetchSnapshot, connect, onSnapshot, onEvent, onConnection, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), random = Math.random }) {
+export function createRunEventStream({ runId, fetchSnapshot, connect, onSnapshot, onEvent, onConnection, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), random = Math.random, now = Date.now, reconcileMinGapMs = 10_000 }) {
   let stopped = false
   let lastSeq = 0
   let terminalSeen = false
   let retryDelay = 500
   let activeController
+  let lastReconcileAt = -Infinity
+  let trailingReconcile
 
   const reconcile = async () => {
+    lastReconcileAt = now()
     const events = await fetchSnapshot(runId)
     if (stopped || !Array.isArray(events)) return
     lastSeq = Math.max(lastSeq, lastSequence(events))
@@ -48,8 +51,15 @@ export function createRunEventStream({ runId, fetchSnapshot, connect, onSnapshot
             try { event = JSON.parse(data) } catch { continue }
             if (!validEvent(event, runId) || event.seq <= lastSeq) continue
             if (lastSeq && event.seq > lastSeq + 1) {
-              try { await reconcile() } catch { /* Replay the received event and resume from its sequence. */ }
-              if (event.seq <= lastSeq) continue
+              // A gap means an event was committed out of order. Fetching the whole snapshot for every gap
+              // hammered the database on a busy run, so gaps are reconciled at most once per window, with one
+              // trailing check so a missed event is still picked up.
+              if (now() - lastReconcileAt >= reconcileMinGapMs) {
+                try { await reconcile() } catch { /* Replay the received event and resume from its sequence. */ }
+                if (event.seq <= lastSeq) continue
+              } else if (!trailingReconcile) {
+                trailingReconcile = setTimeout(() => { trailingReconcile = undefined; if (!stopped) void reconcile().catch(() => undefined) }, reconcileMinGapMs)
+              }
             }
             lastSeq = event.seq
             onEvent(event)
@@ -77,7 +87,7 @@ export function createRunEventStream({ runId, fetchSnapshot, connect, onSnapshot
   const ready = consume()
   return {
     ready,
-    stop() { stopped = true; activeController?.abort(); onConnection('closed') },
+    stop() { stopped = true; clearTimeout(trailingReconcile); activeController?.abort(); onConnection('closed') },
     reconcile,
     get lastSeq() { return lastSeq },
     get terminalSeen() { return terminalSeen },

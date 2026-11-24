@@ -16,7 +16,7 @@ const phaseLabel = (phase: string) => phase.split(/[_-]/).map((word) => word[0]?
 const slotLabel = (slot: string) => slot === 'hero' ? 'Hero image' : slot.startsWith('service-card-imagery-for-') ? `Service card: ${phaseLabel(slot.slice('service-card-imagery-for-'.length).replace(/-service$/, ''))}` : phaseLabel(slot.replace(/[-_]/g, ' '))
 const asText = (value: unknown) => typeof value === 'string' ? value : ''
 
-export function RunActivityPanel({ events, active, liveItems = [], onContinue, onRetry, onOpenLogs, clientSteps = [], connection = 'closed' }: { events: WorkflowEvent[]; active: boolean; liveItems?: Array<{ id: string; label: string; detail?: string; status: 'running' | 'done' | 'failed'; at: number }>; onContinue?: () => void; onRetry?: () => void; onOpenLogs?: () => void; clientSteps?: Array<{ id: string; label: string; at: number; source: 'client' }>; connection?: 'live' | 'reconnecting' | 'closed' }) {
+export function RunActivityPanel({ startupLabel, events, active, liveItems = [], onContinue, onRetry, onOpenLogs, clientSteps = [], connection = 'closed' }: { events: WorkflowEvent[]; active: boolean; liveItems?: Array<{ id: string; label: string; detail?: string; status: 'running' | 'done' | 'failed'; at: number }>; startupLabel?: string; onContinue?: () => void; onRetry?: () => void; onOpenLogs?: () => void; clientSteps?: Array<{ id: string; label: string; at: number; source: 'client' }>; connection?: 'live' | 'reconnecting' | 'closed' }) {
   const [now, setNow] = useState(0)
   const [debugEvents, setDebugEvents] = useState(false)
   useEffect(() => { if (!active) return; const timer = window.setInterval(() => setNow(Date.now()), 1000); return () => window.clearInterval(timer) }, [active])
@@ -50,7 +50,9 @@ export function RunActivityPanel({ events, active, liveItems = [], onContinue, o
   const view = useMemo(() => buildMerchantView(records as MerchantRecord[], { status: summary.status, active, silentSeconds }), [records, summary.status, active, silentSeconds])
   const complete = view.state === 'complete'
   // One shimmering present-tense line, like the thread in Lovable; the finished work above it is dim past tense.
-  const shimmerText = view.state === 'running' && active
+  // Before the first run event there is one steady line driven by real client milestones, so the
+  // thread never goes blank between "request sent" and the first agent output.
+  const shimmerText = active && records.length === 0 ? (startupLabel ?? 'Getting started') : view.state === 'running' && active
     ? view.phase === 'understanding' ? 'Understanding your business' : view.phase === 'planning' ? 'Planning your application' : view.current?.detail ?? view.current?.title ?? 'Thinking…'
     : null
   const stalled = active && silentSeconds >= 120
@@ -62,7 +64,7 @@ export function RunActivityPanel({ events, active, liveItems = [], onContinue, o
       {checkpoint && summary.status === 'interrupted' && onContinue && <button type="button" onClick={onContinue} className="w-fit rounded-lg bg-emerald-400 px-3 py-2 text-xs font-semibold text-[#082012]">Tap to continue</button>}
       {stalled && <p role="status" className="rounded-lg border border-amber-300/15 bg-amber-300/[0.06] px-3 py-2 text-xs text-amber-100/75">No new activity for {Math.floor(silentSeconds / 60)} min · Seltra is still connected.</p>}
     </div>
-    <details className="group mt-3">
+    {records.length > 0 && <details className="group mt-3">
     <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 text-[12px] text-white/35 hover:text-white/60">Details<ChevronRight className="h-3 w-3 transition-transform group-open:rotate-90" /></summary>
     <div className="mt-1.5">
     {complete
@@ -108,7 +110,7 @@ export function RunActivityPanel({ events, active, liveItems = [], onContinue, o
     </div>
     </details>
     </div>
-    </details>
+    </details>}
   </section>
 }
 

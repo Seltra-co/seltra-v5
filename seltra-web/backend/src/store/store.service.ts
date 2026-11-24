@@ -1,5 +1,6 @@
 //store/store.service.ts
 import { Injectable, Logger, NotFoundException, UnauthorizedException, BadRequestException, ConflictException } from '@nestjs/common'
+import { fetchSiteVisits } from './site-visits'
 import { Prisma } from '@prisma/client'
 import { JwtService } from '@nestjs/jwt'
 import { generateBlueprint, generateProducts, classifyLayout, generateManifest, generateHeroNavSources } from '../ai'
@@ -893,6 +894,16 @@ export class StoreService {
         return { ...app, status: 'failed' }
       }),
     }))
+  }
+
+  /** Visits to the published site of one of the caller's stores (Cloudflare Analytics Engine, written by the router). */
+  async siteVisits(id: string, days: number, authorization?: string) {
+    const ownerId = await this.getUserIdFromAuth(authorization, true)
+    const tenant = await prisma.tenant.findUnique({ where: { id }, select: { id: true, ownerId: true, slug: true } })
+    if (!tenant || (tenant.ownerId && tenant.ownerId !== ownerId)) {
+      throw new NotFoundException(`Store "${id}" not found`)
+    }
+    return fetchSiteVisits({ slug: tenant.slug, days })
   }
 
   async update(
