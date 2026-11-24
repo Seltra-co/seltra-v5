@@ -33,4 +33,16 @@ describe("web preview URL rewriting", () => {
       "http://app-42.localhost:8080",
     ]);
   });
+
+  it("adds the workspace prefix to a bare public app host in tenant mode", () => {
+    const out = rewritePreviewUrls(
+      { appId: 1, proxyUrl: "https://app-1.preview.seltra.co/" },
+      "a56ac12574d2",
+      "preview.seltra.co",
+      "https",
+      undefined,
+      true,
+    );
+    expect(new URL(out.proxyUrl).hostname).toBe("ws-a56ac12574d2-app-1.preview.seltra.co");
+  });
 });

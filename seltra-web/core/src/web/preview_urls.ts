@@ -26,7 +26,10 @@ export function rewritePreviewUrls<T>(
         const url = new URL(item);
         const match = url.hostname.match(/^app-(\d+)\.localhost$/i);
         const existingTenantPreview = tenantScoped
-          ? url.hostname.match(/^ws-([a-f0-9]{12})-app-(\d+)\./i)
+          ? // A tenant runtime rewrites localhost URLs itself, without knowing the tenant, so it can hand
+            // back a bare `app-<id>.<base>`. Treat that like an existing tenant preview and add the
+            // workspace prefix; otherwise the preview token is issued for the wrong label and 401s.
+            url.hostname.match(/^(?:ws-([a-f0-9]{12})-)?app-(\d+)\./i)
           : null;
         const publicBaseHost = url.hostname
           .toLowerCase()
