@@ -86,6 +86,7 @@ describe('PublishService', () => {
 
   it('fails closed for an unknown V4 guard in team mode', async () => {
     process.env.DEPLOY_MODE = 'team'
+    jest.spyOn(legacy, 'isLive').mockReturnValue('UNKNOWN')
     await expect(service.begin(beginInput)).rejects.toMatchObject({ status: 422, response: expect.objectContaining({ code: 'V4_GUARD_NOT_CONFIGURED' }) })
   })
 
