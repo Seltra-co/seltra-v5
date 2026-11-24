@@ -223,7 +223,7 @@ export function PublishPanel({ open, store, isAgentBusy, getCoreSession, beforeP
     try {
       // The builder closes its run in the background after an edit finishes. Wait for that, and if the
       // Backend still reports an active build, keep retrying for a while instead of failing the click.
-      if (beforePublish) { setStageMessage('Finishing your last change…'); await beforePublish().catch(() => undefined) }
+      if (beforePublish) { setStageMessage('Finishing your last changeâ€¦'); await beforePublish().catch(() => undefined) }
       const deadline = Date.now() + 120_000
       for (;;) {
         try {
@@ -233,7 +233,7 @@ export function PublishPanel({ open, store, isAgentBusy, getCoreSession, beforeP
           const code = (cause as { code?: string }).code
           if ((code !== 'AGENT_RUN_ACTIVE' && code !== 'PUBLISH_IN_PROGRESS') || Date.now() >= deadline) throw cause
           if (code === 'PUBLISH_IN_PROGRESS') break
-          setStageMessage('Finishing your last change…')
+          setStageMessage('Finishing your last changeâ€¦')
           await new Promise((resolve) => setTimeout(resolve, 3_000))
         }
       }
