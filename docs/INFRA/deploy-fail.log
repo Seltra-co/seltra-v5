@@ -1,0 +1,82 @@
+deploy-dev	Build runtime bundle and stage Linux image context	﻿2026-11-06T15:37:12.4086963Z ##[group]Run cd seltra-web/core
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:37:12.4087414Z ^[[36;1mcd seltra-web/core^[[0m
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:37:12.4087733Z ^[[36;1mnpm ci^[[0m
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:37:12.4088017Z ^[[36;1mnpm run build-runtime^[[0m
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:37:12.4088363Z ^[[36;1mimage=../edge/sandbox-gateway/image^[[0m
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:37:12.4088747Z ^[[36;1mmkdir -p "$image/dist/runtime"^[[0m
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:37:12.4089166Z ^[[36;1mcp package.json package-lock.json "$image/"^[[0m
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:37:12.4089601Z ^[[36;1mcp -a node_modules drizzle "$image/"^[[0m
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:37:12.4090091Z ^[[36;1mcp dist/runtime/runtime_main.js "$image/dist/runtime/runtime_main.js"^[[0m
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:37:12.4109684Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:37:12.4110107Z env:
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:37:12.4110593Z   CLOUDFLARE_API_TOKEN: ***
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:37:12.4110994Z   CLOUDFLARE_ACCOUNT_ID: ***
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:37:12.4111493Z   SIGNING_SECRET: ***
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:37:12.4112142Z   WORKER_NAME: seltra-sandbox-gateway-dev
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:37:12.4112496Z ##[endgroup]
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:37:14.4787065Z npm warn skipping integrity check for git dependency ssh://git@github.com/electron/node-gyp.git
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:37:18.0267559Z npm warn deprecated lodash.get@4.4.2: This package is deprecated. Use the optional chaining (?.) operator instead.
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:37:18.3848343Z npm warn deprecated inflight@1.0.6: This module is not supported, and leaks memory. Do not use it. Check out lru-cache if you want a good and tested way to coalesce async requests by a key value, which is much more comprehensive and powerful.
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:37:18.6153022Z npm warn deprecated gar@1.0.4: Package no longer supported. Contact Support at https://www.npmjs.com/support for more info.
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:37:19.1223157Z npm warn deprecated tar@6.2.1: Old versions of tar are not supported, and contain widely publicized security vulnerabilities, which have been fixed in the current version. Please update. Support for old versions may be purchased (at exhorbitant rates) by contacting i@izs.me
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:37:20.4473676Z npm warn deprecated node-domexception@1.0.0: Use your platform's native DOMException instead
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:37:20.4661001Z npm warn deprecated boolean@3.2.0: Package no longer supported. Contact Support at https://www.npmjs.com/support for more info.
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:37:20.7984562Z npm warn deprecated @npmcli/move-file@2.0.1: This functionality has been moved to @npmcli/fs
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:37:21.3982900Z npm warn deprecated @humanwhocodes/config-array@0.13.0: Use @eslint/config-array instead
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:37:21.4018041Z npm warn deprecated @esbuild-kit/esm-loader@2.6.5: Merged into tsx: https://tsx.is
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:37:21.4377486Z npm warn deprecated @esbuild-kit/core-utils@3.3.2: Merged into tsx: https://tsx.is
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:37:21.5678232Z npm warn deprecated @humanwhocodes/object-schema@2.0.3: Use @eslint/object-schema instead
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:37:22.0312192Z npm warn deprecated rimraf@2.6.3: Rimraf versions prior to v4 are no longer supported
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:37:22.1188247Z npm warn deprecated glob@7.2.3: Glob versions prior to v9 are no longer supported
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:37:22.5650034Z npm warn deprecated glob@7.2.3: Glob versions prior to v9 are no longer supported
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:37:22.5909677Z npm warn deprecated rimraf@3.0.2: Rimraf versions prior to v4 are no longer supported
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:37:22.7607636Z npm warn deprecated glob@7.2.3: Glob versions prior to v9 are no longer supported
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:37:22.7630171Z npm warn deprecated glob@7.2.3: Glob versions prior to v9 are no longer supported
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:37:22.7889373Z npm warn deprecated rimraf@3.0.2: Rimraf versions prior to v4 are no longer supported
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:37:22.8455186Z npm warn deprecated glob@8.1.0: Glob versions prior to v9 are no longer supported
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:37:23.1430199Z npm warn deprecated glob@7.2.3: Glob versions prior to v9 are no longer supported
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:37:23.1436872Z npm warn deprecated rimraf@3.0.2: Rimraf versions prior to v4 are no longer supported
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:37:23.3962760Z npm warn deprecated glob@8.1.0: Glob versions prior to v9 are no longer supported
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:37:23.4210315Z npm warn deprecated glob@7.2.3: Glob versions prior to v9 are no longer supported
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:37:28.8314477Z npm warn deprecated glob@10.5.0: Old versions of glob are not supported, and contain widely publicized security vulnerabilities, which have been fixed in the current version. Please update. Support for old versions may be purchased (at exorbitant rates) by contacting i@izs.me
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:37:38.9483122Z npm warn deprecated eslint@8.57.1: This version is no longer supported. Please see https://eslint.org/version-support for other options.
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:38:18.5459750Z 
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:38:18.5462854Z added 1592 packages, and audited 1596 packages in 1m
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:38:18.5468416Z 
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:38:18.5469009Z 416 packages are looking for funding
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:38:18.5469942Z   run `npm fund` for details
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:38:19.1263765Z 
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:38:19.1264721Z 108 vulnerabilities (17 low, 22 moderate, 57 high, 12 critical)
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:38:19.1265282Z 
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:38:19.1265837Z To address issues that do not require attention, run:
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:38:19.1266472Z   npm audit fix
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:38:19.1266718Z 
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:38:19.1267156Z To address all issues (including breaking changes), run:
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:38:19.1267784Z   npm audit fix --force
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:38:19.1268068Z 
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:38:19.1268280Z Run `npm audit` for details.
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:38:19.1283057Z npm warn install-scripts 16 packages have install scripts not yet covered by allowScripts:
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:38:19.1284603Z npm warn install-scripts   @biomejs/biome@1.9.4 (postinstall: node scripts/postinstall.js)
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:38:19.1285831Z npm warn install-scripts   esbuild@0.18.20 (postinstall: node install.js)
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:38:19.1287156Z npm warn install-scripts   @tailwindcss/oxide@4.1.13 (postinstall: node ./scripts/install.js)
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:38:19.1288479Z npm warn install-scripts   @vscode/ripgrep@1.17.0 (postinstall: node ./lib/postinstall.js)
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:38:19.1290116Z npm warn install-scripts   better-sqlite3@12.6.2 (install: prebuild-install || node-gyp rebuild --release)
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:38:19.1292350Z npm warn install-scripts   core-js@3.45.1 (postinstall: node -e "try{require('./postinstall')}catch(e){}")
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:38:19.1293960Z npm warn install-scripts   cpu-features@0.0.10 (install: node buildcheck.js > buildcheck.gypi && node-gyp rebuild)
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:38:19.1295354Z npm warn install-scripts   esbuild@0.19.12 (postinstall: node install.js)
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:38:19.1296556Z npm warn install-scripts   dugite@3.0.0 (postinstall: node ./script/download-git.js)
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:38:19.1297746Z npm warn install-scripts   electron@40.0.0 (postinstall: node install.js)
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:38:19.1299045Z npm warn install-scripts   electron-winstaller@5.4.0 (install: node ./script/select-7z-arch.js)
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:38:19.1300190Z npm warn install-scripts   esbuild@0.25.9 (postinstall: node install.js)
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:38:19.1302019Z npm warn install-scripts   node-pty@1.1.0 (install: node scripts/prebuild.js || node-gyp rebuild; postinstall: node scripts/post-install.js)
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:38:19.1303501Z npm warn install-scripts   sharp@0.34.3 (install: node install/check.js)
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:38:19.1304483Z npm warn install-scripts   ssh2@1.17.0 (install: node install.js)
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:38:19.1305465Z npm warn install-scripts   esbuild@0.21.5 (postinstall: node install.js)
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:38:19.1306185Z npm warn install-scripts
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:38:19.1307282Z npm warn install-scripts Run `npm install-scripts ls` to review, or `npm install-scripts approve <pkg>` to allow.
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:38:19.3595423Z npm error Missing script: "build-runtime"
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:38:19.3596476Z npm error
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:38:19.3596871Z npm error To see a list of scripts, run:
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:38:19.3597262Z npm error   npm run
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:38:19.3609094Z npm error A complete log of this run can be found in: /home/runner/.npm/_logs/2026-11-06T15_38_19_310Z-debug-0.log
+deploy-dev	Build runtime bundle and stage Linux image context	2026-11-06T15:38:19.3674430Z ##[error]Process completed with exit code 1.

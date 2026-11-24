@@ -36,3 +36,4 @@ seltra-web/core/.sandbox-gateway-secrets/
 /deploy-fail.log
 /.phase5-logs/
 /.logs/
+.claude/settings.local.json

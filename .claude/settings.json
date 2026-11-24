@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "allow": [
+      "ClaudeInChromeDomain(dash.cloudflare.com)",
+      "mcp__claude-in-chrome__tabs_context_mcp",
+      "ClaudeInChromeDomain(localhost:3000)",
+      "ClaudeInChromeDomain(app-9f9aebd3-8148-4946-85b4-b22f7622dffc-brmf63ior.vercel.app)"
+    ]
+  }
+}
