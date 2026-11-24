@@ -1,5 +1,16 @@
 # v5-core runtime image for the Cloudflare Sandbox (Step 3A). Built from the staged context produced by
 # .github/workflows/deploy-sandbox-gateway.yml; see edge/sandbox-gateway/README.md.
+# Native modules that compile (node-pty, better-sqlite3, ssh2, cpu-features) are built in this stage, on the
+# same Debian release as the runtime stage. Compiling them on the CI runner links against the runner's newer glibc
+# (GLIBC_2.42 on ubuntu-latest) and fails to load here (proven in CI run 5).
+FROM node:24-bookworm AS native
+WORKDIR /build
+COPY runtime-native/package.json runtime-native/package-lock.json ./
+# Only the modules that compile need to be built here. @vscode/ripgrep and dugite just download prebuilt binaries
+# from GitHub (unauthenticated requests are rate-limited with a 403 inside a Docker build), so they keep the copies
+# the CI runner already fetched.
+RUN npm ci --no-audit --no-fund --ignore-scripts  && npm rebuild node-pty better-sqlite3 cpu-features ssh2 --no-audit --no-fund --foreground-scripts  && find node_modules/node-pty node_modules/better-sqlite3 -name '*.node' | sort
+
 FROM node:24-bookworm-slim
 ARG BUILD_SHA
 ENV BUILD_SHA=$BUILD_SHA
@@ -21,10 +32,17 @@ RUN apt-get update && apt-get install -y --no-install-recommends git procps ripg
 RUN printf '%s\n' "$BUILD_SHA" > /opt/dyad/BUILD_SHA
 COPY package.json package-lock.json ./
 COPY node_modules ./node_modules
+# Overlay the natives built for this image's glibc on top of the staged production node_modules.
+COPY --from=native /build/node_modules/node-pty ./node_modules/node-pty
+COPY --from=native /build/node_modules/better-sqlite3 ./node_modules/better-sqlite3
+COPY --from=native /build/node_modules/cpu-features ./node_modules/cpu-features
+COPY --from=native /build/node_modules/ssh2 ./node_modules/ssh2
+RUN echo '== node-pty binaries after COPY node_modules' && find node_modules/node-pty -name '*.node' | sort
 # Browser QA: the agent installs @playwright/test into the generated app and downloads Chromium on first use
 # (src/ipc/utils/playwright_bootstrap.ts). The image only supplies Chromium's OS libraries and a writable
 # browser cache. v5-core has no playwright-core dependency to bake the browser itself (verify in Step 3A).
 RUN npx --yes playwright-core@1.52.0 install-deps chromium && mkdir -p /ms-playwright && chown -R dyad:dyad /ms-playwright
+RUN echo '== node-pty binaries after install-deps' && find node_modules/node-pty -name '*.node' | sort
 COPY bootstrap.mjs ./bootstrap.mjs
 COPY dist/runtime/runtime_main.js ./dist/runtime/runtime_main.js
 COPY --chown=dyad:dyad worker ./worker

@@ -8,7 +8,7 @@ on:
       - "seltra-web/core/src/ipc/services/dev_server_preview.*"
       - "seltra-web/edge/sandbox-gateway/**"
       - ".github/workflows/frontend-checks.yml"
-      - ".github/workflows/deploy-sandbox-gateway.yml"
+      - ".github/workflows/deploy-v5-core-sandbox-gateway.yml"
   push:
     paths:
       - "seltra-web/frontend/**"
@@ -16,7 +16,7 @@ on:
       - "seltra-web/core/src/ipc/services/dev_server_preview.*"
       - "seltra-web/edge/sandbox-gateway/**"
       - ".github/workflows/frontend-checks.yml"
-      - ".github/workflows/deploy-sandbox-gateway.yml"
+      - ".github/workflows/deploy-v5-core-sandbox-gateway.yml"
 
 permissions:
   contents: read

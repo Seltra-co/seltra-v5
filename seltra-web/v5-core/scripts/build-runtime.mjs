@@ -17,7 +17,13 @@ await build({
   target: "node24",
   sourcemap: true,
   tsconfig: "tsconfig.app.json",
-  alias: { electron: shim },
+  // The headless web runtime must use electron-log's Node transport. Its default entry (and `electron-log/main`)
+  // require the `electron` package, which does not exist in the production sandbox image.
+  alias: {
+    electron: shim,
+    "electron-log/main": "electron-log/node",
+    "electron-log": "electron-log/node",
+  },
   loader: { ".md": "text", ".txt": "text" },
   external: [
     "better-sqlite3",
@@ -50,5 +56,12 @@ await build({
 });
 
 fsSync.rmSync(path.join(root, "dist/runtime/package.json"), { force: true });
+
+const runtimeBundle = fsSync.readFileSync(path.join(root, "dist/runtime/runtime_main.js"), "utf8");
+for (const forbidden of ['require("electron-log")', 'require("electron-log/main")', 'require("electron")']) {
+  if (runtimeBundle.includes(forbidden)) {
+    throw new Error(`Headless runtime bundle still references ${forbidden}; it must use the Node transport only.`);
+  }
+}
 
 console.log("Built dist/runtime/runtime_main.js");
