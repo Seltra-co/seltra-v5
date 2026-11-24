@@ -18,6 +18,8 @@ type Props = {
   store: StoreData
   isAgentBusy: boolean
   getCoreSession: () => Promise<CoreSession>
+  /** Resolves once the builder has finished closing its last run, so the Backend no longer sees an active build. */
+  beforePublish?: () => Promise<void>
   onClose: () => void
   onFixWithSeltra: (logTail: string) => void
   /** Renames the store's subdomain (only offered while the app is not published). Resolves to the saved slug. */
@@ -47,7 +49,7 @@ const ROW = 'flex w-full items-center gap-3 px-4 py-3.5 text-left text-[15px]'
 // Last status seen per app: reopening the panel shows it straight away (then refreshes) instead of flashing "Not published".
 const statusCache = new Map<string, PublishStatus>()
 
-export function PublishPanel({ open, store, isAgentBusy, getCoreSession, onClose, onFixWithSeltra, onRenameSubdomain, onAskSeltra, getVisits, onOpenAnalytics }: Props) {
+export function PublishPanel({ open, store, isAgentBusy, getCoreSession, beforePublish, onClose, onFixWithSeltra, onRenameSubdomain, onAskSeltra, getVisits, onOpenAnalytics }: Props) {
   const language = useDashboardLanguage()
   const tx = (text: string) => translateDashboardText(text, language)
   const stageLabel = (status: string) => tx(STAGE_LABELS[status] || status)
@@ -120,8 +122,12 @@ export function PublishPanel({ open, store, isAgentBusy, getCoreSession, onClose
     })
     const body = await response.json().catch(() => ({})) as Record<string, unknown>
     if (!response.ok) {
-      const issue = new Error(typeof body.message === 'string' ? body.message : `Publish request failed (HTTP ${response.status}).`) as Error & { code?: string; status?: number }
-      issue.code = typeof body.code === 'string' ? body.code : undefined
+      // The gateway answers { ok: false, error: { code, message } }; older routes put them at the top level.
+      const nested = body.error && typeof body.error === 'object' ? body.error as Record<string, unknown> : {}
+      const message = typeof nested.message === 'string' ? nested.message : typeof body.message === 'string' ? body.message : undefined
+      const code = typeof nested.code === 'string' ? nested.code : typeof body.code === 'string' ? body.code : undefined
+      const issue = new Error(message ?? `Publish request failed (HTTP ${response.status}).`) as Error & { code?: string; status?: number }
+      issue.code = code
       issue.status = response.status
       throw issue
     }
@@ -215,7 +221,23 @@ export function PublishPanel({ open, store, isAgentBusy, getCoreSession, onClose
     if (!coreAppId) return
     setBusy(true); setError(''); setStageMessage('')
     try {
-      await request('/api/publish/start', { method: 'POST', body: JSON.stringify({ appId: coreAppId, idempotencyKey: key, confirmReplaceLegacy }) })
+      // The builder closes its run in the background after an edit finishes. Wait for that, and if the
+      // Backend still reports an active build, keep retrying for a while instead of failing the click.
+      if (beforePublish) { setStageMessage('Finishing your last change…'); await beforePublish().catch(() => undefined) }
+      const deadline = Date.now() + 120_000
+      for (;;) {
+        try {
+          await request('/api/publish/start', { method: 'POST', body: JSON.stringify({ appId: coreAppId, idempotencyKey: key, confirmReplaceLegacy }) })
+          break
+        } catch (cause) {
+          const code = (cause as { code?: string }).code
+          if ((code !== 'AGENT_RUN_ACTIVE' && code !== 'PUBLISH_IN_PROGRESS') || Date.now() >= deadline) throw cause
+          if (code === 'PUBLISH_IN_PROGRESS') break
+          setStageMessage('Finishing your last change…')
+          await new Promise((resolve) => setTimeout(resolve, 3_000))
+        }
+      }
+      setStageMessage('')
       await load()
     } catch (cause) {
       const issue = cause as Error & { code?: string }
