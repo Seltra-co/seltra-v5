@@ -2415,7 +2415,7 @@ export default function DashboardPage() {
     // remote, so queueing one request per flush left a backlog of 100+ requests that kept draining for
     // minutes after the agent finished, and the run could not be finalised until it emptied.
     const RUN_EVENT_BATCH_MAX = 50
-    let pendingRunEventRuns: Array<{ runId: string; event: PendingRunEvent }> = []
+    const pendingRunEventRuns: Array<{ runId: string; event: PendingRunEvent }> = []
     let runEventDrain: Promise<void> | undefined
     const flushRunEventBatch = () => {
       if (runEventBatchTimer !== undefined) window.clearTimeout(runEventBatchTimer)
