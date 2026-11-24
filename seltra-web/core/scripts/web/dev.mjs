@@ -468,23 +468,31 @@ try {
     flags: isWebDeployment ? "a" : "w",
   });
   logStreams.push(runtimeLog);
-  runtime = spawn(
-    process.execPath,
-    [
-      "--require",
-      path.join(root, "scripts/web/native-require-hook.cjs"),
-      path.join(root, "dist/runtime/runtime_main.js"),
-    ],
-    {
-      cwd: root,
-      env: runtimeEnv,
-      stdio: ["ignore", "pipe", "pipe"],
-      detached: process.platform !== "win32",
-    },
-  );
-  runtime.stdout.pipe(runtimeLog);
-  runtime.stderr.pipe(runtimeLog);
-  await waitForTcp(runtimePort, runtime, "Runtime", runtimeStartupTimeoutMs);
+  // The local runtime serves only the gateway's own dev-admin login. Seltra users always run in a tenant
+  // runtime (a Cloudflare Sandbox), so a production deployment that serves no builder UI sets
+  // GATEWAY_LOCAL_RUNTIME=0 and skips this process (it needs far more memory than the gateway itself).
+  const localRuntimeEnabled = config.GATEWAY_LOCAL_RUNTIME !== "0";
+  if (localRuntimeEnabled) {
+    runtime = spawn(
+      process.execPath,
+      [
+        "--require",
+        path.join(root, "scripts/web/native-require-hook.cjs"),
+        path.join(root, "dist/runtime/runtime_main.js"),
+      ],
+      {
+        cwd: root,
+        env: runtimeEnv,
+        stdio: ["ignore", "pipe", "pipe"],
+        detached: process.platform !== "win32",
+      },
+    );
+    runtime.stdout.pipe(runtimeLog);
+    runtime.stderr.pipe(runtimeLog);
+    await waitForTcp(runtimePort, runtime, "Runtime", runtimeStartupTimeoutMs);
+  } else {
+    console.log("Local runtime disabled (GATEWAY_LOCAL_RUNTIME=0); Seltra users run in tenant runtimes.");
+  }
 
   const gatewayEnv = {
     ...sharedEnv,
@@ -627,7 +635,7 @@ try {
   console.log("Dev admin email: " + config.GATEWAY_ADMIN_EMAIL);
 
   const childExit = new Promise((resolve) => {
-    runtime.once("exit", (code) => resolve({ name: "Runtime", code }));
+    runtime?.once("exit", (code) => resolve({ name: "Runtime", code }));
     gateway.once("exit", (code) => resolve({ name: "Gateway", code }));
   });
   const signalExit = new Promise((resolve) => {
