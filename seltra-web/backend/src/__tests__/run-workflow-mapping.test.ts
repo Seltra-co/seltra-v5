@@ -68,6 +68,10 @@ describe('run workflow event mapping', () => {
   it('keeps appendBatch input order stable across repeated batches', async () => {
     const service = new RunService({} as any)
     const order: string[] = []
+    jest.spyOn(service, 'appendSimpleGroup').mockImplementation(async (_runId, group) => {
+      for (const event of group) order.push(String(event.payload?.index))
+      return group.length
+    })
     jest.spyOn(service, 'append').mockImplementation(async (_runId, event) => {
       order.push(String(event.payload?.index))
       return {} as any

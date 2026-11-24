@@ -6,6 +6,7 @@ import { ApiExcludeController } from '@nestjs/swagger'
 import { BuilderService } from '../builder/builder.service'
 import { CoreServiceGuard } from './core-service.guard'
 import { PublishService } from '../publish/publish.service'
+import { RunService } from '../build/run.service'
 import { DeploymentKind, DeploymentStatus, PublishWorkspaceStatus } from '@prisma/client'
 import { prisma } from '../db'
 
@@ -208,6 +209,17 @@ class WorkspacePersistenceIdentityDto {
   @IsString() @MaxLength(128) operationId!: string
 }
 
+class RunEvidenceDto {
+  @IsString() userId!: string
+  @IsString() workspaceKey!: string
+  @IsUUID() runId!: string
+  @IsInt() @Min(1) coreAppId!: number
+  @IsObject() build!: { executed: boolean; exitCode: number; durationMs: number; command: string }
+  @IsObject() manifest!: { verified: boolean; pagesRouted: boolean; assetsVerified: boolean; packageScriptsValid: boolean; mismatches: string[] }
+  @IsObject() browserQa!: { status: 'unavailable'; reason: string }
+  @IsArray() files!: Array<{ path: string; bytes: number; sha256: string }>
+}
+
 class WorkspacePersistenceBeginDto extends WorkspacePersistenceIdentityDto {
   @IsString() @MaxLength(32) reason!: string
 }
@@ -230,7 +242,7 @@ export class WorkspacePersistenceTransitionDto extends WorkspacePersistenceIdent
 @UseGuards(CoreServiceGuard)
 @Controller('internal/core')
 export class CoreInternalController {
-  constructor(private readonly builder: BuilderService, private readonly publish: PublishService) {}
+  constructor(private readonly builder: BuilderService, private readonly publish: PublishService, private readonly runs: RunService) {}
 
   @Get('entitlement/:tenantId')
   entitlement(@Param('tenantId') tenantId: string) {
@@ -359,6 +371,10 @@ export class CoreInternalController {
 
   @Post('workspace/state')
   publishWorkspaceState(@Body() body: WorkspacePublishStateDto) { return this.publish.workspaceState(body) }
+
+  /** Build evidence the gateway observed in the sandbox (executed build, file manifest, QA availability) for a run. */
+  @Post('run-evidence')
+  runEvidence(@Body() body: RunEvidenceDto) { return this.runs.recordGatewayEvidence(body) }
 
   @Post('workspace-persistence/begin')
   workspacePersistenceBegin(@Body() body: WorkspacePersistenceBeginDto) { return this.publish.persistenceBegin(body) }

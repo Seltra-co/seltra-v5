@@ -2108,14 +2108,29 @@ async function main(): Promise<void> {
         if (body.runId !== undefined && (typeof body.runId !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(body.runId)))
           throw new HttpError(400, "INVALID_REQUEST", "The workspace sync run identifier is invalid.");
         const runtime = await runtimeFor(claims, "user_send");
+        let evidence: "recorded" | "skipped" | "failed" = "skipped";
         if (runtime.tenantRuntime && durability) {
-          try { await durability.saveNow(runtime.tenantRuntime); }
+          let saved: Awaited<ReturnType<typeof durability.saveNow>>;
+          try { saved = await durability.saveNow(runtime.tenantRuntime); }
           catch (error) {
             const code = String((error as { code?: string }).code || "SOURCE_NOT_SAVED");
             throw new HttpError(503, code, "Workspace changes could not be saved; the workspace was retained.");
           }
+          // The Backend completes a run only with build evidence. Collect it from the saved workspace now.
+          // A failure here does not fail the save (the source is safe); the Backend then rejects the run
+          // honestly because the evidence is missing.
+          const appId = saved[0]?.appId;
+          if (typeof body.runId === "string" && appId !== undefined) {
+            try {
+              const result = await durability.recordRunEvidence(runtime.tenantRuntime, appId, body.runId);
+              evidence = result.recorded ? "recorded" : "skipped";
+            } catch (error) {
+              evidence = "failed";
+              console.warn(JSON.stringify({ event: "run_evidence_failed", message: error instanceof Error ? error.message.slice(0, 160) : "unknown" }));
+            }
+          }
         }
-        sendJson(response, 200, { ok: true, verified: true });
+        sendJson(response, 200, { ok: true, verified: true, evidence });
         return;
       }
       if (url.pathname === "/api/preview/probe" && request.method === "POST") {

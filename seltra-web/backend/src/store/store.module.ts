@@ -23,6 +23,6 @@ import { WorkspaceCleanupService } from './workspace-cleanup.service'
   ],
   controllers: [StoreController, ProductsController, CloudinaryController, StoreImageController, RunController, ProjectController],
   providers: [StoreService, BuildEventsService, TenantEventsService, StoreImageService, RunService, CreditsService, WorkspaceCleanupService],
-  exports: [StoreService, StoreImageService, CreditsService],
+  exports: [StoreService, StoreImageService, CreditsService, RunService],
 })
 export class StoreModule {}

@@ -2407,26 +2407,44 @@ export default function DashboardPage() {
       wsTimer({ runtimeId, status: 'subscribed' })
     }
     coreEventsRef.current?.close()
-    let pendingRunEvents: Array<{ type: string; phase?: string; agent: string; eventKey: string; state?: 'running' | 'waiting_for_user' | 'completed' | 'failed' | 'stopped'; payload: Record<string, unknown> }> = []
+    type PendingRunEvent = { type: string; phase?: string; agent: string; eventKey: string; state?: 'running' | 'waiting_for_user' | 'completed' | 'failed' | 'stopped'; payload: Record<string, unknown> }
     let runEventBatchTimer: number | undefined
+    // Events wait here with the run they belong to. Only ONE batch request is in flight at a time and
+    // each request carries everything that accumulated while the previous one was running (same run,
+    // up to RUN_EVENT_BATCH_MAX). A request can take several seconds when the Backend database is
+    // remote, so queueing one request per flush left a backlog of 100+ requests that kept draining for
+    // minutes after the agent finished, and the run could not be finalised until it emptied.
+    const RUN_EVENT_BATCH_MAX = 50
+    let pendingRunEventRuns: Array<{ runId: string; event: PendingRunEvent }> = []
+    let runEventDrain: Promise<void> | undefined
     const flushRunEventBatch = () => {
       if (runEventBatchTimer !== undefined) window.clearTimeout(runEventBatchTimer)
       runEventBatchTimer = undefined
-      if (!pendingRunEvents.length) return coreRunEventQueueRef.current
-      const batch = pendingRunEvents
-      pendingRunEvents = []
-      const run = coreRunRef.current
-      if (!run) return Promise.resolve()
-      coreRunEventQueueRef.current = coreRunEventQueueRef.current.catch(() => undefined).then(async () => {
-        // Retried with backoff: a Backend restart or deploy only delays the events. Each event
-        // has a unique eventKey, so a repeated batch cannot duplicate rows, and the chained
-        // queue keeps later batches behind this one so order is preserved.
-        const { error, status, attempts } = await persistWithRetry(
-          () => apiFetch(`/api/v5/runs/${encodeURIComponent(run.id)}/events/batch`, { method: 'POST', body: JSON.stringify({ events: batch }) }),
-          { onRetry: ({ attempt, delayMs, error: reason }) => console.warn('[builder] Retrying Core run event batch', { runId: run.id, count: batch.length, attempt, delayMs, reason }) },
-        )
-        if (error) console.warn('[builder] Could not persist Core run event batch', { runId: run.id, count: batch.length, error, status, attempts })
-      })
+      if (!pendingRunEventRuns.length) return coreRunEventQueueRef.current
+      if (!runEventDrain) {
+        const drain = (async () => {
+          try {
+            while (pendingRunEventRuns.length) {
+              const runId = pendingRunEventRuns[0].runId
+              let take = 0
+              while (take < pendingRunEventRuns.length && take < RUN_EVENT_BATCH_MAX && pendingRunEventRuns[take].runId === runId) take += 1
+              const batch = pendingRunEventRuns.splice(0, take).map((entry) => entry.event)
+              // Retried with backoff: a Backend restart or deploy only delays the events. Each event
+              // has a unique eventKey, so a repeated batch cannot duplicate rows, and one request at a
+              // time keeps the events in order.
+              const { error, status, attempts } = await persistWithRetry(
+                () => apiFetch(`/api/v5/runs/${encodeURIComponent(runId)}/events/batch`, { method: 'POST', body: JSON.stringify({ events: batch }) }),
+                { onRetry: ({ attempt, delayMs, error: reason }) => console.warn('[builder] Retrying Core run event batch', { runId, count: batch.length, attempt, delayMs, reason }) },
+              )
+              if (error) console.warn('[builder] Could not persist Core run event batch', { runId, count: batch.length, error, status, attempts })
+            }
+          } finally {
+            runEventDrain = undefined
+          }
+        })()
+        runEventDrain = drain
+        coreRunEventQueueRef.current = coreRunEventQueueRef.current.catch(() => undefined).then(() => drain)
+      }
       return coreRunEventQueueRef.current
     }
     const events = new CoreEvents(client, (frame) => {
@@ -2471,8 +2489,8 @@ export default function DashboardPage() {
           coreRunEventQueueRef.current = coreRunEventQueueRef.current.catch(() => undefined).then(post)
           return coreRunEventQueueRef.current
         })
-        pendingRunEvents.push(event)
-        if (pendingRunEvents.length >= 25) return flushRunEventBatch()
+        pendingRunEventRuns.push({ runId: run.id, event })
+        if (pendingRunEventRuns.length >= 25) return flushRunEventBatch()
         if (runEventBatchTimer === undefined) runEventBatchTimer = window.setTimeout(() => { void flushRunEventBatch() }, 1_500)
         coreRunEventQueueRef.current = coreRunEventQueueRef.current.then(() => undefined)
         return coreRunEventQueueRef.current.then(() => undefined)

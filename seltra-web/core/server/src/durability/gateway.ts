@@ -3,6 +3,7 @@ import type { SeltraBackendClient } from "../seltra_backend_client.js";
 import type { TenantRuntime } from "../tenant_runtime_supervisor.js";
 import { GithubApp } from "./github_app.js";
 import { R2Store } from "./r2.js";
+import { collectRunEvidence } from "../run_evidence.js";
 import {
   Durability,
   type DurabilityBackend,
@@ -22,6 +23,11 @@ export type GatewayDurability = {
   saveNow(runtime: TenantRuntime): Promise<SaveOutcome[]>;
   /** First bytes of one top-level file of an app (for example index.html); undefined when it cannot be read. */
   readAppFile(runtime: TenantRuntime, appId: number, file: string, maxBytes?: number): Promise<string | undefined>;
+  /**
+   * Observe the saved app in its sandbox (run its build, hash its files, check its manifest) and report the
+   * evidence for `runId` to the Backend, which will not mark a run completed without it.
+   */
+  recordRunEvidence(runtime: TenantRuntime, appId: number, runId: string): Promise<{ recorded: boolean; reason?: string }>;
 };
 
 function backendAdapter(client: SeltraBackendClient): DurabilityBackend {
@@ -136,6 +142,42 @@ export function createGatewayDurability(input: {
       if (!/^\/workspace\/apps\/[A-Za-z0-9][A-Za-z0-9._-]{0,100}$/.test(dir)) return undefined;
       const result = await provider.exec(runtime.workspaceKey, ["head", "-c", String(maxBytes), `${dir}/${file}`], { cwd: "/workspace", timeoutMs: 15_000 });
       return result.exitCode === 0 ? result.stdout : undefined;
+    },
+    recordRunEvidence: async (runtime, appId, runId) => {
+      const target = targetFor(runtime);
+      if (!target) return { recorded: false, reason: "no_sandbox" };
+      const app = (await target.listApps()).find((item) => item.id === appId);
+      if (!app) return { recorded: false, reason: "app_not_found" };
+      const appDir = `/workspace/apps/${app.path.replace(/^\/workspace\/apps\//, "")}`;
+      if (!/^\/workspace\/apps\/[A-Za-z0-9][A-Za-z0-9._-]{0,100}$/.test(appDir)) return { recorded: false, reason: "app_path_invalid" };
+      const startedAt = Date.now();
+      const evidence = await collectRunEvidence({
+        appDir,
+        exec: (argv, options) => provider.exec(runtime.workspaceKey, argv, options),
+      });
+      let result: { recorded: boolean; reason?: string } | undefined;
+      let lastError: unknown;
+      for (let attempt = 0; attempt < 3 && !result; attempt += 1) {
+        try {
+          result = await client.recordRunEvidence({ userId: runtime.claims.sub, workspaceKey: runtime.workspaceKey, runId, coreAppId: appId, ...evidence });
+        } catch (error) {
+          lastError = error;
+          await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)));
+        }
+      }
+      if (!result) throw lastError instanceof Error ? lastError : new Error("Run evidence could not be recorded.");
+      console.info(JSON.stringify({
+        event: "run_evidence",
+        workspace: runtime.workspaceKey,
+        run: runId.slice(0, 8),
+        recorded: result.recorded,
+        buildExit: evidence.build.exitCode,
+        buildMs: evidence.build.durationMs,
+        manifestVerified: evidence.manifest.verified,
+        files: evidence.files.length,
+        totalMs: Date.now() - startedAt,
+      }));
+      return result;
     },
     saveNow: async (runtime) => {
       const target = targetFor(runtime);

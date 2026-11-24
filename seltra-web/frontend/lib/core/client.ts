@@ -31,7 +31,8 @@ const RETRYABLE_RPC_CHANNELS = new Set([
   'user-input:get-pending',
 ])
 const WORKSPACE_SYNC_MAX_ATTEMPTS = 3
-const WORKSPACE_SYNC_TIMEOUT_MS = 60_000
+// A confirmed save (about 30 s) plus the gateway's build check and evidence upload, with headroom.
+const WORKSPACE_SYNC_TIMEOUT_MS = 180_000
 const NON_RETRYABLE_WORKSPACE_SYNC_CODES = new Set([
   'app_deleted',
   'files_verify_rejected',

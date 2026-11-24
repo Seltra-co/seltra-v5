@@ -23,6 +23,11 @@ export function canAppendToTerminalRun(state: string, type: string) {
   return state === 'completed' && type.startsWith('preview.')
 }
 
+/** Plain events only add a run_events row; the rest need append()'s evidence, asset, heartbeat or terminal handling. */
+export function isBulkInsertableEvent(type: string) {
+  return type !== 'run.heartbeat' && type !== 'file.written' && !type.startsWith('asset.') && !terminalRunState(type)
+}
+
 export function terminalRunState(type: string): PersistedRunState | undefined {
   if (type === 'run.completed') return 'completed'
   if (type === 'run.failed' || type === 'preview.failed') return 'failed'
@@ -241,13 +246,140 @@ export function workflowPayload(type: string, payload: unknown): Record<string, 
 export class RunService implements OnModuleInit, OnModuleDestroy {
   async appendBatch(runId: string, events: Array<{ type: string; phase?: string; agent?: string; payload?: Record<string, unknown>; state?: PersistedRunState; eventKey?: string }>, authorization?: string) {
     if (!Array.isArray(events) || events.length < 1 || events.length > 100) throw new BadRequestException('Run event batch must contain between 1 and 100 events.')
-    // Sequence allocation happens in append()'s transaction. Keep calls
-    // sequential so persisted sequence order matches the browser's emission order.
-    const results = []
-    for (const event of events) {
-      results.push(await this.append(runId, { ...event, payload: event.payload ?? {} }, authorization))
+    // Persisted sequence order must match the browser's emission order. Plain events (no side effects
+    // beyond the event row) are inserted together: one authorisation and one transaction for the whole
+    // run of them, because append() costs about eight database round trips per event and a batch of 50
+    // took minutes against a remote database. Events with side effects (file/asset evidence, terminal
+    // and heartbeat events) still go through append(), in order.
+    let accepted = 0
+    let index = 0
+    while (index < events.length) {
+      if (!isBulkInsertableEvent(events[index].type)) {
+        await this.append(runId, { ...events[index], payload: events[index].payload ?? {} }, authorization)
+        accepted += 1
+        index += 1
+        continue
+      }
+      let end = index
+      while (end < events.length && isBulkInsertableEvent(events[end].type)) end += 1
+      accepted += await this.appendSimpleGroup(runId, events.slice(index, end).map((event) => ({ ...event, payload: event.payload ?? {} })), authorization)
+      index = end
     }
-    return { accepted: results.length }
+    return { accepted }
+  }
+
+  /** Inserts consecutive plain events with one auth check and one transaction. Returns how many events it handled. */
+  async appendSimpleGroup(runId: string, events: Array<{ type: string; phase?: string; agent?: string; payload: Record<string, unknown>; state?: PersistedRunState; eventKey?: string }>, authorization?: string): Promise<number> {
+    for (const event of events) assertRunEventPayloadSize(event.type, event.payload)
+    const run = await prisma.run.findUnique({ where: { id: runId } })
+    if (!run) throw new NotFoundException('Run not found.')
+    await this.ownerId(run.projectId, authorization)
+    const sequentially = async () => {
+      for (const event of events) await this.append(runId, event, authorization)
+      return events.length
+    }
+    // A finished run has special rules (late preview events, terminal guards); keep them in one place.
+    if (TERMINAL_RUN_STATES.has(run.state as PersistedRunState)) return sequentially()
+    let inserted = 0
+    try {
+      inserted = await prisma.$transaction((tx) => this.insertPlainEvents(tx, runId, events), RUN_EVENT_TRANSACTION_OPTIONS)
+    } catch (error) {
+      // A concurrent request stored one of the same eventKeys: let append() resolve each event idempotently.
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') return sequentially()
+      throw error
+    }
+    // The run finished while the batch was being written: apply the per-event terminal rules.
+    if (inserted < 0) return sequentially()
+    if (inserted > 0) this.runWake.emit(runId)
+    return events.length
+  }
+
+  /**
+   * Inserts plain events in one go inside the caller's transaction: events whose eventKey already exists are
+   * skipped, the rest get consecutive sequence numbers. Returns the number inserted, or -1 when the run is
+   * already finished (the caller then applies the per-event terminal rules).
+   */
+  private async insertPlainEvents(tx: Prisma.TransactionClient, runId: string, events: Array<{ type: string; phase?: string; agent?: string; payload: Record<string, unknown>; state?: PersistedRunState; eventKey?: string }>): Promise<number> {
+    const keys = events.flatMap((event) => event.eventKey ? [event.eventKey] : [])
+    const known = new Set(keys.length
+      ? (await tx.runEvent.findMany({ where: { runId, eventKey: { in: keys } }, select: { eventKey: true } })).map((row) => row.eventKey)
+      : [])
+    const fresh = events.filter((event) => {
+      if (!event.eventKey) return true
+      if (known.has(event.eventKey)) return false
+      known.add(event.eventKey)
+      return true
+    })
+    if (!fresh.length) return 0
+    const lastState = [...fresh].reverse().find((event) => event.state)?.state
+    const lastPhase = [...fresh].reverse().find((event) => event.phase)?.phase
+    const [sequence] = await tx.$queryRaw<Array<{ lastEventSeq: number }>>`UPDATE runs SET "lastEventSeq" = "lastEventSeq" + ${fresh.length}, "lastHeartbeatAt" = NOW(), "updatedAt" = NOW()${lastState ? Prisma.sql`, "state" = ${lastState}` : Prisma.empty}${lastPhase ? Prisma.sql`, "phase" = ${lastPhase}` : Prisma.empty} WHERE id = ${runId} AND "state" NOT IN ('completed', 'failed', 'stopped') RETURNING "lastEventSeq"`
+    if (!sequence) return -1
+    const firstSeq = sequence.lastEventSeq - fresh.length + 1
+    await tx.runEvent.createMany({ data: fresh.map((event, offset) => ({
+      runId,
+      seq: firstSeq + offset,
+      eventKey: event.eventKey,
+      type: event.type,
+      phase: event.phase,
+      agent: event.agent,
+      payload: event.payload as Prisma.InputJsonObject,
+    })) })
+    return fresh.length
+  }
+
+  /**
+   * Stores the build evidence the Core gateway collected from the real sandbox workspace (an executed build,
+   * the verified file manifest, the persisted file rows) so the completion gate judges facts, not browser
+   * claims. Called server to server with the service secret; the run must belong to the workspace owner.
+   * Evidence is recorded as it was observed: a failed build or a missing asset is stored as such and the
+   * gate then rejects the run honestly.
+   */
+  async recordGatewayEvidence(input: {
+    userId: string
+    workspaceKey: string
+    runId: string
+    coreAppId: number
+    build: { executed: boolean; exitCode: number; durationMs: number; command: string }
+    manifest: { verified: boolean; pagesRouted: boolean; assetsVerified: boolean; packageScriptsValid: boolean; mismatches: string[] }
+    browserQa: { status: 'unavailable'; reason: string }
+    files: Array<{ path: string; bytes: number; sha256: string }>
+  }) {
+    const tenant = await prisma.tenant.findFirst({ where: { ownerId: input.userId, coreWorkspaceKey: input.workspaceKey }, select: { id: true } })
+    if (!tenant) throw new ForbiddenException('You do not own this workspace.')
+    const run = await prisma.run.findUnique({ where: { id: input.runId } })
+    if (!run || run.projectId !== tenant.id) throw new NotFoundException('Run not found.')
+    if (TERMINAL_RUN_STATES.has(run.state as PersistedRunState)) return { recorded: false, reason: 'run_finished' as const }
+    if (!Array.isArray(input.files) || input.files.length > 2_000) throw new BadRequestException('A run can record at most 2000 files.')
+    const files = input.files.map((file) => {
+      const path = typeof file?.path === 'string' ? file.path.replaceAll('\\', '/').replace(/^\.?\/+/, '') : ''
+      if (!path || path.length > 400 || path.split('/').includes('..') || !Number.isSafeInteger(file.bytes) || file.bytes < 0 || typeof file.sha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(file.sha256)) {
+        throw new BadRequestException('File evidence is invalid.')
+      }
+      return { path, bytes: file.bytes, sha256: file.sha256.toLowerCase() }
+    })
+    const app = await prisma.tenantApp.findUnique({ where: { tenantId_coreAppId: { tenantId: tenant.id, coreAppId: input.coreAppId } }, select: { corePath: true, name: true } })
+    const corePathParts = app?.corePath?.replaceAll('\\', '/').split('/').filter(Boolean) ?? []
+    const appSlug = corePathParts.at(-1) || app?.name?.toLocaleLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').slice(0, 80)
+    const rows = files.map((file) => ({ projectId: tenant.id, path: appSlug ? `apps/${appSlug}/${file.path}` : file.path, contentHash: file.sha256, size: file.bytes, lastRunId: input.runId }))
+    const mismatches = (Array.isArray(input.manifest?.mismatches) ? input.manifest.mismatches : []).slice(0, 50).map((item) => String(item).slice(0, 200))
+    const key = (type: string) => `gateway-evidence:${input.runId}:${type}`
+    const events = [
+      { type: 'build.result', phase: 'verify', agent: 'gateway', eventKey: key('build.result'), payload: { executed: input.build?.executed === true, exitCode: Number.isSafeInteger(input.build?.exitCode) ? input.build.exitCode : 1, durationMs: Number.isFinite(input.build?.durationMs) ? Math.round(input.build.durationMs) : 0, command: String(input.build?.command ?? '').slice(0, 200), source: 'gateway' } },
+      { type: 'manifest.verified', phase: 'verify', agent: 'gateway', eventKey: key('manifest.verified'), payload: { verified: input.manifest?.verified === true && mismatches.length === 0, pagesRouted: input.manifest?.pagesRouted === true, assetsVerified: input.manifest?.assetsVerified === true, packageScriptsValid: input.manifest?.packageScriptsValid === true, mismatches, fileCount: rows.length, source: 'gateway' } },
+      { type: 'browser.qa', phase: 'verify', agent: 'gateway', eventKey: key('browser.qa'), payload: { status: 'unavailable', reason: String(input.browserQa?.reason ?? 'Browser QA is not available in the sandbox image.').slice(0, 300), source: 'gateway' } },
+    ]
+    for (const event of events) assertRunEventPayloadSize(event.type, event.payload)
+    await prisma.$transaction(async (tx) => {
+      if (rows.length) {
+        // Replace rather than upsert one by one: a re-run of the same save only moves these rows to this run.
+        await tx.projectFile.deleteMany({ where: { projectId: tenant.id, path: { in: rows.map((row) => row.path) } } })
+        await tx.projectFile.createMany({ data: rows })
+      }
+      await this.insertPlainEvents(tx, input.runId, events)
+    }, RUN_EVENT_TRANSACTION_OPTIONS)
+    this.runWake.emit(input.runId)
+    return { recorded: true as const, files: rows.length }
   }
 
   private readonly logger = new Logger(RunService.name)
@@ -576,7 +708,10 @@ export class RunService implements OnModuleInit, OnModuleDestroy {
     if (build?.executed !== true || build.exitCode !== 0) failures.push('build.result must record an executed build with exitCode 0')
     const qaPassed = qa?.status === 'passed' && Array.isArray(qa.consoleErrors) && qa.consoleErrors.length === 0 && Array.isArray(qa.failedRequests) && qa.failedRequests.length === 0 && typeof qa.screenshotPath === 'string' && typeof qa.screenshotBytes === 'number' && Number.isSafeInteger(qa.screenshotBytes) && qa.screenshotBytes > 0 && typeof qa.screenshotSha256 === 'string' && /^[a-f0-9]{64}$/i.test(qa.screenshotSha256)
     const qaUnavailable = qa?.status === 'unavailable'
-    if (!qaPassed && !(allowDegraded && qaUnavailable)) failures.push('browser.qa must record a clean browser result and a saved screenshot')
+    // The gateway records "unavailable" itself when the sandbox has no browser. That is a platform limit, not an
+    // app defect, so it does not need a degraded completion; any other unavailable claim still does.
+    const qaUnavailableFromGateway = qaUnavailable && qa?.source === 'gateway'
+    if (!qaPassed && !qaUnavailableFromGateway && !(allowDegraded && qaUnavailable)) failures.push('browser.qa must record a clean browser result and a saved screenshot')
     if (manifest?.verified !== true || manifest.pagesRouted !== true || manifest.assetsVerified !== true || manifest.packageScriptsValid !== true || !Array.isArray(manifest.mismatches) || manifest.mismatches.length !== 0) failures.push('manifest.verified must confirm routes, referenced assets, package scripts, and a clean workspace diff')
     if (fileCount === 0) failures.push('the run has no persisted file manifest rows')
     if (assets.some((asset) => asset.status === 'generated' && (typeof asset.sourceUrl !== 'string' || !asset.sourceUrl))) failures.push('a generated asset is missing its URL')

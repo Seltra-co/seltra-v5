@@ -436,6 +436,20 @@ export class SeltraBackendClient {
     });
   }
 
+  /** Build evidence observed in the sandbox for a run (idempotent per run: repeated calls store nothing new). */
+  async recordRunEvidence(input: {
+    userId: string;
+    workspaceKey: string;
+    runId: string;
+    coreAppId: number;
+    build: { executed: boolean; exitCode: number; durationMs: number; command: string };
+    manifest: { verified: boolean; pagesRouted: boolean; assetsVerified: boolean; packageScriptsValid: boolean; mismatches: string[] };
+    browserQa: { status: "unavailable"; reason: string };
+    files: Array<{ path: string; bytes: number; sha256: string }>;
+  }): Promise<{ recorded: boolean; reason?: string; files?: number }> {
+    return this.request("run-evidence", { method: "POST", body: JSON.stringify(input) });
+  }
+
   /** Neon journal for save points (workspace_persistence_operations). Idempotent per operationId. */
   async persistenceBegin(input: { userId: string; workspaceKey: string; operationId: string; reason: string }): Promise<{ status?: string; idempotent?: boolean }> {
     return this.request("workspace-persistence/begin", { method: "POST", body: JSON.stringify(input) });
