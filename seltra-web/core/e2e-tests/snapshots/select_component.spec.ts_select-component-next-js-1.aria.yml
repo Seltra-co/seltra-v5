@@ -1,6 +1,0 @@
-- main:
-  - heading "Blank page" [level=1]
-- link "Made with Seltra":
-  - /url: https://seltra.co/
-- text: h1 src/app/page.tsx
-- alert

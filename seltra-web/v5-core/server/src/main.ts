@@ -2099,6 +2099,25 @@ async function main(): Promise<void> {
         sendJson(response, 202, { ok: true, warming: true });
         return;
       }
+      if (url.pathname === "/api/workspace/sync-now" && request.method === "POST") {
+        // The dashboard asks for this before it marks a build finished. In v5 the workspace lives in its sandbox and
+        // durability (GitHub save + R2 snapshot) is what makes it safe, so "sync now" is a confirmed save.
+        let body: { runId?: unknown } = {};
+        try { body = JSON.parse((await readBody(request, 4 * 1024)).toString("utf8") || "{}") as typeof body; }
+        catch { throw new HttpError(400, "INVALID_REQUEST", "A valid workspace sync request is required."); }
+        if (body.runId !== undefined && (typeof body.runId !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(body.runId)))
+          throw new HttpError(400, "INVALID_REQUEST", "The workspace sync run identifier is invalid.");
+        const runtime = await runtimeFor(claims, "user_send");
+        if (runtime.tenantRuntime && durability) {
+          try { await durability.saveNow(runtime.tenantRuntime); }
+          catch (error) {
+            const code = String((error as { code?: string }).code || "SOURCE_NOT_SAVED");
+            throw new HttpError(503, code, "Workspace changes could not be saved; the workspace was retained.");
+          }
+        }
+        sendJson(response, 200, { ok: true, verified: true });
+        return;
+      }
       if (url.pathname === "/api/preview/probe" && request.method === "POST") {
         let body: { appId?: unknown };
         try {

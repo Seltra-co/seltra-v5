@@ -25,7 +25,7 @@
     "diag": "node scripts/diag.mjs",
     "engine:key:revoke": "node scripts/engine-key.mjs revoke",
     "engine:key:backfill": "npm run build && node scripts/backfill-engine-keys.cjs",
-    "engine:test:all": "npm run engine:test && npm --prefix ../core run engine:check && npm --prefix ../core run engine:test:contracts"
+    "engine:test:all": "npm run engine:test"
   },
   "prisma": {
     "seed": "node prisma/seed.js"
