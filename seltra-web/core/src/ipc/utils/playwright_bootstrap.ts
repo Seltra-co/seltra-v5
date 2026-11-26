@@ -28,6 +28,7 @@ import {
   resolveNodeModulePackageJsonPathSync,
 } from "../../../shared/node_module_resolution";
 import { E2E_TEST_DIR, TEST_SPEC_GLOB } from "../types/tests";
+import renderedChecksSource from "@/design_critic/browser_checks.txt?raw";
 import {
   TEST_CASE_ENDPOINT_ENV,
   TEST_CASE_FIXTURE_TIMEOUT_MS,
@@ -568,6 +569,9 @@ import { createHash } from "node:crypto";
 
 export * from "@playwright/test";
 
+// Seltra design critic: in-page layout/accessibility/performance measurements (plain JS, evaluated in the page).
+const renderedChecksSource = ${JSON.stringify(renderedChecksSource)};
+
 const endpoint = process.env.${PREVIEW_CDP_ENDPOINT_ENV};
 const cdpToken = process.env.${PREVIEW_CDP_TOKEN_ENV};
 const caseEndpoint = process.env.${TEST_CASE_ENDPOINT_ENV};
@@ -875,6 +879,12 @@ export const test = !endpoint
               if (!browserState.pagePath.startsWith("/")) {
                 throw new Error("Visual evidence route was not same-origin");
               }
+              let rendered: unknown = undefined;
+              try {
+                rendered = await page.evaluate(renderedChecksSource);
+              } catch {
+                // Measurements are optional; the base evidence is still recorded.
+              }
               const screenshotPath = testInfo.outputPath(
                 "dyad-visual-evidence.png",
               );
@@ -887,6 +897,7 @@ export const test = !endpoint
                 body: Buffer.from(
                   JSON.stringify({
                     ...browserState,
+                    ...(rendered ? { rendered } : {}),
                     consoleErrorCount,
                     uncaughtErrorCount,
                     failedRequestCount,

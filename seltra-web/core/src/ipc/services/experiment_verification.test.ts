@@ -230,6 +230,11 @@ describe("Experiment 2 host verification evidence", () => {
     ["missing fonts", { fontsReady: false }, "medium", "needs_review"],
     ["console errors", { consoleErrorCount: 1 }, "medium", "needs_review"],
     ["failed requests", { failedRequestCount: 1 }, "medium", "needs_review"],
+    // Design-critic measurements (index 0 is the 390px mobile viewport).
+    ["tiny touch targets on mobile", { rendered: { tinyTargets: 4, lang: "en", title: "t", hasViewportMeta: true, h1Count: 1 } }, "high", "failed"],
+    ["unlabeled form fields", { rendered: { inputsWithoutLabel: 2, lang: "en", title: "t", hasViewportMeta: true, h1Count: 1 } }, "high", "failed"],
+    ["layout shift over budget", { rendered: { cls: 0.15, lang: "en", title: "t", hasViewportMeta: true, h1Count: 1 } }, "medium", "needs_review"],
+    ["text collisions", { rendered: { textOverlapCount: 5, lang: "en", title: "t", hasViewportMeta: true, h1Count: 1 } }, "high", "failed"],
   ] as const)(
     "records %s with the expected severity and report status",
     (_name, evidencePatch, severity, expectedStatus) => {

@@ -4,7 +4,13 @@ export type VercelDeployment = { id: string; url: string | null; readyState: str
 export type VercelPublicEnv = { apiUrl: string; storeSlug: string };
 
 const VERCEL_API = "https://api.vercel.com";
-const PUBLIC_ENV_NAMES = new Set(["VITE_SELTRA_API_URL", "VITE_SELTRA_STORE_SLUG"]);
+const PUBLIC_ENV_NAMES = new Set(["VITE_SELTRA_API_URL", "VITE_SELTRA_STORE_SLUG", "VITE_SELTRA_SERVICES_URL", "VITE_SELTRA_APP_ID", "VITE_SELTRA_APP_KEY"]);
+/** Browser-safe project-service variables (service URL, project id, PUBLISHABLE key). Never a secret: each value is shape-checked. */
+const SERVICE_ENV_RULES: Record<string, RegExp> = {
+  VITE_SELTRA_SERVICES_URL: /^https:\/\/[^\s"'<>]{1,300}$/i,
+  VITE_SELTRA_APP_ID: /^[A-Za-z0-9_-]{8,64}$/,
+  VITE_SELTRA_APP_KEY: /^pk_[A-Za-z0-9_-]{20,64}$/,
+};
 
 export class VercelPublisher {
   constructor(private readonly config: { vercelToken?: string; vercelTeamId?: string }, private readonly fetcher: typeof fetch = fetch, private readonly sleep: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms))) {}
@@ -29,8 +35,12 @@ export class VercelPublisher {
     return project;
   }
 
-  async setPublicEnvironment(projectId: string, env: VercelPublicEnv): Promise<void> {
+  async setPublicEnvironment(projectId: string, env: VercelPublicEnv, services: Record<string, string> = {}): Promise<void> {
     const values: Record<string, string> = { VITE_SELTRA_API_URL: env.apiUrl, VITE_SELTRA_STORE_SLUG: env.storeSlug };
+    for (const [name, value] of Object.entries(services)) {
+      if (!SERVICE_ENV_RULES[name] || typeof value !== "string" || !SERVICE_ENV_RULES[name].test(value)) throw vercelError("VERCEL_ENV_FORBIDDEN", "Only approved, well-formed project service variables may be configured.");
+      values[name] = value;
+    }
     for (const name of Object.keys(values)) if (!PUBLIC_ENV_NAMES.has(name)) throw vercelError("VERCEL_ENV_FORBIDDEN", "Only approved public build variables may be configured.");
     if (!/^https:\/\//i.test(env.apiUrl) || env.apiUrl.includes("\n") || !/^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/.test(env.storeSlug)) throw vercelError("VERCEL_ENV_INVALID", "Public application build configuration is invalid.");
     const listed = await this.request(`/v10/projects/${encodeURIComponent(projectId)}/env`);

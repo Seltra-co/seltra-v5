@@ -24,7 +24,12 @@ export const addIntegrationTool: ToolDefinition<
   inputSchema: addIntegrationSchema,
   defaultConsent: "always",
   modifiesState: true,
-  isEnabled: (ctx) => !ctx.supabaseProjectId && !ctx.neonProjectId,
+  // Seltra apps use Seltra-operated data/auth services (see the seltra-services guide), never a third-party database
+  // provider. Set SELTRA_ALLOW_EXTERNAL_DB_INTEGRATIONS=true only for non-Seltra/legacy runtimes.
+  isEnabled: (ctx) =>
+    process.env.SELTRA_ALLOW_EXTERNAL_DB_INTEGRATIONS === "true" &&
+    !ctx.supabaseProjectId &&
+    !ctx.neonProjectId,
 
   getConsentPreview: () => "Add database integration",
 

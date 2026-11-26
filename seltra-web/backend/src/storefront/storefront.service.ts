@@ -39,15 +39,22 @@ export class StorefrontService {
     const rows = await prisma.product.findMany({
       where: { tenantId: tenant.id, status: 'active', ...(category ? { category } : {}) },
       select: {
-        id: true, name: true, description: true, price: true, currency: true,
-        category: true, sku: true, tags: true,
-        images: { select: { id: true, url: true, isPrimary: true } },
-        variants: { select: { id: true, name: true, value: true } },
+        id: true, name: true, slug: true, description: true, price: true, compareAtPrice: true, currency: true,
+        category: true, sku: true, tags: true, trackInventory: true, quantity: true, seoTitle: true, seoDescription: true,
+        images: { select: { id: true, url: true, isPrimary: true, alt: true }, orderBy: { position: 'asc' } },
+        variants: { select: { id: true, name: true, value: true, sku: true, price: true, quantity: true } },
       },
       orderBy: { createdAt: 'desc' },
       take: 200,
     })
-    return rows.map((product) => ({ ...product, price: product.price.toString() }))
+    return rows.map(({ trackInventory, quantity, compareAtPrice, variants, ...product }) => ({
+      ...product,
+      price: product.price.toString(),
+      compareAtPrice: compareAtPrice?.toString() ?? null,
+      // Stock is exposed as availability, not as the merchant's exact inventory count.
+      inStock: !trackInventory || (quantity ?? 0) > 0,
+      variants: variants.map((v) => ({ ...v, price: v.price?.toString() ?? null, quantity: undefined, inStock: !trackInventory || v.quantity == null || v.quantity > 0 })),
+    }))
   }
 
   async getCategories(slug: string) {
@@ -74,9 +81,13 @@ export class StorefrontService {
     if (!payload.items.length || payload.items.length > 50) throw new BadRequestException('Checkout requires between 1 and 50 line items')
     const tenant = await this.findTenant(slug)
     const ids = [...new Set(payload.items.map((line) => line.productId))]
-    const products = await prisma.product.findMany({ where: { tenantId: tenant.id, id: { in: ids }, status: 'active' }, select: { id: true, name: true, price: true, currency: true } })
+    const products = await prisma.product.findMany({ where: { tenantId: tenant.id, id: { in: ids }, status: 'active' }, select: { id: true, name: true, price: true, currency: true, trackInventory: true, quantity: true } })
     const byId = new Map(products.map((product) => [product.id, product]))
     if (byId.size !== ids.length) throw new BadRequestException('One or more products are unavailable')
+    for (const line of payload.items) {
+      const product = byId.get(line.productId)!
+      if (product.trackInventory && (product.quantity ?? 0) < line.quantity) throw new BadRequestException(`"${product.name}" is out of stock or has fewer than ${line.quantity} available`)
+    }
     const cart = payload.items.map((line) => {
       const product = byId.get(line.productId)!
       return { product: { id: product.id, name: product.name, price: product.price.toString() }, quantity: line.quantity }

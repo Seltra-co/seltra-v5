@@ -147,13 +147,16 @@ export class PublishOrchestrator {
         throw fail("SOURCE_NOT_SAVED", "A verified private GitHub source revision is required before deployment.");
       if (savedSha && savedSha !== sourceSha) throw fail("SHA_MISMATCH", "The saved revision does not match the one recorded for this app.");
 
+      // Apps that declare data/auth must never go live without their services: fail early with an actionable error.
+      const services = await backend.call<{ required?: boolean; ready?: boolean; env?: Record<string, string>; errorCode?: string; message?: string }>("services-config", { userId: claims.sub, workspaceKey: claims.coreWorkspaceKey, coreAppId });
+      if (services.required && !services.ready) throw fail("PROJECT_SERVICES_NOT_READY", services.message ?? "This app needs project services that are not ready. Retry from the dashboard once they are available.");
       await this.progress(id, "BUILDING", "Preparing a pinned deployment.");
       const project = await vercel.ensureProject({ tenantAppId: info.tenantAppId, repoFullName: info.githubRepoFullName, repoId: info.githubRepoId });
       await backend.call("project", { userId: claims.sub, workspaceKey: claims.coreWorkspaceKey, coreAppId, projectId: project.id, projectName: project.name });
       await this.progress(id, "BUILDING", "BUILDING", { vercelProjectId: project.id });
       // The published site reads its store through the public API; without a public https API address (plain
       // local dev) the build variables are left unset and the site is the static app only.
-      if (/^https:\/\//i.test(this.options.publicApiUrl)) await vercel.setPublicEnvironment(project.id, { apiUrl: this.options.publicApiUrl, storeSlug: begun.slug });
+      if (/^https:\/\//i.test(this.options.publicApiUrl)) await vercel.setPublicEnvironment(project.id, { apiUrl: this.options.publicApiUrl, storeSlug: begun.slug }, services.required ? services.env ?? {} : {});
       else this.log({ event: "publish_public_api_missing", deploymentId: id });
       await vercel.setPublicAccess(project.id, true);
       let deployment: VercelDeployment | undefined = await vercel.findDeploymentBySeltraId(project.id, id);

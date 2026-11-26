@@ -180,6 +180,48 @@ export class ResendService {
     ])
   }
 
+  /** Guardian -> Seltra team. Contains no customer data: only severity, a code, the app id and a short message. */
+  async sendSecurityEscalation(input: { severity: string; code: string; appId?: string; message: string; supervisorMitigated: boolean }) {
+    const to = process.env.SECURITY_ESCALATION_EMAIL?.trim() || NOTIFY_TO
+    if (!to) { this.logger.error(`Guardian escalation ${input.code} has no recipient (set SECURITY_ESCALATION_EMAIL)`); return }
+    const result = await resend.emails.send({
+      from: FROM,
+      to,
+      subject: `[Seltra ${input.severity.toUpperCase()}] ${input.code}${input.appId ? ` — ${input.appId.slice(0, 8)}` : ''}`,
+      html: emailShell(`
+        <tr><td style="background:#ffffff;padding:32px 40px">
+          <p style="margin:0 0 8px;font-size:15px;font-weight:600;color:#0a0a0a">${escapeHtml(input.code)} (${escapeHtml(input.severity)})</p>
+          <p style="margin:0 0 12px;font-size:13px;color:#3f3f46;line-height:1.7">${escapeHtml(input.message)}</p>
+          <p style="margin:0;font-size:12px;color:#71717a;line-height:1.7">${input.appId ? `App: ${escapeHtml(input.appId)}<br>` : ''}Supervisor ${input.supervisorMitigated ? 'applied an automatic mitigation' : 'could not mitigate this automatically'}. Review in the Seltra ops tools.</p>
+        </td></tr>
+      `, true),
+    })
+    if (result.error) throw new Error(`Security escalation email failed: ${result.error.message}`)
+  }
+
+  /** Transactional email for a generated app's own users (verify / reset / magic link). Never logs the link. */
+  async sendAppAuthEmail(input: { to: string; subject: string; heading: string; intro: string; ctaLabel: string; ctaUrl: string; appName: string }) {
+    if (!getResend()) {
+      if (process.env.NODE_ENV === 'production') throw new Error('RESEND_API_KEY is not configured')
+      this.logger.warn(`RESEND_API_KEY not set; app auth email for ${input.appName} not sent (dev only)`)
+      return
+    }
+    const result = await resend.emails.send({
+      from: process.env.APP_AUTH_EMAIL_FROM?.trim() || FROM,
+      to: input.to,
+      subject: input.subject.slice(0, 150),
+      html: emailShell(`
+        <tr><td style="background:#ffffff;padding:36px 40px">
+          <p style="margin:0 0 8px;font-size:15px;font-weight:600;color:#0a0a0a">${escapeHtml(input.heading)}</p>
+          <p style="margin:0 0 20px;font-size:13px;color:#52525b;line-height:1.7">${escapeHtml(input.intro)}</p>
+          <p style="margin:0 0 20px"><a href="${escapeHtml(input.ctaUrl)}" style="display:inline-block;background:#0a0a0a;color:#ffffff;text-decoration:none;font-size:13px;font-weight:600;padding:12px 22px;border-radius:8px">${escapeHtml(input.ctaLabel)}</a></p>
+          <p style="margin:0;font-size:11px;color:#71717a;line-height:1.6">Sent on behalf of ${escapeHtml(input.appName)}. If the button does not work, copy this address into your browser:<br>${escapeHtml(input.ctaUrl)}</p>
+        </td></tr>
+      `, true),
+    })
+    if (result.error) throw new Error(`App auth email failed: ${result.error.message}`)
+  }
+
   async sendPasswordResetOtp(input: { to: string; code: string }) {
     await resend.emails.send({
       from: FROM,

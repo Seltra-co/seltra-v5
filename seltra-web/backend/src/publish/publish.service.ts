@@ -1,8 +1,9 @@
-import { ConflictException, ForbiddenException, HttpException, HttpStatus, Injectable, Logger, NotFoundException, OnModuleInit } from '@nestjs/common'
+import { ConflictException, ForbiddenException, HttpException, HttpStatus, Injectable, Logger, NotFoundException, OnModuleInit, Optional } from '@nestjs/common'
 import { randomUUID } from 'node:crypto'
 import { DeploymentKind, DeploymentStatus, Prisma, PublishDeployMode, PublishPersistenceStatus, PublishPublicationStatus, PublishRepoVisibility, PublishSourceState, PublishWorkspaceStatus, WorkspacePersistenceOperationStatus } from '@prisma/client'
 import { prisma } from '../db'
 import { LegacyStoreGuard } from './legacy-store.guard'
+import { ProjectServicesService } from '../project-services/project-services.service'
 
 type BeginInput = {
   userId: string
@@ -58,7 +59,7 @@ function enabled(): boolean {
 export class PublishService implements OnModuleInit {
   private readonly logger = new Logger(PublishService.name)
 
-  constructor(private readonly legacyStoreGuard: LegacyStoreGuard) {}
+  constructor(private readonly legacyStoreGuard: LegacyStoreGuard, @Optional() private readonly projectServices?: ProjectServicesService) {}
 
   onModuleInit() {
     const deployMode = mode()
@@ -124,6 +125,14 @@ export class PublishService implements OnModuleInit {
     }
     if (legacyState === 'LIVE' && !input.confirmReplaceLegacy) {
       throw httpError(HttpStatus.CONFLICT, 'LEGACY_STORE_LIVE_CONFIRMATION_REQUIRED', 'Publishing will replace this tenant’s live V4 storefront. Confirm to continue.')
+    }
+
+    // An app that declares data/auth must never be reported live while those services are missing (fail early, actionable).
+    if (kind === DeploymentKind.PUBLISH && this.projectServices) {
+      const services = await this.projectServices.deployConfig(app.id)
+      if (services.required && !services.ready) {
+        throw httpError(HttpStatus.UNPROCESSABLE_ENTITY, 'PROJECT_SERVICES_NOT_READY', services.message ?? 'This app needs project services that are not ready yet.', { reason: services.errorCode })
+      }
     }
 
     let rollbackTarget: any = undefined
@@ -460,11 +469,26 @@ export class PublishService implements OnModuleInit {
     if (!tenant) throw new ForbiddenException('You do not own this workspace.')
     const existing = await prisma.workspacePersistenceOperation.findUnique({ where: { tenantId_operationId: { tenantId: tenant.id, operationId: input.operationId } } })
     if (existing?.status === WorkspacePersistenceOperationStatus.SAFE_TO_DESTROY) return { operationId: input.operationId, status: existing.status, idempotent: true }
-    const operation = existing
-      ? await prisma.workspacePersistenceOperation.update({ where: { id: existing.id }, data: { status: WorkspacePersistenceOperationStatus.PERSISTING, errorCode: null } })
-      : await prisma.workspacePersistenceOperation.create({ data: { tenantId: tenant.id, workspaceKey: input.workspaceKey, operationId: input.operationId, reason: input.reason, status: WorkspacePersistenceOperationStatus.PERSISTING } })
+    // Core can call begin twice for the same operation (retry, or two save paths racing). The check above is not
+    // atomic, so the loser of the race hits the (tenantId, operationId) unique constraint: treat that as the
+    // idempotent repeat it is instead of failing the whole publish with a 500.
+    let raced = false
+    let operation
+    if (existing) {
+      operation = await prisma.workspacePersistenceOperation.update({ where: { id: existing.id }, data: { status: WorkspacePersistenceOperationStatus.PERSISTING, errorCode: null } })
+    } else {
+      try {
+        operation = await prisma.workspacePersistenceOperation.create({ data: { tenantId: tenant.id, workspaceKey: input.workspaceKey, operationId: input.operationId, reason: input.reason, status: WorkspacePersistenceOperationStatus.PERSISTING } })
+      } catch (error) {
+        if ((error as { code?: string }).code !== 'P2002') throw error
+        raced = true
+        operation = await prisma.workspacePersistenceOperation.findUnique({ where: { tenantId_operationId: { tenantId: tenant.id, operationId: input.operationId } } })
+        if (!operation) throw error
+        if (operation.status === WorkspacePersistenceOperationStatus.SAFE_TO_DESTROY) return { operationId: input.operationId, status: operation.status, idempotent: true }
+      }
+    }
     await prisma.tenantApp.updateMany({ where: { tenantId: tenant.id }, data: { persistenceStatus: PublishPersistenceStatus.PENDING, workspaceStatus: PublishWorkspaceStatus.PERSISTING } })
-    return { operationId: operation.operationId, status: operation.status, idempotent: Boolean(existing) }
+    return { operationId: operation.operationId, status: operation.status, idempotent: Boolean(existing) || raced }
   }
 
   async persistenceTransition(input: { userId: string; workspaceKey: string; operationId: string; status: 'SOURCE_VERIFIED' | 'SNAPSHOT_VERIFIED' | 'SAFE_TO_DESTROY' | 'DEGRADED'; githubRevisions?: Record<string, string>; snapshotVersion?: string; manifestKey?: string; bundleKey?: string; bundleSha256?: string; errorCode?: string }) {

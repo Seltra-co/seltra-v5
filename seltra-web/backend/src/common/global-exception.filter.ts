@@ -69,6 +69,9 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       message = (exceptionResponse as { message: unknown }).message
     }
 
+    const retryAfter = (exception as { retryAfterSeconds?: unknown })?.retryAfterSeconds
+    if (typeof retryAfter === 'number' && retryAfter > 0) response.setHeader('Retry-After', String(Math.ceil(retryAfter)))
+
     response.status(status).json({
       statusCode: status,
       ...(typeof code === 'string' ? { code } : {}),

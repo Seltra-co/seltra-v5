@@ -903,6 +903,19 @@ type ProductRecord = {
   category?: string | null
   images?: { url: string; isPrimary: boolean }[]
   variants?: { id?: string; name: string; value: string }[]
+  slug?: string | null
+  sku?: string | null
+  compareAtPrice?: string | number | null
+  quantity?: number | null
+  trackInventory?: boolean
+  seoTitle?: string | null
+  seoDescription?: string | null
+  status?: 'draft' | 'active' | 'archived'
+  source?: 'ai_generated' | 'merchant' | 'imported' | 'synced'
+  manualFields?: string[]
+  version?: number
+  storefront?: 'live' | 'hidden'
+  lowStock?: boolean
 }
 
 const GHANA_TELCOS: PayoutOption[] = [
@@ -1885,9 +1898,13 @@ export default function DashboardPage() {
     const result = await apiFetch<{ slug?: string }>(`/api/v5/seltra/store/${encodeURIComponent(activeStore.id)}`, { method: 'PATCH', body: JSON.stringify({ slug: nextSlug }) })
     if (!result.data) throw new Error(result.error || 'That address is not available.')
     const saved = typeof result.data.slug === 'string' && result.data.slug ? result.data.slug : nextSlug
-    setStores((current) => current.map((store) => store.id !== activeStore.id ? store : { ...store, slug: saved }))
+    const storeUrl = `${saved}.seltra.co`
+    setStores((current) => current.map((store) => store.id !== activeStore.id ? store : { ...store, slug: saved, storeUrl }))
+    // The Publish panel reads the active store from StoreContext (a separate copy of the list entry): update it
+    // too, otherwise the saved address snaps back to the old name until the next reload.
+    storeContext.setActiveStore({ ...activeStore, slug: saved, storeUrl })
     return saved
-  }, [activeStore?.id])
+  }, [activeStore, storeContext.setActiveStore])
 
   const [user, setUser] = useState<{ id?: string; email: string; name: string; joinedAt?: string; plan?: 'free' | 'premium'; preferences?: Record<string, unknown> } | null>(null)
   const { setTheme: setDashboardTheme } = useTheme()
@@ -8648,25 +8665,42 @@ function ProductsTab({ activeStore }: { activeStore: StoreData | null }) {
   const [newProduct, setNewProduct] = useState({ name: '', price: '', description: '', category: '' })
   const [page, setPage] = useState(1)
   const [total, setTotal] = useState(0)
+  const [search, setSearch] = useState('')
+  const [debouncedSearch, setDebouncedSearch] = useState('')
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'draft' | 'archived'>('all')
+  const [saveError, setSaveError] = useState<string | null>(null)
   const pageSize = 9
 
   const storeId = storeIdOf(activeStore)
 
+  useEffect(() => {
+    const handle = window.setTimeout(() => { setDebouncedSearch(search.trim()); setPage(1) }, 300)
+    return () => window.clearTimeout(handle)
+  }, [search])
+
   const load = useCallback(async () => {
     if (!storeId) { setProducts([]); setTotal(0); return }
     setLoading(true)
-    const { data } = await apiFetch<Paginated<ProductRecord>>(`/api/v5/seltra/store/${encodeURIComponent(storeId)}/products?page=${page}&perPage=${pageSize}`)
+    const { data } = await apiFetch<Paginated<ProductRecord>>(`/api/v5/seltra/store/${encodeURIComponent(storeId)}/products?page=${page}&perPage=${pageSize}${debouncedSearch ? `&q=${encodeURIComponent(debouncedSearch)}` : ''}${statusFilter !== 'all' ? `&status=${statusFilter}` : ''}`)
     setLoading(false)
     setProducts(data?.data ?? [])
     setTotal(data?.total ?? 0)
-  }, [page, pageSize, storeId])
+  }, [page, pageSize, storeId, debouncedSearch, statusFilter])
 
   useEffect(() => { void load() }, [load])
   useEffect(() => { setPage(1) }, [activeStore])
 
   const startEdit = (p: ProductRecord) => {
     setEditingProduct(p)
+    setSaveError(null)
     setEditBuf({
+      sku: p.sku ?? '',
+      compareAtPrice: p.compareAtPrice ?? '',
+      status: p.status ?? 'active',
+      trackInventory: Boolean(p.trackInventory),
+      quantity: p.quantity ?? null,
+      seoTitle: p.seoTitle ?? '',
+      seoDescription: p.seoDescription ?? '',
       name: p.name,
       price: p.price,
       description: p.description ?? '',
@@ -8674,7 +8708,7 @@ function ProductsTab({ activeStore }: { activeStore: StoreData | null }) {
       variants: p.variants?.map((variant) => ({ id: variant.id, name: variant.name, value: variant.value })) ?? [],
     })
   }
-  const cancelEdit = () => { setEditingProduct(null); setEditBuf({}) }
+  const cancelEdit = () => { setEditingProduct(null); setEditBuf({}); setSaveError(null) }
 
   const saveEdit = async () => {
     if (!storeId || !editingProduct) return
@@ -8686,6 +8720,14 @@ function ProductsTab({ activeStore }: { activeStore: StoreData | null }) {
         price: String(editBuf.price),
         description: editBuf.description,
         category: editBuf.category,
+        sku: editBuf.sku ? String(editBuf.sku).trim() : null,
+        compareAtPrice: editBuf.compareAtPrice === '' || editBuf.compareAtPrice == null ? null : String(editBuf.compareAtPrice),
+        status: editBuf.status,
+        trackInventory: Boolean(editBuf.trackInventory),
+        quantity: editBuf.trackInventory ? (editBuf.quantity == null || Number.isNaN(Number(editBuf.quantity)) ? null : Number(editBuf.quantity)) : null,
+        seoTitle: editBuf.seoTitle ? String(editBuf.seoTitle) : null,
+        seoDescription: editBuf.seoDescription ? String(editBuf.seoDescription) : null,
+        expectedVersion: editingProduct.version,
         ...(editBuf.variants !== undefined && {
           variants: editBuf.variants
             .filter((variant) => variant.name?.trim() && variant.value?.trim())
@@ -8697,7 +8739,11 @@ function ProductsTab({ activeStore }: { activeStore: StoreData | null }) {
       }),
     })
     setSaving(false)
-    if (error || !data) { toast.error(error || 'Could not save product'); return }
+    if (error || !data) {
+      setSaveError(error || 'Could not save product')
+      if (/changed elsewhere/i.test(error ?? '')) void load()
+      return
+    }
     setProducts(prev => prev.map((p) => p.id === editingProduct.id ? data : p))
     setEditingProduct(null)
     toast.success('Product updated')
@@ -8757,7 +8803,7 @@ const uploadImage = async (productId: string, file: File) => {
     <div className="flex-1 overflow-y-auto">
       <div className="mx-auto max-w-6xl px-4 py-5 sm:px-5">
         <div className="mb-6 flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-          <PageHeader title="Products" subtitle="Your agent-generated product catalog. Edit inline or ask the agent." />
+          <PageHeader title="Products" subtitle="Your product catalog. Edit anything yourself; your changes are kept when the agent updates the store." />
           <Button size="sm" className={dashActionClass('h-12 w-full justify-center rounded-xl lg:h-8 lg:w-auto')} onClick={() => setAdding(true)} disabled={!storeId}>
             Add product <Plus className="h-4 w-4" />
           </Button>
@@ -8788,8 +8834,34 @@ const uploadImage = async (productId: string, file: File) => {
           </div>
         )}
 
+        <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center">
+          <input
+            type="search"
+            aria-label="Search products"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search by name, SKU or category"
+            className="h-10 w-full rounded-xl border border-border bg-background px-3 text-sm outline-none focus:ring-2 focus:ring-ring sm:max-w-xs"
+          />
+          <div role="group" aria-label="Filter by status" className="flex gap-1.5">
+            {(['all', 'active', 'draft', 'archived'] as const).map((value) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={statusFilter === value}
+                onClick={() => { setStatusFilter(value); setPage(1) }}
+                className={`h-10 rounded-xl border px-3 text-xs capitalize ${statusFilter === value ? 'border-primary bg-primary/10 text-primary' : 'border-border text-muted-foreground hover:text-foreground'}`}
+              >{value}</button>
+            ))}
+          </div>
+        </div>
+
         {loading ? (
           <div className="p-10 text-center text-sm text-muted-foreground">Loading products…</div>
+        ) : products.length === 0 && (debouncedSearch || statusFilter !== 'all') ? (
+          <DashPanel>
+            <EmptyArtwork size="page" icon={DASH_ICONS.product} text="No products match your search or filter" />
+          </DashPanel>
         ) : products.length === 0 ? (
           <DashPanel>
             <EmptyArtwork size="page" icon={DASH_ICONS.product} text="No products yet. Ask your agent to generate them" />
@@ -8818,6 +8890,13 @@ const uploadImage = async (productId: string, file: File) => {
                         <div className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">{product.category ?? 'catalog'}</div>
                       </div>
                       <span className="font-mono text-xs text-primary flex-shrink-0">{money(product.price, product.currency ?? 'GHS')}</span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5 text-[10px]">
+                      <span className={`rounded-full border px-2 py-0.5 ${product.status === 'active' || !product.status ? 'border-emerald-500/40 text-emerald-600' : 'border-border text-muted-foreground'}`}>
+                        {product.status === 'draft' ? 'Draft - hidden' : product.status === 'archived' ? 'Archived - hidden' : 'Live on store'}
+                      </span>
+                      {product.source === 'ai_generated' && <span className="rounded-full border border-border px-2 py-0.5 text-muted-foreground">{product.manualFields?.length ? 'AI - edited by you' : 'AI generated'}</span>}
+                      {product.trackInventory && <span className={`rounded-full border px-2 py-0.5 ${product.quantity === 0 ? 'border-destructive/50 text-destructive' : product.lowStock ? 'border-amber-500/50 text-amber-600' : 'border-border text-muted-foreground'}`}>{product.quantity === 0 ? 'Out of stock' : `${product.quantity ?? 0} in stock`}</span>}
                     </div>
                     <div className="flex gap-1.5 mt-auto pt-2">
                       <Button size="sm" variant="outline" className="rounded-full h-7 text-xs px-3 flex-1" onClick={() => startEdit(product)}>Edit</Button>
@@ -8913,6 +8992,51 @@ const uploadImage = async (productId: string, file: File) => {
                     </label>
                   </div>
                 </div>
+
+                <div className="mt-6 grid gap-4 rounded-3xl border border-border bg-background/80 p-5 sm:grid-cols-2">
+                  <label className="grid gap-2 text-sm">
+                    <span className="font-medium">Status</span>
+                    <select
+                      value={editBuf.status ?? 'active'}
+                      onChange={(e) => setEditBuf((b) => ({ ...b, status: e.target.value as ProductRecord['status'] }))}
+                      className="h-11 rounded-2xl border border-border bg-background px-3 text-sm outline-none focus:ring-2 focus:ring-ring"
+                    >
+                      <option value="active">Active (visible on your store)</option>
+                      <option value="draft">Draft (hidden)</option>
+                      <option value="archived">Archived (hidden)</option>
+                    </select>
+                  </label>
+                  <label className="grid gap-2 text-sm">
+                    <span className="font-medium">SKU</span>
+                    <input value={String(editBuf.sku ?? '')} onChange={(e) => setEditBuf((b) => ({ ...b, sku: e.target.value }))} className="h-11 rounded-2xl border border-border bg-background px-4 text-sm outline-none focus:ring-2 focus:ring-ring" />
+                  </label>
+                  <label className="grid gap-2 text-sm">
+                    <span className="font-medium">Compare-at price (optional)</span>
+                    <input type="number" step="0.01" min="0" value={editBuf.compareAtPrice ?? ''} onChange={(e) => setEditBuf((b) => ({ ...b, compareAtPrice: e.target.value }))} className="h-11 rounded-2xl border border-border bg-background px-4 text-sm outline-none focus:ring-2 focus:ring-ring" />
+                  </label>
+                  <div className="grid gap-2 text-sm">
+                    <label className="flex items-center gap-2 font-medium">
+                      <input type="checkbox" checked={Boolean(editBuf.trackInventory)} onChange={(e) => setEditBuf((b) => ({ ...b, trackInventory: e.target.checked, quantity: e.target.checked ? (b.quantity ?? 0) : null }))} />
+                      Track inventory
+                    </label>
+                    <input
+                      type="number" min="0" step="1" aria-label="Stock quantity" disabled={!editBuf.trackInventory}
+                      value={editBuf.trackInventory ? (editBuf.quantity ?? '') : ''}
+                      onChange={(e) => setEditBuf((b) => ({ ...b, quantity: e.target.value === '' ? null : Number(e.target.value) }))}
+                      className="h-11 rounded-2xl border border-border bg-background px-4 text-sm outline-none focus:ring-2 focus:ring-ring disabled:opacity-50"
+                    />
+                  </div>
+                  <label className="grid gap-2 text-sm sm:col-span-2">
+                    <span className="font-medium">SEO title <span className="font-normal text-muted-foreground">({String(editBuf.seoTitle ?? '').length}/70)</span></span>
+                    <input maxLength={70} value={String(editBuf.seoTitle ?? '')} onChange={(e) => setEditBuf((b) => ({ ...b, seoTitle: e.target.value }))} className="h-11 rounded-2xl border border-border bg-background px-4 text-sm outline-none focus:ring-2 focus:ring-ring" />
+                  </label>
+                  <label className="grid gap-2 text-sm sm:col-span-2">
+                    <span className="font-medium">SEO description <span className="font-normal text-muted-foreground">({String(editBuf.seoDescription ?? '').length}/160)</span></span>
+                    <textarea rows={2} maxLength={160} value={String(editBuf.seoDescription ?? '')} onChange={(e) => setEditBuf((b) => ({ ...b, seoDescription: e.target.value }))} className="resize-none rounded-2xl border border-border bg-background px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-ring" />
+                  </label>
+                </div>
+
+                {saveError && <p role="alert" className="mt-4 rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive">{saveError}</p>}
 
                 {editBuf.variants?.length ? (
                   <div className="mt-6 rounded-3xl border border-border bg-background/80 p-5">
@@ -9562,6 +9686,24 @@ function storeConnectors(store: StoreData | null): StoreConnector[] {
         else if (database && typeof database === 'object') add(database, scope, 'Database')
       }
     }
+  }
+  // Seltra project services: shown only for what each app's capability manifest actually requires.
+  for (const app of store.apps ?? []) {
+    const scope = String(app.coreAppId)
+    const record = app as unknown as { capabilities?: unknown; blueprint?: { capabilities?: unknown } | null }
+    const caps = (record.capabilities ?? record.blueprint?.capabilities) as {
+      data?: { required?: boolean }
+      authentication?: { required?: boolean }
+      storage?: { fileStorageRequired?: boolean }
+      commerce?: { required?: boolean; orders?: boolean }
+      email?: { required?: boolean }
+    } | undefined
+    if (!caps || typeof caps !== 'object') continue
+    if (caps.data?.required || caps.authentication?.required || caps.storage?.fileStorageRequired) add({ name: 'Neon', type: 'Database' }, scope)
+    if (caps.authentication?.required) add({ name: 'Seltra Auth', type: 'Authentication' }, scope)
+    if (caps.commerce?.required && caps.commerce.orders !== false) add({ name: 'Moolre', type: 'Payment' }, scope)
+    if (caps.email?.required) add({ name: 'Resend', type: 'Email' }, scope)
+    if (caps.storage?.fileStorageRequired) add({ name: 'Cloudflare R2', type: 'Storage' }, scope)
   }
   return [...connectors.values()]
 }

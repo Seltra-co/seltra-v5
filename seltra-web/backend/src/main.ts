@@ -92,6 +92,8 @@ async function bootstrap() {
   app.useGlobalPipes(new ValidationPipe({ transform: true, whitelist: true, forbidNonWhitelisted: true }))
 
   //Raise JSON + raw body limits to handle base64 image uploads
+  // File uploads arrive as raw bytes (validated server-side by magic number); scoped to that one route.
+  app.use('/api/v5/app-services/v1/files', bodyParser.raw({ type: () => true, limit: `${(Number(process.env.APP_UPLOAD_MAX_MB) || 10) + 1}mb` }))
   app.use(bodyParser.json({ limit: `${process.env.SELTRA_ENGINE_MAX_BODY_MB || 20}mb` }))
   app.use(bodyParser.urlencoded({ limit: '15mb', extended: true }))
 
@@ -131,10 +133,14 @@ async function bootstrap() {
 
   app.enableCors((req, callback) => {
     const isPublicStorefrontRoute = req.path.startsWith('/api/v5/storefront/')
+    // Generated apps call the project-services API from arbitrary Vercel/preview origins with NO cookies. The
+    // controller enforces the per-project origin allowlist on the actual request, so CORS here just reflects.
+    const isAppServicesRoute = req.path.startsWith('/api/v5/app-services/')
     callback(null, {
       origin: (origin, originCallback) => {
         // Requests with no Origin header (server-to-server, curl, Postman, webhooks) — allow
         if (!origin) return originCallback(null, true)
+        if (isAppServicesRoute) return originCallback(null, true)
 
         const isAllowed =
           STATIC_ALLOWED_ORIGINS.has(origin) ||
@@ -158,11 +164,13 @@ async function bootstrap() {
         'x-internal-api-key',
         'x-ops-actor',
         'Idempotency-Key',
+        'If-Match',
+        'X-Seltra-App-Key',
         'Last-Event-ID',
         'X-Request-ID',
         'X-Dyad-Request-Id',
       ],
-      credentials: !isPublicStorefrontRoute,
+      credentials: !isPublicStorefrontRoute && !isAppServicesRoute,
     })
   })
 

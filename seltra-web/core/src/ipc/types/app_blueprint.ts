@@ -30,6 +30,88 @@ export const AppBlueprintVisualSchema = z.object({
 
 export type AppBlueprintVisual = z.infer<typeof AppBlueprintVisualSchema>;
 
+/**
+ * Seltra project capability declaration, decided at planning time (before any code is written). The backend
+ * re-validates and cross-checks it, so this shape is intentionally permissive about unknown future fields.
+ */
+export const AppBlueprintCapabilitiesSchema = z.object({
+  applicationType: z.enum([
+    "static",
+    "dynamic",
+    "data_driven",
+    "authenticated",
+    "commerce",
+    "marketplace",
+    "full_stack",
+  ]),
+  data: z.object({
+    required: z.boolean(),
+    purpose: z.array(z.string()).max(8).optional(),
+    collections: z
+      .array(
+        z.object({
+          name: z.string(),
+          access: z.enum(["public_create", "public_read", "owner", "admin"]),
+          fields: z
+            .record(z.string(), z.enum(["string", "number", "boolean", "date", "json"]))
+            .optional(),
+        }),
+      )
+      .max(24)
+      .optional(),
+  }),
+  authentication: z.object({
+    required: z.boolean(),
+    methods: z.array(z.enum(["email_password", "magic_link", "oauth"])).optional(),
+    roles: z.array(z.string()).max(8).optional(),
+  }),
+  storage: z.object({
+    fileStorageRequired: z.boolean(),
+    categories: z.array(z.string()).max(8).optional(),
+  }),
+  commerce: z
+    .object({
+      required: z.boolean(),
+      catalog: z.boolean().optional(),
+      orders: z.boolean().optional(),
+      customerAccounts: z.boolean().optional(),
+    })
+    .optional(),
+  email: z
+    .object({ required: z.boolean(), purposes: z.array(z.string()).optional() })
+    .optional(),
+  integrations: z.array(z.string()).max(12).optional(),
+  confidence: z.enum(["high", "medium", "low"]).optional(),
+  clarification: z.string().optional(),
+});
+
+export type AppBlueprintCapabilities = z.infer<
+  typeof AppBlueprintCapabilitiesSchema
+>;
+
+/** Structured starter catalog for commerce apps. Persisted by Seltra into the merchant's canonical Products. */
+export const AppBlueprintCatalogSchema = z.object({
+  products: z
+    .array(
+      z.object({
+        name: z.string(),
+        description: z.string().optional(),
+        price: z.union([z.string(), z.number()]),
+        currency: z.string().optional(),
+        category: z.string().optional(),
+        sku: z.string().optional(),
+        tags: z.array(z.string()).optional(),
+        images: z
+          .array(z.object({ url: z.string(), alt: z.string().optional() }))
+          .optional(),
+        variants: z
+          .array(z.object({ name: z.string(), value: z.string() }))
+          .optional(),
+      }),
+    )
+    .max(60),
+});
+
 export const AppBlueprintDataSchema = z.object({
   appName: z.string(),
   userPrompt: z.string(),
@@ -41,6 +123,10 @@ export const AppBlueprintDataSchema = z.object({
   visuals: z.array(AppBlueprintVisualSchema).optional().default([]),
   /** How big the app is, decided by the planner; sizes the build turn (see build_sizing.ts). */
   complexity: z.enum(["trivial", "standard", "full"]).optional(),
+  /** What the app needs (database, auth, files, commerce), declared before the build. */
+  capabilities: AppBlueprintCapabilitiesSchema.optional(),
+  /** Starter catalog for commerce apps (becomes the merchant's editable Products). */
+  catalog: AppBlueprintCatalogSchema.optional(),
 });
 
 export type AppBlueprintData = z.infer<typeof AppBlueprintDataSchema>;

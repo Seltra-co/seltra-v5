@@ -13,6 +13,7 @@ import { RunController } from '../build/run.controller'
 import { ProjectController } from '../build/project.controller'
 import { CreditsService } from '../credits/credits.service'
 import { WorkspaceCleanupService } from './workspace-cleanup.service'
+import { ProductsService } from './products.service'
 
 @Module({
   imports: [
@@ -22,7 +23,7 @@ import { WorkspaceCleanupService } from './workspace-cleanup.service'
     }),
   ],
   controllers: [StoreController, ProductsController, CloudinaryController, StoreImageController, RunController, ProjectController],
-  providers: [StoreService, BuildEventsService, TenantEventsService, StoreImageService, RunService, CreditsService, WorkspaceCleanupService],
-  exports: [StoreService, StoreImageService, CreditsService, RunService],
+  providers: [StoreService, BuildEventsService, TenantEventsService, StoreImageService, RunService, CreditsService, WorkspaceCleanupService, ProductsService],
+  exports: [StoreService, StoreImageService, CreditsService, RunService, ProductsService],
 })
 export class StoreModule {}

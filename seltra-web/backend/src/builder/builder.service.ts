@@ -2,6 +2,7 @@
 import { ForbiddenException, HttpException, Injectable, Logger, NotFoundException, UnauthorizedException } from '@nestjs/common'
 import { JwtService } from '@nestjs/jwt'
 import { Cron } from '@nestjs/schedule'
+import { Optional } from '@nestjs/common'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { prisma } from '../db'
 import { Prisma } from '@prisma/client'
@@ -13,6 +14,9 @@ import type { ModelRole } from '../ai/model-router'
 import { provisionEngineKey } from '../engine/engine-key'
 import { deterministicPromptIntent, resolvePromptIntent } from './prompt-intent'
 import { sourceStockImage } from './stock-image'
+import { ProjectServicesService } from '../project-services/project-services.service'
+import { ProductsService } from '../store/products.service'
+import { blueprintClassifierText } from '../project-services/capabilities'
 
 function workspaceFileMime(filePath: string) {
   const extension = filePath.toLowerCase().split('.').pop()
@@ -53,7 +57,7 @@ export class BuilderService {
   private readonly tenantLookupCache = new Map<string, { expiresAt: number; value: TenantSessionLookup }>()
   private wsTicketIssuedCount = 0
   private wsTicketFailureCount = 0
-  constructor(private readonly jwt: JwtService, private readonly credits: CreditsService) {}
+  constructor(private readonly jwt: JwtService, private readonly credits: CreditsService, @Optional() private readonly projectServices?: ProjectServicesService, @Optional() private readonly products?: ProductsService) {}
 
   private coreSecret() {
     const secret = process.env.CORE_TOKEN_SECRET
@@ -360,7 +364,44 @@ export class BuilderService {
       }
       return savedApp
     }, { maxWait: 10_000, timeout: 20_000 })
+    if (input.blueprint && this.projectServices) this.syncProjectCapabilities(app.id, input.blueprint, Boolean(input.approved))
+    else if (canonicalPreviewUrl && this.projectServices) void this.projectServices.addOriginsForApp(app.id).catch(() => undefined)
+    if (input.blueprint && this.products && input.approved) this.syncBlueprintCatalog(input.tenantId, input.blueprint)
     return app
+  }
+
+  /**
+   * Declares (and, once the merchant approved the plan, provisions) project services. Deliberately off the request
+   * path: provisioning is idempotent, records its own status on the app, and a failure must never fail a build sync.
+   */
+  private syncProjectCapabilities(tenantAppId: string, blueprint: Record<string, unknown>, approved: boolean) {
+    const services = this.projectServices!
+    void (async () => {
+      try {
+        const capabilities = await services.declare(tenantAppId, { prompt: blueprintClassifierText(blueprint), plannerManifest: blueprint.capabilities })
+        if (approved) await services.provision(tenantAppId, { planApproved: true })
+        else if (capabilities.confidence !== 'low') await services.provision(tenantAppId, { planApproved: false })
+      } catch (error) {
+        this.logger.warn(JSON.stringify({ event: 'project_capability_sync_failed', tenantAppId, errorName: error instanceof Error ? error.name : 'unknown' }))
+      }
+    })()
+  }
+
+  /** Persists the plan's structured catalog into the canonical product service (idempotent; merchant edits are protected). */
+  private syncBlueprintCatalog(tenantId: string, blueprint: Record<string, unknown>) {
+    const catalog = blueprint.catalog
+    const items = catalog && typeof catalog === 'object' && !Array.isArray(catalog) ? (catalog as { products?: unknown }).products : undefined
+    if (!Array.isArray(items) || !items.length) return
+    void (async () => {
+      try {
+        const tenant = await prisma.tenant.findUnique({ where: { id: tenantId }, select: { id: true, ownerId: true } })
+        if (!tenant) return
+        const result = await this.products!.upsertGenerated(tenant, items)
+        this.logger.log(JSON.stringify({ event: 'blueprint_catalog_synced', tenantId, ...result, protectedChanges: result.protectedChanges.length, rejected: result.rejected.length }))
+      } catch (error) {
+        this.logger.warn(JSON.stringify({ event: 'blueprint_catalog_sync_failed', tenantId, errorName: error instanceof Error ? error.name : 'unknown' }))
+      }
+    })()
   }
 
   async retryAsset(authorization: string | undefined, tenantId: string, appIdValue: string, slot: string, prompt: string) {

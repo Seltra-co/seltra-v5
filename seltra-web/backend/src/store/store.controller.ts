@@ -3,6 +3,20 @@ import { BadRequestException, Body, Controller, Delete, Get, Headers, HttpCode, 
 import { StoreService } from './store.service'
 import { BuildEventsService } from './build-events.service'
 import { planFromPrompt } from '../ai/agents/business-planner.agent'
+import { Type } from 'class-transformer'
+import { ArrayMaxSize, IsArray, IsNumber, IsOptional, IsString, MaxLength, ValidateIf, ValidateNested } from 'class-validator'
+
+// The global ValidationPipe runs with whitelist + forbidNonWhitelisted, which rejects every property of a DTO that
+// carries no validation metadata. Every accepted field must therefore be declared here with a decorator.
+class DeliveryTierDto {
+  @IsString() @MaxLength(80) id!: string
+  @IsString() @MaxLength(120) label!: string
+  @IsString() @MaxLength(500) description!: string
+  @IsNumber() priceFrom!: number
+  @IsString() @MaxLength(8) currency!: string
+  @IsOptional() @IsArray() @ArrayMaxSize(100) @IsString({ each: true }) @MaxLength(120, { each: true }) areas?: string[]
+  @IsOptional() @IsString() @MaxLength(120) etaLabel?: string
+}
 
 class PlannerAnswersDto {
   fulfillment_mode?: string
@@ -22,53 +36,68 @@ class CreateStoreDto {
 }
 
 class UpdateStoreDto {
+  @IsOptional() @IsString() @MaxLength(120)
   name?: string
+  /** Subdomain rename (the dashboard's Publish panel). Format and uniqueness are checked in StoreService.update. */
+  @IsOptional() @IsString() @MaxLength(63)
+  slug?: string
+  @IsOptional() @IsString() @MaxLength(120)
   businessType?: string
+  @IsOptional() @IsString() @MaxLength(500)
   targetAudience?: string
+  @IsOptional() @IsString() @MaxLength(80)
   region?: string
+  @IsOptional() @IsString() @MaxLength(80)
   country?: string
+  @IsOptional() @IsString() @MaxLength(40)
   language?: string
+  @IsOptional() @IsArray() @ArrayMaxSize(100) @IsString({ each: true }) @MaxLength(160, { each: true })
   dismissedAnnouncements?: string[]
+  @IsOptional() @IsArray() @ArrayMaxSize(100) @IsString({ each: true }) @MaxLength(160, { each: true })
   disabledConnectors?: string[]
+  @IsOptional() @IsString() @MaxLength(60)
   payoutMethod?: string
+  @IsOptional() @IsString() @MaxLength(120)
   payoutProvider?: string
+  @IsOptional() @IsString() @MaxLength(60)
   payoutProviderCode?: string
+  @IsOptional() @IsString() @MaxLength(120)
   payoutAccount?: string
+  @IsOptional() @IsString() @MaxLength(40)
   fulfillmentMode?: string
+  @IsOptional() @IsString() @MaxLength(60)
   contactPhone?: string
+  @IsOptional() @IsString() @MaxLength(500)
   pickupAddress?: string
+  @IsOptional() @IsString() @MaxLength(1000)
   pickupInstructions?: string
+  @IsOptional() @IsString() @MaxLength(200)
   deliveryDays?: string
+  @IsOptional() @IsString() @MaxLength(200)
   deliveryEstimate?: string
+  @IsOptional() @IsString() @MaxLength(500)
   deliveryFeeNote?: string
-  deliveryTiers?: Array<{
-    id: string
-    label: string
-    description: string
-    priceFrom: number
-    currency: string
-    areas?: string[]
-    etaLabel?: string
-  }> | null
+  @ValidateIf((_, value) => value !== undefined && value !== null) @IsArray() @ArrayMaxSize(50) @ValidateNested({ each: true }) @Type(() => DeliveryTierDto)
+  deliveryTiers?: DeliveryTierDto[] | null
 }
 
 class UpdateFulfillmentDto {
+  @IsOptional() @IsString() @MaxLength(40)
   fulfillmentMode?: string
+  @IsOptional() @IsString() @MaxLength(60)
   contactPhone?: string
+  @IsOptional() @IsString() @MaxLength(500)
   pickupAddress?: string
+  @IsOptional() @IsString() @MaxLength(1000)
   pickupInstructions?: string
+  @IsOptional() @IsString() @MaxLength(200)
   deliveryDays?: string
+  @IsOptional() @IsString() @MaxLength(200)
   deliveryEstimate?: string
+  @IsOptional() @IsString() @MaxLength(500)
   deliveryFeeNote?: string
-  deliveryTiers?: Array<{
-    id: string
-    label: string
-    description: string
-    priceFrom: number
-    currency: string
-    areas?: string[]
-    etaLabel?: string
-  }> | null
+  @ValidateIf((_, value) => value !== undefined && value !== null) @IsArray() @ArrayMaxSize(50) @ValidateNested({ each: true }) @Type(() => DeliveryTierDto)
+  deliveryTiers?: DeliveryTierDto[] | null
 }
 
 @Controller('seltra/store')

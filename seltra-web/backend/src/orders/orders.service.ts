@@ -5,6 +5,7 @@ import { createHmac } from 'crypto'
 import { prisma } from '../db'
 import { TenantEventsService } from '../internal-ops/events/tenant-events.service'
 import { OrderAgentService } from './order-agent.service'
+import { decrementStock } from '../store/products.service'
 
 interface VerifyOrderPayload {
   reference: string
@@ -138,6 +139,7 @@ export class OrdersService {
           })) as object,
         },
       })
+      await decrementStock(order.tenantId, payload.cart.map((item) => ({ productId: item.product.id, quantity: item.quantity })))
       void this.tenantEvents.recordForTenant(order.tenantId, 'order_placed', {
         orderId: order.id,
         reference: payload.reference,

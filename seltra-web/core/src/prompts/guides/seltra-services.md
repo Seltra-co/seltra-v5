@@ -1,0 +1,233 @@
+## Seltra Project Services (database, accounts, files for this app)
+
+Seltra runs the backend for every app it generates. **Never** use Supabase, Neon, Firebase, Clerk, Auth0, NextAuth, Stripe, Paystack or any other external database/auth/payment provider, and never call `add_integration`. Never hand-roll password handling, sessions or SQL in the browser.
+
+Only implement what the approved blueprint's `capabilities` declare:
+
+| Declared | What to build |
+| --- | --- |
+| `applicationType: "static"` (no data, no auth) | A plain front-end. **No** SDK, env vars, login UI or fake persistence. |
+| `data.required` with collections | Use `collection(name)` below. Every collection must be declared in the blueprint with an `access` mode. |
+| `authentication.required` | Use `auth` below plus protected routes. Offer only the `methods` declared (`email_password`, `magic_link`, `oauth`). |
+| `storage.fileStorageRequired` | Use `files` below, only with the declared `storage.categories`. |
+| `commerce.required` | Products, cart and checkout come from the Seltra storefront API (see the commerce section). No database or login unless customer accounts were declared. |
+
+### Access modes (decided by the blueprint, enforced by Seltra's servers)
+- `public_create`: visitors may submit (contact form, waitlist). They can never read the data back; the merchant reviews it in their dashboard. Do **not** build a UI that lists these records.
+- `public_read`: anyone may read; only the merchant writes.
+- `owner`: signed-in users create/read/update/delete **only their own** records.
+- `admin`: only users with the `admin` role.
+- File categories: private by default (owner only). A category whose name starts with `public_` (e.g. `public_avatars`) can be shown to anyone.
+
+### Client: create `src/lib/seltra.ts` exactly like this
+`VITE_SELTRA_SERVICES_URL` (and, once published, `VITE_SELTRA_APP_KEY`) are injected by Seltra. They are public identifiers, not secrets. In the editor preview the app key is fetched automatically from the services `bootstrap` endpoint; if the service is unreachable or still being set up, every screen that needs it must show a clear, friendly "setting up" state instead of failing silently or faking data (use `servicesStatus()`).
+
+```ts
+const BASE = import.meta.env.VITE_SELTRA_SERVICES_URL as string | undefined;
+let KEY = import.meta.env.VITE_SELTRA_APP_KEY as string | undefined;
+const STORAGE_KEY = "seltra.session";
+
+export class SeltraError extends Error {
+  constructor(public code: string, message: string, public status: number) {
+    super(message);
+  }
+}
+
+type Session = { token: string; expiresAt: string };
+export type AppUser = { id: string; email: string; name: string | null; role: string; emailVerified: boolean; createdAt: string };
+export type RecordView<T = Record<string, unknown>> = { id: string; data: T; version: number; createdAt: string; updatedAt: string };
+export type FileView = { id: string; category: string; name: string; contentType: string; size: number; createdAt: string; public: boolean };
+type Boot = { providers: string[]; methods: string[]; storageCategories: string[] };
+let boot: Boot | null = null;
+let bootPromise: Promise<void> | null = null;
+
+function readSession(): Session | null {
+  try {
+    const raw = sessionStorage.getItem(STORAGE_KEY);
+    const s = raw ? (JSON.parse(raw) as Session) : null;
+    return s && new Date(s.expiresAt).getTime() > Date.now() ? s : null;
+  } catch {
+    return null;
+  }
+}
+const saveSession = (s: Session | null) => {
+  try {
+    if (s) sessionStorage.setItem(STORAGE_KEY, JSON.stringify(s));
+    else sessionStorage.removeItem(STORAGE_KEY);
+  } catch {
+    /* storage unavailable: the session lasts for this page view only */
+  }
+};
+
+/** Preview: the key is not a build variable, so ask Seltra for it once (cached). Published apps already have it. */
+async function ensureKey(): Promise<void> {
+  if (KEY) return;
+  if (!BASE) throw new SeltraError("NOT_CONFIGURED", "This feature is not available here.", 0);
+  bootPromise ??= (async () => {
+    const res = await fetch(`${BASE}/bootstrap`).catch(() => null);
+    if (!res || !res.ok) {
+      bootPromise = null; // allow a retry while Seltra finishes setting the project up
+      throw new SeltraError("SETTING_UP", "Your app's services are still being set up. Try again in a moment.", res?.status ?? 0);
+    }
+    const body = await res.json();
+    KEY = body.key;
+    boot = { providers: body.providers ?? [], methods: body.methods ?? [], storageCategories: body.storageCategories ?? [] };
+  })();
+  await bootPromise;
+}
+
+/** "ready" | "setting_up" | "unavailable": use it to render the right empty state. */
+export async function servicesStatus(): Promise<"ready" | "setting_up" | "unavailable"> {
+  if (!BASE) return "unavailable";
+  try {
+    await ensureKey();
+    return "ready";
+  } catch (e) {
+    return e instanceof SeltraError && e.code === "SETTING_UP" ? "setting_up" : "unavailable";
+  }
+}
+
+async function call<T>(path: string, init: (RequestInit & { auth?: boolean; raw?: boolean }) = {}): Promise<T> {
+  await ensureKey();
+  const headers: Record<string, string> = { "X-Seltra-App-Key": KEY!, ...(init.body && !init.raw ? { "Content-Type": "application/json" } : {}) };
+  const session = readSession();
+  if (init.auth !== false && session) headers.Authorization = `Bearer ${session.token}`;
+  let res: Response;
+  try {
+    res = await fetch(`${BASE}${path}`, { ...init, headers: { ...headers, ...(init.headers as Record<string, string>) } });
+  } catch {
+    throw new SeltraError("NETWORK", "Could not reach the service. Check your connection and try again.", 0);
+  }
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    if (res.status === 401 && body.code === "SESSION_EXPIRED") saveSession(null);
+    throw new SeltraError(body.code ?? "ERROR", body.message ?? "Something went wrong.", res.status);
+  }
+  return body as T;
+}
+const post = <T>(path: string, body?: unknown, auth = false) => call<T>(path, { method: "POST", body: body === undefined ? undefined : JSON.stringify(body), auth });
+
+export const auth = {
+  async register(input: { email: string; password: string; name?: string }) {
+    const r = await post<{ user: AppUser; session: Session }>("/auth/register", input);
+    saveSession(r.session);
+    return r.user;
+  },
+  async login(input: { email: string; password: string }) {
+    const r = await post<{ user: AppUser; session: Session }>("/auth/login", input);
+    saveSession(r.session);
+    return r.user;
+  },
+  async logout() {
+    try { await call("/auth/logout", { method: "POST" }); } finally { saveSession(null); }
+  },
+  async me(): Promise<AppUser | null> {
+    if (!readSession()) return null;
+    try { return (await call<{ user: AppUser }>("/auth/me")).user; } catch (e) {
+      if (e instanceof SeltraError && e.status === 401) { saveSession(null); return null; }
+      throw e;
+    }
+  },
+  isSignedIn: () => readSession() !== null,
+  /** Emails a confirmation link to the signed-in user. */
+  sendVerificationEmail: () => post<{ ok: true }>("/auth/verify/request", undefined, true),
+  /** Always resolves ok (never reveals whether the address has an account). */
+  forgotPassword: (email: string) => post<{ ok: true }>("/auth/password/forgot", { email }),
+  /** `token` comes from the emailed link (see handleAuthRedirect). */
+  resetPassword: (token: string, password: string) => post<{ ok: true }>("/auth/password/reset", { token, password }),
+  /** Only when `magic_link` is declared. Creates the account on first use. */
+  sendMagicLink: (email: string) => post<{ ok: true }>("/auth/magic/request", { email }),
+  /** Only when `oauth` is declared. Redirects the browser to Google; call handleAuthRedirect() on return. */
+  async signInWithGoogle() {
+    const { url } = await post<{ url: string }>("/auth/oauth/google/start");
+    window.location.assign(url);
+  },
+};
+
+export type AuthRedirectResult =
+  | { action: "none" }
+  | { action: "verified"; user: AppUser }
+  | { action: "reset"; token: string } // show a "choose a new password" form, then auth.resetPassword(token, ...)
+  | { action: "signed_in"; user: AppUser }
+  | { action: "error"; code: string; message: string };
+
+/**
+ * Call once on app load. Handles the links Seltra emails (verify / reset / magic) and the Google return trip,
+ * then removes the one-time parameters from the address bar so a refresh cannot replay them.
+ */
+export async function handleAuthRedirect(): Promise<AuthRedirectResult> {
+  const url = new URL(window.location.href);
+  const action = url.searchParams.get("seltra_action");
+  if (!action) return { action: "none" };
+  const token = url.searchParams.get("seltra_token") ?? "";
+  const code = url.searchParams.get("seltra_code") ?? "";
+  const err = url.searchParams.get("seltra_error");
+  for (const k of ["seltra_action", "seltra_token", "seltra_code", "seltra_error"]) url.searchParams.delete(k);
+  window.history.replaceState({}, "", url.pathname + (url.search || "") + url.hash);
+  try {
+    if (err) throw new SeltraError(err, "Sign-in did not complete. Please try again.", 0);
+    if (action === "reset") return { action: "reset", token };
+    if (action === "verify") return { action: "verified", user: (await post<{ user: AppUser }>("/auth/verify/confirm", { token })).user };
+    if (action === "magic" || action === "oauth") {
+      const r = action === "magic" ? await post<{ user: AppUser; session: Session }>("/auth/magic/confirm", { token }) : await post<{ user: AppUser; session: Session }>("/auth/oauth/exchange", { code });
+      saveSession(r.session);
+      return { action: "signed_in", user: r.user };
+    }
+    return { action: "none" };
+  } catch (e) {
+    const se = e instanceof SeltraError ? e : new SeltraError("ERROR", "Something went wrong.", 0);
+    return { action: "error", code: se.code, message: se.message };
+  }
+}
+
+export function collection<T = Record<string, unknown>>(name: string) {
+  const base = `/collections/${encodeURIComponent(name)}/records`;
+  return {
+    list: (opts: { limit?: number; cursor?: string; where?: Record<string, string> } = {}) => {
+      const q = new URLSearchParams();
+      if (opts.limit) q.set("limit", String(opts.limit));
+      if (opts.cursor) q.set("cursor", opts.cursor);
+      for (const [k, v] of Object.entries(opts.where ?? {})) q.set(k, v);
+      return call<{ data: RecordView<T>[]; nextCursor: string | null }>(`${base}${q.size ? `?${q}` : ""}`);
+    },
+    create: (data: T) => call<RecordView<T>>(base, { method: "POST", body: JSON.stringify(data) }),
+    get: (id: string) => call<RecordView<T>>(`${base}/${id}`),
+    /** Pass the version you loaded; a 409 VERSION_CONFLICT means someone else changed it: reload, then retry. */
+    update: (id: string, data: T, version?: number) =>
+      call<RecordView<T>>(`${base}/${id}`, { method: "PATCH", body: JSON.stringify(data), headers: version ? { "If-Match": String(version) } : {} }),
+    remove: (id: string) => call<{ deleted: true }>(`${base}/${id}`, { method: "DELETE" }),
+  };
+}
+
+/** File uploads (stored in Seltra's object storage). PNG, JPEG, GIF, WebP, PDF, TXT, CSV up to 10MB. */
+export const files = {
+  /** Requires a signed-in user and a category declared in the blueprint. */
+  upload: (category: string, file: File) =>
+    call<FileView>(`/files?category=${encodeURIComponent(category)}&name=${encodeURIComponent(file.name)}`, { method: "POST", body: file, raw: true, headers: { "Content-Type": file.type || "application/octet-stream" } }),
+  list: (category?: string) => call<{ data: FileView[] }>(`/files${category ? `?category=${encodeURIComponent(category)}` : ""}`),
+  /** Short-lived signed URL (5 minutes): use it straight in <img src> or <a href>, and re-request when it expires. */
+  url: (id: string) => call<{ url: string; expiresInSeconds: number; file: FileView }>(`/files/${id}/url`),
+  remove: (id: string) => call<{ deleted: true }>(`/files/${id}`, { method: "DELETE" }),
+};
+```
+
+### Rules
+1. Auth state lives in one React context/provider that calls `handleAuthRedirect()` then `auth.me()` on load. Protected routes redirect to sign-in when there is no user; **never** rely on hiding UI as security: the servers enforce access.
+2. Build only the auth screens the declared methods need. With `email_password`: sign-up, sign-in, "Forgot password?" (always show the same neutral confirmation: "If an account exists, we emailed a link"), a reset form for the `reset` redirect, and a "Verify your email" banner with a resend button for `!user.emailVerified`. With `magic_link`: an email field and "Email me a sign-in link". With `oauth`: a "Continue with Google" button.
+3. Forms: label every input, show server error messages (`SeltraError.message` is safe to display), disable submit while pending, show success states, validate email format and 8+ character passwords.
+4. Handle `SETTING_UP`, `NOT_CONFIGURED`, `NETWORK`, `RATE_LIMITED`, `INVALID_CREDENTIALS`, `EMAIL_IN_USE`, `INVALID_TOKEN`, `FILE_TOO_LARGE`, `UNSUPPORTED_TYPE`, `QUOTA_EXCEEDED` and `VERSION_CONFLICT` with helpful copy.
+5. Uploads: show a progress/pending state, a preview, and the allowed types and size. Never build your own storage or put a storage key in the app.
+6. Never store passwords, never put anything secret in `VITE_*` variables, never log tokens.
+7. Do not invent data to make an empty state look full. Seed content must be clearly labelled sample content.
+
+### Commerce (when `commerce.required`)
+Seltra serves the merchant's real catalog. Fetch it at runtime so merchant edits appear without a rebuild, and keep your seed array only as a loading/offline fallback:
+
+```ts
+const API = import.meta.env.VITE_SELTRA_API_URL as string | undefined;
+const STORE = import.meta.env.VITE_SELTRA_STORE_SLUG as string | undefined;
+// GET `${API}/storefront/${STORE}/products` -> [{ id, name, slug, description, price, compareAtPrice, currency,
+//   category, images: [{ url, alt, isPrimary }], variants: [{ name, value, price, inStock }], inStock }]
+// POST `${API}/storefront/${STORE}/checkout` with { customerEmail, items: [{ productId, quantity }], callbackUrl }
+```
+Prices are authoritative on the server; never trust a client-side total. Show out-of-stock products as unavailable. The blueprint `catalog.products` you planned are saved as the merchant's editable Products.

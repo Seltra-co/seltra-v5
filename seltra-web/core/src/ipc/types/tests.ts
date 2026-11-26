@@ -89,6 +89,17 @@ export type TestSpec = z.infer<typeof TestSpecSchema>;
 export const TestRunStatusSchema = z.enum(["passed", "failed", "inconclusive"]);
 export type TestRunStatus = z.infer<typeof TestRunStatusSchema>;
 
+/**
+ * Rendered-page measurements from the Seltra design critic (layout, accessibility, typography, performance).
+ * Loose by design: only bounded scalars are accepted, anything else is dropped by the host parser.
+ */
+export const TestRenderedChecksSchema = z
+  .record(
+    z.string().max(40),
+    z.union([z.number().finite(), z.boolean(), z.string().max(120), z.record(z.string().max(20), z.boolean())]),
+  )
+  .refine((value) => Object.keys(value).length <= 80);
+
 /** Host-observed browser state attached to explicitly tagged visual tests. */
 export const TestBrowserEvidenceSchema = z.object({
   pagePath: z.string().min(1).max(2_000),
@@ -103,6 +114,7 @@ export const TestBrowserEvidenceSchema = z.object({
   consoleErrorCount: z.number().int().nonnegative().max(10_000),
   uncaughtErrorCount: z.number().int().nonnegative().max(10_000),
   failedRequestCount: z.number().int().nonnegative().max(10_000),
+  rendered: TestRenderedChecksSchema.optional(),
 });
 export type TestBrowserEvidence = z.infer<typeof TestBrowserEvidenceSchema>;
 

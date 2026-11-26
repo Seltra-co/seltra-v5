@@ -1,0 +1,347 @@
+{
+  "baseUrl": "https://lovable.dev",
+  "routes": [
+    "/"
+  ],
+  "startedAt": "2026-11-26T04:02:31.787Z",
+  "durationMs": 65397,
+  "conditions": "Headless Chromium, win32, no network throttling, desktop 1440x900 / tablet 768x1024 / mobile 390x844. Lab measurements, not field data.",
+  "findings": [
+    {
+      "severity": "critical",
+      "dimension": "accessibility",
+      "code": "AXE_META_REFRESH",
+      "route": "/",
+      "viewport": "mobile 390x844 + tablet 768x1024 + desktop 1440x900",
+      "message": "Delayed refresh under 20 hours must not be used (1 element).",
+      "fix": "Resolve the \"meta-refresh\" accessibility rule (WCAG 2.2 AA). See https://dequeuniversity.com/rules/axe/4.10/meta-refresh",
+      "selector": "meta[http-equiv=\"refresh\"]"
+    },
+    {
+      "severity": "high",
+      "dimension": "components",
+      "code": "TINY_TARGETS",
+      "route": "/",
+      "viewport": "mobile 390x844 + tablet 768x1024 + desktop 1440x900",
+      "message": "2 interactive element(s) are smaller than 24x24px.",
+      "fix": "Make tap targets at least 44x44px on touch screens (24px is the WCAG 2.2 minimum)."
+    },
+    {
+      "severity": "high",
+      "dimension": "accessibility",
+      "code": "NO_FOCUS_INDICATOR",
+      "route": "/",
+      "viewport": "desktop 1440x900",
+      "message": "8 of 12 keyboard-focusable controls show no visible focus indicator.",
+      "fix": "Add a clear :focus-visible outline (2px, 3:1 contrast) to all interactive elements."
+    },
+    {
+      "severity": "medium",
+      "dimension": "functionality",
+      "code": "CONSOLE_ERRORS",
+      "route": "/",
+      "viewport": "mobile 390x844 + tablet 768x1024 + desktop 1440x900",
+      "message": "8 console error(s).",
+      "fix": "Resolve the logged errors (failed fetches, React key/prop warnings, missing assets)."
+    },
+    {
+      "severity": "medium",
+      "dimension": "functionality",
+      "code": "FAILED_REQUESTS",
+      "route": "/",
+      "viewport": "mobile 390x844 + tablet 768x1024 + desktop 1440x900",
+      "message": "2 request(s) failed.",
+      "fix": "Fix or remove requests to missing endpoints and assets."
+    },
+    {
+      "severity": "medium",
+      "dimension": "performance",
+      "code": "LONG_TASKS",
+      "route": "/",
+      "viewport": "mobile 390x844 + tablet 768x1024 + desktop 1440x900",
+      "message": "6 long task(s) blocked the main thread for 1921ms beyond budget.",
+      "fix": "Code-split routes and defer heavy libraries and animation setup."
+    },
+    {
+      "severity": "low",
+      "dimension": "typography",
+      "code": "LONG_LINES",
+      "route": "/",
+      "viewport": "desktop 1440x900",
+      "message": "Paragraph lines reach about 112 characters.",
+      "fix": "Limit reading width to about 65-75 characters (max-w-prose)."
+    }
+  ],
+  "scorecard": {
+    "visual_identity": {
+      "score": 4,
+      "evidence": [
+        "Not visually reviewed: capped at 4 until a screenshot review is recorded."
+      ],
+      "basis": "automated-only"
+    },
+    "composition": {
+      "score": 4,
+      "evidence": [
+        "Not visually reviewed: capped at 4 until a screenshot review is recorded."
+      ],
+      "basis": "automated-only"
+    },
+    "typography": {
+      "score": 5,
+      "evidence": [
+        "LOW: Paragraph lines reach about 112 characters."
+      ],
+      "basis": "measured"
+    },
+    "color": {
+      "score": 5,
+      "evidence": [
+        "No issues detected by the automated checks."
+      ],
+      "basis": "measured"
+    },
+    "components": {
+      "score": 4,
+      "evidence": [
+        "HIGH: 2 interactive element(s) are smaller than 24x24px."
+      ],
+      "basis": "measured"
+    },
+    "responsive": {
+      "score": 5,
+      "evidence": [
+        "No issues detected by the automated checks."
+      ],
+      "basis": "measured"
+    },
+    "accessibility": {
+      "score": 1.5,
+      "evidence": [
+        "CRITICAL: Delayed refresh under 20 hours must not be used (1 element).",
+        "HIGH: 8 of 12 keyboard-focusable controls show no visible focus indicator."
+      ],
+      "basis": "measured"
+    },
+    "content": {
+      "score": 4,
+      "evidence": [
+        "Not visually reviewed: capped at 4 until a screenshot review is recorded."
+      ],
+      "basis": "automated-only"
+    },
+    "functionality": {
+      "score": 4,
+      "evidence": [
+        "MEDIUM: 8 console error(s).",
+        "MEDIUM: 2 request(s) failed."
+      ],
+      "basis": "measured"
+    },
+    "performance": {
+      "score": 4.5,
+      "evidence": [
+        "MEDIUM: 6 long task(s) blocked the main thread for 1921ms beyond budget."
+      ],
+      "basis": "measured"
+    },
+    "overall": 4.1
+  },
+  "viewports": [
+    {
+      "route": "/",
+      "viewport": "mobile 390x844",
+      "width": 390,
+      "height": 844,
+      "screenshot": "c:\\Users\\Jenny\\Desktop\\P.O.WILLIAM\\Software Engineering\\2026\\engineering-at-seltra\\seltra-v5\\docs\\benchmarks\\lovable\\screenshots\\home-mobile.png",
+      "rendered": {
+        "lang": "en-us",
+        "title": "Just a moment...",
+        "hasViewportMeta": true,
+        "h1Count": 1,
+        "headingOrderIssues": 0,
+        "landmarks": {
+          "main": true,
+          "nav": false,
+          "header": false,
+          "footer": true
+        },
+        "imagesMissingAlt": 0,
+        "imagesNoDimensions": 1,
+        "imagesOversized": 0,
+        "duplicateImageMax": 1,
+        "belowFoldImagesNotLazy": 0,
+        "inputsWithoutLabel": 0,
+        "buttonsWithoutName": 0,
+        "linksWithoutName": 0,
+        "interactiveCount": 2,
+        "tinyTargets": 2,
+        "smallTargets": 0,
+        "smallTextCount": 0,
+        "longestLine": 45,
+        "fontFamilyCount": 1,
+        "textOverlapCount": 0,
+        "textOverlapSample": "",
+        "sectionCount": 0,
+        "repeatedSectionLayouts": 0,
+        "navLinks": 0,
+        "hasMenuButton": false,
+        "infiniteAnimations": 0,
+        "fabricatedClaims": 0,
+        "cls": 0,
+        "lcpMs": 2236,
+        "longTasks": 6,
+        "longTaskMs": 1921,
+        "domContentLoadedMs": 893,
+        "jsBytes": 245644,
+        "imageBytes": 7652,
+        "requestCount": 5
+      },
+      "host": {
+        "consoleErrorCount": 8,
+        "uncaughtErrorCount": 0,
+        "failedRequestCount": 2,
+        "documentReady": true,
+        "bodyHasContent": true,
+        "horizontalOverflow": false,
+        "brokenImageCount": 0,
+        "fontsReady": true,
+        "focusChecked": 0,
+        "focusWithoutIndicator": 0,
+        "interactionMs": 40,
+        "reducedMotionViolations": 0
+      },
+      "axeViolations": 1
+    },
+    {
+      "route": "/",
+      "viewport": "tablet 768x1024",
+      "width": 768,
+      "height": 1024,
+      "screenshot": "c:\\Users\\Jenny\\Desktop\\P.O.WILLIAM\\Software Engineering\\2026\\engineering-at-seltra\\seltra-v5\\docs\\benchmarks\\lovable\\screenshots\\home-tablet.png",
+      "rendered": {
+        "lang": "en-us",
+        "title": "Just a moment...",
+        "hasViewportMeta": true,
+        "h1Count": 1,
+        "headingOrderIssues": 0,
+        "landmarks": {
+          "main": true,
+          "nav": false,
+          "header": false,
+          "footer": true
+        },
+        "imagesMissingAlt": 0,
+        "imagesNoDimensions": 1,
+        "imagesOversized": 0,
+        "duplicateImageMax": 1,
+        "belowFoldImagesNotLazy": 0,
+        "inputsWithoutLabel": 0,
+        "buttonsWithoutName": 0,
+        "linksWithoutName": 0,
+        "interactiveCount": 2,
+        "tinyTargets": 2,
+        "smallTargets": 0,
+        "smallTextCount": 0,
+        "longestLine": 90,
+        "fontFamilyCount": 1,
+        "textOverlapCount": 0,
+        "textOverlapSample": "",
+        "sectionCount": 0,
+        "repeatedSectionLayouts": 0,
+        "navLinks": 0,
+        "hasMenuButton": false,
+        "infiniteAnimations": 0,
+        "fabricatedClaims": 0,
+        "cls": 0,
+        "lcpMs": 1842,
+        "longTasks": 5,
+        "longTaskMs": 1470,
+        "domContentLoadedMs": 599,
+        "jsBytes": 242773,
+        "imageBytes": 7644,
+        "requestCount": 5
+      },
+      "host": {
+        "consoleErrorCount": 9,
+        "uncaughtErrorCount": 0,
+        "failedRequestCount": 2,
+        "documentReady": true,
+        "bodyHasContent": true,
+        "horizontalOverflow": false,
+        "brokenImageCount": 0,
+        "fontsReady": true,
+        "focusChecked": 0,
+        "focusWithoutIndicator": 0,
+        "interactionMs": 0,
+        "reducedMotionViolations": 0
+      },
+      "axeViolations": 1
+    },
+    {
+      "route": "/",
+      "viewport": "desktop 1440x900",
+      "width": 1440,
+      "height": 900,
+      "screenshot": "c:\\Users\\Jenny\\Desktop\\P.O.WILLIAM\\Software Engineering\\2026\\engineering-at-seltra\\seltra-v5\\docs\\benchmarks\\lovable\\screenshots\\home-desktop.png",
+      "rendered": {
+        "lang": "en-us",
+        "title": "Just a moment...",
+        "hasViewportMeta": true,
+        "h1Count": 1,
+        "headingOrderIssues": 0,
+        "landmarks": {
+          "main": true,
+          "nav": false,
+          "header": false,
+          "footer": true
+        },
+        "imagesMissingAlt": 0,
+        "imagesNoDimensions": 1,
+        "imagesOversized": 0,
+        "duplicateImageMax": 1,
+        "belowFoldImagesNotLazy": 0,
+        "inputsWithoutLabel": 0,
+        "buttonsWithoutName": 0,
+        "linksWithoutName": 0,
+        "interactiveCount": 2,
+        "tinyTargets": 2,
+        "smallTargets": 0,
+        "smallTextCount": 0,
+        "longestLine": 112,
+        "fontFamilyCount": 1,
+        "textOverlapCount": 0,
+        "textOverlapSample": "",
+        "sectionCount": 0,
+        "repeatedSectionLayouts": 0,
+        "navLinks": 0,
+        "hasMenuButton": false,
+        "infiniteAnimations": 0,
+        "fabricatedClaims": 0,
+        "cls": 0,
+        "lcpMs": 1891,
+        "longTasks": 5,
+        "longTaskMs": 1166,
+        "domContentLoadedMs": 781,
+        "jsBytes": 246225,
+        "imageBytes": 7647,
+        "requestCount": 5
+      },
+      "host": {
+        "consoleErrorCount": 9,
+        "uncaughtErrorCount": 0,
+        "failedRequestCount": 2,
+        "documentReady": true,
+        "bodyHasContent": true,
+        "horizontalOverflow": false,
+        "brokenImageCount": 0,
+        "fontsReady": true,
+        "focusChecked": 12,
+        "focusWithoutIndicator": 8,
+        "interactionMs": 24,
+        "reducedMotionViolations": 0
+      },
+      "axeViolations": 1
+    }
+  ]
+}

@@ -951,6 +951,10 @@ export class StoreService {
     let nextSlug: string | undefined
     if (data.slug !== undefined && data.slug !== tenant.slug) {
       nextSlug = normalizeAndValidateSlug(data.slug)
+      // A live site is routed by its slug (Cloudflare route + Vercel alias). Renaming it here would orphan the
+      // route, so the address can only change while nothing is published; unpublish first to rename.
+      const live = await prisma.tenantApp.findFirst({ where: { tenantId: id, liveDeploymentId: { not: null } }, select: { id: true } })
+      if (live) throw new ConflictException('This site is published. Unpublish it before changing its address.')
       const taken = await prisma.tenant.findFirst({
         where: { slug: nextSlug, NOT: { id } },
         select: { id: true },
@@ -1114,7 +1118,7 @@ export class StoreService {
       shippingZones: true,
       // Dashboard project cards need the Core app identity and its actual
       // deployment/build state alongside the tenant workspace.
-      apps: { select: { coreAppId: true, name: true, status: true, previewUrl: true, publishedUrl: true, version: true, blueprint: true, updatedAt: true, heroSnapshotUrl: true, heroSnapshotUpdatedAt: true } },
+      apps: { select: { coreAppId: true, name: true, status: true, previewUrl: true, publishedUrl: true, version: true, blueprint: true, capabilities: true, servicesStatus: true, updatedAt: true, heroSnapshotUrl: true, heroSnapshotUpdatedAt: true } },
     } as const
   }
 }

@@ -1,0 +1,397 @@
+{
+  "baseUrl": "https://amboras.com",
+  "routes": [
+    "/"
+  ],
+  "startedAt": "2026-11-26T03:59:33.856Z",
+  "durationMs": 160531,
+  "conditions": "Headless Chromium, win32, no network throttling, desktop 1440x900 / tablet 768x1024 / mobile 390x844. Lab measurements, not field data.",
+  "findings": [
+    {
+      "severity": "high",
+      "dimension": "functionality",
+      "code": "BROKEN_IMAGES",
+      "route": "/",
+      "viewport": "mobile 390x844 + tablet 768x1024 + desktop 1440x900",
+      "message": "18 image(s) failed to load.",
+      "fix": "Point images at real files (public/ or a valid URL) and give each a fallback."
+    },
+    {
+      "severity": "high",
+      "dimension": "components",
+      "code": "TINY_TARGETS",
+      "route": "/",
+      "viewport": "mobile 390x844 + tablet 768x1024 + desktop 1440x900",
+      "message": "33 interactive element(s) are smaller than 24x24px.",
+      "fix": "Make tap targets at least 44x44px on touch screens (24px is the WCAG 2.2 minimum)."
+    },
+    {
+      "severity": "high",
+      "dimension": "performance",
+      "code": "LCP_SLOW",
+      "route": "/",
+      "viewport": "mobile 390x844 + tablet 768x1024 + desktop 1440x900",
+      "message": "Largest Contentful Paint is 14924ms (budget 2500ms).",
+      "fix": "Prioritize the hero image (fetchpriority=high, correct size, modern format) and defer non-critical scripts."
+    },
+    {
+      "severity": "high",
+      "dimension": "performance",
+      "code": "INTERACTION_SLOW",
+      "route": "/",
+      "viewport": "mobile 390x844 + tablet 768x1024 + desktop 1440x900",
+      "message": "An interaction took 4000ms (budget 200ms).",
+      "fix": "Reduce main-thread work in event handlers; avoid synchronous heavy renders."
+    },
+    {
+      "severity": "medium",
+      "dimension": "functionality",
+      "code": "FAILED_REQUESTS",
+      "route": "/",
+      "viewport": "mobile 390x844 + tablet 768x1024 + desktop 1440x900",
+      "message": "11 request(s) failed.",
+      "fix": "Fix or remove requests to missing endpoints and assets."
+    },
+    {
+      "severity": "medium",
+      "dimension": "composition",
+      "code": "TEXT_COLLISION",
+      "route": "/",
+      "viewport": "mobile 390x844 + tablet 768x1024",
+      "message": "1 text block(s) overlap another (e.g. \"Backed by\").",
+      "fix": "Remove absolute positioning that stacks text, add spacing, and keep decorative layers out of text areas."
+    },
+    {
+      "severity": "medium",
+      "dimension": "typography",
+      "code": "TINY_TEXT",
+      "route": "/",
+      "viewport": "mobile 390x844 + tablet 768x1024 + desktop 1440x900",
+      "message": "18 text element(s) are smaller than 12px.",
+      "fix": "Use at least 12px for labels and 16px for body copy; avoid tiny low-contrast captions."
+    },
+    {
+      "severity": "medium",
+      "dimension": "content",
+      "code": "REPEATED_IMAGE",
+      "route": "/",
+      "viewport": "mobile 390x844 + tablet 768x1024 + desktop 1440x900",
+      "message": "The same image appears 4 times.",
+      "fix": "Use distinct imagery per product or section."
+    },
+    {
+      "severity": "medium",
+      "dimension": "performance",
+      "code": "LONG_TASKS",
+      "route": "/",
+      "viewport": "mobile 390x844 + tablet 768x1024 + desktop 1440x900",
+      "message": "16 long task(s) blocked the main thread for 4937ms beyond budget.",
+      "fix": "Code-split routes and defer heavy libraries and animation setup."
+    },
+    {
+      "severity": "medium",
+      "dimension": "performance",
+      "code": "JS_HEAVY",
+      "route": "/",
+      "viewport": "mobile 390x844 + tablet 768x1024 + desktop 1440x900",
+      "message": "JavaScript payload is 543KB (budget 342KB).",
+      "fix": "Split routes with dynamic import, drop unused dependencies, avoid whole-library imports."
+    },
+    {
+      "severity": "low",
+      "dimension": "visual_identity",
+      "code": "TOO_MANY_FONTS",
+      "route": "/",
+      "viewport": "mobile 390x844 + tablet 768x1024 + desktop 1440x900",
+      "message": "4 different font families are in use.",
+      "fix": "Use one display and one body family; derive hierarchy from size and weight."
+    },
+    {
+      "severity": "low",
+      "dimension": "typography",
+      "code": "LONG_LINES",
+      "route": "/",
+      "viewport": "desktop 1440x900",
+      "message": "Paragraph lines reach about 102 characters.",
+      "fix": "Limit reading width to about 65-75 characters (max-w-prose)."
+    }
+  ],
+  "scorecard": {
+    "visual_identity": {
+      "score": 4,
+      "evidence": [
+        "LOW: 4 different font families are in use.",
+        "Not visually reviewed: capped at 4 until a screenshot review is recorded."
+      ],
+      "basis": "automated-only"
+    },
+    "composition": {
+      "score": 4,
+      "evidence": [
+        "MEDIUM: 1 text block(s) overlap another (e.g. \"Backed by\").",
+        "Not visually reviewed: capped at 4 until a screenshot review is recorded."
+      ],
+      "basis": "automated-only"
+    },
+    "typography": {
+      "score": 4,
+      "evidence": [
+        "MEDIUM: 18 text element(s) are smaller than 12px.",
+        "LOW: Paragraph lines reach about 102 characters."
+      ],
+      "basis": "measured"
+    },
+    "color": {
+      "score": 5,
+      "evidence": [
+        "No issues detected by the automated checks."
+      ],
+      "basis": "measured"
+    },
+    "components": {
+      "score": 4,
+      "evidence": [
+        "HIGH: 33 interactive element(s) are smaller than 24x24px."
+      ],
+      "basis": "measured"
+    },
+    "responsive": {
+      "score": 5,
+      "evidence": [
+        "No issues detected by the automated checks."
+      ],
+      "basis": "measured"
+    },
+    "accessibility": {
+      "score": 5,
+      "evidence": [
+        "No issues detected by the automated checks."
+      ],
+      "basis": "measured"
+    },
+    "content": {
+      "score": 4,
+      "evidence": [
+        "MEDIUM: The same image appears 4 times.",
+        "Not visually reviewed: capped at 4 until a screenshot review is recorded."
+      ],
+      "basis": "automated-only"
+    },
+    "functionality": {
+      "score": 3,
+      "evidence": [
+        "HIGH: 18 image(s) failed to load.",
+        "MEDIUM: 11 request(s) failed."
+      ],
+      "basis": "measured"
+    },
+    "performance": {
+      "score": 1.5,
+      "evidence": [
+        "HIGH: Largest Contentful Paint is 14924ms (budget 2500ms).",
+        "HIGH: An interaction took 4000ms (budget 200ms).",
+        "MEDIUM: 16 long task(s) blocked the main thread for 4937ms beyond budget.",
+        "MEDIUM: JavaScript payload is 543KB (budget 342KB)."
+      ],
+      "basis": "measured"
+    },
+    "overall": 4
+  },
+  "viewports": [
+    {
+      "route": "/",
+      "viewport": "mobile 390x844",
+      "width": 390,
+      "height": 844,
+      "screenshot": "c:\\Users\\Jenny\\Desktop\\P.O.WILLIAM\\Software Engineering\\2026\\engineering-at-seltra\\seltra-v5\\docs\\benchmarks\\amboras\\screenshots\\home-mobile.png",
+      "rendered": {
+        "lang": "en",
+        "title": "Amboras | AI Ecommerce Platform & Store Builder",
+        "hasViewportMeta": true,
+        "h1Count": 1,
+        "headingOrderIssues": 0,
+        "landmarks": {
+          "main": true,
+          "nav": true,
+          "header": true,
+          "footer": true
+        },
+        "imagesMissingAlt": 0,
+        "imagesNoDimensions": 0,
+        "imagesOversized": 0,
+        "duplicateImageMax": 4,
+        "belowFoldImagesNotLazy": 0,
+        "inputsWithoutLabel": 0,
+        "buttonsWithoutName": 0,
+        "linksWithoutName": 0,
+        "interactiveCount": 67,
+        "tinyTargets": 33,
+        "smallTargets": 15,
+        "smallTextCount": 18,
+        "longestLine": 43,
+        "fontFamilyCount": 4,
+        "textOverlapCount": 1,
+        "textOverlapSample": "Backed by",
+        "sectionCount": 7,
+        "repeatedSectionLayouts": 1,
+        "navLinks": 0,
+        "hasMenuButton": true,
+        "infiniteAnimations": 3,
+        "fabricatedClaims": 0,
+        "cls": 0,
+        "lcpMs": 14924,
+        "longTasks": 16,
+        "longTaskMs": 4937,
+        "domContentLoadedMs": 12072,
+        "jsBytes": 555791,
+        "imageBytes": 580316,
+        "requestCount": 72
+      },
+      "host": {
+        "consoleErrorCount": 0,
+        "uncaughtErrorCount": 0,
+        "failedRequestCount": 11,
+        "documentReady": true,
+        "bodyHasContent": true,
+        "horizontalOverflow": false,
+        "brokenImageCount": 18,
+        "fontsReady": true,
+        "focusChecked": 14,
+        "focusWithoutIndicator": 0,
+        "interactionMs": 4000,
+        "reducedMotionViolations": 0
+      },
+      "axeViolations": 0
+    },
+    {
+      "route": "/",
+      "viewport": "tablet 768x1024",
+      "width": 768,
+      "height": 1024,
+      "screenshot": "c:\\Users\\Jenny\\Desktop\\P.O.WILLIAM\\Software Engineering\\2026\\engineering-at-seltra\\seltra-v5\\docs\\benchmarks\\amboras\\screenshots\\home-tablet.png",
+      "rendered": {
+        "lang": "en",
+        "title": "Amboras | AI Ecommerce Platform & Store Builder",
+        "hasViewportMeta": true,
+        "h1Count": 1,
+        "headingOrderIssues": 0,
+        "landmarks": {
+          "main": true,
+          "nav": true,
+          "header": true,
+          "footer": true
+        },
+        "imagesMissingAlt": 0,
+        "imagesNoDimensions": 0,
+        "imagesOversized": 0,
+        "duplicateImageMax": 4,
+        "belowFoldImagesNotLazy": 0,
+        "inputsWithoutLabel": 0,
+        "buttonsWithoutName": 0,
+        "linksWithoutName": 0,
+        "interactiveCount": 67,
+        "tinyTargets": 34,
+        "smallTargets": 14,
+        "smallTextCount": 18,
+        "longestLine": 69,
+        "fontFamilyCount": 4,
+        "textOverlapCount": 1,
+        "textOverlapSample": "Backed by",
+        "sectionCount": 7,
+        "repeatedSectionLayouts": 1,
+        "navLinks": 0,
+        "hasMenuButton": true,
+        "infiniteAnimations": 3,
+        "fabricatedClaims": 0,
+        "cls": 0,
+        "lcpMs": 5288,
+        "longTasks": 13,
+        "longTaskMs": 4463,
+        "domContentLoadedMs": 5944,
+        "jsBytes": 555791,
+        "imageBytes": 612760,
+        "requestCount": 72
+      },
+      "host": {
+        "consoleErrorCount": 0,
+        "uncaughtErrorCount": 0,
+        "failedRequestCount": 7,
+        "documentReady": true,
+        "bodyHasContent": true,
+        "horizontalOverflow": false,
+        "brokenImageCount": 16,
+        "fontsReady": true,
+        "focusChecked": 14,
+        "focusWithoutIndicator": 0,
+        "interactionMs": 2824,
+        "reducedMotionViolations": 0
+      },
+      "axeViolations": 0
+    },
+    {
+      "route": "/",
+      "viewport": "desktop 1440x900",
+      "width": 1440,
+      "height": 900,
+      "screenshot": "c:\\Users\\Jenny\\Desktop\\P.O.WILLIAM\\Software Engineering\\2026\\engineering-at-seltra\\seltra-v5\\docs\\benchmarks\\amboras\\screenshots\\home-desktop.png",
+      "rendered": {
+        "lang": "en",
+        "title": "Amboras | AI Ecommerce Platform & Store Builder",
+        "hasViewportMeta": true,
+        "h1Count": 1,
+        "headingOrderIssues": 0,
+        "landmarks": {
+          "main": true,
+          "nav": true,
+          "header": true,
+          "footer": true
+        },
+        "imagesMissingAlt": 0,
+        "imagesNoDimensions": 0,
+        "imagesOversized": 0,
+        "duplicateImageMax": 4,
+        "belowFoldImagesNotLazy": 0,
+        "inputsWithoutLabel": 0,
+        "buttonsWithoutName": 0,
+        "linksWithoutName": 0,
+        "interactiveCount": 70,
+        "tinyTargets": 34,
+        "smallTargets": 17,
+        "smallTextCount": 17,
+        "longestLine": 102,
+        "fontFamilyCount": 4,
+        "textOverlapCount": 0,
+        "textOverlapSample": "",
+        "sectionCount": 7,
+        "repeatedSectionLayouts": 1,
+        "navLinks": 2,
+        "hasMenuButton": true,
+        "infiniteAnimations": 3,
+        "fabricatedClaims": 0,
+        "cls": 0,
+        "lcpMs": 5224,
+        "longTasks": 21,
+        "longTaskMs": 6865,
+        "domContentLoadedMs": 8263,
+        "jsBytes": 596711,
+        "imageBytes": 629601,
+        "requestCount": 122
+      },
+      "host": {
+        "consoleErrorCount": 0,
+        "uncaughtErrorCount": 0,
+        "failedRequestCount": 5,
+        "documentReady": true,
+        "bodyHasContent": true,
+        "horizontalOverflow": false,
+        "brokenImageCount": 14,
+        "fontsReady": true,
+        "focusChecked": 14,
+        "focusWithoutIndicator": 0,
+        "interactionMs": 920,
+        "reducedMotionViolations": 0
+      },
+      "axeViolations": 0
+    }
+  ]
+}

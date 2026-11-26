@@ -5,6 +5,7 @@ import type {
   TestResult,
   TestRunStatus,
 } from "../types/tests";
+import { TestRenderedChecksSchema } from "../types/tests";
 
 // =============================================================================
 // Minimal shape of the Playwright JSON report we depend on.
@@ -163,7 +164,18 @@ function browserEvidenceFromResult(
     ) {
       return undefined;
     }
-    return { ...candidate, screenshotPath };
+    const rendered = TestRenderedChecksSchema.safeParse(
+      (candidate as { rendered?: unknown }).rendered,
+    );
+    const { rendered: _discard, ...base } = candidate as typeof candidate & {
+      rendered?: unknown;
+    };
+    void _discard;
+    return {
+      ...base,
+      ...(rendered.success ? { rendered: rendered.data } : {}),
+      screenshotPath,
+    };
   } catch {
     return undefined;
   }

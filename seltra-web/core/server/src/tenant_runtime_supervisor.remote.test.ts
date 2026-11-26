@@ -143,6 +143,42 @@ describe("TenantRuntimeSupervisor with the Cloudflare provider", () => {
     await sup.closeAll();
   });
 
+  it("fails fast with MODEL_GATEWAY_UNREACHABLE when the public Core host (tunnel) is down", async () => {
+    const { provider, requests } = fakeProvider();
+    const tunnelDown = vi.fn(async (input: string | URL | Request) => {
+      if (String(input) === "https://core.example.dev/healthz")
+        return new Response("error code: 1033", { status: 530 });
+      return new Response("{}", { status: 200 });
+    }) as unknown as typeof fetch;
+    const sup = supervisor(provider, {}, { fetchImpl: tunnelDown });
+    const failure = sup.get(claims);
+    await expect(failure).rejects.toMatchObject({ code: "MODEL_GATEWAY_UNREACHABLE", status: 503 });
+    await expect(sup.get(claims)).rejects.toThrow(/HTTP 530 \(Cloudflare error 1033\).*tunnel/);
+    // No sandbox is allocated for a run that cannot reach the model.
+    expect(requests).toHaveLength(0);
+    await sup.closeAll();
+  });
+
+  it("re-checks the public host for a running sandbox once the healthy probe expires", async () => {
+    const { provider } = fakeProvider();
+    let up = true;
+    const probe = vi.fn(async () =>
+      up ? new Response("{\"ok\":true}", { status: 200 }) : new Response("error code: 1033", { status: 530 }),
+    ) as unknown as typeof fetch;
+    const now = vi.spyOn(Date, "now");
+    const t0 = 1_800_000_000_000;
+    now.mockReturnValue(t0);
+    const sup = supervisor(provider, {}, { fetchImpl: probe });
+    await sup.get(claims);
+    up = false;
+    // Within the healthy window the cached result is used (no extra latency per request).
+    await expect(sup.get(claims)).resolves.toBeTruthy();
+    now.mockReturnValue(t0 + 31_000);
+    await expect(sup.get(claims)).rejects.toMatchObject({ code: "MODEL_GATEWAY_UNREACHABLE" });
+    now.mockRestore();
+    await sup.closeAll();
+  });
+
   it("reuses the active remote runtime instead of allocating a second sandbox", async () => {
     const { provider, requests } = fakeProvider();
     const sup = supervisor(provider);

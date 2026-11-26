@@ -5,6 +5,7 @@ import { DyadError, DyadErrorKind } from "@/errors/dyad_error";
 import addAuthentication from "@/prompts/guides/add-authentication.md?raw";
 import addEmailVerification from "@/prompts/guides/add-email-verification.md?raw";
 import addPasswordReset from "@/prompts/guides/add-password-reset.md?raw";
+import seltraServices from "@/prompts/guides/seltra-services.md?raw";
 import customSupabaseTestFixtures from "@/prompts/guides/custom-supabase-test-fixtures.md?raw";
 import { renderGuide } from "@/prompts/guides/render_guide";
 import { readSettings } from "@/main/settings";
@@ -14,6 +15,7 @@ import { readSettings } from "@/main/settings";
  * with ?raw and add an entry here.
  */
 const GUIDES: Record<string, string> = {
+  "seltra-services": seltraServices,
   "add-authentication": addAuthentication,
   "add-email-verification": addEmailVerification,
   "add-password-reset": addPasswordReset,
@@ -44,6 +46,8 @@ export const readGuideTool: ToolDefinition<z.infer<typeof readGuideSchema>> = {
 
   execute: async (args, ctx) => {
     const content = GUIDES[args.guide];
+    // Seltra client code is framework-independent browser TypeScript.
+    if (args.guide === "seltra-services" && content) return content;
     if (!content) {
       const available = Object.keys(GUIDES).join(", ");
       throw new DyadError(

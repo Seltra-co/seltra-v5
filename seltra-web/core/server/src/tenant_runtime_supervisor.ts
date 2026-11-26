@@ -71,7 +71,44 @@ type Options = {
    * never blocks the runtime.
    */
   onRemoteReady?: (runtime: TenantRuntime) => Promise<void>;
+  /** Injected for tests; used to check that CORE_PUBLIC_URL (the sandbox's model gateway) answers. */
+  fetchImpl?: typeof fetch;
 };
+
+/** A healthy probe is trusted for this long; a failed one is re-checked on the next request. */
+const GATEWAY_PROBE_TTL_MS = 30_000;
+const GATEWAY_PROBE_TIMEOUT_MS = 6_000;
+
+/**
+ * The sandbox calls the model gateway through CORE_PUBLIC_URL (in local dev a Cloudflare tunnel
+ * to this machine). When that host is down every model call fails with an empty error body, which
+ * surfaces as the opaque "AI_RetryError: Failed after 3 attempts. Last error: <none>". Probe
+ * /healthz first so the builder gets an actionable error instead.
+ */
+export async function probePublicGateway(
+  publicUrl: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ ok: true } | { ok: false; detail: string }> {
+  try {
+    const response = await fetchImpl(`${publicUrl}/healthz`, {
+      method: "GET",
+      redirect: "manual",
+      signal: AbortSignal.timeout(GATEWAY_PROBE_TIMEOUT_MS),
+    });
+    if (response.status === 200) return { ok: true };
+    const body = (await response.text().catch(() => "")).slice(0, 200);
+    const cfCode = /error code:\s*(\d+)/i.exec(body)?.[1];
+    return {
+      ok: false,
+      detail: `HTTP ${response.status}${cfCode ? ` (Cloudflare error ${cfCode})` : ""}`,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      detail: error instanceof Error ? error.name === "TimeoutError" ? "timed out" : error.message : "unreachable",
+    };
+  }
+}
 
 /** Upper bound for the restore hook so a slow GitHub clone cannot hold a request open forever. */
 const REMOTE_READY_HOOK_TIMEOUT_MS = 120_000;
@@ -234,6 +271,7 @@ export function runtimeEnvironment(
   }
   return {
     ...result,
+    ...servicesPublicEnv(env),
     NODE_ENV: "production",
     DYAD_WEB_RUNTIME: "1",
     DYAD_WEB_RUNTIME_ENTRY: "1",
@@ -262,6 +300,17 @@ export function runtimeEnvironment(
       env.WEB_RUNTIME_FRAME_ANCESTORS?.trim() ||
       frameAncestorsFromOrigins(env.GATEWAY_ALLOWED_ORIGINS),
   };
+}
+
+/**
+ * Public (browser-safe) address of Seltra Project Services for apps running in the sandbox preview. The per-app
+ * publishable key is NOT here: the SDK fetches it from the services `bootstrap` endpoint using the preview origin.
+ */
+export function servicesPublicEnv(env: NodeJS.ProcessEnv): Record<string, string> {
+  const base = (env.SELTRA_SERVICES_PUBLIC_URL || env.PUBLIC_API_URL || (env.NODE_ENV === "production" ? "" : env.NEST_INTERNAL_URL) || "").trim().replace(/\/+$/, "");
+  if (!/^https?:\/\//i.test(base)) return {};
+  const apiBase = base.replace(/\/api\/v5$/, "");
+  return { VITE_SELTRA_SERVICES_URL: `${apiBase}/api/v5/app-services/v1` };
 }
 
 /** Space-separated origins allowed to embed previews, derived from the gateway's allowed origins. */
@@ -336,6 +385,7 @@ export class TenantRuntimeSupervisor {
   private readonly starts = new Map<string, Promise<TenantRuntime>>();
   private readonly idleTimer: NodeJS.Timeout;
   private closed = false;
+  private gatewayHealthyUntil = 0;
 
   constructor(private readonly options: Options) {
     this.idleTimer = setInterval(() => void this.collectIdle(), 30_000);
@@ -355,6 +405,8 @@ export class TenantRuntimeSupervisor {
     const active = this.runtimes.get(claims.workspaceId);
     if (active && active.child.exitCode === null) {
       this.assertIdentity(active, claims);
+      // A running sandbox loses its model gateway if the public host goes down mid-session.
+      if (active.remote) await this.assertPublicGateway();
       active.touchedAt = Date.now();
       return active;
     }
@@ -643,6 +695,7 @@ export class TenantRuntimeSupervisor {
         "CORE_PUBLIC_URL_NOT_CONFIGURED",
         "Sandbox execution needs CORE_PUBLIC_URL (https) so the sandbox can reach the model gateway.",
       );
+    await this.assertPublicGateway();
     // Start from the same environment the local runtime gets, then repoint everything that named
     // this machine. SELTRA_ENGINE_URL stays unset unless a publicly reachable engine URL is configured
     // (a Cloudflare container cannot reach localhost:3001).
@@ -739,6 +792,25 @@ export class TenantRuntimeSupervisor {
   private remove(runtime: TenantRuntime): void {
     if (this.runtimes.get(runtime.claims.workspaceId) === runtime)
       this.runtimes.delete(runtime.claims.workspaceId);
+  }
+
+  private async assertPublicGateway(): Promise<void> {
+    const publicUrl = this.options.env.CORE_PUBLIC_URL?.trim().replace(/\/+$/, "");
+    if (!publicUrl || Date.now() < this.gatewayHealthyUntil) return;
+    const result = await probePublicGateway(publicUrl, this.options.fetchImpl);
+    if (result.ok) {
+      this.gatewayHealthyUntil = Date.now() + GATEWAY_PROBE_TTL_MS;
+      return;
+    }
+    console.error(
+      JSON.stringify({ event: "model_gateway_unreachable", publicUrl, detail: result.detail }),
+    );
+    throw new TenantRuntimeError(
+      503,
+      "MODEL_GATEWAY_UNREACHABLE",
+      `The build sandbox cannot reach Core at ${publicUrl} (${result.detail}), so the AI model cannot be called. ` +
+        "In local development, start the Cloudflare tunnel that serves this host, then retry.",
+    );
   }
 
   private async collectIdle(): Promise<void> {

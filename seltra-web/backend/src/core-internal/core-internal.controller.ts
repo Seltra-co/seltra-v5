@@ -1,7 +1,7 @@
 //seltra-web/backend/src/core-internal/core-internal.controller.ts
 import { BadRequestException, Body, Controller, Get, Param, Post, UseGuards } from '@nestjs/common'
 import { Transform, Type } from 'class-transformer'
-import { IsArray, IsBoolean, IsDateString, IsEnum, IsIn, IsInt, IsObject, IsOptional, IsString, IsUUID, Max, MaxLength, Min, ValidateNested } from 'class-validator'
+import { ArrayMaxSize, IsArray, IsBoolean, IsDateString, IsEnum, IsIn, IsInt, IsObject, IsOptional, IsString, IsUUID, Max, MaxLength, Min, ValidateNested } from 'class-validator'
 import { ApiExcludeController } from '@nestjs/swagger'
 import { BuilderService } from '../builder/builder.service'
 import { CoreServiceGuard } from './core-service.guard'
@@ -9,6 +9,8 @@ import { PublishService } from '../publish/publish.service'
 import { RunService } from '../build/run.service'
 import { DeploymentKind, DeploymentStatus, PublishWorkspaceStatus } from '@prisma/client'
 import { prisma } from '../db'
+import { ProjectServicesService } from '../project-services/project-services.service'
+import { ProductsService } from '../store/products.service'
 
 class CoreUsageDto {
   @IsString() tenantId!: string
@@ -84,6 +86,18 @@ class PublishBeginDto {
   @IsOptional() @IsString() rollbackSourceId?: string
   @IsString() @MaxLength(200) idempotencyKey!: string
   @IsOptional() @IsBoolean() confirmReplaceLegacy?: boolean
+}
+
+class ProjectServicesConfigDto {
+  @IsString() userId!: string
+  @IsString() workspaceKey!: string
+  @IsInt() @Min(1) coreAppId!: number
+}
+
+class CatalogSyncDto {
+  @IsString() userId!: string
+  @IsString() workspaceKey!: string
+  @IsArray() @ArrayMaxSize(200) products!: unknown[]
 }
 
 class PublishActiveRunDto {
@@ -242,7 +256,7 @@ export class WorkspacePersistenceTransitionDto extends WorkspacePersistenceIdent
 @UseGuards(CoreServiceGuard)
 @Controller('internal/core')
 export class CoreInternalController {
-  constructor(private readonly builder: BuilderService, private readonly publish: PublishService, private readonly runs: RunService) {}
+  constructor(private readonly builder: BuilderService, private readonly publish: PublishService, private readonly runs: RunService, private readonly projectServices: ProjectServicesService, private readonly products: ProductsService) {}
 
   @Get('entitlement/:tenantId')
   entitlement(@Param('tenantId') tenantId: string) {
@@ -298,6 +312,27 @@ export class CoreInternalController {
   @Post('ws-ticket/redeem')
   redeemWsTicket(@Body() body: WsTicketDto) {
     return this.builder.redeemWsTicket(body.ticket)
+  }
+
+  /**
+   * Deploy-time configuration for the app's declared services. Returns ONLY browser-safe public variables
+   * (service URL, app id, publishable key). The orchestrator must refuse to deploy when `required && !ready`.
+   */
+  @Post('publish/services-config')
+  async projectServicesDeployConfig(@Body() body: ProjectServicesConfigDto) {
+    const tenant = await prisma.tenant.findFirst({ where: { ownerId: body.userId, coreWorkspaceKey: body.workspaceKey }, select: { id: true } })
+    if (!tenant) throw new BadRequestException('Workspace not found.')
+    const app = await prisma.tenantApp.findUnique({ where: { tenantId_coreAppId: { tenantId: tenant.id, coreAppId: body.coreAppId } }, select: { id: true } })
+    if (!app) throw new BadRequestException('App not found.')
+    return this.projectServices.deployConfig(app.id)
+  }
+
+  /** Agent -> canonical catalog. Idempotent by product slug; never overwrites fields the merchant edited. */
+  @Post('catalog/sync')
+  async catalogSync(@Body() body: CatalogSyncDto) {
+    const tenant = await prisma.tenant.findFirst({ where: { ownerId: body.userId, coreWorkspaceKey: body.workspaceKey }, select: { id: true, ownerId: true } })
+    if (!tenant) throw new BadRequestException('Workspace not found.')
+    return this.products.upsertGenerated(tenant, body.products)
   }
 
   @Post('publish/begin')

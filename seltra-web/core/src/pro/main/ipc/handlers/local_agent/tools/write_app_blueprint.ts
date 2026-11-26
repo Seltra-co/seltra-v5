@@ -6,7 +6,11 @@ import {
   getAppBlueprintForChat,
   setAppBlueprintForChat,
 } from "@/ipc/handlers/app_blueprint_handlers";
-import { AppBlueprintVisualTypeSchema } from "@/ipc/types/app_blueprint";
+import {
+  AppBlueprintCapabilitiesSchema,
+  AppBlueprintCatalogSchema,
+  AppBlueprintVisualTypeSchema,
+} from "@/ipc/types/app_blueprint";
 import { broadcastToRegisteredWindows } from "@/ipc/utils/window_broadcast";
 import { readSettings } from "@/main/settings";
 import { localTemplatesData } from "@/shared/templates";
@@ -123,12 +127,18 @@ const writeAppBlueprintSchema = z.object({
     .describe(
       "How big the app is; this sizes the build. 'trivial' = a single-purpose app with one page and a few components (a counter, a timer, a converter, a single form). 'standard' = a landing site or a small multi-page app without accounts or a database. 'full' = accounts, data storage, payments, an admin area or many screens. Pick the smallest tier that honestly fits the request.",
     ),
+  capabilities: AppBlueprintCapabilitiesSchema.optional().describe(
+    "ALWAYS declare this. What the app genuinely needs, decided before any code is written. A marketing site, portfolio or landing page is applicationType 'static' with data.required=false and authentication.required=false: NEVER add a database or sign-in to those. Use data.required=true only when records must persist (form submissions, bookings, user content); declare each collection with an access mode ('public_create' for contact/waitlist forms, 'owner' for per-user records, 'public_read' for content visitors read, 'admin' for staff only). Use authentication.required=true only when people must register or sign in. Commerce stores use applicationType 'commerce' (the catalog/orders/payments are provided by Seltra; do NOT require a database or accounts unless customer accounts were requested). If the request is ambiguous, pick the conservative option and set confidence 'low' with a one-sentence clarification.",
+  ),
+  catalog: AppBlueprintCatalogSchema.optional().describe(
+    "Commerce apps only: 6-12 realistic starter products (name, description, price in the store currency, category, sku, 1-2 variants where relevant). These become the merchant's editable Products and the live storefront catalog. Never invent customer ratings, reviews or certifications.",
+  ),
   visuals: z
     .array(VisualEntrySchema)
     .min(1, "At least one visual must be planned")
     .max(10, "Maximum 10 visuals per blueprint")
     .describe(
-      "Array of visual assets the app needs (logo, photos, illustrations, icons, backgrounds). Generate detailed image prompts for each.",
+      "Array of visual assets the app needs (logo, key art, icons; only what the interface truly needs: do not list scenery or textures that code can draw). Generate detailed image prompts for each.",
     ),
 });
 
@@ -247,6 +257,8 @@ export const writeAppBlueprintTool: ToolDefinition<
       primaryColor: args.primary_color,
       visuals,
       complexity: args.complexity ?? "standard",
+      ...(args.capabilities ? { capabilities: args.capabilities } : {}),
+      ...(args.catalog ? { catalog: args.catalog } : {}),
     };
 
     setAppBlueprintForChat(ctx.chatId, data);

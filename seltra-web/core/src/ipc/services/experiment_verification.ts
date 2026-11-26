@@ -3,6 +3,7 @@ import type { RunAppTestsResult, TestBrowserEvidence } from "@/ipc/types/tests";
 import type { ExperimentArtifactInput } from "@/ipc/types/experiment_artifact";
 import { readTestScreenshotDataUrl } from "@/ipc/utils/test_screenshot";
 import { saveExperimentScreenshot } from "./experiment_artifact_store";
+import { renderedFindings, type Rendered } from "@/design_critic/findings";
 
 const MAX_SAVED_BROWSER_SCREENSHOTS = 12;
 
@@ -130,6 +131,24 @@ function evidenceFindings(evidence: TestBrowserEvidence) {
     add("medium", `${evidence.consoleErrorCount} console error(s) occurred.`);
   if (evidence.failedRequestCount > 0)
     add("medium", `${evidence.failedRequestCount} browser request(s) failed.`);
+  // Design-critic measurements (layout, accessibility, typography, performance) from the rendered page.
+  if (evidence.rendered) {
+    const device = evidence.width <= 480 ? "mobile" : evidence.width <= 1024 ? "tablet" : "desktop";
+    const host = {
+      horizontalOverflow: false, // already reported above from the host's own measurement
+      brokenImageCount: 0,
+      consoleErrorCount: 0,
+      uncaughtErrorCount: 0,
+      failedRequestCount: 0,
+      documentReady: true,
+      bodyHasContent: true,
+      fontsReady: true,
+    };
+    for (const finding of renderedFindings(evidence.rendered as Rendered, host, { route: evidence.pagePath, viewport, device })) {
+      // low-severity polish stays in the full critic report; the agent sees what is worth acting on.
+      if (finding.severity !== "low") add(finding.severity, `${finding.message} Fix: ${finding.fix}`);
+    }
+  }
   return findings;
 }
 

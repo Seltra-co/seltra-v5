@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Headers, Ip, Param, Post, Query } from '@nestjs/common'
+import { Body, Controller, Get, Header, Headers, Ip, Param, Post, Query } from '@nestjs/common'
 import { ApiOperation, ApiTags } from '@nestjs/swagger'
 import { StorefrontCheckoutDto, StorefrontConfirmDto } from './storefront.dto'
 import { StorefrontService } from './storefront.service'
@@ -13,6 +13,8 @@ export class StorefrontController {
   getStore(@Param('slug') slug: string) { return this.storefront.getStore(slug) }
 
   @Get('products')
+  // Short shared cache: merchant edits reach visitors within ~15s while absorbing bursts.
+  @Header('Cache-Control', 'public, max-age=15, stale-while-revalidate=60')
   @ApiOperation({ summary: 'Read active catalog products for a generated storefront' })
   getProducts(@Param('slug') slug: string, @Query('category') category?: string) { return this.storefront.getProducts(slug, category) }
 

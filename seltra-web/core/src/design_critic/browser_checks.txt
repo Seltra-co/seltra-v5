@@ -1,0 +1,180 @@
+/* Seltra Design Critic: in-page measurements.
+ *
+ * A single async expression evaluated inside the rendered page (Playwright `page.evaluate(source)`), so it must be
+ * plain JavaScript with no imports. It returns only numbers, booleans and short strings; the host turns them into
+ * findings (see findings.ts). Shared by the visual-evidence fixture and the standalone critic CLI.
+ */
+(async () => {
+  const doc = document;
+  const root = doc.documentElement;
+  const visible = (el) => {
+    const r = el.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return false;
+    const s = getComputedStyle(el);
+    return s.visibility !== "hidden" && s.display !== "none" && parseFloat(s.opacity || "1") > 0.05;
+  };
+  const all = (sel) => Array.from(doc.querySelectorAll(sel));
+  const accName = (el) =>
+    (el.getAttribute("aria-label") || el.getAttribute("aria-labelledby") || el.getAttribute("title") || el.textContent || "").trim() ||
+    (el.querySelector("img[alt]:not([alt=''])") ? "x" : "") ||
+    (el.querySelector("svg title") ? "x" : "");
+
+  // ---- document basics
+  const lang = (root.getAttribute("lang") || "").trim();
+  const title = (doc.title || "").trim();
+  const hasViewportMeta = Boolean(doc.querySelector('meta[name="viewport"]'));
+  const headings = all("h1,h2,h3,h4,h5,h6").filter(visible);
+  let headingOrderIssues = 0;
+  let prev = 0;
+  for (const h of headings) {
+    const level = Number(h.tagName[1]);
+    if (prev && level > prev + 1) headingOrderIssues++;
+    prev = level;
+  }
+  const h1Count = headings.filter((h) => h.tagName === "H1").length;
+  const landmarks = {
+    main: Boolean(doc.querySelector("main,[role=main]")),
+    nav: Boolean(doc.querySelector("nav,[role=navigation]")),
+    header: Boolean(doc.querySelector("header,[role=banner]")),
+    footer: Boolean(doc.querySelector("footer,[role=contentinfo]")),
+  };
+
+  // ---- images
+  const imgs = all("img").filter(visible);
+  const imagesMissingAlt = imgs.filter((i) => !i.hasAttribute("alt")).length;
+  const imagesNoDimensions = imgs.filter((i) => !(i.getAttribute("width") && i.getAttribute("height")) && !getComputedStyle(i).aspectRatio.match(/\d/) && i.getBoundingClientRect().height > 0 && !i.closest("[style*='aspect-ratio'],[class*='aspect-']")).length;
+  const imagesOversized = imgs.filter((i) => i.naturalWidth > 0 && i.naturalWidth > i.getBoundingClientRect().width * 2.5 * Math.max(1, window.devicePixelRatio) && i.naturalWidth > 1600).length;
+  const srcCount = new Map();
+  for (const i of imgs) {
+    const key = i.currentSrc || i.src;
+    if (key) srcCount.set(key, (srcCount.get(key) || 0) + 1);
+  }
+  const duplicateImageMax = srcCount.size ? Math.max(...srcCount.values()) : 0;
+  const belowFoldImagesNotLazy = imgs.filter((i) => i.getBoundingClientRect().top > window.innerHeight * 1.5 && i.loading !== "lazy").length;
+
+  // ---- controls and names
+  const fields = all("input:not([type=hidden]):not([type=submit]):not([type=button]),select,textarea").filter(visible);
+  const inputsWithoutLabel = fields.filter((f) => !(f.id && doc.querySelector('label[for="' + CSS.escape(f.id) + '"]')) && !f.closest("label") && !f.getAttribute("aria-label") && !f.getAttribute("aria-labelledby") && !f.getAttribute("title")).length;
+  const buttonsWithoutName = all("button,[role=button]").filter(visible).filter((b) => !accName(b)).length;
+  const linksWithoutName = all("a[href]").filter(visible).filter((a) => !accName(a)).length;
+
+  // ---- touch targets (WCAG 2.2 AA minimum 24px; 44px is the comfortable target)
+  const interactive = all("a[href],button,input:not([type=hidden]),select,textarea,[role=button],[role=link],[tabindex]:not([tabindex='-1'])").filter(visible);
+  let tinyTargets = 0;
+  let smallTargets = 0;
+  for (const el of interactive) {
+    if (el.matches("a") && getComputedStyle(el).display === "inline" && el.closest("p,li,span,div")?.textContent.trim().length > el.textContent.trim().length + 8) continue; // inline text links are exempt
+    const r = el.getBoundingClientRect();
+    const m = Math.min(r.width, r.height);
+    if (m < 24) tinyTargets++;
+    else if (m < 44) smallTargets++;
+  }
+
+  // ---- typography
+  const textEls = all("p,li,span,a,button,label,h1,h2,h3,h4,h5,h6,td,th,small,figcaption").filter((el) => visible(el) && Array.from(el.childNodes).some((n) => n.nodeType === 3 && n.textContent.trim().length > 1));
+  let smallTextCount = 0;
+  for (const el of textEls) if (parseFloat(getComputedStyle(el).fontSize) < 12) smallTextCount++;
+  let longestLine = 0;
+  for (const p of all("p").filter(visible)) {
+    const cs = getComputedStyle(p);
+    const fs = parseFloat(cs.fontSize) || 16;
+    longestLine = Math.max(longestLine, Math.round(p.getBoundingClientRect().width / (fs * 0.5)));
+  }
+  const fontFamilies = new Set(textEls.slice(0, 400).map((el) => getComputedStyle(el).fontFamily.split(",")[0].trim().replace(/['"]/g, "").toLowerCase()));
+
+  // ---- text collisions: visible text boxes that overlap one another (not ancestor/descendant)
+  const leafs = textEls.filter((el) => !el.querySelector("p,li,h1,h2,h3,h4,h5,h6,a,button,span,label")).slice(0, 500);
+  const rects = leafs.map((el) => ({ el, r: el.getBoundingClientRect() }));
+  let textOverlapCount = 0;
+  let textOverlapSample = "";
+  for (let i = 0; i < rects.length && textOverlapCount < 50; i++) {
+    for (let j = i + 1; j < rects.length; j++) {
+      const a = rects[i].r, b = rects[j].r;
+      if (rects[i].el.contains(rects[j].el) || rects[j].el.contains(rects[i].el)) continue;
+      const w = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+      const h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+      if (w > 6 && h > 6 && (w * h) / Math.min(a.width * a.height, b.width * b.height) > 0.35) {
+        // Decorative or hidden layers are exempt; two real text boxes stacked on each other never are.
+        if (!rects[i].el.closest("[aria-hidden=true]") && !rects[j].el.closest("[aria-hidden=true]")) { textOverlapCount++; if (!textOverlapSample) textOverlapSample = (rects[i].el.textContent || "").trim().slice(0, 40); }
+      }
+    }
+  }
+
+  // ---- composition: repetitive same-shaped grid sections (generic "hero + cards" templates)
+  const sections = Array.from(doc.querySelectorAll("main > section, main > div > section, body > section, section")).filter(visible).slice(0, 40);
+  const signatures = sections.map((s) => {
+    const grid = [s].concat(Array.from(s.querySelectorAll("*"))).find((c) => { const d = getComputedStyle(c).display; return (d === "grid" || d === "flex") && c.children.length >= 3 && c.children.length <= 6 && Array.from(c.children).every((k) => k.tagName === c.children[0].tagName); });
+    return grid ? getComputedStyle(grid).display + ":" + grid.children.length + ":" + Math.round(grid.children[0].getBoundingClientRect().height / 40) : "";
+  }).filter(Boolean);
+  const sigCounts = new Map();
+  for (const s of signatures) sigCounts.set(s, (sigCounts.get(s) || 0) + 1);
+  const repeatedSectionLayouts = sigCounts.size ? Math.max(...sigCounts.values()) : 0;
+
+  // ---- navigation on small screens
+  const navLinks = all("nav a[href]").filter(visible).length;
+  const hasMenuButton = all("button,[role=button]").some((b) => /menu|navigation|nav/i.test((b.getAttribute("aria-label") || "") + " " + (b.textContent || "")) || b.hasAttribute("aria-expanded") || b.getAttribute("aria-haspopup"));
+
+  // ---- motion and claims
+  let infiniteAnimations = 0;
+  try { infiniteAnimations = doc.getAnimations().filter((a) => a.effect && a.effect.getTiming && a.effect.getTiming().iterations === Infinity && a.playState === "running").length; } catch (e) { /* unsupported */ }
+  const bodyText = (doc.body && doc.body.innerText) || "";
+  const fabricatedClaims = (bodyText.match(/\b\d{1,3}(,\d{3})*\+?\s+(happy\s+)?(customers|clients|users|reviews|stores)\b|\b[45]\.\d\s*\/\s*5\b|★{3,}|\b(as seen (in|on)|trusted by)\b/gi) || []).length;
+
+  // ---- canvas / game applications: a full-viewport <canvas> (Three.js, WebGL, 2D games, drawing tools) is judged as
+  // an application, not as a document. Measured here; interpreted in findings.ts.
+  const vpArea = Math.max(1, window.innerWidth * window.innerHeight);
+  let canvasCoverage = 0;
+  let mainCanvas = null;
+  for (const c of all("canvas").filter(visible)) {
+    const r = c.getBoundingClientRect();
+    const w = Math.max(0, Math.min(r.right, window.innerWidth) - Math.max(r.left, 0));
+    const h = Math.max(0, Math.min(r.bottom, window.innerHeight) - Math.max(r.top, 0));
+    if ((w * h) / vpArea > canvasCoverage) { canvasCoverage = (w * h) / vpArea; mainCanvas = c; }
+  }
+  const canvasApp = canvasCoverage >= 0.5;
+  let canvasBackingRatio = 0;
+  let canvasTouchActionNone = false;
+  let canvasLabeled = false;
+  if (canvasApp && mainCanvas) {
+    canvasBackingRatio = Math.round((mainCanvas.width / Math.max(1, mainCanvas.getBoundingClientRect().width)) * 100) / 100;
+    for (let el = mainCanvas; el && el !== doc.documentElement; el = el.parentElement) if (getComputedStyle(el).touchAction === "none") canvasTouchActionNone = true;
+    canvasLabeled = Boolean(mainCanvas.getAttribute("aria-label") || mainCanvas.getAttribute("aria-labelledby") || mainCanvas.getAttribute("title") || (mainCanvas.textContent || "").trim() || mainCanvas.closest("[role=application],[role=img],figure,[aria-label]"));
+  }
+  const viewportContent = (doc.querySelector('meta[name="viewport"]') || { getAttribute: () => "" }).getAttribute("content") || "";
+  const viewportZoomLocked = /user-scalable\s*=\s*(no|0)|maximum-scale\s*=\s*1(\.0)?\b/i.test(viewportContent);
+
+  // ---- performance (lab): layout shift, largest paint, long tasks
+  const perf = await new Promise((resolve) => {
+    const out = { cls: 0, lcpMs: 0, longTasks: 0, longTaskMs: 0 };
+    const finish = () => resolve(out);
+    try {
+      const cls = new PerformanceObserver((l) => { for (const e of l.getEntries()) if (!e.hadRecentInput) out.cls += e.value; });
+      cls.observe({ type: "layout-shift", buffered: true });
+      const lcp = new PerformanceObserver((l) => { for (const e of l.getEntries()) out.lcpMs = Math.round(e.startTime); });
+      lcp.observe({ type: "largest-contentful-paint", buffered: true });
+      const lt = new PerformanceObserver((l) => { for (const e of l.getEntries()) { out.longTasks++; out.longTaskMs += Math.max(0, Math.round(e.duration - 50)); } });
+      lt.observe({ type: "longtask", buffered: true });
+      setTimeout(() => { out.cls = Math.round(out.cls * 1000) / 1000; finish(); }, 250);
+    } catch (e) { finish(); }
+  });
+  const nav = performance.getEntriesByType("navigation")[0];
+  const resources = performance.getEntriesByType("resource");
+  const jsBytes = resources.filter((r) => r.initiatorType === "script" || /\.m?js(\?|$)/.test(r.name)).reduce((s, r) => s + (r.encodedBodySize || r.transferSize || 0), 0);
+  const imageBytes = resources.filter((r) => r.initiatorType === "img" || /\.(png|jpe?g|webp|avif|gif)(\?|$)/i.test(r.name)).reduce((s, r) => s + (r.encodedBodySize || r.transferSize || 0), 0);
+
+  return {
+    lang: lang.slice(0, 20), title: title.slice(0, 80), hasViewportMeta, h1Count, headingOrderIssues, landmarks,
+    imagesMissingAlt, imagesNoDimensions, imagesOversized, duplicateImageMax, belowFoldImagesNotLazy,
+    inputsWithoutLabel, buttonsWithoutName, linksWithoutName,
+    interactiveCount: interactive.length, tinyTargets, smallTargets,
+    smallTextCount, longestLine, fontFamilyCount: fontFamilies.size,
+    textOverlapCount, textOverlapSample,
+    sectionCount: sections.length, repeatedSectionLayouts,
+    navLinks, hasMenuButton,
+    infiniteAnimations, fabricatedClaims,
+    canvasApp, canvasCoverage: Math.round(canvasCoverage * 100) / 100, canvasBackingRatio, canvasTouchActionNone, canvasLabeled, viewportZoomLocked,
+    cls: perf.cls, lcpMs: perf.lcpMs, longTasks: perf.longTasks, longTaskMs: perf.longTaskMs,
+    domContentLoadedMs: nav ? Math.round(nav.domContentLoadedEventEnd) : 0,
+    jsBytes, imageBytes, requestCount: resources.length,
+  };
+})()
