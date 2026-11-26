@@ -57,7 +57,7 @@ export default function CareersPage() {
               Build commerce that runs itself.
             </h1>
             <p className="mx-auto mt-3 max-w-xl text-[15px] leading-relaxed text-white/75 sm:text-base">
-              A tiny founding team shipping AI-native e-commerce infrastructure for the next million merchants.
+              A growing founding team shipping AI-native e-commerce infrastructure for the next million merchants.
             </p>
             <a href="#roles" className="btn mt-7 !h-11 !rounded-[10px] border border-white/60 bg-transparent !px-6 !font-normal text-white hover:bg-white/10">
               See open roles
@@ -73,7 +73,7 @@ export default function CareersPage() {
               <div className="mx-auto w-full max-w-[1264px] px-5 sm:px-8 lg:ml-auto lg:mr-0 lg:max-w-[632px] lg:px-10">
                 <h2 className="text-[1.75rem] font-semibold tracking-[-0.035em] text-[#16844a] sm:text-[1.9rem]">Who we are.</h2>
                 <p className="mt-4 max-w-md text-[15px] leading-[1.65] text-neutral-700">
-                  We are a tiny founding team shipping AI-native e-commerce infrastructure for the next million merchants.
+                  We are a growing founding team shipping AI-native e-commerce infrastructure for the next million merchants.
                   If you want real ownership at the earliest stage, come build with us.
                 </p>
                 <p className="mt-4 max-w-md text-[15px] leading-[1.65] text-neutral-700">
@@ -137,7 +137,7 @@ export default function CareersPage() {
               <span className="text-[#4ade80]">Neither should the people building them.</span>
             </h2>
             <p className="mt-5 max-w-lg text-[15px] leading-relaxed text-white/65">
-             Seltra is built by a team that believes great ideas have no borders. Born in Accra, we're building technology for merchants across Africa and beyond, with a vision to make commerce work effortlessly for everyone, everywhere.
+             Seltra is built by a team that believes great ideas have no borders. Born in Accra, we're building A.I technology for merchants across Africa and beyond, with a vision to make commerce work effortlessly for everyone, everywhere.
             </p>
             <p className="mt-4 max-w-lg text-[15px] leading-relaxed text-white/65">
              We stay connected through shared ideas, open communication, and a commitment to building things that matter. Remote by nature, ambitious by design, and aligned on one mission - to build commerce that runs itself.
@@ -160,10 +160,10 @@ export default function CareersPage() {
           </div>
           <p className="mt-8 text-[14px] text-white/55">
             Don&apos;t see a role that fits? We are always meeting talent — write to{' '}
-            <a href="mailto:williamofosu677@gmail.com?subject=Seltra%20General%20interest" className="text-[#4ade80] hover:underline">
-              williamofosu677@gmail.com
+            <a href="mailto:seltra.commerce@gmail.com?subject=Seltra%20General%20interest" className="text-[#4ade80] hover:underline">
+              seltra.commerce@gmail.com
             </a>{' '}
-            with what you would want to own.
+            with your interest and background.
           </p>
           <SlashDivider className="mt-16 text-center" />
         </section>

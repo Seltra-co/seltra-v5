@@ -2,14 +2,33 @@
 
 export type JobStatus = 'open' | 'closed'
 
+export interface AssessmentPart {
+  title: string
+  summary: string
+  requirements: string[]
+  weTest: string[]
+}
+
 export interface RoleAssessment {
   headline: string
   timeframe: string
   instructions: string
-  tasks: string[]
+  rules: string[]
+  parts: AssessmentPart[]
+  resources: { label: string; href: string; note: string }[]
   deliverables: string[]
-  evaluationCriteria: string[]
+  rubric: { label: string; weight: number; note: string }[]
   submitTo: string
+}
+
+export interface StackGroup {
+  label: string
+  items: string[]
+}
+
+export interface HiringStep {
+  title: string
+  detail: string
 }
 
 export interface Job {
@@ -26,6 +45,14 @@ export interface Job {
   youAre: string[]
   niceToHave: string[]
   stage: string
+  /** Optional long-form sections used by the richer role layout. */
+  tldr?: string[]
+  whyNow?: string[]
+  problems?: string[]
+  deepExperience?: string[]
+  stack?: StackGroup[]
+  process?: HiringStep[]
+  reportsTo?: string
   status: JobStatus
   closedNote?: string
   assessment?: RoleAssessment
@@ -74,62 +101,169 @@ export const JOBS: Job[] = [
     team: 'Founding team',
     department: 'Engineering',
     title: 'Founding Software Engineer',
-    location: 'Remote — global',
+    location: 'Remote - global',
     type: 'Full-time',
-    compensation:
-      'Cash stipend + founding-engineer equity pool, cap-table position from day one',
+    compensation: 'Cash + founding-engineer equity, cap-table position from day one',
+    reportsTo: 'Jerry John Agbofoatsi (CTO) and Parwar William Ofosu (CEO)',
     summary:
-      'Own the composable storefront architecture — the block system our AI agents assemble every Seltra store from — to a bar that competes globally.',
+      'Own the runtime that turns a sentence into a live, running business: the agent loop, the sandboxes it builds in, and the path from preview to a published storefront.',
+    tldr: [
+      'Seltra turns a merchant\'s description of their business into a real, deployed application - storefront, catalogue, checkout, orders and payments - and then keeps editing it through conversation.',
+      'We are looking for a founding engineer to own the systems that make that dependable: the agent run lifecycle, the isolated sandboxes generated apps are built and previewed in, and the publish pipeline that puts the result on a live domain.',
+      'You will be one of very few engineers. Most of the hardest decisions are still open, and what you decide will still be running when we have thousands of merchants on it.',
+    ],
     mission:
-      'Own the architecture that turns Seltra storefront output into a globally competitive product: a composable block system that lets our AI agents assemble stores that look and perform like they came from a world-class studio, not a template engine. You are the engineering counterpart to what Jerry owns on the Ops Center and what William owns on the merchant system.',
+      'A merchant in Accra types one paragraph. Minutes later they have a working, branded store they can sell from. Everything between those two moments - planning, code generation, building, verification, preview, durability, publishing, billing - is a distributed system with an LLM in the middle of it. Making that system dependable, observable and fast is the job.',
+    whyNow: [
+      'Seltra v5 replaces the single-template builder with a full agentic architecture: plan, build, run, verify, refine, deploy. The runtime exists and is shipping; the reliability, isolation and cost envelope around it is what we are building out now.',
+      'We have launch markets in Ghana and Nigeria and a merchant pipeline already waiting. The constraint on growth is how reliably one build turns into one live store - and that is an engineering problem you would own.',
+      'You join before the architecture hardens. You will set conventions, write the first runbooks and decide what "production-ready" means for an AI-built application.',
+    ],
+    problems: [
+      'Run lifecycle - a build is a long-running, resumable state machine fed by an at-least-once, unordered event stream. Make the UI, the billing and the database agree on what state a run is in, even when sandboxes get evicted mid-step.',
+      'Sandboxed execution - every workspace runs untrusted, model-generated code in its own Cloudflare container. Own the gateway, the signed control plane, readiness and cold-start behaviour, and inactivity cleanup.',
+      'Preview and isolation - serve each generated app through a token-scoped preview proxy (HTTP and WebSocket) so one tenant can never reach another\'s workspace, and make hot reload feel instant.',
+      'Durability - snapshot a finished workspace to a private repository and restore it with no model call, so a merchant\'s edits survive sandbox eviction and a restore costs nothing.',
+      'Publish pipeline - take a verified build to a live hostname: build, deploy, hostname routing at the edge, rollback, and a clear answer to "is this live right now?".',
+      'Cost and credits - meter model usage per workspace, bill cached input at its real rate, cap a build turn by app complexity, and make sure a retried request never double-charges a merchant.',
+      'Verification - decide what has to be true before Seltra tells a merchant "your store is ready": a real build, real routes, a working checkout path. Wire that into the run, not around it.',
+      'Storefront architecture - move existing V4 stores onto V5 without breaking a live merchant, and keep generated storefronts fast on the mobile networks our merchants\' customers actually use.',
+    ],
     responsibilities: [
-      'Storefront block registry — build and maintain the library of production-grade, composable React components (hero, navbar, product grid, PDP, cart, checkout, footer, trust/upsell) that Seltra stores are assembled from.',
-      'Theming & design tokens — a token system (color, type, spacing, radius) so one block renders correctly across every merchant brand without forking code per store.',
-      'Generation contracts — define the constrained schema our AI agents fill for genuinely unique elements (hero, navbar) so generation stays safe, fast, and on-brand instead of producing raw, failure-prone JSX.',
-      'Rendering engine — work inside and extend our deterministic storefront renderer so blocks compose cleanly and never break in production.',
-      'Quality bar — sub-2s mobile load times, Lighthouse 85+, accessible by default — storefront quality that holds up against Amboras and any global competitor.',
-      'Architecture migration — lead the V4 → V5 migration of existing and new merchant stores onto the new block architecture.',
+      'Design and ship the infrastructure that sits between an agent\'s decision and a merchant\'s live store - reliably, observably, and cheaply.',
+      'Write production TypeScript across a NestJS control plane, a Node/Cloudflare execution layer and a Next.js product surface.',
+      'Instrument everything: structured logs, run traces and the metrics that tell us, in minutes, why a build stalled and what it cost.',
+      'Debug across process and network boundaries - browser, Next.js, Nest, core gateway, Cloudflare Worker, sandbox, model provider - and fix the root cause rather than the symptom.',
+      'Review, mentor and eventually hire: you will help define the engineering bar for the next five engineers we bring on.',
+      'Work directly with the founders and with merchants when a store does not behave the way it should.',
     ],
     youAre: [
-      'A builder who has shipped real UI — ideally a component library, design system, or product used by real customers, not just a personal project.',
-      'Strong in TypeScript, React, and Next.js — comfortable in a Turborepo monorepo, consuming and publishing shared packages.',
-      'Fluent in Tailwind CSS and token-based theming (CSS variables), and in composable, accessible primitives — the shadcn / Radix school of building UI.',
-      'Have an eye for visual quality — you know the difference between a store that looks generated and one that looks designed.',
-      'Excited by AI and how constrained generation (not raw code generation) can safely power a product like this.',
-      'Structured, fast, and unfazed by ambiguity — comfortable being the first and only engineer on this surface.',
+      'A strong TypeScript engineer who has built and operated backend systems with real users - not only UIs. Node, a relational database (we use Postgres via Prisma) and queues or streams should feel familiar.',
+      'Comfortable reasoning about distributed-systems basics: idempotency, ordering, retries, backpressure, exactly-once-effects built from at-least-once delivery.',
+      'Someone who has debugged a hard production incident end to end and can explain the root cause, the fix and what changed afterwards.',
+      'Pragmatic about security: you think about tenant isolation, signed credentials and untrusted code before you are asked.',
+      'Fluent with Next.js and React, enough to ship product surface when the system needs a window into it.',
+      'Excited by LLM-powered systems - and sceptical enough to ask how you would know one is working.',
+      'Structured, fast and unfazed by ambiguity. You are happy being one of the first engineers and writing the runbook yourself.',
+    ],
+    deepExperience: [
+      'Sandboxing and isolation: containers, microVMs, Workers / Durable Objects, multi-tenant security.',
+      'Streaming and realtime systems: WebSockets, SSE, resumable streams, event sourcing.',
+      'Developer-platform or build-system work: bundlers, package managers, dev servers, preview environments, CI.',
+      'Payments and money-moving systems, ideally on African rails (Paystack, Mobile Money) - ledgers, reconciliation, idempotent charges.',
+      'Agent or LLM infrastructure: tool-calling loops, context management, evals, model routing, token and cost accounting.',
     ],
     niceToHave: [
-      'Experience with generative UI, design tools, or AI-assisted interfaces (v0, Lovable, Framer, or similar).',
-      'Experience building for commerce — storefronts, checkout, payments UX.',
-      'Has started or shipped something of your own.',
+      'Experience building or operating an AI app builder, coding agent or other generative-software product.',
+      'Familiarity with Cloudflare (Workers, Containers, Durable Objects, R2) or an equivalent edge platform.',
+      'Experience shipping in emerging markets: low-bandwidth, mobile-first, mobile-money-first.',
+      'Open-source contributions, or something of your own that you built, launched and kept running.',
+    ],
+    stack: [
+      { label: 'Languages', items: ['TypeScript', 'Node.js', 'SQL'] },
+      { label: 'Product', items: ['Next.js 16', 'React 18', 'Tailwind CSS'] },
+      { label: 'Control plane', items: ['NestJS', 'Prisma', 'PostgreSQL', 'Resend'] },
+      { label: 'Agent runtime', items: ['Tool-calling agent loop', 'Workers AI models', 'Run event streams', 'Drizzle'] },
+      { label: 'Execution & edge', items: ['Cloudflare Workers', 'Cloudflare Containers', 'Durable Objects', 'R2', 'Hostname routing'] },
+      { label: 'Delivery', items: ['GitHub Actions', 'Vercel', 'Render', 'Private per-merchant repositories'] },
+      { label: 'Payments', items: ['Paystack', 'Moolre (mobile money)'] },
+    ],
+    process: [
+      { title: 'Apply', detail: 'A short form. We read every application ourselves.' },
+      { title: 'Technical assessment', detail: 'A take-home built from real Seltra problems. You get the brief the moment you apply. Plan on about 6-8 hours, spread over up to 7 days.' },
+      { title: 'Walkthrough with the CTO', detail: 'You present your solution and we dig into the trade-offs - what you would change, what you would measure, where it breaks.' },
+      { title: 'Founder conversation', detail: 'A conversation with both founders about scope, equity, how we work and what you want to own.' },
+      { title: 'Offer', detail: 'We aim to give you an answer within a week of the final conversation.' },
     ],
     stage:
-      'Interim engagement, transitioning toward a full-time founding role on performance. Reports to Parwar William Ofosu (CEO) and Jerry John Agbofoatsi (CTO).',
+      'Seltra is an early-stage company and the founding team is small. You will have outsized ownership and very little process. The engagement starts as an interim arrangement and moves to a full-time founding role on mutual fit.',
     status: 'open',
     assessment: {
-      headline: 'Founding Software Engineer — Take-Home Assessment',
+      headline: 'Founding Software Engineer - Technical Assessment',
       timeframe:
-        '3–5 focused hours of work. You have up to 5 days to submit — we care about judgment, not speed.',
+        'Plan on 6-8 focused hours. You have 7 days from the moment you apply. We value judgment and clarity over speed or polish.',
       instructions:
-        'This is a working sample of the actual problem you would own on day one: making one storefront element themeable and composable, and reasoning about how that scales into a full block registry. Answer as if this were going in front of a global engineering bar, not a school assignment.',
-      tasks: [
-        'Build a single themeable ProductCard component in React + TypeScript + Tailwind that renders at least two visually distinct brand themes (for example "minimal ivory" and "bold streetwear") purely by swapping design tokens / CSS variables — no per-theme forked components.',
-        'Write a one-page architecture note: how would you structure a block registry (hero, navbar, product grid, cart, checkout) so an AI agent can safely assemble a full storefront from it? Include the prop/schema shape you would use for one block.',
-        'Record a 5-minute Loom (or a written equivalent if you prefer) walking through your trade-offs and what you would do differently with more time.',
+        'This is built from three problems we have actually had to solve while building Seltra v5, simplified so you can do them in a weekend without our codebase. We are not looking for the most features. We are looking for correct behaviour under failure, tests that would catch a regression, and writing that shows how you think. Do the parts in order; each one is scored separately.',
+      rules: [
+        'TypeScript on Node 20+ for Parts 1 and 2. No runtime dependencies are required; use what you would use at work and tell us why.',
+        'Public repository, or private with read access granted to the reviewer account named in your confirmation email. Commit as you go - we read the history.',
+        'You may use AI tools. We build one, so we expect it. Disclose which and how in your README; you will be asked to explain and modify any line in the follow-up call.',
+        'Do not ask us to clarify a requirement - state your assumption in the README and move on. Ambiguity is part of the exercise.',
+        'Please do not spend more than 8 hours. A well-argued smaller solution beats a sprawling one.',
+      ],
+      parts: [
+        {
+          title: 'Part 1 - A run-state reducer for an unreliable event stream',
+          summary:
+            'Every Seltra build emits events: run.created, plan.proposed, step.started, file.written, build.verify.passed and so on. They reach our backend at-least-once and out of order, and several consumers (UI, billing, database) must derive the same run state from them. Implement that derivation.',
+          requirements: [
+            'Download the fixture below (102 events across 5 runs). Each event is { id, runId, seq, type, at, data }. seq is assigned per run at the source. Delivery is at-least-once: duplicates share an id and seq, and events can arrive in any order.',
+            'Implement createReducer() with apply(event) and snapshot(runId). State comes from the contiguous prefix of seq 1..N only; later events are buffered until the gap fills. snapshot() must report status, attempt, completed steps, contiguousThrough and the list of missing seq numbers.',
+            'Status is one of: awaiting_plan, awaiting_approval, building, verifying, repairing, completed, completed_unverified, failed, stalled. A run.completed that was not preceded by a passing build.verify.passed in the current attempt must yield completed_unverified, not completed.',
+            'run.failed with retryable=true followed by run.resumed starts a new attempt from the given step. Completed steps from the earlier attempt before fromStep are retained; the rest are discarded.',
+            'apply() must be idempotent and order-independent: any permutation, with any duplication, of the same event set must produce an identical snapshot. Add a persistence seam so the state can be stored and resumed from a cursor without replaying history.',
+          ],
+          weTest: [
+            'A property test: shuffle and duplicate the fixture 1,000 times, assert one snapshot.',
+            'The run_d case (a seq that never arrives) and the run_d completion with no verification.',
+            'A hidden second fixture with edge cases (resume from the first step, duplicate with a differing payload, seq 0, negative seq).',
+          ],
+        },
+        {
+          title: 'Part 2 - A tenant-safe preview proxy',
+          summary:
+            'Each merchant workspace runs a generated app in an isolated sandbox. A gateway fronts them and serves previews to a browser iframe using a short-lived signed token. Build the gateway core and prove it holds under attack.',
+          requirements: [
+            'Implement an HTTP + WebSocket proxy in Node (node:http, no framework required) that routes /preview/:appId/* to a backend resolved from a registry you define (an in-memory map is fine).',
+            'Authenticate with an HMAC-SHA256 signed token carrying { workspaceId, appId, exp }. Reject expired, malformed, wrongly-signed and wrong-app tokens. Use constant-time comparison. Support secret rotation with two active keys.',
+            'Prevent cross-tenant access, path traversal, absolute-URL and Host-header smuggling, and request-smuggling via conflicting Content-Length / Transfer-Encoding. Strip any hop-by-hop and any inbound X-Forwarded-* headers you do not set yourself.',
+            'Rewrite Location headers and root-relative URLs in redirects so the app keeps working under its /preview/:appId prefix. HMR over WebSocket must keep working through the proxy.',
+            'Add a test suite that attacks the proxy. We read your tests before your code.',
+          ],
+          weTest: [
+            'Token for app-1 used against app-2; token for workspace A against workspace B.',
+            'Encoded and double-encoded traversal, absolute-form request targets, duplicated Host.',
+            'WebSocket upgrade without a valid token, and token expiry mid-connection.',
+            'Behaviour when the upstream sandbox is cold, refuses connections or hangs.',
+          ],
+        },
+        {
+          title: 'Part 3 - Design note: durable workspaces and exactly-once billing',
+          summary:
+            'Sandboxes are ephemeral and can be evicted at any time. A merchant must never lose work or be charged twice. Write a design note of at most three pages.',
+          requirements: [
+            'Describe how a workspace is snapshotted to durable storage and restored into a fresh sandbox with zero model calls. State what is in the snapshot, what is not, and how you detect a snapshot that is stale or corrupt.',
+            'Describe how model usage is metered per workspace and charged against a credit balance when requests can be retried, run concurrently and fail partway. Include the schema you would use for the ledger and the exact idempotency key.',
+            'Walk through three failure scenarios: sandbox evicted mid-step, backend restarts between "usage recorded" and "balance debited", and two concurrent builds on one workspace racing to spend the last credits.',
+            'End with the three things you would measure first in production and the alert thresholds you would set.',
+          ],
+          weTest: [
+            'Whether the design remains correct under every failure you list - and the ones you did not.',
+            'Whether you chose the simplest mechanism that works and said what you gave up.',
+            'Whether we could implement it from the note without talking to you.',
+          ],
+        },
+      ],
+      resources: [
+        {
+          label: 'run-events.jsonl',
+          href: '/assessment/run-events.jsonl',
+          note: 'Fixture for Part 1 - 102 events, 5 runs, with duplicates, reordering and one missing seq.',
+        },
       ],
       deliverables: [
-        'A link to a public (or invite-only) GitHub repo with the component.',
-        'Your architecture note as Markdown or PDF.',
-        'A Loom link or written walkthrough.',
+        'A repository link containing Parts 1 and 2 with a README covering setup, assumptions, AI-tool disclosure and what you would do with another day.',
+        'Your Part 3 design note as a link (Markdown or PDF).',
+        'A walkthrough recording of up to 10 minutes, or a written equivalent. Show us the parts you are least sure about.',
       ],
-      evaluationCriteria: [
-        'Code quality and composability',
-        'Visual and design judgment',
-        'Architecture reasoning',
-        'Clarity of communication',
-        'Taste — would this hold up against a world-class storefront builder',
+      rubric: [
+        { label: 'Correctness under failure', weight: 30, note: 'Idempotency, ordering, gaps, attacks. Does it still hold when the input is hostile?' },
+        { label: 'Tests', weight: 20, note: 'Would they catch the regression you are most afraid of?' },
+        { label: 'Design reasoning', weight: 20, note: 'Trade-offs named, simplest mechanism chosen, limits stated.' },
+        { label: 'Code quality', weight: 15, note: 'Readable, small, typed, no cleverness we would have to debug at 2am.' },
+        { label: 'Communication', weight: 15, note: 'README, commit history, design note and walkthrough.' },
       ],
-      submitTo: 'williamofosu677@gmail.com',
+      submitTo: 'seltra.commerce@gmail.com',
     },
   },
 ]

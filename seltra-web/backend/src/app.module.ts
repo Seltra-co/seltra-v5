@@ -23,6 +23,7 @@ import { CoreInternalModule } from './core-internal/core-internal.module'
 import { StorefrontModule } from './storefront/storefront.module'
 import { SeltraEngineModule } from './engine/engine.module'
 import { PublishModule } from './publish/publish.module'
+import { CareersModule } from './careers/careers.module'
 import { ProjectServicesModule } from './project-services/project-services.module'
 
 @Module({
@@ -50,6 +51,7 @@ import { ProjectServicesModule } from './project-services/project-services.modul
     KeepAliveModule,
     SeltraEngineModule,
     PublishModule,
+    CareersModule,
     ProjectServicesModule,
   ],
   controllers: [AppController],

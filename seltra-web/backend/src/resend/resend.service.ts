@@ -180,6 +180,88 @@ export class ResendService {
     ])
   }
 
+  /** Emails a careers application (resume attached) to the hiring inbox. Throws if it cannot be delivered. */
+  async sendCareerApplication(a: Record<string, string>, resume: { filename: string; content: Buffer }) {
+    if (!getResend()) return this.skipCareerMail('application', a.role_slug)
+    if (!NOTIFY_TO) throw new Error('Hiring inbox (SIGNUP_NOTIFY_EMAIL / RESEND_NOTIFY_TO) is not configured')
+    const rows: [string, string][] = [
+      ['Role', a.role_title], ['Name', a.full_name], ['Email', a.email], ['Phone', a.phone], ['Location', a.location],
+      ['GitHub', a.github], ['LinkedIn', a.linkedin], ['Other links', a.links], ['Earliest start', a.start_date],
+      ['Compensation', a.compensation], ['Joins before funding', a.before_funding], ['Equity-weighted pay', a.equity_ok],
+      ['Built with an AI builder', a.built_with_ai], ['Heard about us', a.heard_from],
+    ]
+    const long: [string, string][] = [
+      ['Why Seltra', a.why_seltra], ['Most impressive work', a.impressive_work], ['Production incident', a.production_story],
+    ]
+    const block = ([k, v]: [string, string]) =>
+      `<p style="margin:20px 0 4px;font-size:13px;font-weight:700;color:#111827">${escapeHtml(k)}</p><p style="margin:0;font-size:14px;line-height:1.6;color:#3f3f46;white-space:pre-wrap">${escapeHtml(v)}</p>`
+    const line = ([k, v]: [string, string]) =>
+      `<p style="margin:0 0 6px;font-size:14px;color:#52525b"><strong>${escapeHtml(k)}:</strong> ${escapeHtml(v)}</p>`
+    const result = await resend.emails.send({
+      from: FROM,
+      to: NOTIFY_TO,
+      replyTo: a.email,
+      subject: `Application: ${a.role_title} - ${a.full_name}`,
+      text: [...rows, ...long].filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`).join('\n\n'),
+      html: emailShell(`
+        <tr><td style="background:#ffffff;padding:32px 40px">
+          <p style="margin:0 0 18px;font-size:20px;font-weight:700;color:#111827">${escapeHtml(a.role_title)} application</p>
+          ${rows.filter(([, v]) => v).map(line).join('')}
+          ${long.map(block).join('')}
+        </td></tr>
+      `),
+      attachments: [{ filename: resume.filename, content: resume.content }],
+    })
+    if (result.error) throw new Error(`Career application email failed: ${result.error.message}`)
+
+    // The candidate confirmation is best-effort: the application is already delivered.
+    try {
+      await resend.emails.send({
+        from: FROM,
+        to: a.email,
+        subject: `We received your application - ${a.role_title}`,
+        text: `Hi ${a.full_name.split(' ')[0]},\n\nThanks for applying for ${a.role_title} at Seltra. Your application has reached the founding team and we read every one ourselves.\n\nYour technical assessment is shown right after you submit the form. If you closed the page, reply to this email and we will resend the link.\n\nSeltra`,
+      })
+    } catch (error) {
+      this.logger.warn(`Candidate confirmation failed: ${error instanceof Error ? error.message : 'unknown'}`)
+    }
+  }
+
+  /** Emails a submitted take-home assessment to the hiring inbox. Throws if it cannot be delivered. */
+  async sendCareerAssessment(a: Record<string, string>) {
+    if (!getResend()) return this.skipCareerMail('assessment', a.role_slug)
+    if (!NOTIFY_TO) throw new Error('Hiring inbox (SIGNUP_NOTIFY_EMAIL / RESEND_NOTIFY_TO) is not configured')
+    const rows: [string, string][] = [
+      ['Role', a.role_title], ['Candidate', a.name], ['Email', a.email], ['Repository', a.repo_url],
+      ['Design note', a.design_note_url], ['Walkthrough', a.walkthrough_url], ['Hours spent', a.hours_spent],
+    ]
+    const long: [string, string][] = [['AI-tool disclosure', a.ai_disclosure], ['Notes', a.notes]]
+    const block = ([k, v]: [string, string]) =>
+      `<p style="margin:20px 0 4px;font-size:13px;font-weight:700;color:#111827">${escapeHtml(k)}</p><p style="margin:0;font-size:14px;line-height:1.6;color:#3f3f46;white-space:pre-wrap">${escapeHtml(v)}</p>`
+    const line = ([k, v]: [string, string]) =>
+      `<p style="margin:0 0 6px;font-size:14px;color:#52525b"><strong>${escapeHtml(k)}:</strong> ${escapeHtml(v)}</p>`
+    const result = await resend.emails.send({
+      from: FROM,
+      to: NOTIFY_TO,
+      replyTo: a.email,
+      subject: `Assessment submitted: ${a.role_title} - ${a.name || a.email}`,
+      text: [...rows, ...long].filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`).join('\n\n'),
+      html: emailShell(`
+        <tr><td style="background:#ffffff;padding:32px 40px">
+          <p style="margin:0 0 18px;font-size:20px;font-weight:700;color:#111827">Assessment submitted</p>
+          ${rows.filter(([, v]) => v).map(line).join('')}
+          ${long.filter(([, v]) => v).map(block).join('')}
+        </td></tr>
+      `),
+    })
+    if (result.error) throw new Error(`Career assessment email failed: ${result.error.message}`)
+  }
+
+  private skipCareerMail(kind: string, role: string) {
+    if (process.env.NODE_ENV === 'production') throw new Error('RESEND_API_KEY is not configured')
+    this.logger.warn(`RESEND_API_KEY not set; career ${kind} for ${role} accepted but not emailed (dev only)`)
+  }
+
   /** Guardian -> Seltra team. Contains no customer data: only severity, a code, the app id and a short message. */
   async sendSecurityEscalation(input: { severity: string; code: string; appId?: string; message: string; supervisorMitigated: boolean }) {
     const to = process.env.SECURITY_ESCALATION_EMAIL?.trim() || NOTIFY_TO
