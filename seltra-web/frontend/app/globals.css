@@ -1689,6 +1689,18 @@ html {
 
 @media (max-width: 1023px) {
   .dash-canvas { border-radius: 0; }
+  /* The bottom menu is part of the screen, so the column above it scrolls and the bar stays put. */
+  .dash-scroll:has(.mobile-dock) { overflow: hidden; }
+  .dash-scroll:has(.mobile-dock) > .relative {
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .dash-scroll:has(.mobile-dock) .dash-canvas {
+    height: 100%;
+    max-height: 100%;
+    min-height: 0;
+  }
 }
 
 @media (min-width: 1024px) {
@@ -1712,6 +1724,51 @@ html {
 
 .dash-canvas.is-wash .dashboard-greeting {
   color: #000;
+}
+
+@media (max-width: 1023px) {
+  .dash-canvas.is-wash {
+    background: #141615;
+    background-image: none;
+  }
+  .agent-home-sheet {
+    margin: 4px 14px 14px;
+    border-radius: 32px;
+    overflow: auto;
+    background-color: #d7f7df;
+    background-image:
+      radial-gradient(ellipse 72% 58% at 12% 18%, rgba(163, 230, 53, 0.9), transparent 58%),
+      radial-gradient(ellipse 64% 52% at 88% 12%, rgba(45, 212, 191, 0.62), transparent 56%),
+      radial-gradient(ellipse 58% 48% at 62% 86%, rgba(34, 197, 94, 0.5), transparent 60%),
+      radial-gradient(ellipse 36% 32% at 28% 78%, rgba(250, 204, 21, 0.22), transparent 64%),
+      url('/seltra/hero/hero-background.png');
+    background-position: center;
+    background-repeat: no-repeat;
+    background-size: cover;
+  }
+  /* Frosted controls on the flat mobile surfaces. Blur alone disappears on a solid background, so the fill and rim carry the glass. */
+  .mobile-glass {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    background: transparent;
+    border: 1px solid rgba(255, 255, 255, 0.42);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.72),
+      inset 0 -10px 16px rgba(0, 0, 0, 0.22),
+      0 10px 24px rgba(0, 0, 0, 0.28);
+    -webkit-backdrop-filter: blur(18px) saturate(1.8);
+    backdrop-filter: blur(18px) saturate(1.8);
+  }
+  .mobile-glass::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    background:
+      linear-gradient(180deg, rgba(255, 255, 255, 0.34) 0%, rgba(255, 255, 255, 0.1) 46%, rgba(255, 255, 255, 0.16) 100%);
+  }
 }
 
 /* Sidebar: pure black, square corners, flush — no floating radius */

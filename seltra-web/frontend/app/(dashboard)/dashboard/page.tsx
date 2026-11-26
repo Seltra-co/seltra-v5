@@ -2229,7 +2229,7 @@ export default function DashboardPage() {
   const settingsReturn = useRef('mission')
   const setTab = (next: string) => {
     setTabState((current) => {
-      const settingsTabs = ['account', 'billing', 'domains', 'help', 'agent', 'advanced', 'site-analytics']
+      const settingsTabs = ['account', 'billing', 'domains', 'help', 'agent', 'advanced', 'site-analytics', 'danger']
       const openingSettings = settingsTabs.includes(next)
       const alreadySettings = settingsTabs.includes(current)
       if (openingSettings && !alreadySettings) settingsReturn.current = current
@@ -5588,7 +5588,7 @@ const handleAgentAttach = async (f: File) => {
         className={cn(
           'dash-canvas relative flex min-h-0 min-w-0 w-full flex-1 flex-col',
           showAgentHome
-            ? 'is-wash'
+            ? 'is-wash max-lg:overflow-hidden'
             : 'is-chat h-full min-h-0 overflow-hidden',
         )}
       >
@@ -5608,6 +5608,9 @@ const handleAgentAttach = async (f: File) => {
             onMenu={() => setMobileSidebar(true)}
             onUpgrade={() => setBillingPlansOpen(true)}
             showUpgrade={user?.plan !== 'premium'}
+            onOpenSettings={() => setTab('settings')}
+            onOpenHelp={() => setTab('help')}
+            onSignOut={signOut}
             activeStore={activeStore}
             onOpenStore={openStoreProject}
             onWarmStore={warmStoreSandbox}
@@ -6573,6 +6576,15 @@ function MobileSidebarDrawer({
               <span className="flex-1">{tx('Settings')}</span>
               <ChevronRight className="h-4 w-4 text-white/35" />
             </button>
+            <button
+              type="button"
+              onClick={() => setTab('danger')}
+              className={cn('flex w-full items-center gap-3 border-b border-white/[0.04] py-3.5 text-left text-[15px] text-white/80', tab === 'danger' && 'text-white')}
+            >
+              <AlertTriangle className="h-[18px] w-[18px] shrink-0 text-white/55" />
+              <span className="flex-1">{tx('Danger zone')}</span>
+              <ChevronRight className="h-4 w-4 text-white/35" />
+            </button>
           </nav>
         </motion.div>
       )}
@@ -6587,13 +6599,15 @@ function MobileDock({ tab, onChange }: { tab: string; onChange: (next: string) =
     { id: 'history', label: 'History', icon: LayoutGrid },
   ]
   return (
-    <nav className="fixed inset-x-0 bottom-0 z-40 flex items-end justify-center gap-8 bg-gradient-to-t from-[#1a1a1a] via-[#1a1a1a]/95 to-transparent px-6 pb-5 pt-8 lg:hidden" aria-label="Mobile">
+    <nav className="mobile-dock grid h-16 shrink-0 grid-cols-3 items-center border-t border-white/[0.06] bg-[#141615] lg:hidden" aria-label="Mobile">
       {items.map((item) => {
         const active = tab === item.id
         const Icon = item.icon
         return (
-          <button key={item.id} type="button" onClick={() => onChange(item.id)} aria-label={item.label} aria-current={active ? 'page' : undefined} className={cn('grid h-12 w-14 place-items-center rounded-2xl text-white/45', active && 'bg-white/10 text-white')}>
-            <Icon className="h-6 w-6" strokeWidth={1.75} />
+          <button key={item.id} type="button" onClick={() => onChange(item.id)} aria-label={item.label} aria-current={active ? 'page' : undefined} className="grid h-full place-items-center text-white">
+            <span className={cn('grid h-11 w-[62px] place-items-center rounded-[20px] text-white/80', active && 'mobile-glass text-white')}>
+              <Icon className="relative z-10 h-5 w-5" strokeWidth={1.75} />
+            </span>
           </button>
         )
       })}
@@ -6601,9 +6615,9 @@ function MobileDock({ tab, onChange }: { tab: string; onChange: (next: string) =
   )
 }
 
-function MobileMenuButton({ onClick }: { onClick: () => void }) {
+function MobileMenuButton({ onClick, className }: { onClick: () => void; className?: string }) {
   return (
-    <button type="button" onClick={onClick} aria-label="Open menu" className="grid h-11 w-11 place-items-center rounded-full border border-white/15 text-white/85">
+    <button type="button" onClick={onClick} aria-label="Open menu" className={cn('grid h-11 w-11 shrink-0 place-items-center rounded-full border border-white/15 text-white/85', className)}>
       <Menu className="h-5 w-5" />
     </button>
   )
@@ -6615,9 +6629,28 @@ function relativeAgo(iso?: string) {
   const minutes = Math.max(0, Math.floor((Date.now() - date.getTime()) / 60000))
   if (minutes < 60) return minutes <= 1 ? 'Just now' : `${minutes} minutes ago`
   const hours = Math.floor(minutes / 60)
-  if (hours < 48) return hours === 1 ? '1 hour ago' : `${hours} hours ago`
+  if (hours < 24) return hours === 1 ? '1 hour ago' : `${hours} hours ago`
   const days = Math.floor(hours / 24)
   return days === 1 ? '1 day ago' : `${days} days ago`
+}
+
+
+function MobileScreenHeader({ title, query, onQuery, menu }: {
+  title: string
+  query: string
+  onQuery: (value: string) => void
+  menu: React.ReactNode
+}) {
+  return (
+    <div className="flex items-center gap-3">
+      <h1 className="shrink-0 text-[28px] font-semibold leading-none tracking-[-0.03em]">{title}</h1>
+      <label className="mobile-glass ml-auto flex h-11 w-[9.75rem] shrink-0 items-center gap-2 rounded-full px-3.5 text-white/90">
+        <Search className="relative z-10 h-4 w-4 shrink-0" />
+        <input value={query} onChange={(event) => onQuery(event.target.value)} placeholder="Search" aria-label="Search" className="relative z-10 w-full min-w-0 bg-transparent text-[15px] text-white outline-none placeholder:text-white/70" />
+      </label>
+      {menu}
+    </div>
+  )
 }
 
 function MobileHistoryScreen({
@@ -6631,15 +6664,8 @@ function MobileHistoryScreen({
   const [query, setQuery] = useState('')
   const shown = conversations.filter((conversation) => (conversation.title || 'Conversation').toLowerCase().includes(query.trim().toLowerCase()))
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-[#1c1c1c] px-4 pb-28 pt-4 text-white">
-      <div className="flex items-center gap-3">
-        <h1 className="text-[1.7rem] font-semibold tracking-[-0.03em]">History</h1>
-        <label className="ml-auto flex h-11 min-w-0 flex-1 items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-3 text-white/45">
-          <Search className="h-4 w-4 shrink-0" />
-          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search" className="w-full bg-transparent text-sm text-white outline-none placeholder:text-white/35" />
-        </label>
-        <MobileMenuButton onClick={onMenu} />
-      </div>
+    <div className="flex min-h-0 flex-1 flex-col bg-[#1c1c1c] px-4 pb-4 pt-4 text-white">
+      <MobileScreenHeader title="History" query={query} onQuery={setQuery} menu={<MobileMenuButton onClick={onMenu} className="mobile-glass" />} />
       <div className="mt-6 min-h-0 flex-1 overflow-y-auto">
         {shown.length === 0 ? (
           <div className="grid h-full place-items-center px-6 text-center">
@@ -6677,38 +6703,42 @@ function MobileStoresScreen({
   onMenu: () => void
 }) {
   const [query, setQuery] = useState('')
-  const shown = stores.filter((store) => store.name.toLowerCase().includes(query.trim().toLowerCase()))
+  const needle = query.trim().toLowerCase()
+  const rows = stores.flatMap((store) => store.apps?.length
+    ? store.apps.map((app) => {
+        const blueprintName = typeof app.blueprint?.appName === 'string' ? app.blueprint.appName.trim() : ''
+        const appName = app.name.trim()
+        const name = (!appName || /^seltra app$|^app \d+$/i.test(appName)) && blueprintName ? blueprintName : appName || store.name
+        return { ...store, name, updatedAt: app.updatedAt || store.updatedAt, dashboardApp: app }
+      })
+    : [store])
+    .filter((store) => store.name.toLowerCase().includes(needle))
+    .sort((a, b) => (safeDate(b.updatedAt)?.getTime() ?? 0) - (safeDate(a.updatedAt)?.getTime() ?? 0))
+  const who = owner.trim().split(/\s+/)[0] || 'You'
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-[#1c1c1c] px-4 pb-28 pt-4 text-white">
-      <div className="flex items-center gap-3">
-        <h1 className="text-[1.7rem] font-semibold tracking-[-0.03em]">My stores</h1>
-        <label className="ml-auto flex h-11 min-w-0 flex-1 items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-3 text-white/45">
-          <Search className="h-4 w-4 shrink-0" />
-          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search" className="w-full bg-transparent text-sm text-white outline-none placeholder:text-white/35" />
-        </label>
-        <MobileMenuButton onClick={onMenu} />
-      </div>
-      <div className="mt-5 min-h-0 flex-1 space-y-4 overflow-y-auto">
-        {shown.length === 0 ? (
-          <p className="px-1 py-10 text-center text-sm text-white/45">Stores you build will show up here.</p>
-        ) : shown.map((store) => {
-          const cover = storeCover(store)
+    <div className="flex min-h-0 flex-1 flex-col bg-[#1b1b1b] px-4 pb-3 pt-4 text-white">
+      <MobileScreenHeader title="My stores" query={query} onQuery={setQuery} menu={<MobileMenuButton onClick={onMenu} className="mobile-glass" />} />
+      <div className="mt-7 min-h-0 flex-1 space-y-5 overflow-y-auto">
+        {rows.length === 0 ? (
+          <p className="px-1 py-10 text-center text-sm text-white/45">{needle ? 'No stores match that search.' : 'Stores you build will show up here.'}</p>
+        ) : rows.map((store) => {
+          const when = relativeAgo(store.updatedAt || store.createdAt)
           return (
-            <button key={store.id ?? store.slug} type="button" onClick={() => onOpen(store)} className="flex w-full items-center gap-3 text-left">
-              <span className="grid h-14 w-14 shrink-0 place-items-center overflow-hidden rounded-xl bg-[#242624] text-sm font-semibold text-white/80">
-                {cover ? <img src={cover} alt="" className="h-full w-full object-cover" /> : storeInitials(store)}
-              </span>
+            <div key={store.dashboardApp ? `${store.id}:${store.dashboardApp.coreAppId}` : store.id ?? store.slug} role="button" tabIndex={0} onClick={() => onOpen(store)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onOpen(store) } }} className="flex w-full cursor-pointer items-center gap-3.5 text-left">
+              <StoreThumb store={store} />
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-[15px]">{store.name}</span>
-                <span className="mt-0.5 block truncate text-[13px] text-white/40">{owner} · {relativeAgo(store.updatedAt) || 'Recently'}</span>
+                <span className="block truncate text-[16px] font-medium leading-tight">{store.name}</span>
+                <span className="mt-1 block truncate text-[13px] text-white/40">{when ? `${who} · ${when}` : who}</span>
               </span>
-              <MoreHorizontal className="h-4 w-4 shrink-0 text-white/35" />
-            </button>
+              <span className="mobile-glass grid h-9 w-9 shrink-0 place-items-center rounded-full text-white/90">
+                <MoreHorizontal className="relative z-10 h-4 w-4" />
+              </span>
+            </div>
           )
         })}
       </div>
-      <button type="button" onClick={onNew} className="mx-auto mt-3 inline-flex h-11 items-center gap-2 rounded-full border border-white/15 px-5 text-sm text-white/90">
-        <Plus className="h-4 w-4" /> New store
+      <button type="button" onClick={onNew} className="mobile-glass mx-auto mt-3 inline-flex h-11 items-center gap-2 rounded-full px-5 text-[15px] text-white">
+        <Plus className="relative z-10 h-4 w-4" /> <span className="relative z-10">New store</span>
       </button>
     </div>
   )
@@ -6750,6 +6780,96 @@ function storeCover(store: StoreData) {
     || imageUrl(store.heroSource)
     || imageUrl(productImage)
     || imageUrl(store.canonical?.logoUrl)
+}
+
+function StoreThumb({ store }: { store: StoreData }) {
+  const cover = storeCover(store)
+  const [failed, setFailed] = useState(false)
+  const frameRef = useRef<HTMLIFrameElement>(null)
+  const fontHook = useRef(false)
+  const [fit, setFit] = useState({ scale: 64 / 280, x: 0, y: 0 })
+  const bleed = () => {
+    const doc = frameRef.current?.contentDocument
+    if (!doc?.head) return
+    if (!doc.getElementById('seltra-thumb-bleed')) {
+      const style = doc.createElement('style')
+      style.id = 'seltra-thumb-bleed'
+      style.textContent = 'html,body{margin:0!important;padding:0!important;overflow:hidden!important;background:#fbfbfa!important}.seltra-hero{padding:0!important;background:#fbfbfa!important}.store-hero-gradient-card,.seltra-hero-content{border-radius:0!important;box-shadow:none!important}'
+      doc.head.appendChild(style)
+    }
+    if (doc.fonts && !fontHook.current) {
+      fontHook.current = true
+      const again = () => window.setTimeout(bleed, 40)
+      doc.fonts.ready.then(again).catch(() => {})
+      doc.fonts.addEventListener?.('loadingdone', again)
+    }
+    const box = 64
+    const hero = doc.querySelector('.seltra-hero') ?? doc.body
+    const photo = [...hero.querySelectorAll('img')].find((el) => {
+      const rect = el.getBoundingClientRect()
+      return rect.width > 80 && rect.height > 80
+    })
+    if (photo) {
+      const rect = photo.getBoundingClientRect()
+      const scale = Math.max(box / Math.max(rect.width, 1), box / Math.max(rect.height, 1))
+      const view = box / scale
+      setFit({ scale, x: rect.left + Math.max(0, (rect.width - view) / 2), y: rect.top })
+      return
+    }
+    const ink = (el: Element) => {
+      const range = doc.createRange()
+      range.selectNodeContents(el)
+      const rect = range.getBoundingClientRect()
+      return rect.width > 4 && rect.height > 4 ? rect : el.getBoundingClientRect()
+    }
+    const lines = [...hero.querySelectorAll('h1, p')].slice(0, 3)
+    const button = hero.querySelector('a, button')
+    const rects = [...lines.map(ink), button?.getBoundingClientRect()].filter((rect): rect is DOMRect => Boolean(rect && rect.width > 4))
+    if (!rects.length) {
+      setFit({ scale: box / (doc.documentElement.clientWidth || 280), x: 0, y: 0 })
+      return
+    }
+    const left = Math.min(...rects.map((rect) => rect.left))
+    const top = Math.min(...rects.map((rect) => rect.top))
+    const right = Math.max(...rects.map((rect) => rect.right))
+    const bottom = Math.max(...rects.map((rect) => rect.bottom))
+    const pad = 18
+    const width = Math.max(right - left + pad * 2, 1)
+    const height = Math.max(bottom - top + pad * 2, 1)
+    const scale = Math.min(box / width, box / height)
+    const view = box / scale
+    setFit({
+      scale,
+      x: left - pad + (width - view) / 2,
+      y: top - pad + (height - view) / 2,
+    })
+  }
+  useEffect(() => {
+    fontHook.current = false
+    const timers = [200, 700, 1400, 2200].map((delay) => window.setTimeout(bleed, delay))
+    return () => timers.forEach((timer) => window.clearTimeout(timer))
+  }, [store.slug])
+  if (cover && !failed) {
+    return (
+      <span className="block h-16 w-16 shrink-0 overflow-hidden rounded-[16px] bg-[#111]">
+        <img src={cover} alt="" onError={() => setFailed(true)} className="block h-full w-full object-cover object-top" />
+      </span>
+    )
+  }
+  return (
+    <span data-thumb="flush" className="relative block h-16 w-16 shrink-0 overflow-hidden rounded-[16px] bg-[#fbfbfa]" aria-hidden="true">
+      <iframe
+        ref={frameRef}
+        title=""
+        src={`/store/${encodeURIComponent(store.slug)}`}
+        tabIndex={-1}
+        loading="eager"
+        onLoad={bleed}
+        className="pointer-events-none absolute left-0 top-0 block max-w-none border-0"
+        style={{ width: 280, height: 640, transform: `scale(${fit.scale}) translate(${-fit.x}px, ${-fit.y}px)`, transformOrigin: 'top left' }}
+      />
+    </span>
+  )
 }
 
 function storeStatusLabel(store: StoreData) {
@@ -6805,7 +6925,7 @@ function ProjectCardPreview({ store, cover }: {
 function EmptyState({
   input, setInput, send, sending, name, email = '', userId, merchantProfile, onAttach, pendingAttachment, onClearAttachment, coreFiles = [], onRemoveCoreFile, onMobileNav,
   builderMode = 'build', onBuilderModeChange, onOpenCoreComposer,
-  stores, storesLoading = false, sidebarOpen, onToggleSidebar, onMenu, onUpgrade, showUpgrade, activeStore, onOpenStore, onWarmStore, onSeeAllStores,
+  stores, storesLoading = false, sidebarOpen, onToggleSidebar, onMenu, onUpgrade, showUpgrade, onOpenSettings, onOpenHelp, onSignOut, activeStore, onOpenStore, onWarmStore, onSeeAllStores,
   announcementVisible, onDismissAnnouncement, runActive = false,
 }: {
   input: string; setInput: (v: string) => void; send: () => void
@@ -6825,6 +6945,9 @@ function EmptyState({
   onMenu: () => void
   onUpgrade: () => void
   showUpgrade: boolean
+  onOpenSettings: () => void
+  onOpenHelp: () => void
+  onSignOut: () => void
   activeStore: StoreData | null
   onOpenStore: (store: StoreData) => void
   onWarmStore?: (store: StoreData) => void
@@ -6836,6 +6959,7 @@ function EmptyState({
   const language = useDashboardLanguage()
   const tx = (text: string) => translateDashboardText(text, language)
   const [library, setLibrary] = useState<'recents' | 'stores'>('recents')
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [recentIds, setRecentIds] = useState<string[]>([])
   const [composerMenu, setComposerMenu] = useState<'attachments' | 'mode' | null>(null)
@@ -7033,26 +7157,70 @@ function EmptyState({
     : firstName ? `Welcome, ${firstName}.` : 'Welcome.'
 
   return (
-    <div className="relative flex w-full flex-col pb-24 lg:pb-0">
+    <div className="relative flex h-full min-h-0 w-full flex-1 flex-col lg:h-auto lg:min-h-full">
+      <header className="relative z-30 flex shrink-0 items-center justify-between bg-[#141615] px-4 py-3 lg:hidden">
+        <button type="button" onClick={() => setAccountMenuOpen((open) => !open)} aria-expanded={accountMenuOpen} aria-haspopup="menu" aria-label={tx('Account menu')} className="rounded-full">
+          <InitialAvatar name={name} email={email} className="h-11 w-11 text-sm ring-2 ring-[#3ddc84]" />
+        </button>
+        <MobileMenuButton onClick={onMenu} />
+        {accountMenuOpen && (
+          <>
+            <button type="button" aria-label={tx('Close account menu')} className="fixed inset-0 z-40 cursor-default bg-transparent" onClick={() => setAccountMenuOpen(false)} />
+            <div role="menu" className="absolute left-4 top-full z-50 w-52 overflow-hidden rounded-[22px] bg-[#262826] py-2 shadow-2xl">
+              <button type="button" role="menuitem" onClick={() => { setAccountMenuOpen(false); onOpenSettings() }} className="block w-full px-5 py-2.5 text-left text-[15px] text-white hover:bg-white/5">{tx('Settings')}</button>
+              <button type="button" role="menuitem" onClick={() => { setAccountMenuOpen(false); onOpenHelp() }} className="block w-full px-5 py-2.5 text-left text-[15px] text-white hover:bg-white/5">{tx('Help')}</button>
+              <button type="button" role="menuitem" onClick={() => { setAccountMenuOpen(false); onSignOut() }} className="block w-full px-5 py-2.5 text-left text-[15px] text-[#f07178] hover:bg-white/5">{tx('Log out')}</button>
+            </div>
+          </>
+        )}
+      </header>
+      <div className="agent-home-sheet relative min-h-0 flex-1 overflow-y-auto lg:m-0 lg:overflow-visible lg:rounded-none lg:bg-transparent">
       <Aurora tone="hero" />
 
-      {/* Block 1 — hero: fills the viewport and keeps the white composer clear of the dark panel */}
-      <section className="relative z-20 flex w-full min-h-0 flex-col items-center pb-6 sm:min-h-[calc(100dvh_-_1rem_-_77px)] sm:pb-0">
-        <div className="absolute inset-x-0 top-0 z-40 grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 px-4 pt-5 sm:px-7 sm:pt-6 lg:px-8">
-          <div className="flex items-center gap-2">
-            <span className="lg:hidden"><InitialAvatar name={name} email={email} className="h-11 w-11 text-sm ring-2 ring-[#3ddc84]" /></span>
-            {!sidebarOpen && (
-              <button type="button" onClick={onToggleSidebar} className="hidden h-10 w-10 place-items-center rounded-xl bg-[#1c1e1d] text-white lg:grid" aria-label="Open sidebar">
-                <PanelLeft className="h-4 w-4" />
-              </button>
-            )}
+      {/* Block 1 — hero: fills the viewport on desktop and keeps the white composer clear of the dark panel */}
+      <section className="relative z-20 flex w-full min-h-0 flex-col items-center pb-2 lg:min-h-[calc(100dvh_-_1rem_-_77px)] lg:pb-0">
+        <div className="absolute inset-x-0 top-0 z-40 hidden w-full px-8 pt-6 lg:block">
+          <div className="grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3">
+            <div className="flex items-center gap-2">
+              {!sidebarOpen && (
+                <button type="button" onClick={onToggleSidebar} className="grid h-10 w-10 place-items-center rounded-xl bg-[#1c1e1d] text-white" aria-label="Open sidebar">
+                  <PanelLeft className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+            <div className="flex justify-center">
+              {showUpgrade && (
+                <button
+                  type="button"
+                  onClick={onUpgrade}
+                  className="inline-flex items-center gap-2.5 rounded-full bg-[#141615] py-1.5 pl-4 pr-1.5 text-[13px] font-medium text-white shadow-[0_12px_30px_-16px_rgba(0,0,0,0.55)]"
+                >
+                  Upgrade to Pro
+                  <span className="grid h-7 w-7 place-items-center rounded-full bg-[#22c55e]">
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </span>
+                </button>
+              )}
+            </div>
+            <div className="flex justify-end">
+              <NotificationBell activeStore={activeStore} tone="wash" runActive={runActive} />
+            </div>
           </div>
-          <div className="flex justify-center">
+        </div>
+
+        {announcementVisible && onDismissAnnouncement && (
+          <div className="relative z-30 w-full shrink-0 pt-4 lg:pt-16">
+            <WhatsNewBanner onDismiss={onDismissAnnouncement} />
+          </div>
+        )}
+
+        <div className="relative z-20 flex w-full flex-col items-center px-4 pt-5 sm:px-6 lg:pt-[18vh]">
+          <div className="flex w-full max-w-[640px] flex-col items-center">
             {showUpgrade && (
               <button
                 type="button"
                 onClick={onUpgrade}
-                className="inline-flex items-center gap-2 rounded-full bg-[#141615] py-1.5 pl-3.5 pr-1.5 text-[12px] font-medium text-white shadow-[0_12px_30px_-16px_rgba(0,0,0,0.55)] sm:gap-2.5 sm:pl-4 sm:text-[13px]"
+                className="mb-6 inline-flex items-center gap-2 rounded-full bg-[#141615] py-1.5 pl-3.5 pr-1.5 text-[13px] font-medium text-white shadow-[0_12px_30px_-16px_rgba(0,0,0,0.55)] lg:hidden"
               >
                 Upgrade to Pro
                 <span className="grid h-7 w-7 place-items-center rounded-full bg-[#22c55e]">
@@ -7060,24 +7228,9 @@ function EmptyState({
                 </span>
               </button>
             )}
-          </div>
-          <div className="flex justify-end">
-            <span className="lg:hidden"><MobileMenuButton onClick={onMenu} /></span>
-            <span className="hidden lg:inline-flex"><NotificationBell activeStore={activeStore} tone="wash" runActive={runActive} /></span>
-          </div>
-        </div>
-
-        {announcementVisible && onDismissAnnouncement && (
-          <div className="relative z-30 w-full shrink-0 pt-16">
-            <WhatsNewBanner onDismiss={onDismissAnnouncement} />
-          </div>
-        )}
-
-        <div className="relative z-20 flex w-full flex-col items-center px-4 pt-[20vh] sm:px-6">
-          <div className="flex w-full max-w-[640px] flex-col items-center">
-            <div className="inline-flex max-w-full items-center justify-center gap-3 text-center">
-              <img src="/assets/brand/mark.png" alt="" className="h-7 w-7 flex-none object-contain sm:h-8 sm:w-8" />
-              <h1 className="dashboard-greeting flex min-w-0 items-center justify-center text-balance text-center text-[clamp(1.25rem,2.1vw,1.75rem)] font-semibold leading-tight tracking-[-0.02em] whitespace-normal sm:whitespace-nowrap">
+            <div className="flex max-w-full flex-col items-center justify-center gap-3 text-center lg:flex-row">
+              <img src="/assets/brand/mark.png" alt="" className="h-9 w-9 flex-none object-contain lg:h-8 lg:w-8" />
+              <h1 className="dashboard-greeting flex min-w-0 items-center justify-center text-balance text-center text-[1.65rem] font-semibold leading-tight tracking-[-0.03em] whitespace-normal lg:text-[clamp(1.25rem,2.1vw,1.75rem)] lg:tracking-[-0.02em] lg:whitespace-nowrap">
                 <span key={greeting} className={greetingContext ? 'greeting-fade-in min-w-0' : 'min-w-0'}>
                   {greeting}
                 </span>
@@ -7176,13 +7329,14 @@ function EmptyState({
                 <button type="button" onClick={() => setLibrary('recents')} className={cn('rounded-full px-3.5 py-1.5 text-[13px] font-medium', library === 'recents' ? 'bg-[#2c2e2c] text-white' : 'text-white/55')}>{tx('Recents')}</button>
                 <button type="button" onClick={() => setLibrary('stores')} className={cn('rounded-full px-3.5 py-1.5 text-[13px] font-medium', library === 'stores' ? 'bg-[#2c2e2c] text-white' : 'text-white/55')}>{tx('My stores')}</button>
               </div>
-              <label className="flex h-10 w-full items-center gap-2 rounded-full border border-white/10 px-3 text-white/45 sm:w-auto sm:min-w-[200px]">
-                <Search className="h-4 w-4" />
+              <label className="mobile-glass flex h-10 w-full items-center gap-2 rounded-full border border-white/20 px-3 text-white/80 sm:w-auto sm:min-w-[200px]">
+                <Search className="relative z-10 h-4 w-4" />
                 <input
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder={tx('Search')}
-                  className="w-full bg-transparent text-sm text-white outline-none placeholder:text-white/35"
+                  aria-label={tx('Search')}
+                  className="relative z-10 w-full bg-transparent text-sm text-white outline-none placeholder:text-white/70"
                 />
               </label>
             </div>
@@ -7220,6 +7374,7 @@ function EmptyState({
             )}
           </section>
         )}
+      </div>
       </div>
       {onMobileNav && <MobileDock tab="home" onChange={onMobileNav} />}
     </div>
@@ -7492,10 +7647,10 @@ function TabContent({
   if (tab === 'invoices') return <InvoicesTab activeStore={activeStore} onCreateStore={() => onNavigate?.('home')} />
   if (tab === 'customers' || tab === 'marketing') return <CustomersTab activeStore={activeStore} mode={tab} onCreateStore={() => onNavigate?.('home')} />
   if (tab === 'analytics') return <AnalyticsTab activeStore={activeStore} />
-  if (['account', 'billing', 'domains', 'help', 'agent', 'advanced', 'site-analytics', 'settings'].includes(tab)) {
+  if (['account', 'billing', 'domains', 'help', 'agent', 'advanced', 'site-analytics', 'settings', 'danger'].includes(tab)) {
     return (
       <ProfileCenterTab
-        mode={tab as 'account' | 'billing' | 'domains' | 'help' | 'agent' | 'advanced' | 'site-analytics' | 'settings'}
+        mode={tab as 'account' | 'billing' | 'domains' | 'help' | 'agent' | 'advanced' | 'site-analytics' | 'settings' | 'danger'}
         activeStore={activeStore}
         user={user}
         stores={stores}
@@ -7758,7 +7913,7 @@ function MissionControlTab({ activeStore, onNavigate }: { activeStore: StoreData
   return (
     <div className="flex-1 overflow-y-auto">
       <div className="mx-auto max-w-6xl px-4 py-5 sm:px-5">
-        <PageHeader title="Home" subtitle="Revenue, fulfillment, invoices, customer signals, and agent recommendations." />
+        <PageHeader title="Dashboard" subtitle="Revenue, fulfillment, invoices, customer signals, and agent recommendations." />
         <div className="mt-4 grid grid-cols-2 gap-2.5 lg:grid-cols-4">
           <MetricCard label="today revenue" value={money(revenue)} delta="0%" />
           <MetricCard label="pending orders" value={String(pending.length)} delta="0%" />
@@ -9447,7 +9602,8 @@ const SETTINGS_NAV: { id: SettingsSection; label: string; icon: typeof Settings 
   { id: 'help', label: 'Help', icon: HelpCircle },
 ]
 
-function sectionForMode(mode: 'account' | 'billing' | 'domains' | 'help' | 'agent' | 'advanced' | 'site-analytics' | 'settings'): SettingsSection {
+function sectionForMode(mode: 'account' | 'billing' | 'domains' | 'help' | 'agent' | 'advanced' | 'site-analytics' | 'settings' | 'danger'): SettingsSection {
+  if (mode === 'danger') return 'danger'
   if (mode === 'settings') return 'general'
   if (mode === 'site-analytics') return 'analytics'
   if (mode === 'billing') return 'billing'
@@ -9789,7 +9945,7 @@ function SiteAnalyticsSettings({ store }: { store: StoreData | null }) {
 }
 
 function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantProfile, coreSettingsApi, onStoreUpdated, onProfileUpdated, onPreferencesUpdated, onUpgradePro, sessions, sessionsLoading, onSessionsUpdated, onClose }: {
-  mode: 'account' | 'billing' | 'domains' | 'help' | 'agent' | 'advanced' | 'site-analytics' | 'settings'
+  mode: 'account' | 'billing' | 'domains' | 'help' | 'agent' | 'advanced' | 'site-analytics' | 'settings' | 'danger'
   activeStore: StoreData | null
   user: { id?: string; email: string; name: string; joinedAt?: string; plan?: 'free' | 'premium'; preferences?: Record<string, unknown> } | null
   stores: StoreData[]
@@ -10164,15 +10320,19 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
     <div className="fixed inset-0 z-[80] flex bg-black/70 lg:items-center lg:justify-center lg:bg-black/55 lg:p-6" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose?.() }} onKeyDown={(event) => { if (event.key === 'Escape') onClose?.() }} role="presentation">
       <div role="dialog" aria-modal="true" aria-label="Settings" className="settings-dialog flex h-dvh w-full flex-col overflow-hidden bg-[#1c1c1c] shadow-[0_24px_80px_rgba(0,0,0,0.45)] lg:h-[min(720px,calc(100dvh-2rem))] lg:max-w-[980px] lg:flex-row lg:rounded-2xl">
       <aside className={cn('flex min-h-0 w-full flex-1 flex-col bg-[#1c1c1c] px-5 pb-8 pt-5 text-white lg:w-[228px] lg:flex-none lg:bg-black lg:px-3 lg:pb-3 lg:pt-3', !mobileMenu && 'hidden lg:flex')}>
-        <div className="mb-5 flex items-center justify-between lg:hidden">
-          <h2 className="text-[1.7rem] font-semibold tracking-[-0.03em]">{tx('Settings')}</h2>
-          <button type="button" onClick={() => onClose?.()} aria-label={tx('Close settings')} className="grid h-11 w-11 place-items-center rounded-full border border-white/15 text-white/80">
-            <X className="h-5 w-5" />
+        <div className="mb-5 flex items-center gap-3 lg:hidden">
+          <h2 className="shrink-0 text-[28px] font-semibold leading-none tracking-[-0.03em]">{tx('Settings')}</h2>
+          <label className="mobile-glass ml-auto flex h-11 w-[9.75rem] shrink-0 items-center gap-2 rounded-full px-3.5 text-white/90">
+            <Search className="relative z-10 h-4 w-4 shrink-0 text-white/70" />
+            <input value={settingsQuery} onChange={(event) => setSettingsQuery(event.target.value)} placeholder={tx('Search')} aria-label={tx('Search settings')} className="relative z-10 w-full min-w-0 bg-transparent text-[15px] text-white outline-none placeholder:text-white/70" />
+          </label>
+          <button type="button" onClick={() => onClose?.()} aria-label={tx('Close settings')} className="mobile-glass grid h-11 w-11 shrink-0 place-items-center rounded-full text-white/85">
+            <X className="relative z-10 h-5 w-5" />
           </button>
         </div>
-        <label className="relative mb-5 block lg:mb-3">
-          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-white/35 lg:left-2.5 lg:h-3.5 lg:w-3.5" />
-          <input value={settingsQuery} onChange={(event) => setSettingsQuery(event.target.value)} placeholder={tx('Search')} className="h-11 w-full rounded-full border border-white/10 bg-white/[0.06] pl-10 pr-3 text-[14px] outline-none placeholder:text-white/35 focus:ring-1 focus:ring-white/20 lg:h-8 lg:rounded-lg lg:pl-8 lg:text-[13px]" />
+        <label className="relative mb-3 hidden h-auto items-center rounded-lg border border-white/10 lg:flex">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/35" />
+          <input value={settingsQuery} onChange={(event) => setSettingsQuery(event.target.value)} placeholder={tx('Search')} aria-label={tx('Search settings')} className="h-8 w-full rounded-lg bg-transparent pl-8 pr-2 text-[13px] text-white outline-none placeholder:text-white/35" />
         </label>
         <p className="hidden px-2.5 pb-1.5 text-[12px] text-white/40 lg:block">{tx('Settings')}</p>
         <div className="min-h-0 flex-1 overflow-y-auto lg:space-y-0.5">
@@ -10270,10 +10430,6 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
                 })
               }} className="h-9 rounded-lg bg-[#1f8f4a] px-4 text-[13px] text-white hover:bg-[#187a3e]">{tx('Log out')}</button>
             </div>
-            <div className="flex items-center justify-between gap-4 border-b border-white/10 py-3.5 text-[14px] lg:hidden">
-              <span>{tx('Delete your account')}</span>
-              <button type="button" onClick={() => void deleteAccount()} disabled={deletingAccount} className="h-9 rounded-lg bg-[#dc2626] px-4 text-[13px] text-white hover:bg-[#b91c1c] disabled:opacity-60">{tx(deletingAccount ? 'Deleting…' : 'Delete')}</button>
-            </div>
             <div className="hidden items-center justify-between gap-4 border-b border-white/10 py-3 text-[13px] lg:flex">
               <span>{tx('Organization ID')}</span>
               <button type="button" onClick={() => { if (!orgId) return; void navigator.clipboard.writeText(orgId); toast.success('Organization ID copied') }} className="inline-flex items-center gap-2 font-mono text-[12px] text-white/70">
@@ -10369,9 +10525,9 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
             <h3 className="pb-2 pt-5 text-[15px] font-semibold">{tx('Connectors')}</h3>
             <section aria-label="Connectors" className="mb-1 overflow-hidden rounded-xl border border-white/10">
               <div className="flex items-center gap-2 border-b border-white/10 px-3 py-3">
-                <label className="relative min-w-0 flex-1">
-                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/35" />
-                  <input value={connectorQuery} onChange={(event) => setConnectorQuery(event.target.value)} placeholder={tx('Search')} className="h-9 w-full rounded-lg border border-white/10 bg-[#141414] pl-8 pr-2 text-[13px] outline-none placeholder:text-white/35" />
+                <label className="mobile-glass relative min-w-0 flex-1 rounded-full border border-white/20 lg:rounded-lg">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 z-10 h-3.5 w-3.5 -translate-y-1/2 text-white/70 lg:text-white/35" />
+                  <input value={connectorQuery} onChange={(event) => setConnectorQuery(event.target.value)} placeholder={tx('Search')} aria-label={tx('Search')} className="relative z-10 h-9 w-full bg-transparent pl-8 pr-2 text-[13px] text-white outline-none placeholder:text-white/70 lg:rounded-lg lg:placeholder:text-white/35" />
                 </label>
               </div>
               <div className="grid grid-cols-[1fr_auto] gap-3 bg-black/20 px-4 py-2 text-[12px] text-white/45 lg:grid-cols-[1.3fr_.8fr_.7fr]">
@@ -10538,10 +10694,10 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
                 })
               }} className={dangerActionButtonClass}>{tx('Reset')}</button>
             </div>
-            <div className="mt-2 hidden items-center justify-between gap-6 border-t border-white/10 pt-4 lg:flex">
+            <div className="flex flex-col items-start gap-3 border-b border-white/10 py-3 lg:flex-row lg:items-center lg:justify-between lg:gap-6">
               <div className="min-w-0">
-                <div className="text-[13px]">{tx('Delete your account')}</div>
-                <p className="text-[12px] text-white/40">{tx('Deletes your account and signs out all devices. Your stores and orders are retained.')}</p>
+                <div className="text-[15px] lg:text-[13px]">{tx('Delete your account')}</div>
+                <p className="mt-1 max-w-md text-[13px] leading-relaxed text-white/45 lg:text-[12px]">{tx('Deletes your account and signs out all devices. Your stores and orders are retained.')}</p>
               </div>
               <button type="button" onClick={() => void deleteAccount()} disabled={deletingAccount} className={dangerActionButtonClass}>
                 {tx(deletingAccount ? 'Deleting…' : 'Delete')}
