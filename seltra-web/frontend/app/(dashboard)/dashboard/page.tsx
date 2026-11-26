@@ -5498,6 +5498,9 @@ const handleAgentAttach = async (f: File) => {
               runActive={sending}
               onToggleSidebar={() => setSidebarOpen((p) => !p)}
               onMenu={() => setMobileSidebar(true)}
+              onOpenSettings={() => setTab('settings')}
+              onOpenHelp={() => setTab('help')}
+              onSignOut={signOut}
             />
           )}
           {tab === 'history' ? (
@@ -6262,8 +6265,37 @@ function NotificationBell({ activeStore, tone = 'dark', runActive = false }: { a
   )
 }
 
+function AccountAvatarButton({ name, email, onOpenSettings, onOpenHelp, onSignOut }: {
+  name: string
+  email: string
+  onOpenSettings: () => void
+  onOpenHelp: () => void
+  onSignOut: () => void
+}) {
+  const language = useDashboardLanguage()
+  const tx = (value: string) => translateDashboardText(value, language)
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="relative">
+      <button type="button" onClick={() => setOpen((current) => !current)} aria-expanded={open} aria-haspopup="menu" aria-label={tx('Account menu')} className="grid h-11 w-11 place-items-center rounded-full">
+        <InitialAvatar name={name} email={email} className="h-11 w-11 text-sm ring-2 ring-[#3ddc84]" />
+      </button>
+      {open && (
+        <>
+          <button type="button" aria-label={tx('Close account menu')} className="fixed inset-0 z-40 cursor-default bg-transparent" onClick={() => setOpen(false)} />
+          <div role="menu" className="absolute left-0 top-full z-50 mt-2 w-52 overflow-hidden rounded-[22px] bg-[#262826] py-2 shadow-2xl">
+            <button type="button" role="menuitem" onClick={() => { setOpen(false); onOpenSettings() }} className="block w-full px-5 py-2.5 text-left text-[15px] text-white hover:bg-white/5">{tx('Settings')}</button>
+            <button type="button" role="menuitem" onClick={() => { setOpen(false); onOpenHelp() }} className="block w-full px-5 py-2.5 text-left text-[15px] text-white hover:bg-white/5">{tx('Help')}</button>
+            <button type="button" role="menuitem" onClick={() => { setOpen(false); onSignOut() }} className="block w-full px-5 py-2.5 text-left text-[15px] text-[#f07178] hover:bg-white/5">{tx('Log out')}</button>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
 function DashboardTopBar({
-  user, activeStore, sidebarOpen, runActive, onToggleSidebar, onMenu,
+  user, activeStore, sidebarOpen, runActive, onToggleSidebar, onMenu, onOpenSettings, onOpenHelp, onSignOut,
 }: {
   user: { name?: string; email?: string } | null
   activeStore: StoreData | null
@@ -6271,12 +6303,21 @@ function DashboardTopBar({
   runActive: boolean
   onToggleSidebar: () => void
   onMenu: () => void
+  onOpenSettings: () => void
+  onOpenHelp: () => void
+  onSignOut: () => void
 }) {
   const language = useDashboardLanguage()
   return (
     <>
       <div className="flex flex-shrink-0 items-center justify-between px-4 pb-1 pt-4 lg:hidden">
-        <InitialAvatar name={user?.name || ''} email={user?.email || ''} className="h-11 w-11 text-sm ring-2 ring-[#3ddc84]" />
+        <AccountAvatarButton
+          name={user?.name || ''}
+          email={user?.email || ''}
+          onOpenSettings={onOpenSettings}
+          onOpenHelp={onOpenHelp}
+          onSignOut={onSignOut}
+        />
         <MobileMenuButton onClick={onMenu} />
       </div>
       <div className="relative z-40 hidden flex-shrink-0 items-center justify-between px-4 py-3 lg:flex">
@@ -6574,15 +6615,6 @@ function MobileSidebarDrawer({
             >
               <Settings className="h-[18px] w-[18px] shrink-0 text-white/55" />
               <span className="flex-1">{tx('Settings')}</span>
-              <ChevronRight className="h-4 w-4 text-white/35" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab('danger')}
-              className={cn('flex w-full items-center gap-3 border-b border-white/[0.04] py-3.5 text-left text-[15px] text-white/80', tab === 'danger' && 'text-white')}
-            >
-              <AlertTriangle className="h-[18px] w-[18px] shrink-0 text-white/55" />
-              <span className="flex-1">{tx('Danger zone')}</span>
               <ChevronRight className="h-4 w-4 text-white/35" />
             </button>
           </nav>
@@ -6959,7 +6991,6 @@ function EmptyState({
   const language = useDashboardLanguage()
   const tx = (text: string) => translateDashboardText(text, language)
   const [library, setLibrary] = useState<'recents' | 'stores'>('recents')
-  const [accountMenuOpen, setAccountMenuOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [recentIds, setRecentIds] = useState<string[]>([])
   const [composerMenu, setComposerMenu] = useState<'attachments' | 'mode' | null>(null)
@@ -7159,20 +7190,8 @@ function EmptyState({
   return (
     <div className="relative flex h-full min-h-0 w-full flex-1 flex-col lg:h-auto lg:min-h-full">
       <header className="relative z-30 flex shrink-0 items-center justify-between bg-[#141615] px-4 py-3 lg:hidden">
-        <button type="button" onClick={() => setAccountMenuOpen((open) => !open)} aria-expanded={accountMenuOpen} aria-haspopup="menu" aria-label={tx('Account menu')} className="rounded-full">
-          <InitialAvatar name={name} email={email} className="h-11 w-11 text-sm ring-2 ring-[#3ddc84]" />
-        </button>
+        <AccountAvatarButton name={name} email={email} onOpenSettings={onOpenSettings} onOpenHelp={onOpenHelp} onSignOut={onSignOut} />
         <MobileMenuButton onClick={onMenu} />
-        {accountMenuOpen && (
-          <>
-            <button type="button" aria-label={tx('Close account menu')} className="fixed inset-0 z-40 cursor-default bg-transparent" onClick={() => setAccountMenuOpen(false)} />
-            <div role="menu" className="absolute left-4 top-full z-50 w-52 overflow-hidden rounded-[22px] bg-[#262826] py-2 shadow-2xl">
-              <button type="button" role="menuitem" onClick={() => { setAccountMenuOpen(false); onOpenSettings() }} className="block w-full px-5 py-2.5 text-left text-[15px] text-white hover:bg-white/5">{tx('Settings')}</button>
-              <button type="button" role="menuitem" onClick={() => { setAccountMenuOpen(false); onOpenHelp() }} className="block w-full px-5 py-2.5 text-left text-[15px] text-white hover:bg-white/5">{tx('Help')}</button>
-              <button type="button" role="menuitem" onClick={() => { setAccountMenuOpen(false); onSignOut() }} className="block w-full px-5 py-2.5 text-left text-[15px] text-[#f07178] hover:bg-white/5">{tx('Log out')}</button>
-            </div>
-          </>
-        )}
       </header>
       <div className="agent-home-sheet relative min-h-0 flex-1 overflow-y-auto lg:m-0 lg:overflow-visible lg:rounded-none lg:bg-transparent">
       <Aurora tone="hero" />
