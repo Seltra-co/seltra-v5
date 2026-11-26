@@ -81,3 +81,32 @@ Single sample per tool, desktop only. Seltra project run `ac22d85f`; Lovable pro
 
 ## Incident to know about
 Lovable showed "05588756432" as the submitted answer to "Which WhatsApp number should orders be sent to?" I never typed or submitted that number; it is most likely Chrome autofill of a saved phone number or a Lovable default. It exists only inside the test project in the owner's Lovable account. Delete that project (or change the number) if it is a real number.
+
+
+---
+
+# Lovable agent stream and "is it done?" UX (observed 2026-11-26/27)
+
+Observed on the Adwoa's Shea project (about 11 min) and a tiny "habit tracker" project (about 1 min). Same account, free plan.
+
+## What Lovable shows, in order
+1. **Your message** (collapsed after a few lines, with "Show more" and a timestamp).
+2. **One-line past-tense step titles**, each collapsible, with a count ("Reviewed the project and clarified requirements +4 more"). Image steps show a thumbnail grid inline ("+4 more"). No file names or tool names.
+3. **Short narration between steps**, in plain words, including honest notes ("One note: this project runs on TanStack Router, so I'll use that").
+4. **Question cards** with a recommended default, a free-text option, Skip and Submit; they collapse to the answer afterwards. A "Working in the background" line shows while a question is open.
+5. **One shimmering present-tense line** while working ("Thinking", "Setting up the store's colours, fonts and..."); the composer shows a stop button.
+6. **The finish is unmistakable:** a plain-language closing message (what is ready, what is made up, what is still open, what it did not verify), reaction buttons (like, dislike, copy), **suggestion chips above the composer** (Fix WhatsApp number, Set real prices, Publish the store), the stop button turns into the send arrow, and a "Response ready" announcement for screen readers.
+7. **Cost and time on demand:** a menu under the message shows "Working for 4m 56s", credits used and image-generation credits.
+8. **No internal vocabulary anywhere:** no "agents", "lanes", "events", "retrying edit" in red.
+
+## Why the CTO could not tell Seltra was done
+- The only finish signals were a small "Completed" row inside a collapsed Technical activity list and the preview refreshing. The existing "Finished building" card appeared only when a preview iframe URL was ready.
+- The thread showed "Builder agent 263 recorded events", "Agent lanes" and red "Retrying edit" rows after the work had succeeded.
+- No closing message told the merchant what was live, what was assumed, or what to do next.
+
+## What was built (frontend, this branch)
+- `DoneBanner` in `RunActivityPanel.tsx`, driven by the run state (not the iframe): "Done. <app> is ready.", build time, "you can stop watching", the real browser-check result (clean, or the top findings), a primary "View your store" button and chips (Publish my store, Fix what the check found, List what you assumed, Change the look).
+- Tab title becomes "<check> <app> is ready" while the tab is hidden and restores on focus.
+- "Agent lanes" and per-agent event counts moved behind the debug flag; retried edits are neutral (not red) once the run completes.
+- The agent's own closing message is now specified in the prompt: shop-owner language, what is live, a "Still open" list of assumed values and missing inputs.
+- Not yet built: reaction buttons, a time and credits popover, suggestion chips above the composer when idle, collapsing question cards, inline image grids in step rows (the image grid exists but needs the media fix deployed).
