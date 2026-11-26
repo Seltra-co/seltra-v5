@@ -2225,17 +2225,7 @@ export default function DashboardPage() {
         ? 'waiting'
         : 'streaming'
   const activityStage = activityPhase === 'idle' ? null : deriveActivityStage(activityPhase, activityTick, buildLaunchStarted)
-  const [tab, setTabState] = useState('home')
-  const settingsReturn = useRef('mission')
-  const setTab = (next: string) => {
-    setTabState((current) => {
-      const settingsTabs = ['account', 'billing', 'domains', 'help', 'agent', 'advanced', 'site-analytics', 'danger']
-      const openingSettings = settingsTabs.includes(next)
-      const alreadySettings = settingsTabs.includes(current)
-      if (openingSettings && !alreadySettings) settingsReturn.current = current
-      return next
-    })
-  }
+  const [tab, setTab] = useState('home')
   const [rev, setRev] = useState(0)
   const [convId, setConvId] = useState<string | undefined>()
   coreDashboardConversationRef.current = convId
@@ -5548,7 +5538,7 @@ const handleAgentAttach = async (f: File) => {
             merchantProfile={merchantProfile}
             coreSettingsApi={coreSettingsApi}
             onNavigate={setTab}
-            onCloseSettings={() => setTab(settingsReturn.current || 'mission')}
+            onCloseSettings={() => sidebarProps.setTab('home')}
           />
           )}
           {(tab === 'history' || tab === 'library') && <MobileDock tab={tab} onChange={(next) => sidebarProps.setTab(next)} />}
