@@ -34,12 +34,16 @@ function unavailable(reason) {
 if (!appDir || !fs.existsSync(path.join(appDir, "package.json"))) unavailable("App directory has no package.json.");
 if (!fs.existsSync(path.join(appDir, "dist"))) unavailable("The app has no production build (dist) to check.");
 
+// Use the playwright-core that installed the baked browser (the global one). The runtime's own node_modules can carry a
+// different version that expects a different Chromium build.
 let chromium;
-try {
-  ({ chromium } = createRequire(import.meta.url)("playwright-core"));
-} catch {
-  unavailable("playwright-core is not installed in this image.");
+for (const base of ["/usr/local/lib/node_modules/index.js", import.meta.url]) {
+  try {
+    ({ chromium } = createRequire(base)("playwright-core"));
+    break;
+  } catch {}
 }
+if (!chromium) unavailable("playwright-core is not installed in this image.");
 
 function waitForPort(port, timeoutMs) {
   const deadline = Date.now() + timeoutMs;
