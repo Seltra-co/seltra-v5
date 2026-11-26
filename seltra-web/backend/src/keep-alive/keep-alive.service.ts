@@ -1,6 +1,7 @@
 //keep-alive/keep-alive.service.ts
 import { Injectable, Logger } from '@nestjs/common'
 import { Cron, CronExpression } from '@nestjs/schedule'
+import { prisma } from '../db'
 
 @Injectable()
 export class KeepAliveService {
@@ -64,6 +65,21 @@ export class KeepAliveService {
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err)
       this.logger.error(`[KeepAlive] ✗ Core ping failed: ${message}`)
+    }
+  }
+
+  /**
+   * Neon suspends an idle compute after 5 minutes, and the first query after that pays a resume (seconds), which
+   * lands on whoever opens a project first. Opt-in (DB_KEEPWARM=true) because an always-on compute spends Neon
+   * compute hours: use it in development while working, and in production only on a plan with autosuspend off.
+   */
+  @Cron('0 */4 * * * *')
+  async keepDatabaseWarm() {
+    if (process.env.DB_KEEPWARM !== 'true') return
+    try {
+      await prisma.$queryRaw`select 1`
+    } catch (err: unknown) {
+      this.logger.warn(`[KeepAlive] database warm-up query failed: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
 }

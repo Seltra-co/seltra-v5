@@ -24,12 +24,30 @@ describe('Prisma connection resilience', () => {
     expect(parsed.searchParams.get('pool_timeout')).toBe('12')
   })
 
-  it('configures a bounded Prisma pool for Neon pooler URLs', () => {
-    const url = withDatabaseTimeouts('postgresql://user:password@ep-example-pooler.us-east-2.aws.neon.tech/store')
-    const parsed = new URL(url)
+  it('configures a bounded Prisma pool for Neon pooler URLs without the per-query pgbouncer penalty', () => {
+    const previous = process.env.DATABASE_PGBOUNCER
+    delete process.env.DATABASE_PGBOUNCER
+    try {
+      const parsed = new URL(withDatabaseTimeouts('postgresql://user:password@ep-example-pooler.us-east-2.aws.neon.tech/store'))
+      expect(parsed.searchParams.get('connection_limit')).toBe('15')
+      expect(parsed.searchParams.has('pgbouncer')).toBe(false)
+    } finally {
+      if (previous !== undefined) process.env.DATABASE_PGBOUNCER = previous
+    }
+  })
 
-    expect(parsed.searchParams.get('pgbouncer')).toBe('true')
-    expect(parsed.searchParams.get('connection_limit')).toBe('15')
+  it('adds pgbouncer=true to Neon pooler URLs only when explicitly requested', () => {
+    const previous = process.env.DATABASE_PGBOUNCER
+    process.env.DATABASE_PGBOUNCER = 'true'
+    try {
+      const pooled = new URL(withDatabaseTimeouts('postgresql://user:password@ep-example-pooler.us-east-2.aws.neon.tech/store'))
+      expect(pooled.searchParams.get('pgbouncer')).toBe('true')
+      // A direct (non-pooler) host never gets the flag.
+      expect(new URL(withDatabaseTimeouts('postgresql://user:password@ep-example.us-east-2.aws.neon.tech/store')).searchParams.has('pgbouncer')).toBe(false)
+    } finally {
+      if (previous === undefined) delete process.env.DATABASE_PGBOUNCER
+      else process.env.DATABASE_PGBOUNCER = previous
+    }
   })
 
   it('retries P1001 with backoff and resolves after the connection recovers', async () => {

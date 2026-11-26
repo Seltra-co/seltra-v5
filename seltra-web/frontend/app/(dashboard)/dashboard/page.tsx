@@ -5066,7 +5066,8 @@ const send = async () => {
   const warmStoreSandbox = useCallback((store: StoreData) => {
     const id = store.id
     if (!id || !getToken() || warmedProjectsRef.current.has(id) || coreTenantRef.current === id) return
-    if (!store.dashboardApp) return
+    // The list holds raw tenants: `dashboardApp` is only attached per card row, so also accept a tenant that has apps.
+    if (!store.dashboardApp && !store.apps?.length) return
     warmedProjectsRef.current.add(id)
     void new CoreClient(() => getCoreSession(id), () => getCoreSession(id, true)).warm().catch(() => warmedProjectsRef.current.delete(id))
   }, [])
