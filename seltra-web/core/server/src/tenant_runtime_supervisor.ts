@@ -17,6 +17,8 @@ export type TenantRuntime = {
   baseUrl: string;
   rpcSecret: string;
   modelToken: string;
+  /** Per-tenant key the runtime's image tool sends (SELTRA_ENGINE_API_KEY). */
+  engineApiKey?: string;
   child: ChildProcess;
   touchedAt: number;
   activeSessions: number;
@@ -444,6 +446,16 @@ export class TenantRuntimeSupervisor {
     return undefined;
   }
 
+  getByEngineApiKey(token: string): TenantRuntime | undefined {
+    for (const runtime of this.runtimes.values()) {
+      if (runtime.engineApiKey === token && runtime.child.exitCode === null) {
+        runtime.touchedAt = Date.now();
+        return runtime;
+      }
+    }
+    return undefined;
+  }
+
   retain(runtime: TenantRuntime): void {
     runtime.activeSessions += 1;
     runtime.touchedAt = Date.now();
@@ -649,6 +661,7 @@ export class TenantRuntimeSupervisor {
       baseUrl: `http://127.0.0.1:${port}`,
       rpcSecret,
       modelToken,
+      engineApiKey: entitlement.engineApiKey,
       child,
       touchedAt: Date.now(),
       activeSessions: 0,
@@ -755,6 +768,7 @@ export class TenantRuntimeSupervisor {
       baseUrl: remote.baseUrl,
       rpcSecret: values.rpcSecret,
       modelToken: values.modelToken,
+      engineApiKey: values.engineApiKey,
       child: createRemoteHandle(),
       touchedAt: Date.now(),
       activeSessions: 0,

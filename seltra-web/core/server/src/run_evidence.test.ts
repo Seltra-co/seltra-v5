@@ -3,6 +3,7 @@ import {
   collectRunEvidence,
   entryScript,
   localAssetReferences,
+  parseBrowserQa,
   parseFileList,
   verifyManifest,
   type EvidenceExec,
@@ -112,5 +113,37 @@ describe("collectRunEvidence", () => {
     const evidence = await collectRunEvidence({ exec, appDir: "/workspace/apps/shop" });
     expect(evidence.build.exitCode).not.toBe(0);
     expect(evidence.manifest.verified).toBe(false);
+  });
+});
+
+describe("parseBrowserQa", () => {
+  const line = (value: unknown) => `noise
+QA_RESULT:${JSON.stringify(value)}
+`;
+
+  it("keeps a clean pass with its screenshot evidence", () => {
+    const qa = parseBrowserQa(line({ status: "passed", consoleErrors: [], failedRequests: [], findings: [], screenshotPath: "/workspace/tmp/qa/m.png", screenshotBytes: 5328 }));
+    expect(qa).toEqual({ status: "passed", consoleErrors: [], failedRequests: [], findings: [], screenshotPath: "/workspace/tmp/qa/m.png", screenshotBytes: 5328 });
+  });
+
+  it("never trusts a pass that still lists findings", () => {
+    const qa = parseBrowserQa(line({ status: "passed", findings: [{ severity: "high", code: "broken_images", message: "x" }] }));
+    expect(qa.status).toBe("issues");
+  });
+
+  it("reports findings, bounded and typed", () => {
+    const qa = parseBrowserQa(line({ status: "issues", consoleErrors: ["mobile: boom"], findings: Array.from({ length: 40 }, (_, i) => ({ severity: "weird", code: `c${i}`, message: "m".repeat(500) })) }));
+    expect(qa.status).toBe("issues");
+    if (qa.status === "issues") {
+      expect(qa.findings).toHaveLength(25);
+      expect(qa.findings[0].severity).toBe("low");
+      expect(qa.findings[0].message.length).toBe(240);
+    }
+  });
+
+  it("is unavailable, with the reason, when the runner could not run or printed nothing", () => {
+    expect(parseBrowserQa(line({ status: "unavailable", reason: "no chromium" }))).toEqual({ status: "unavailable", reason: "no chromium" });
+    expect(parseBrowserQa("nothing useful").status).toBe("unavailable");
+    expect(parseBrowserQa("QA_RESULT:{not json").status).toBe("unavailable");
   });
 });

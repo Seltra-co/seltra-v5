@@ -453,7 +453,7 @@ export function CoreAgentMessage({ content, streamingPreview = '', isStreaming, 
         const pending = !failed && !/finished|complete/i.test(block.state) && isStreaming
         const row = <span className="flex min-w-0 items-center gap-2 text-[13px] text-white/60"><span className="grid h-4 w-4 shrink-0 place-items-center">{failed ? <TriangleAlert className="h-3.5 w-3.5 text-red-300" /> : pending ? <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-300" /> : <Check className="h-3.5 w-3.5 text-emerald-400/80" />}</span><span className="min-w-0 truncate"><span className="text-white/75">{block.label}</span>{block.target ? <span className="text-white/40"> · {block.target}</span> : null}</span></span>
         if (!block.detail) return <div key={`tool-${index}`} className="my-0.5 px-1 py-0.5">{row}</div>
-        return <details key={`tool-${index}`} className="my-0.5 min-w-0"><summary className="cursor-pointer list-none rounded-md px-1 py-0.5 hover:bg-white/[0.04]">{row}</summary><pre className="ml-6 mt-1 max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-md bg-black/25 px-2 py-1.5 font-mono text-[11px] leading-4 text-white/60">{block.detail}</pre></details>
+        return <details key={`tool-${index}`} className="my-0.5 min-w-0"><summary className="cursor-pointer list-none rounded-md px-1 py-0.5 hover:bg-white/[0.04]">{row}</summary><pre className="ml-6 mt-1 max-h-56 overflow-y-auto overflow-x-hidden whitespace-pre-wrap break-words rounded-md bg-black/25 px-2 py-1.5 font-mono text-[11px] leading-4 text-white/60">{block.detail}</pre></details>
       }
       if (block.kind === 'status') {
         const failed = /error|failed|aborted/i.test(block.state)

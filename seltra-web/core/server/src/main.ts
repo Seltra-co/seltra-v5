@@ -1215,17 +1215,63 @@ async function main(): Promise<void> {
     };
   }
 
+  // OpenAI-compatible image generation for the sandbox's generate_image tool. Without this route the agent's
+  // image calls 404 and builds fall back to unrelated stock photos. Uses the Workers AI image model on the same
+  // account/key as the chat models.
+  async function handleImageRequest(
+    request: IncomingMessage,
+    response: ServerResponse,
+  ): Promise<void> {
+    let body: Record<string, unknown>;
+    try {
+      body = JSON.parse(
+        (await readBody(request, MAX_MODEL_BODY_BYTES)).toString("utf8"),
+      ) as Record<string, unknown>;
+    } catch {
+      throw new HttpError(400, "INVALID_REQUEST", "Request body must be valid JSON.");
+    }
+    const prompt = typeof body.prompt === "string" ? body.prompt.trim().slice(0, 2000) : "";
+    if (!prompt) throw new HttpError(400, "INVALID_REQUEST", "A prompt is required.");
+    const runBase = config.modelBaseUrl.replace(/\/ai\/v1\/?$/, "/ai/run");
+    if (!config.MODEL_API_KEY || !config.modelBaseUrl || runBase === config.modelBaseUrl) {
+      openAiError(response, 503, "IMAGE_PROVIDER_NOT_CONFIGURED", "Image generation needs MODEL_API_KEY and MODEL_ACCOUNT_ID.");
+      return;
+    }
+    const imageModel = process.env.AI_MODEL_IMAGE_GEN?.trim() || "@cf/black-forest-labs/flux-1-schnell";
+    const upstream = await fetch(`${runBase}/${imageModel}`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${config.MODEL_API_KEY}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt, steps: 6 }),
+      signal: AbortSignal.timeout(90_000),
+    }).catch(() => undefined);
+    if (!upstream?.ok) {
+      console.warn(JSON.stringify({ event: "image_upstream_failed", status: upstream?.status ?? 0 }));
+      openAiError(response, 502, "IMAGE_PROVIDER_FAILED", "The image provider did not return an image.");
+      return;
+    }
+    const payload = (await upstream.json().catch(() => ({}))) as { result?: { image?: string } };
+    const image = payload.result?.image;
+    if (!image) {
+      openAiError(response, 502, "IMAGE_PROVIDER_EMPTY", "The image provider returned no image.");
+      return;
+    }
+    sendJson(response, 200, { created: Math.floor(Date.now() / 1000), data: [{ b64_json: image }] });
+  }
+
   async function handleModelRequest(
     request: IncomingMessage,
     response: ServerResponse,
     modelsOnly: boolean,
+    imagesOnly = false,
   ): Promise<void> {
     const bearer =
       request.headers.authorization?.match(/^Bearer (.+)$/)?.[1] ?? "";
     let modelClaims = localClaims;
     if (seltraBackend) {
       const tenantRuntime = bearer
-        ? tenantRuntimes?.getByModelToken(bearer)
+        ? (tenantRuntimes?.getByModelToken(bearer) ??
+          // The image tool authenticates with the tenant's engine key rather than the model token.
+          (imagesOnly ? tenantRuntimes?.getByEngineApiKey(bearer) : undefined))
         : undefined;
       if (!tenantRuntime) {
         console.warn(
@@ -1282,6 +1328,10 @@ async function main(): Promise<void> {
             owned_by: "seltra",
           })),
       });
+      return;
+    }
+    if (imagesOnly) {
+      await handleImageRequest(request, response);
       return;
     }
     const bodyBytes = await readBody(request, MAX_MODEL_BODY_BYTES);
@@ -2063,6 +2113,13 @@ async function main(): Promise<void> {
         url.pathname === "/v1/chat/completions"
       ) {
         await handleModelRequest(request, response, false);
+        return;
+      }
+      if (
+        request.method === "POST" &&
+        url.pathname === "/v1/images/generations"
+      ) {
+        await handleModelRequest(request, response, false, true);
         return;
       }
       throw new HttpError(404, "NOT_FOUND", "Not found.");

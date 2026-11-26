@@ -98,25 +98,22 @@ const logos: BrandLogo[] = [
 
 const showcaseStores = [
   {
-    name: 'Dwomohs',
-    category: 'Footwear - Traditional',
-    desc: 'Handcrafted Ghanaian sandals with a heritage-first storefront.',
-    image: '/seltra/store-dwomohs.png',
-    url: 'https://dwomohs-vogue.seltra.co/',
+    name: 'Glow Circle',
+    category: 'Beauty',
+    image: '/seltra/showcase-glow-circle-beauty.webp',
+    url: 'https://glow-circle-beauty.seltra.co/',
   },
   {
-    name: 'Trendy Wear',
-    category: 'Apparel - Fashion',
-    desc: 'Streetedge fashion with everyday versatility, live in minutes.',
-    image: '/seltra/store-trendywear.png',
-    url: 'https://fast-fashion-retail-store.seltra.co/',
+    name: 'Munchr',
+    category: 'Food & Drink',
+    image: '/seltra/showcase-bolt-food.webp',
+    url: 'https://bolt-food-clone-project.seltra.co/',
   },
   {
-    name: 'TechHub',
-    category: 'Electronics - Gadgets',
-    desc: 'Smartphones, laptops, and accessories, thoughtfully catalogued.',
-    image: '/seltra/techgadgets.png',
-    url: 'https://cheap-laptops.seltra.co/',
+    name: 'TechVault',
+    category: 'Electronics',
+    image: '/seltra/showcase-act-as-world.webp',
+    url: 'https://act-as-world-project.seltra.co/',
   },
 ]
 
@@ -424,7 +421,8 @@ function Showcase() {
   const scroller = useRef<HTMLDivElement>(null)
   const hoverSlow = useRef(false)
   const go = useRef<(direction: number) => void>(() => {})
-  const stores = [...showcaseStores, ...showcaseStores]
+  // Four copies so the loop never runs out of scroll range on ultra-wide screens.
+  const stores = [...showcaseStores, ...showcaseStores, ...showcaseStores, ...showcaseStores]
 
   useEffect(() => {
     const node = scroller.current
@@ -437,6 +435,7 @@ function Showcase() {
     const HOVER_FACTOR = 0.18
 
     let running = true
+    let visible = true
     let touching = false
     let last = performance.now()
     let raf = 0
@@ -459,6 +458,11 @@ function Showcase() {
 
     const tick = (now: number) => {
       if (!running) return
+      if (!visible) {
+        last = now
+        raf = window.requestAnimationFrame(tick)
+        return
+      }
       const dt = Math.min(48, now - last) / 1000
       last = now
 
@@ -516,8 +520,15 @@ function Showcase() {
     node.addEventListener('touchcancel', onTouchEnd)
     raf = window.requestAnimationFrame(tick)
 
+    // Skip all scroll work while the section is off-screen.
+    const io = new IntersectionObserver(([entry]) => {
+      visible = entry.isIntersecting
+    })
+    io.observe(node)
+
     return () => {
       running = false
+      io.disconnect()
       window.cancelAnimationFrame(raf)
       node.removeEventListener('mouseenter', onEnter)
       node.removeEventListener('mouseleave', onLeave)
@@ -543,53 +554,47 @@ function Showcase() {
       <div
         ref={scroller}
         data-reveal
-        className="relative z-10 mt-2 flex gap-6 overflow-x-auto pb-10 pl-[var(--gutter)] pr-5 pt-8 scroll-pl-[var(--gutter)] scrollbar-none sm:mt-4 sm:gap-8 sm:pr-8"
+        className="relative z-10 mt-2 flex gap-6 overflow-x-auto pb-6 pl-[var(--gutter)] pr-5 pt-6 scroll-pl-[var(--gutter)] scrollbar-none sm:mt-4 sm:gap-8 sm:pr-8"
       >
-        {stores.map((store, index) => (
-          <a
-            key={`${store.name}-${index}`}
-            data-store-card
-            href={store.url}
-            target="_blank"
-            rel="noreferrer"
-            className="landing-store-card group relative flex w-[min(86vw,318px)] flex-shrink-0 flex-col rounded-[2rem] p-3 sm:w-[387px]"
-          >
-            <div className="overflow-hidden rounded-[1.4rem] border border-black/[0.06] bg-white">
-              <div className="flex items-center gap-2 border-b border-black/[0.05] bg-[#f6faf7] px-3 py-2">
-                <span className="flex gap-1">
-                  <span className="h-2 w-2 rounded-full bg-[#ff5f57]" />
-                  <span className="h-2 w-2 rounded-full bg-[#febc2e]" />
-                  <span className="h-2 w-2 rounded-full bg-[#28c840]" />
-                </span>
-                <span className="mx-auto truncate rounded-full bg-white px-3 py-0.5 text-[10px] text-neutral-500 shadow-[inset_0_0_0_1px_rgba(0,0,0,0.05)]">
-                  {store.url.replace(/^https?:\/\//, '').replace(/\/$/, '')}
-                </span>
-                <span className="w-[26px]" />
-              </div>
-              <div className="relative aspect-[2/1] overflow-hidden">
+        {stores.map((store, index) => {
+          const duplicate = index >= showcaseStores.length
+          return (
+            <a
+              key={`${store.name}-${index}`}
+              data-store-card
+              href={store.url}
+              target="_blank"
+              rel="noreferrer"
+              aria-hidden={duplicate || undefined}
+              tabIndex={duplicate ? -1 : undefined}
+              aria-label={duplicate ? undefined : `${store.name}, ${store.category} store. Opens in a new tab`}
+              className="group relative flex w-[min(86vw,460px)] flex-shrink-0 flex-col sm:w-[clamp(420px,34vw,600px)]"
+            >
+              <div className="relative aspect-[16/10] overflow-hidden rounded-xl border border-black/[0.07] bg-white shadow-[0_1px_2px_rgba(0,0,0,0.04)] transition-shadow duration-300 group-hover:shadow-[0_18px_40px_-18px_rgba(0,0,0,0.35)]">
                 <img
                   src={store.image}
-                  alt={`${store.name} storefront preview`}
-                  loading="lazy"
-                  className="h-full w-full object-cover object-top"
+                  alt={duplicate ? '' : `${store.name} storefront`}
+                  width={1200}
+                  height={750}
+                  loading={index < showcaseStores.length ? 'eager' : 'lazy'}
+                  decoding="async"
+                  draggable={false}
+                  className="h-full w-full object-cover object-top transition-transform duration-500 ease-out group-hover:scale-[1.03] motion-reduce:transition-none"
                 />
-                <div className="absolute inset-0 flex items-end justify-end bg-gradient-to-t from-black/35 via-transparent to-transparent p-3 opacity-0 transition-opacity duration-300 group-hover:opacity-100">
-                  <span className="inline-flex translate-y-3 items-center gap-1.5 rounded-full bg-[#16a34a] px-4 py-2 text-xs font-medium text-white shadow-lg transition-transform duration-500 group-hover:translate-y-0">
+                <div className="absolute inset-0 flex items-end justify-end bg-gradient-to-t from-black/35 via-transparent to-transparent p-4 opacity-0 transition-opacity duration-300 group-hover:opacity-100 group-focus-visible:opacity-100">
+                  <span className="inline-flex translate-y-3 items-center gap-1.5 rounded-full bg-[#16a34a] px-4 py-2 text-sm font-medium text-white shadow-lg transition-transform duration-500 group-hover:translate-y-0 group-focus-visible:translate-y-0">
                     See store
-                    <ArrowUpRight className="h-3.5 w-3.5" />
+                    <ArrowUpRight className="h-4 w-4" />
                   </span>
                 </div>
               </div>
-            </div>
-            <div className="px-2 pb-2 pt-4">
-              <div className="flex items-center justify-between gap-3">
-                <h3 className="text-[1.05rem] font-semibold tracking-tight text-neutral-950">{store.name}</h3>
-                <span className="rounded-full bg-[#16a34a]/10 px-2.5 py-1 text-[11px] font-medium text-[#15803d]">{store.category}</span>
+              <div className="px-0.5 pt-5">
+                <h3 className="text-[1.6rem] font-semibold leading-none tracking-tight text-neutral-950 sm:text-[1.9rem]">{store.name}</h3>
+                <p className="mt-2.5 text-[13px] font-medium uppercase tracking-[0.14em] text-neutral-500">{store.category}</p>
               </div>
-              <p className="mt-1.5 text-[13px] leading-relaxed text-neutral-600">{store.desc}</p>
-            </div>
-          </a>
-        ))}
+            </a>
+          )
+        })}
       </div>
 
       <div className="relative z-10 mt-4 flex justify-end gap-2.5 px-[var(--gutter)]">

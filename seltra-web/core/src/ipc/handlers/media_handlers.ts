@@ -200,8 +200,20 @@ export function registerMediaHandlers() {
     const app = await getAppOrThrow(params.appId);
     // getMediaFilePath rejects unsafe names and unsupported extensions and
     // confines the path to this app's media directory.
-    const filePath = getMediaFilePath(getDyadAppPath(app.path), params.fileName);
-    const stat = await fs.promises.stat(filePath).catch(() => null);
+    let filePath = getMediaFilePath(getDyadAppPath(app.path), params.fileName);
+    let stat = await fs.promises.stat(filePath).catch(() => null);
+    if (!stat?.isFile()) {
+      // Blueprint images are saved as public/assets/<slot>.<ext> (the name the dashboard knows) next to a
+      // timestamped copy in the media folder, so fall back to the app's own public/assets for the preview.
+      // The file name was already validated as a bare, supported name, so this stays inside that folder.
+      filePath = safeJoin(
+        getDyadAppPath(app.path),
+        "public",
+        "assets",
+        params.fileName,
+      );
+      stat = await fs.promises.stat(filePath).catch(() => null);
+    }
     if (!stat?.isFile()) {
       throw new DyadError("Media file not found", DyadErrorKind.NotFound);
     }

@@ -242,6 +242,34 @@ export function workflowPayload(type: string, payload: unknown): Record<string, 
   return {}
 }
 
+/** Bounds and validates the gateway's browser QA result before it is stored as a run event. */
+function sanitizeBrowserQa(input: Record<string, unknown> | undefined): Record<string, unknown> {
+  const status = input?.status === 'passed' || input?.status === 'issues' ? input.status : 'unavailable'
+  if (status === 'unavailable') {
+    return { status: 'unavailable', reason: String(input?.reason ?? 'Browser QA is not available in the sandbox image.').slice(0, 300), source: 'gateway' }
+  }
+  const strings = (value: unknown) => (Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string').slice(0, 10).map((item) => item.slice(0, 200)) : [])
+  const findings = (Array.isArray(input?.findings) ? input.findings : [])
+    .filter((item): item is Record<string, unknown> => !!item && typeof item === 'object')
+    .slice(0, 25)
+    .map((item) => ({
+      severity: item.severity === 'high' || item.severity === 'medium' ? item.severity : 'low',
+      code: String(item.code ?? 'finding').slice(0, 40),
+      message: String(item.message ?? '').slice(0, 240),
+      ...(typeof item.viewport === 'string' ? { viewport: item.viewport.slice(0, 20) } : {}),
+    }))
+  const screenshotBytes = Number.isSafeInteger(input?.screenshotBytes) && (input?.screenshotBytes as number) > 0 ? input?.screenshotBytes : undefined
+  return {
+    status: status === 'passed' && findings.length === 0 ? 'passed' : 'issues',
+    source: 'gateway',
+    consoleErrors: strings(input?.consoleErrors),
+    failedRequests: strings(input?.failedRequests),
+    findings,
+    ...(typeof input?.screenshotPath === 'string' ? { screenshotPath: input.screenshotPath.slice(0, 300) } : {}),
+    ...(screenshotBytes ? { screenshotBytes } : {}),
+  }
+}
+
 @Injectable()
 export class RunService implements OnModuleInit, OnModuleDestroy {
   async appendBatch(runId: string, events: Array<{ type: string; phase?: string; agent?: string; payload?: Record<string, unknown>; state?: PersistedRunState; eventKey?: string }>, authorization?: string) {
@@ -342,7 +370,7 @@ export class RunService implements OnModuleInit, OnModuleDestroy {
     coreAppId: number
     build: { executed: boolean; exitCode: number; durationMs: number; command: string }
     manifest: { verified: boolean; pagesRouted: boolean; assetsVerified: boolean; packageScriptsValid: boolean; mismatches: string[] }
-    browserQa: { status: 'unavailable'; reason: string }
+    browserQa: Record<string, unknown>
     files: Array<{ path: string; bytes: number; sha256: string }>
   }) {
     const tenant = await prisma.tenant.findFirst({ where: { ownerId: input.userId, coreWorkspaceKey: input.workspaceKey }, select: { id: true } })
@@ -367,7 +395,7 @@ export class RunService implements OnModuleInit, OnModuleDestroy {
     const events = [
       { type: 'build.result', phase: 'verify', agent: 'gateway', eventKey: key('build.result'), payload: { executed: input.build?.executed === true, exitCode: Number.isSafeInteger(input.build?.exitCode) ? input.build.exitCode : 1, durationMs: Number.isFinite(input.build?.durationMs) ? Math.round(input.build.durationMs) : 0, command: String(input.build?.command ?? '').slice(0, 200), source: 'gateway' } },
       { type: 'manifest.verified', phase: 'verify', agent: 'gateway', eventKey: key('manifest.verified'), payload: { verified: input.manifest?.verified === true && mismatches.length === 0, pagesRouted: input.manifest?.pagesRouted === true, assetsVerified: input.manifest?.assetsVerified === true, packageScriptsValid: input.manifest?.packageScriptsValid === true, mismatches, fileCount: rows.length, source: 'gateway' } },
-      { type: 'browser.qa', phase: 'verify', agent: 'gateway', eventKey: key('browser.qa'), payload: { status: 'unavailable', reason: String(input.browserQa?.reason ?? 'Browser QA is not available in the sandbox image.').slice(0, 300), source: 'gateway' } },
+      { type: 'browser.qa', phase: 'verify', agent: 'gateway', eventKey: key('browser.qa'), payload: sanitizeBrowserQa(input.browserQa) },
     ]
     for (const event of events) assertRunEventPayloadSize(event.type, event.payload)
     await prisma.$transaction(async (tx) => {
@@ -711,7 +739,9 @@ export class RunService implements OnModuleInit, OnModuleDestroy {
     // The gateway records "unavailable" itself when the sandbox has no browser. That is a platform limit, not an
     // app defect, so it does not need a degraded completion; any other unavailable claim still does.
     const qaUnavailableFromGateway = qaUnavailable && qa?.source === 'gateway'
-    if (!qaPassed && !qaUnavailableFromGateway && !(allowDegraded && qaUnavailable)) failures.push('browser.qa must record a clean browser result and a saved screenshot')
+    // Issues found by the gateway's real browser run are reported to the merchant and the agent; they do not block completion.
+    const qaIssuesFromGateway = qa?.status === 'issues' && qa?.source === 'gateway'
+    if (!qaPassed && !qaUnavailableFromGateway && !qaIssuesFromGateway && !(allowDegraded && qaUnavailable)) failures.push('browser.qa must record a clean browser result and a saved screenshot')
     if (manifest?.verified !== true || manifest.pagesRouted !== true || manifest.assetsVerified !== true || manifest.packageScriptsValid !== true || !Array.isArray(manifest.mismatches) || manifest.mismatches.length !== 0) failures.push('manifest.verified must confirm routes, referenced assets, package scripts, and a clean workspace diff')
     if (fileCount === 0) failures.push('the run has no persisted file manifest rows')
     if (assets.some((asset) => asset.status === 'generated' && (typeof asset.sourceUrl !== 'string' || !asset.sourceUrl))) failures.push('a generated asset is missing its URL')

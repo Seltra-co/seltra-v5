@@ -16,7 +16,7 @@ const phaseLabel = (phase: string) => phase.split(/[_-]/).map((word) => word[0]?
 const slotLabel = (slot: string) => slot === 'hero' ? 'Hero image' : slot.startsWith('service-card-imagery-for-') ? `Service card: ${phaseLabel(slot.slice('service-card-imagery-for-'.length).replace(/-service$/, ''))}` : phaseLabel(slot.replace(/[-_]/g, ' '))
 const asText = (value: unknown) => typeof value === 'string' ? value : ''
 
-export function RunActivityPanel({ startupLabel, events, active, liveItems = [], onContinue, onRetry, onOpenLogs, clientSteps = [], connection = 'closed' }: { events: WorkflowEvent[]; active: boolean; liveItems?: Array<{ id: string; label: string; detail?: string; status: 'running' | 'done' | 'failed'; at: number }>; startupLabel?: string; onContinue?: () => void; onRetry?: () => void; onOpenLogs?: () => void; clientSteps?: Array<{ id: string; label: string; at: number; source: 'client' }>; connection?: 'live' | 'reconnecting' | 'closed' }) {
+export function RunActivityPanel({ startupLabel, events, active, liveItems = [], onContinue, onRetry, onOpenLogs, clientSteps = [], connection = 'closed', appName, onOpenPreview, onPublish, onSuggest }: { appName?: string; onOpenPreview?: () => void; onPublish?: () => void; onSuggest?: (text: string) => void; events: WorkflowEvent[]; active: boolean; liveItems?: Array<{ id: string; label: string; detail?: string; status: 'running' | 'done' | 'failed'; at: number }>; startupLabel?: string; onContinue?: () => void; onRetry?: () => void; onOpenLogs?: () => void; clientSteps?: Array<{ id: string; label: string; at: number; source: 'client' }>; connection?: 'live' | 'reconnecting' | 'closed' }) {
   const [now, setNow] = useState(0)
   const [debugEvents, setDebugEvents] = useState(false)
   useEffect(() => { if (!active) return; const timer = window.setInterval(() => setNow(Date.now()), 1000); return () => window.clearInterval(timer) }, [active])
@@ -56,7 +56,20 @@ export function RunActivityPanel({ startupLabel, events, active, liveItems = [],
     ? view.phase === 'understanding' ? 'Understanding your business' : view.phase === 'planning' ? 'Planning your application' : view.current?.detail ?? view.current?.title ?? 'Thinking…'
     : null
   const stalled = active && silentSeconds >= 120
+  const qa = records.findLast((event) => event.type === 'browser.qa')
+  // The tab title is the signal for someone who switched tabs while the build ran.
+  useEffect(() => {
+    if (!complete) return
+    const original = document.title
+    const done = `✓ ${appName ? `${appName} is ready` : 'Your app is ready'}`
+    const apply = () => { if (document.visibilityState === 'hidden') document.title = done }
+    const restore = () => { if (document.visibilityState === 'visible') document.title = original }
+    apply()
+    document.addEventListener('visibilitychange', restore)
+    return () => { document.removeEventListener('visibilitychange', restore); document.title = original }
+  }, [complete, appName])
   return <section className="w-full max-w-[680px] text-white" aria-live="polite" data-phase={view.phase} data-state={view.state}>
+    {complete && <DoneBanner appName={appName} seconds={elapsedSeconds} qa={qa?.payload} onOpenPreview={onOpenPreview} onPublish={onPublish} onSuggest={onSuggest} />}
     {shimmerText && <p className="agent-thinking-text my-3 text-[16px] leading-[22px] motion-reduce:animate-none" data-testid="current-activity">{shimmerText}{connection === 'reconnecting' ? ' · Reconnecting' : ''}</p>}
     <div className="mt-2 space-y-2">
       {runFailure && <HumanFailure title="The build stopped" payload={runFailure.payload} code={asText(runFailure.payload.code)} onRetry={onRetry} onOpenLogs={onOpenLogs} />}
@@ -94,23 +107,55 @@ export function RunActivityPanel({ startupLabel, events, active, liveItems = [],
       {preview?.type === 'preview.restoring' && <Item variant="muted" size="sm"><ItemMedia variant="icon"><Loader2 className="animate-spin" /></ItemMedia><ItemContent><ItemTitle>Restoring preview · attempt {String(preview.payload.attempt ?? '…')}</ItemTitle><ItemDescription>{Array.isArray(preview.payload.logTail) ? preview.payload.logTail.slice(-2).join(' · ') : 'Preview server is starting'}</ItemDescription></ItemContent></Item>}
       {records.some((event) => event.type === 'terminal.output') && <CodeBlock size="sm"><CodeBlockHeader><CodeBlockTitle>Preview boot output</CodeBlockTitle></CodeBlockHeader>{terminalLinesHidden > 0 && <p className="px-3 pt-2 text-[10px] text-white/40">{terminalLinesHidden} earlier lines hidden</p>}<CodeBlockContent className="max-h-80" wrap>{records.filter((event) => event.type === 'terminal.output').slice(-2000).map((event) => <span key={event.eventKey ?? event.seq} className={event.payload.stream === 'stderr' ? 'text-rose-300' : 'text-white/75'}>{event.payload.stream === 'stderr' ? '[stderr] ' : ''}{asText(event.payload.chunk)}{'\n'}</span>)}</CodeBlockContent></CodeBlock>}
       {verification.length > 0 && <div className="rounded-xl border border-white/10 bg-white/[0.025] p-3"><p className="mb-2 text-xs font-medium">Verification results</p><div className="space-y-1.5">{verification.map((event) => { const passed = event.type === 'build.result' ? event.payload.executed === true && event.payload.exitCode === 0 && event.payload.timedOut !== true : event.payload.status === 'passed' || event.payload.status === 'ok'; const label = event.type === 'build.result' ? 'Build' : event.type === 'browser.qa' ? 'Browser QA' : asText(event.payload.suite) || 'Verification'; return <Item key={event.eventKey ?? `${event.runId}:${event.seq}`} variant="muted" size="xs"><ItemMedia variant="icon">{passed ? <Check className="text-emerald-300" /> : <AlertTriangle className="text-amber-300" />}</ItemMedia><ItemContent><ItemTitle className="text-xs">{label}: {passed ? 'passed' : event.payload.status === 'unavailable' ? 'unavailable' : 'needs attention'}</ItemTitle><ItemDescription>{asText(event.payload.reason) || (event.payload.exitCode !== undefined ? `Exit code ${String(event.payload.exitCode)}` : '')}</ItemDescription></ItemContent></Item> })}</div></div>}
-      {mergedToolCalls.length > 0 && <div className="max-h-72 space-y-0.5 overflow-auto" aria-label="Tool calls">{mergedToolCalls.slice(-55).map((call) => <ToolCallRow key={call.id} payload={call.event.payload} running={isToolCallRunning(call, records, active)} />)}</div>}
+      {mergedToolCalls.length > 0 && <div className="max-h-72 space-y-0.5 overflow-y-auto overflow-x-hidden" aria-label="Tool calls">{mergedToolCalls.slice(-55).map((call) => <ToolCallRow key={call.id} payload={call.event.payload} running={isToolCallRunning(call, records, active)} />)}</div>}
       {checkpoint && <Item variant="outline" size="sm"><ItemMedia variant="icon"><Pause className="text-amber-300" /></ItemMedia><ItemContent><ItemTitle>Checkpoint preserved</ItemTitle><ItemDescription>{asText(checkpoint.payload.code) || asText(checkpoint.payload.reason) || 'Worker interrupted'}{typeof checkpoint.payload.ttlSeconds === 'number' ? ` · lease ${checkpoint.payload.ttlSeconds}s` : ''}</ItemDescription></ItemContent></Item>}
       {checkpoint && records.some((event) => event.seq > checkpoint.seq && event.type === 'run.resumed') && <Item variant="muted" size="xs"><ItemMedia variant="icon"><Check className="text-emerald-300" /></ItemMedia><ItemContent><ItemTitle className="text-xs">Restored from checkpoint</ItemTitle><ItemDescription>Continuing from the saved workspace state.</ItemDescription></ItemContent></Item>}
-      {laneAgents.length > 1 && <div className="space-y-1.5">{laneAgents.map((agent) => { const laneEvents = records.filter((event) => event.agent === agent); const report = laneEvents.findLast((event) => event.type === 'subagent.finished' || event.type === 'agent.narration'); return <Item key={agent} variant="outline" size="xs"><ItemContent><ItemTitle className="text-xs">{phaseLabel(agent)} agent</ItemTitle><ItemDescription>{asText(report?.payload.summary) || `${laneEvents.length} recorded events`}</ItemDescription></ItemContent></Item> })}</div>}
+      {debugEvents && laneAgents.length > 1 && <div className="space-y-1.5">{laneAgents.map((agent) => { const laneEvents = records.filter((event) => event.agent === agent); const report = laneEvents.findLast((event) => event.type === 'subagent.finished' || event.type === 'agent.narration'); return <Item key={agent} variant="outline" size="xs"><ItemContent><ItemTitle className="text-xs">{phaseLabel(agent)} agent</ItemTitle><ItemDescription>{asText(report?.payload.summary) || `${laneEvents.length} recorded events`}</ItemDescription></ItemContent></Item> })}</div>}
 
-      {laneAgents.length > 1 && <Marker variant="separator"><MarkerIcon /><MarkerContent>Agent lanes: {laneAgents.join(' · ')}</MarkerContent></Marker>}
+      {debugEvents && laneAgents.length > 1 && <Marker variant="separator"><MarkerIcon /><MarkerContent>Agent lanes: {laneAgents.join(' · ')}</MarkerContent></Marker>}
       {visibleRecords.slice(-50).map((event) => {
         const title = event.type === 'file.written' ? `Wrote ${asText(event.payload.path) || 'file'}` : event.type === 'build.result' ? asText(event.payload.message) || 'Build check' : event.type === 'browser.qa' ? 'Browser QA result' : event.type === 'agent.narration' ? asText(event.payload.summary) : event.type.startsWith('tool.') || event.type === 'edit.failed' || event.type === 'edit.retry' || event.type === 'image.generation' || event.type === 'terminal.output' || event.type === 'agent-tool:todos-update' || event.type === 'step.progress' || event.type === 'run.started' || event.type === 'run.interrupted' || event.type === 'run.failed' || event.type === 'run.cancelled' || event.type === 'questionnaire.skipped' || event.type.startsWith('preview.') || event.type === 'asset.updated' || event.type === 'asset.generated' || event.type === 'asset.failed' || event.type === 'blueprint.ready' || event.type === 'blueprint.approved' || event.type === 'questionnaire.requested' || event.type === 'questionnaire.answered' || event.type === 'run.waiting_for_user' || event.type === 'phase.changed' ? '' : event.type
         if (!title) return null
-        return <details key={event.eventKey ?? `${event.runId}:${event.seq}`}><summary className="list-none cursor-pointer"><TraceLine><TraceIcon><Circle /></TraceIcon><TraceTitle>{title}</TraceTitle><TraceDescription>{[event.agent, new Date(event.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })].filter(Boolean).join(' · ')}</TraceDescription></TraceLine></summary><pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words pl-6 font-mono text-[10px] text-white/40">{JSON.stringify(event.payload, null, 2)}</pre></details>
+        return <details key={event.eventKey ?? `${event.runId}:${event.seq}`}><summary className="list-none cursor-pointer"><TraceLine><TraceIcon><Circle /></TraceIcon><TraceTitle>{title}</TraceTitle><TraceDescription>{[event.agent, new Date(event.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })].filter(Boolean).join(' · ')}</TraceDescription></TraceLine></summary><pre className="mt-1 max-h-48 overflow-y-auto overflow-x-hidden whitespace-pre-wrap break-words pl-6 font-mono text-[10px] text-white/40">{JSON.stringify(event.payload, null, 2)}</pre></details>
       })}
-      {liveItems.slice(-5).map((item) => <TraceLine key={item.id} status={item.status === 'running' ? 'running' : item.status === 'failed' ? 'error' : undefined}><TraceIcon>{item.status === 'failed' ? <AlertTriangle /> : item.status === 'running' ? <Loader2 className="animate-spin" /> : <Check />}</TraceIcon><TraceTitle>{item.label}</TraceTitle><TraceDescription>{item.detail}</TraceDescription></TraceLine>)}
-      {debugEvents && records.length > 0 && <details className="pt-1"><summary className="cursor-pointer text-[11px] text-white/35">Raw events</summary><div className="mt-2 max-h-48 overflow-auto space-y-1">{records.map((event) => <p key={event.eventKey ?? `${event.runId}:${event.seq}`} className="font-mono text-[10px] text-white/35">{event.seq} · {event.type} · {JSON.stringify(event.payload)}</p>)}</div></details>}
+      {liveItems.slice(-5).map((item) => { const failed = item.status === 'failed' && !complete; return <TraceLine key={item.id} status={item.status === 'running' ? 'running' : failed ? 'error' : undefined}><TraceIcon>{failed ? <AlertTriangle /> : item.status === 'running' ? <Loader2 className="animate-spin" /> : <Check />}</TraceIcon><TraceTitle>{item.status === 'failed' && complete ? item.label.replace(/^Retrying/, 'Retried') : item.label}</TraceTitle><TraceDescription>{item.detail}</TraceDescription></TraceLine> })}
+      {debugEvents && records.length > 0 && <details className="pt-1"><summary className="cursor-pointer text-[11px] text-white/35">Raw events</summary><div className="mt-2 max-h-48 overflow-y-auto overflow-x-hidden space-y-1">{records.map((event) => <p key={event.eventKey ?? `${event.runId}:${event.seq}`} className="font-mono text-[10px] text-white/35">{event.seq} · {event.type} · {JSON.stringify(event.payload)}</p>)}</div></details>}
     </div>
     </details>
     </div>
     </details>}
+  </section>
+}
+
+const formatDuration = (seconds: number) => seconds >= 60 ? `${Math.floor(seconds / 60)} min ${seconds % 60} s` : `${seconds} s`
+
+/**
+ * The "you can stop watching" moment. It is driven by the run state, not by the preview iframe, so it appears as
+ * soon as the run is verified and saved. It says what happened in plain words, what the browser check found, and what
+ * the merchant can do next.
+ */
+function DoneBanner({ appName, seconds, qa, onOpenPreview, onPublish, onSuggest }: { appName?: string; seconds: number; qa?: Record<string, unknown>; onOpenPreview?: () => void; onPublish?: () => void; onSuggest?: (text: string) => void }) {
+  const findings = Array.isArray(qa?.findings) ? (qa.findings as Array<{ severity?: string; message?: string }>).filter((item) => typeof item?.message === 'string') : []
+  const high = findings.filter((item) => item.severity === 'high')
+  const checked = qa?.status === 'passed' || qa?.status === 'issues'
+  const needs = (high.length ? high : findings).slice(0, 3)
+  const chips: Array<{ label: string; run: () => void }> = []
+  if (onPublish) chips.push({ label: 'Publish my store', run: onPublish })
+  if (onSuggest) {
+    if (needs.length) chips.push({ label: 'Fix what the check found', run: () => onSuggest(`Fix these issues found by the browser check, then check again: ${needs.map((item) => item.message).join(' ')}`) })
+    chips.push({ label: 'List what you assumed', run: () => onSuggest('List every value you made up in this build (prices, fees, discounts, phone numbers, addresses, policies) so I can confirm or correct them.') })
+    chips.push({ label: 'Change the look', run: () => onSuggest('Show me three alternative colour and font directions for this brand and apply the one I choose.') })
+  }
+  return <section className="my-3 w-full max-w-[680px] rounded-2xl border border-emerald-400/25 bg-emerald-400/[0.06] p-4" aria-label="Build finished" data-testid="done-banner">
+    <p role="status" className="flex items-center gap-2 text-[17px] font-semibold text-white"><span className="grid h-6 w-6 place-items-center rounded-full bg-emerald-400 text-[#082012]"><Check className="h-4 w-4" strokeWidth={3} /></span>Done. {appName ? `${appName} is ready.` : 'Your app is ready.'}</p>
+    <p className="mt-1.5 text-[13px] leading-5 text-white/65">{seconds > 0 ? `Built in ${formatDuration(seconds)}. ` : ''}You can stop watching: everything is saved, and the preview shows exactly what visitors will see.</p>
+    {checked && (needs.length === 0
+      ? <p className="mt-2 text-[13px] leading-5 text-emerald-100/80">Checked in a real browser at phone and desktop sizes, and nothing needs fixing.</p>
+      : <div className="mt-2 text-[13px] leading-5 text-amber-100/85"><p>Checked in a real browser. {findings.length} {findings.length === 1 ? 'thing needs' : 'things need'} a look:</p><ul className="mt-1 list-disc space-y-0.5 pl-5 text-white/70">{needs.map((item, index) => <li key={index}>{item.message}</li>)}</ul></div>)}
+    <div className="mt-3 flex flex-wrap items-center gap-2">
+      {onOpenPreview && <button type="button" onClick={onOpenPreview} className="rounded-lg bg-emerald-400 px-3.5 py-2 text-[13px] font-semibold text-[#082012] hover:bg-emerald-300">View your store</button>}
+      {chips.map((chip) => <button key={chip.label} type="button" onClick={chip.run} className="rounded-full border border-white/15 px-3 py-1.5 text-[12.5px] text-white/80 hover:border-white/30 hover:text-white">{chip.label}</button>)}
+    </div>
   </section>
 }
 
@@ -119,7 +164,7 @@ function HumanFailure({ title, payload, code, onRetry, onOpenLogs }: { title: st
   return <div role="alert" className="rounded-xl border border-rose-300/20 bg-rose-300/[0.05] px-3.5 py-3">
     <p className="flex items-center gap-2 text-sm font-medium text-rose-100"><AlertTriangle className="h-4 w-4 shrink-0 text-rose-300" />{title}</p>
     <p className="mt-1 text-[13px] leading-5 text-white/70">{humanErrorMessage(payload)}</p>
-    {(technical || code) && <details className="mt-1.5 text-xs text-white/45"><summary className="w-fit cursor-pointer hover:text-white/70">Technical details</summary><pre className="mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] text-white/45">{[code, technical].filter(Boolean).join('\n')}</pre></details>}
+    {(technical || code) && <details className="mt-1.5 text-xs text-white/45"><summary className="w-fit cursor-pointer hover:text-white/70">Technical details</summary><pre className="mt-1.5 max-h-48 overflow-y-auto overflow-x-hidden whitespace-pre-wrap break-words font-mono text-[11px] text-white/45">{[code, technical].filter(Boolean).join('\n')}</pre></details>}
     {(onRetry || onOpenLogs) && <div className="mt-2.5 flex gap-2">{onRetry && <button type="button" onClick={onRetry} className="rounded-md bg-emerald-400 px-3 py-1.5 text-xs font-semibold text-[#082012]">Retry</button>}{onOpenLogs && <button type="button" onClick={onOpenLogs} className="rounded-md border border-white/15 px-3 py-1.5 text-xs">Open logs</button>}</div>}
   </div>
 }
@@ -151,8 +196,8 @@ function ToolCallRow({ payload, running }: { payload: Record<string, unknown>; r
     </summary>
     <div className="ml-6 mt-1 space-y-1.5 pb-1.5">
       {failed && <p className="text-xs text-rose-200/90">{humanErrorMessage(payload)}</p>}
-      {detail && <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-md bg-black/25 px-2 py-1.5 font-mono text-[11px] leading-4 text-white/60">{detail}</pre>}
-      <details className="text-[11px] text-white/35"><summary className="w-fit cursor-pointer hover:text-white/60">Technical details</summary><pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-words font-mono text-[10px] text-white/40">{JSON.stringify({ name: payload.name, errorName: payload.errorName, input: payload.input, output: payload.output, error: payload.error }, null, 2)}</pre></details>
+      {detail && <pre className="max-h-40 overflow-y-auto overflow-x-hidden whitespace-pre-wrap break-words rounded-md bg-black/25 px-2 py-1.5 font-mono text-[11px] leading-4 text-white/60">{detail}</pre>}
+      <details className="text-[11px] text-white/35"><summary className="w-fit cursor-pointer hover:text-white/60">Technical details</summary><pre className="mt-1 max-h-32 overflow-y-auto overflow-x-hidden whitespace-pre-wrap break-words font-mono text-[10px] text-white/40">{JSON.stringify({ name: payload.name, errorName: payload.errorName, input: payload.input, output: payload.output, error: payload.error }, null, 2)}</pre></details>
     </div>
   </details>
 }

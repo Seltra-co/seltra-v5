@@ -122,6 +122,14 @@ jobs:
           fi
           docker exec seltra-sandbox-runtime-ci git --version
           docker exec seltra-sandbox-runtime-ci node -e "const fs=require('node:fs');for (const p of ['/opt/dyad/worker/proxy_server.js','/opt/dyad/scaffold/package.json','/opt/dyad/scaffold/node_modules/.bin/vite','/opt/dyad/assets/icon/seltra-mark.png']) if(!fs.existsSync(p)) throw Error('missing '+p); console.log('image-files-ok')"
+      - name: Browser QA runs inside the image
+        working-directory: seltra-web/core/edge/sandbox-gateway/image
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker exec seltra-sandbox-runtime-ci sh -c 'rm -rf /workspace/tmp/qa-smoke && mkdir -p /workspace/tmp && cp -a /opt/dyad/scaffold /workspace/tmp/qa-smoke && cd /workspace/tmp/qa-smoke && npm run build >/dev/null 2>&1 && node /opt/dyad/browser_qa.mjs /workspace/tmp/qa-smoke /workspace/tmp/qa-smoke-out' | tee /tmp/qa-smoke.txt
+          # The scaffold is a real page: the browser must start and produce a verdict. "unavailable" means the image is broken.
+          if grep -q '"status":"unavailable"' /tmp/qa-smoke.txt; then echo "Browser QA is unavailable in the image"; exit 1; fi
       - name: Stop smoke container
         if: always()
         run: docker rm -f seltra-sandbox-runtime-ci >/dev/null 2>&1 || true

@@ -629,6 +629,23 @@ Extend the design brief into a reusable design system before writing pages, and 
 When the user later asks to change brand direction, update the shared tokens and components so every page changes coherently instead of editing one page.
 </seltra_design_system>`;
 
+const SELTRA_ART_DIRECTION_BLOCK = `<seltra_art_direction>
+Benchmark: the strongest AI-built stores (Amboras examples such as a themed book-box shop, a technical kayak shop and a cold-pressed juice subscription, and Lovable's template gallery) read as made by a studio for one business. Reach that bar by deciding these BEFORE writing code, and state them in two lines in the design brief:
+- Vertical signature: choose ONE module that only this kind of business needs and make it the centrepiece of the homepage and product page. Examples: a spec sheet with units for gear and electronics, a cadence or bundle chooser (one-off / monthly) for consumables and subscriptions, a size and fit guide with model details for apparel, a shade or hair-type finder for beauty, a menu with dietary tags, prep times and a delivery estimate for food, a provenance or maker story for crafts. A generic hero, a row of category cards and a brand-logo strip is not a signature.
+- Type voice: pick a deliberate pairing that suits the brand (editorial serif plus clean sans, technical grotesk plus mono for specs, humanist sans for food and wellness). Do not default every store to the same sans at the same weights; use at most two families and three weights.
+- Palette: build from the product photography. Prefer warm or tinted neutrals (cream, stone, ink) over pure white and pure black, one strong brand accent used for the primary action and key highlights, and a quiet dark or tinted band for rhythm. Keep text at 4.5:1.
+- Product page depth: image gallery with thumbnails and a zoom or swap on select, grouped option selectors with visible selected state, price with currency and any compare-at price, stock or delivery line, a sticky add-to-cart on mobile, and short trust microcopy tied to real policy (delivery area, returns window) only when the merchant provided it.
+- Specific copy: use concrete details of the business (place, day, material, process, size, price in the local currency) instead of adjectives like premium, quality or curated. Headlines say what the shop does; microcopy carries personality. Label anything invented as sample content.
+- Composition rhythm: alternate dense and airy sections, mix full-bleed imagery, split layouts and editorial grids, keep a consistent container width and 8px spacing scale, and give the first viewport one clear subject and one primary action. Cards are for repeated items, not for every section.
+- Local market fit: show prices in the merchant's currency, prefer mobile money and cash-on-delivery wording when the market calls for it, and design mobile-first because most visitors are on phones.
+- Craft details that separate studio work from templates: consistent image aspect ratios and crops, hover and focus states on every interactive element, skeletons instead of layout jumps, empty and error states with helpful wording, tabular numbers for prices, and no placeholder text, lorem ipsum or broken images anywhere.
+- Product imagery: every catalog product has its own distinct photo (never one image reused for several products, and never a category photo standing in for a product), plus a lifestyle hero that shows people, hands or a setting from the merchant's place. If an image is missing, generate it with generate_image instead of reusing another; images must not show other brands' names or labels.
+- Assumptions and inputs: finish with a short plain-language list of every value you made up (prices, delivery fees, discounts, phone numbers, addresses, opening hours, policies) and ask the merchant to confirm them. Validate every input you handle in the app: phone numbers by the merchant's country (Ghana: 10 digits starting 0, or +233 followed by 9 digits), email format, required fields, quantities; show a specific error beside the field, never crash. Never present a made-up number as real.
+- Closing message: write it for a shop owner, not an engineer. First one or two sentences on what is now live (pages, number of products, what the checkout does). Then a short "Still open" list: the values you made up, anything you need from the merchant (real prices, phone number, delivery areas), and anything that does not work yet. No file names, tool names or stack jargon.
+- Check your own work in a browser before you finish: run \`npm run build\`, then \`node /opt/dyad/browser_qa.mjs <app directory>\` and fix every finding it reports (broken or duplicate images, sideways scrolling, console errors, blank or not-found pages, default page title), then run it again. Report what it checked in one line.
+- Completeness (Lovable's bar): every visible control works. Cart, filters, search, option selection and forms must function end to end; remove any control you cannot make work.
+</seltra_art_direction>`;
+
 const SELTRA_GENERAL_APPS_BLOCK = `<seltra_general_apps>
 Seltra is built for commerce, but people ask it for anything: games, tools, dashboards, utilities, creative apps, portfolios, documentation. Build exactly what was asked. Do not force a storefront, catalog, cart, checkout, pricing page or marketing hero onto a request that is not commerce, and do not invent a business around it.
 - Self-contained assets: you cannot buy, license, download or commission assets, and third-party CDNs and marketplaces are unreliable. Create everything in the repository: procedural textures drawn on a canvas, SVG, models composed from geometry with real materials and lighting, synthesized audio (Web Audio), CSS. Install libraries from npm (for example \`three\`) instead of loading them from a CDN. Generate images only for 2D art the interface truly needs (logo, key art), never for in-world textures that code can draw.
@@ -1106,7 +1123,9 @@ export function constructLocalAgentPrompt(
     prompt += `\n\n${SELTRA_PROJECT_SERVICES_BLOCK}\n\n${SELTRA_GENERAL_APPS_BLOCK}`;
   }
   if (!options?.readOnly && options?.seltraDesignIntelligenceEnabled === true) {
-    prompt += `\n\n${SELTRA_DESIGN_INTELLIGENCE_BLOCK}\n\n${SELTRA_DESIGN_SYSTEM_BLOCK}`;
+    prompt += `\n\n${SELTRA_DESIGN_INTELLIGENCE_BLOCK}\n\n${SELTRA_DESIGN_SYSTEM_BLOCK}
+
+${SELTRA_ART_DIRECTION_BLOCK}`;
   }
   if (!options?.readOnly && options?.seltraOrchestrationEnabled === true) {
     prompt += `\n\n${SELTRA_ORCHESTRATION_BLOCK}`;
@@ -1175,7 +1194,9 @@ export function constructBuildAgentPrompt(
 
   prompt += `\n\n${SELTRA_PROJECT_SERVICES_BLOCK}\n\n${SELTRA_GENERAL_APPS_BLOCK}`;
   if (options?.seltraDesignIntelligenceEnabled === true) {
-    prompt += `\n\n${SELTRA_DESIGN_INTELLIGENCE_BLOCK}\n\n${SELTRA_DESIGN_SYSTEM_BLOCK}`;
+    prompt += `\n\n${SELTRA_DESIGN_INTELLIGENCE_BLOCK}\n\n${SELTRA_DESIGN_SYSTEM_BLOCK}
+
+${SELTRA_ART_DIRECTION_BLOCK}`;
   }
   if (options?.seltraOrchestrationEnabled === true) {
     prompt += `\n\n${SELTRA_ORCHESTRATION_BLOCK}`;

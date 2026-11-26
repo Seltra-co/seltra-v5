@@ -451,7 +451,7 @@ export class SeltraBackendClient {
     coreAppId: number;
     build: { executed: boolean; exitCode: number; durationMs: number; command: string };
     manifest: { verified: boolean; pagesRouted: boolean; assetsVerified: boolean; packageScriptsValid: boolean; mismatches: string[] };
-    browserQa: { status: "unavailable"; reason: string };
+    browserQa: import("./run_evidence.js").BrowserQaEvidence;
     files: Array<{ path: string; bytes: number; sha256: string }>;
   }): Promise<{ recorded: boolean; reason?: string; files?: number }> {
     return this.request("run-evidence", { method: "POST", body: JSON.stringify(input) });

@@ -237,7 +237,7 @@ class RunEvidenceDto {
   @IsInt() @Min(1) coreAppId!: number
   @IsObject() build!: { executed: boolean; exitCode: number; durationMs: number; command: string }
   @IsObject() manifest!: { verified: boolean; pagesRouted: boolean; assetsVerified: boolean; packageScriptsValid: boolean; mismatches: string[] }
-  @IsObject() browserQa!: { status: 'unavailable'; reason: string }
+  @IsObject() browserQa!: Record<string, unknown>
   @IsArray() files!: Array<{ path: string; bytes: number; sha256: string }>
 }
 

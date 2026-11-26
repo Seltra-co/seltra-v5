@@ -42,6 +42,11 @@ RUN echo '== node-pty binaries after COPY node_modules' && find node_modules/nod
 # (src/ipc/utils/playwright_bootstrap.ts). The image only supplies Chromium's OS libraries and a writable
 # browser cache. core has no playwright-core dependency to bake the browser itself (verify in Step 3A).
 RUN npx --yes playwright-core@1.52.0 install-deps chromium && mkdir -p /ms-playwright && chown -R dyad:dyad /ms-playwright
+# Browser QA: bake headless Chromium and playwright-core into the image so the agent (and the gateway's evidence
+# step) can open the built app in a real browser without a first-use download. browser_qa.mjs is the runner.
+ENV NODE_PATH=/usr/local/lib/node_modules
+RUN npm install -g playwright-core@1.52.0 --no-audit --no-fund && playwright-core install chromium-headless-shell && chown -R dyad:dyad /ms-playwright
+COPY --chown=dyad:dyad browser_qa.mjs ./browser_qa.mjs
 RUN echo '== node-pty binaries after install-deps' && find node_modules/node-pty -name '*.node' | sort
 COPY bootstrap.mjs ./bootstrap.mjs
 COPY dist/runtime/runtime_main.js ./dist/runtime/runtime_main.js

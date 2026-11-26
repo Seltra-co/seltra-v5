@@ -1660,7 +1660,6 @@ export default function DashboardPage() {
         ? 'Photo slots listed under "Photo slots not pre-generated" have no image yet. Use manifest paths exactly for the ones that exist. For missing slots, if generate_image is available, generate and copy each result into public/assets; otherwise use a neutral on-brand gradient block with no text. Never use data: URIs or remote hotlinks. State which slots remain missing.'
         : 'Core generated and saved the planned photo rasters. Use only the exact public paths in the manifest. Do not call generate_image again, use remote hotlinks, or substitute SVGs or gradients for photography. Keep SVG for logos, icons, and vector decoration. Verification fails if any manifest path is missing or unreferenced.'
       const prompt = ['The app blueprint has been approved. Please build the app based on the following approved blueprint.', 'This is a multi-step build: immediately use Core’s update_todos tool to create one stable 6-9 item implementation checklist derived from the approved blueprint before editing files. Update the same list as work proceeds. Mark an item in progress when you start it; only mark implementation items complete after their files have been written, and mark the final build/QA item complete only after the build succeeds and browser QA passes. Do not add preview, workspace-sync, or save phases as todos; Seltra reports those as separate run phases. The first todo and first edits must create a runnable storefront shell in App.tsx and pages/Index.tsx, with a real navigation bar, hero and section placeholders, and footer; start the preview and verify that shell before doing data-heavy product/catalog work. Continue implementation in this same turn; do not stop after writing the plan.', 'Before declaring completion, inspect the actual project files, resolve every planned page in the app router, and verify navigation destinations. Implement every page promised by the blueprint; a page file that is not imported and routed does not count as complete. Run the project build and fix import, compile, and browser-visible runtime errors before marking the build complete.', photoPolicy, '', `App Name: ${finalAppName}`, `Template: ${blueprint.templateId}`, `Theme: ${blueprint.themeId}`, `Primary Color: ${blueprint.primaryColor}`, `Design Direction: ${blueprint.designDirection}`, '', 'Visual Assets:', visuals, '', 'Generated photo asset manifest:', assetManifest, '', 'Photo slots not pre-generated:', missingManifest || 'none', '', `Original Prompt: ${blueprint.userPrompt}`].join('\n')
-      const visiblePrompt = blueprint.userPrompt || `Build ${finalAppName}`
       coreAppSourceWrittenRef.current = false
       coreSourceEditsRef.current = 0
       const machine = { protocolVersion: 1, machineId: 'chat_stream', encodedKey: { chatId } }
@@ -1683,8 +1682,10 @@ export default function DashboardPage() {
       coreReplyRef.current = ''
       shouldFollowStreamRef.current = true
       setMsgs((current) => {
-        coreMessageRef.current = current.length + 1
-        return [...current, { role: 'user', content: visiblePrompt, createdAt: new Date().toISOString() }, { role: 'assistant', content: '' }]
+        // The merchant's request is already in the thread (it started this plan), so approval adds only the
+        // assistant turn. Re-adding the prompt showed it twice.
+        coreMessageRef.current = current.length
+        return [...current, { role: 'assistant', content: '' }]
       })
       setAgentStreamPhase('building')
       setCoreStartupStatus('Building your app')
@@ -1695,7 +1696,6 @@ export default function DashboardPage() {
       coreBlueprintRef.current = null
       corePromptInFlightRef.current = false
       blueprintApprovalInFlightRef.current = false
-      void saveMessage(coreDashboardConversationRef.current, 'user', visiblePrompt)
       toast.success('Blueprint approved. Seltra is building your app.')
       })
     } catch (error) {
@@ -5783,7 +5783,7 @@ const handleAgentAttach = async (f: File) => {
                           blueprintApproved={structuredWorkflow && Boolean(workflowBlueprint && !coreBlueprint)} onOpenPreview={() => { setPreviewOpen(true); setMobileView('store') }}
                           merchantMode
                         />
-                        {isLatestAssistant && coreFrameError && <section className="my-3 rounded-xl border border-red-400/25 bg-red-400/[0.06] px-3.5 py-3" role="alert"><p className="text-sm font-medium text-red-100">Core error</p><details className="mt-1 text-[13px] text-white/65"><summary className="w-fit cursor-pointer text-xs text-white/50">Show error details</summary><pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words">{coreFrameError}</pre></details></section>}
+                        {isLatestAssistant && coreFrameError && <section className="my-3 rounded-xl border border-red-400/25 bg-red-400/[0.06] px-3.5 py-3" role="alert"><p className="text-sm font-medium text-red-100">Core error</p><details className="mt-1 text-[13px] text-white/65"><summary className="w-fit cursor-pointer text-xs text-white/50">Show error details</summary><pre className="mt-2 max-h-64 overflow-y-auto overflow-x-hidden whitespace-pre-wrap break-words">{coreFrameError}</pre></details></section>}
                         {!structuredWorkflow && isLatestAssistant && builderMode === 'plan' && !sending && message.content.trim() && activeStore && <button type="button" onClick={() => { setBuilderMode('build'); void runCorePrompt('Use the plan above as the specification and continue to build this app.', 'build', activeStore) }} className="mt-3 inline-flex items-center gap-2 rounded-xl bg-[#22c55e] px-4 py-2.5 text-sm font-semibold text-[#07210f] shadow-sm hover:bg-[#4ade80]">Continue to build <ArrowRight className="h-4 w-4" /></button>}
                       </div>
                     )
@@ -5803,7 +5803,7 @@ const handleAgentAttach = async (f: File) => {
                         <p className="text-sm font-medium text-amber-100">{title}</p>
                         {pending.toolDescription && <p className="mt-1 text-xs text-white/60">{pending.toolDescription}</p>}
                         {pending.inputPreview && (
-                          <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-black/20 p-2 text-xs text-white/65">
+                          <pre className="mt-2 max-h-40 overflow-y-auto overflow-x-hidden whitespace-pre-wrap break-words rounded-lg bg-black/20 p-2 text-xs text-white/65">
                             {pending.inputPreview}
                           </pre>
                         )}
@@ -5831,7 +5831,7 @@ const handleAgentAttach = async (f: File) => {
                             <p className="mt-1 text-xs text-white/55">This input type is not supported in this view.</p>
                             <details className="mt-2 text-xs text-white/45">
                               <summary className="w-fit cursor-pointer">Core event details</summary>
-                              <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words">{JSON.stringify({
+                              <pre className="mt-1 max-h-40 overflow-y-auto overflow-x-hidden whitespace-pre-wrap break-words">{JSON.stringify({
                                 kind: pending.kind,
                                 requestId: pending.requestId,
                                 chatId: pending.chatId,
@@ -5867,9 +5867,9 @@ const handleAgentAttach = async (f: File) => {
                     </section>
                   )}
                   {sending && !structuredWorkflow && <div className="w-full max-w-[680px]"><AgentOrbit state={pendingUserInputVisible ? 'waiting' : coreWatchdog?.status === 'stalled' ? 'stalled' : 'working'} secondsSinceFrame={Math.max(0, Math.floor((nowTick - (coreLastFrameAtRef.current ?? nowTick)) / 1000))} elapsedSeconds={Math.max(0, Math.floor((nowTick - (coreRunRef.current?.startedAt ?? nowTick)) / 1000))} /></div>}
-                  {structuredWorkflow && (workflowEvents.length > 0 || sending) && <RunActivityPanel startupLabel={!workflowRunId ? 'Getting started' : !coreConnected ? 'Starting your workspace' : 'Reading your request'} events={workflowEvents} active={sending} connection={runEventStream.connection} clientSteps={clientRunSteps} liveItems={coreActivity.map((item) => ({ id: item.id, label: item.label, detail: item.detail, status: item.status, at: item.lastEventAt }))} onRetry={retryCoreTodoRun} onOpenLogs={() => { setPreviewOpen(true); setCorePreviewConsoleOpen(true) }} onContinue={() => { const last = coreLastPromptRef.current; if (last?.store) void runCorePrompt(last.text, last.mode, last.store, [], true, true) }} />}
+                  {structuredWorkflow && (workflowEvents.length > 0 || sending) && <RunActivityPanel appName={(workflowBlueprint ?? coreBlueprint)?.appName || storeTitle} onOpenPreview={() => { setPreviewOpen(true); setMobileView('store') }} onPublish={() => setPublishPanelOpen(true)} onSuggest={(text) => { const last = coreLastPromptRef.current; if (last?.store) void runCorePrompt(text, last.mode, last.store, [], false, false) }} startupLabel={!workflowRunId ? 'Getting started' : !coreConnected ? 'Starting your workspace' : 'Reading your request'} events={workflowEvents} active={sending} connection={runEventStream.connection} clientSteps={clientRunSteps} liveItems={coreActivity.map((item) => ({ id: item.id, label: item.label, detail: item.detail, status: item.status, at: item.lastEventAt }))} onRetry={retryCoreTodoRun} onOpenLogs={() => { setPreviewOpen(true); setCorePreviewConsoleOpen(true) }} onContinue={() => { const last = coreLastPromptRef.current; if (last?.store) void runCorePrompt(last.text, last.mode, last.store, [], true, true) }} />}
                   {structuredWorkflow && sending && <FinishNotifyCard userId={user?.id} />}
-                  {coreGenericEvents.length > 0 && <details className="w-full max-w-[680px] rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2"><summary className="cursor-pointer text-xs text-white/60">Additional agent events ({coreGenericEvents.length})</summary><div className="mt-2 max-h-64 overflow-auto space-y-2">{coreGenericEvents.map((event) => <pre key={event.id} className="whitespace-pre-wrap break-words text-xs text-white/45">{event.payload}</pre>)}</div></details>}
+                  {coreGenericEvents.length > 0 && <details className="w-full max-w-[680px] rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2"><summary className="cursor-pointer text-xs text-white/60">Additional agent events ({coreGenericEvents.length})</summary><div className="mt-2 max-h-64 overflow-y-auto overflow-x-hidden space-y-2">{coreGenericEvents.map((event) => <pre key={event.id} className="whitespace-pre-wrap break-words text-xs text-white/45">{event.payload}</pre>)}</div></details>}
                   {coreQuestionnaire && coreQuestionnaire.questions.length > 0 && <button type="button" onClick={() => document.querySelector("[aria-label='Build questionnaire']")?.scrollIntoView({ block: "nearest", behavior: "smooth" })} className="flex w-fit items-center gap-1 rounded-md px-1 py-0.5 text-[13px] text-white/55 hover:text-white/85" aria-label="Waiting for answers">Waiting for answers<ChevronRight className="h-3.5 w-3.5" /></button>}
                   {coreQuestionnaireSummary?.length && !structuredWorkflow ? <section className="w-full max-w-[680px] rounded-xl border border-white/[0.08] bg-[#171b19] p-3" aria-label="Answered questions"><p className="mb-2 text-xs font-medium text-white/55">Your answers</p>{coreQuestionnaireSummary.map((item) => <p key={item.question} className="py-1 text-sm text-white/75"><span className="text-white/45">{item.question} </span>{item.answer}</p>)}</section> : null}
                   {!sending && agentStreamPhase === 'ready' && corePreviewUrl && corePreviewDisplayUrl ? <FinishedBuildingCard previewUrl={corePreviewDisplayUrl} appName={(workflowBlueprint ?? coreBlueprint)?.appName} onOpenPreview={() => { setPreviewOpen(true); setMobileView('store') }} /> : null}
@@ -6002,7 +6002,7 @@ const handleAgentAttach = async (f: File) => {
                             <div className="grid h-12 w-12 place-items-center rounded-2xl bg-emerald-400/10 text-emerald-300">{previewRecovering ? <Loader2 className="h-5 w-5 animate-spin" /> : <RefreshCw className="h-5 w-5" />}</div>
                             <p className="text-sm font-medium">{previewRecovering ? 'Restoring preview' : 'Preview needs to reconnect'}</p>
                             <p className="max-w-sm text-xs leading-5 text-white/55">{previewRecovering ? 'Checking the connection to your running app.' : 'We couldn’t reconnect to the running app. Try again in a moment.'}</p>
-                            {!previewRecovering && previewRecoveryError && <details className="max-w-full text-left text-xs text-white/45"><summary className="cursor-pointer hover:text-white/70">Show details</summary><pre className="mt-2 max-h-32 max-w-full overflow-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{previewRecoveryError}</pre></details>}
+                            {!previewRecovering && previewRecoveryError && <details className="max-w-full text-left text-xs text-white/45"><summary className="cursor-pointer hover:text-white/70">Show details</summary><pre className="mt-2 max-h-32 max-w-full overflow-y-auto overflow-x-hidden whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{previewRecoveryError}</pre></details>}
                             {!previewRecovering && <button type="button" onClick={() => void recoverCorePreview()} className="mt-1 rounded-xl bg-emerald-400 px-4 py-2 text-sm font-semibold text-[#082012] hover:bg-emerald-300">Try again</button>}
                           </div>}
                           {(corePreviewError || coreConnectionError) && <div role="alert" className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-[#141615]/95 px-6 text-center"><img src="/assets/brand/mark.png" alt="" className="h-12 w-12 object-contain"/><p className="max-w-sm text-sm text-white/80">Seltra couldn’t start the app preview.</p><button type="button" className="rounded-xl bg-emerald-400 px-4 py-2 text-sm font-semibold text-[#082012] hover:bg-emerald-300" onClick={() => { setCorePreviewError(''); setCoreConnectionError(''); setCorePreviewLoaded(false); if (corePreviewUrl) { setPreviewReloadKey((key) => key + 1); void recoverCorePreview() } else void retryCoreConnection() }}>Retry preview</button></div>}

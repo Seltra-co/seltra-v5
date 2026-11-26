@@ -7,7 +7,8 @@
  * verified save and reports them to the Backend. Nothing in this file invents a result: a failed build or a
  * missing referenced asset is reported as it was found and the Backend then rejects the run honestly.
  *
- * Browser QA is reported as unavailable because the sandbox image ships no browser.
+ * Browser QA runs `/opt/dyad/browser_qa.mjs` in the sandbox (headless Chromium, phone and desktop sizes). If the
+ * browser cannot run, the result is `unavailable` with the reason; it is never reported as a pass.
  */
 
 export type EvidenceExec = (
@@ -26,9 +27,61 @@ export type RunEvidence = {
     packageScriptsValid: boolean;
     mismatches: string[];
   };
-  browserQa: { status: "unavailable"; reason: string };
+  browserQa: BrowserQaEvidence;
   files: EvidenceFile[];
 };
+
+export type BrowserQaFinding = { severity: "high" | "medium" | "low"; code: string; message: string; viewport?: string };
+export type BrowserQaEvidence =
+  | { status: "unavailable"; reason: string }
+  | {
+      status: "passed" | "issues";
+      consoleErrors: string[];
+      failedRequests: string[];
+      screenshotPath?: string;
+      screenshotBytes?: number;
+      findings: BrowserQaFinding[];
+    };
+
+const QA_SCRIPT = "/opt/dyad/browser_qa.mjs";
+const QA_TIMEOUT_MS = 150_000;
+
+/** Parses the runner's `QA_RESULT:{json}` line into a bounded, validated evidence object. */
+export function parseBrowserQa(stdout: string): BrowserQaEvidence {
+  const line = stdout.split(/\r?\n/).reverse().find((entry) => entry.startsWith("QA_RESULT:"));
+  if (!line) return { status: "unavailable", reason: "Browser QA produced no result." };
+  let raw: Record<string, unknown>;
+  try {
+    raw = JSON.parse(line.slice("QA_RESULT:".length)) as Record<string, unknown>;
+  } catch {
+    return { status: "unavailable", reason: "Browser QA result could not be read." };
+  }
+  if (raw.status !== "passed" && raw.status !== "issues") {
+    return { status: "unavailable", reason: typeof raw.reason === "string" ? raw.reason.slice(0, 300) : "Browser QA was not available." };
+  }
+  const strings = (value: unknown) => (Array.isArray(value) ? value.filter((item): item is string => typeof item === "string").slice(0, 10).map((item) => item.slice(0, 200)) : []);
+  const findings: BrowserQaFinding[] = Array.isArray(raw.findings)
+    ? raw.findings
+        .filter((item): item is Record<string, unknown> => !!item && typeof item === "object")
+        .slice(0, 25)
+        .map((item) => ({
+          severity: item.severity === "high" || item.severity === "medium" ? item.severity : "low",
+          code: String(item.code ?? "finding").slice(0, 40),
+          message: String(item.message ?? "").slice(0, 240),
+          ...(typeof item.viewport === "string" ? { viewport: item.viewport.slice(0, 20) } : {}),
+        }))
+    : [];
+  const screenshotBytes = Number.isSafeInteger(raw.screenshotBytes) && (raw.screenshotBytes as number) > 0 ? (raw.screenshotBytes as number) : undefined;
+  return {
+    // A "passed" claim is only trusted when nothing was found.
+    status: raw.status === "passed" && findings.length === 0 ? "passed" : "issues",
+    consoleErrors: strings(raw.consoleErrors),
+    failedRequests: strings(raw.failedRequests),
+    ...(typeof raw.screenshotPath === "string" ? { screenshotPath: raw.screenshotPath.slice(0, 300) } : {}),
+    ...(screenshotBytes ? { screenshotBytes } : {}),
+    findings,
+  };
+}
 
 export const MAX_EVIDENCE_FILES = 2_000;
 const BUILD_TIMEOUT_MS = 240_000;
@@ -148,10 +201,20 @@ export async function collectRunEvidence(input: {
   };
   const [packageJson, indexHtml] = await Promise.all([readText("package.json"), readText("index.html")]);
 
+  let browserQa: BrowserQaEvidence = { status: "unavailable", reason: "Browser QA did not run because the build failed." };
+  if (buildExit === 0) {
+    try {
+      const qa = await input.exec(["node", QA_SCRIPT, input.appDir], { cwd: input.appDir, timeoutMs: QA_TIMEOUT_MS });
+      browserQa = parseBrowserQa(qa.stdout ?? "");
+    } catch {
+      browserQa = { status: "unavailable", reason: "Browser QA could not be started in the sandbox." };
+    }
+  }
+
   return {
     build: { executed: true, exitCode: buildExit, durationMs, command: BUILD_COMMAND },
     manifest: verifyManifest({ files, packageJson, indexHtml }),
-    browserQa: { status: "unavailable", reason: "The sandbox image has no browser, so browser QA was not run." },
+    browserQa,
     files,
   };
 }

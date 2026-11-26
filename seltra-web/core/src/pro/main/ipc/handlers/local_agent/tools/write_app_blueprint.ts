@@ -136,7 +136,7 @@ const writeAppBlueprintSchema = z.object({
   visuals: z
     .array(VisualEntrySchema)
     .min(1, "At least one visual must be planned")
-    .max(10, "Maximum 10 visuals per blueprint")
+    .max(16, "Maximum 16 visuals per blueprint")
     .describe(
       "Array of visual assets the app needs (logo, key art, icons; only what the interface truly needs: do not list scenery or textures that code can draw). Generate detailed image prompts for each.",
     ),
@@ -158,7 +158,7 @@ For the initial blueprint, use this tool only after planning_questionnaire succe
 - theme_id: Omit by default — the user's settings choice is used. ONLY set when the user explicitly names a built-in theme. Don't infer from the design direction.
 - design_direction: Analyze the industry, target users, and purpose to determine the right visual approach. Be specific but concise (1-2 sentences).
 - primary_color: Pick a color that fits the industry and design direction. Use hex format.
-- visuals: 3-6 is typical. Common types: "logo", "photo" (hero images, products), "illustration" (empty states, onboarding), "icon" (custom icons), "background" (decorative), "other". Write detailed prompts that specify subject, style, colors, composition, and mood.
+- visuals: 3-6 is typical for apps. Commerce stores are the exception: plan ONE distinct "photo" visual for EACH catalog product (up to 12), plus the hero and one or two lifestyle shots. Each product prompt must name that exact product (its form, material or scent, container, colours and styling) so that no two photos can be the same, and no photo is ever reused for a different product. Common types: "logo", "photo" (hero images, products), "illustration" (empty states, onboarding), "icon" (custom icons), "background" (decorative), "other". Write detailed prompts that specify subject, style, colors, composition, and mood.
 </guidelines>
 
 <example>
