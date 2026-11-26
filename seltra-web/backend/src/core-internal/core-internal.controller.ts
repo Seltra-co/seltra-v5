@@ -182,6 +182,13 @@ class PublishUnpublishDto {
   @IsString() @MaxLength(200) idempotencyKey!: string
 }
 
+class PublishRenameDto {
+  @IsString() userId!: string
+  @IsString() workspaceKey!: string
+  @IsInt() @Min(1) coreAppId!: number
+  @IsString() @MaxLength(63) newSlug!: string
+}
+
 class GithubPushResultDto {
   @IsString() userId!: string
   @IsString() workspaceKey!: string
@@ -382,6 +389,12 @@ export class CoreInternalController {
 
   @Post('publish/unpublish/finish')
   publishUnpublishFinish(@Body() body: PublishUnpublishDto) { return this.publish.finishUnpublish(body) }
+
+  @Post('publish/rename/begin')
+  publishRenameBegin(@Body() body: PublishRenameDto) { return this.publish.beginRename(body) }
+
+  @Post('publish/rename/finish')
+  publishRenameFinish(@Body() body: PublishRenameDto) { return this.publish.finishRename(body) }
 
   @Post('github/push-result')
   githubPushResult(@Body() body: GithubPushResultDto) { return this.publish.pushResult(body) }

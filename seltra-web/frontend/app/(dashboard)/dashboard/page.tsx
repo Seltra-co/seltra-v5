@@ -1905,18 +1905,22 @@ export default function DashboardPage() {
   }, [activeStore?.id])
 
   // Subdomain rename for the publish panel: the Backend validates and de-duplicates the slug; the list is updated in place.
+  // Keeps every dashboard copy of the store in step with its new address: the list AND the active store the Publish
+  // panel reads (a separate copy), otherwise the saved address snaps back to the old name until the next reload.
+  const applyRenamedSubdomain = useCallback((saved: string) => {
+    if (!activeStore?.id) return
+    const storeUrl = `${saved}.seltra.co`
+    setStores((current) => current.map((store) => store.id !== activeStore.id ? store : { ...store, slug: saved, storeUrl }))
+    storeContext.setActiveStore({ ...activeStore, slug: saved, storeUrl })
+  }, [activeStore, storeContext.setActiveStore])
   const renameStoreSubdomain = useCallback(async (nextSlug: string): Promise<string> => {
     if (!activeStore?.id) throw new Error('Select an app first.')
     const result = await apiFetch<{ slug?: string }>(`/api/v5/seltra/store/${encodeURIComponent(activeStore.id)}`, { method: 'PATCH', body: JSON.stringify({ slug: nextSlug }) })
     if (!result.data) throw new Error(result.error || 'That address is not available.')
     const saved = typeof result.data.slug === 'string' && result.data.slug ? result.data.slug : nextSlug
-    const storeUrl = `${saved}.seltra.co`
-    setStores((current) => current.map((store) => store.id !== activeStore.id ? store : { ...store, slug: saved, storeUrl }))
-    // The Publish panel reads the active store from StoreContext (a separate copy of the list entry): update it
-    // too, otherwise the saved address snaps back to the old name until the next reload.
-    storeContext.setActiveStore({ ...activeStore, slug: saved, storeUrl })
+    applyRenamedSubdomain(saved)
     return saved
-  }, [activeStore, storeContext.setActiveStore])
+  }, [activeStore?.id, applyRenamedSubdomain])
 
   const [user, setUser] = useState<{ id?: string; email: string; name: string; joinedAt?: string; plan?: 'free' | 'premium'; preferences?: Record<string, unknown> } | null>(null)
   const { setTheme: setDashboardTheme } = useTheme()
@@ -6005,7 +6009,7 @@ const handleAgentAttach = async (f: File) => {
                           {corePreviewConsoleOpen && <section aria-label="Core preview console" className="absolute inset-x-0 bottom-0 z-10 flex h-[38%] min-h-28 flex-col border-t border-white/15 bg-[#111312]/95 text-[11px] text-white backdrop-blur"><div className="flex items-center justify-between border-b border-white/10 px-3 py-2"><span>Core preview console</span><button type="button" onClick={() => setCorePreviewConsole([])} className="text-white/55 hover:text-white">Clear</button></div><div className="min-h-0 flex-1 overflow-y-auto p-2 font-mono">{corePreviewConsole.length ? corePreviewConsole.map((entry, index) => <p key={`${entry.timestamp}-${index}`} className={cn('whitespace-pre-wrap break-words py-0.5', entry.level === 'error' ? 'text-red-300' : entry.level === 'warn' ? 'text-amber-200' : 'text-white/70')}><span className="mr-2 text-white/35">{new Date(entry.timestamp).toLocaleTimeString()}</span>{entry.message || `[${entry.level}]`}</p>) : <p className="p-2 text-white/40">No console messages yet.</p>}</div></section>}
                           {corePreviewScreenshot && <CorePreviewAnnotator screenshot={corePreviewScreenshot} onCancel={() => setCorePreviewScreenshot('')} onAttach={(file) => { setCoreFiles((current) => [...current, file]); setCorePreviewScreenshot(''); toast.success('Annotated Core preview attached to your next message.') }} />}
                           {publishPanelOpen && FF_PUBLISH && activeStore && <div className="absolute inset-0 z-30 flex items-start justify-end p-3 sm:p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) setPublishPanelOpen(false) }}>
-                            <PublishPanel open store={activeStore} isAgentBusy={sending} getCoreSession={getPublishCoreSession} beforePublish={async () => { await coreRunEventQueueRef.current.catch(() => undefined); await coreRunFinalizationRef.current?.promise.catch(() => undefined) }} onClose={() => setPublishPanelOpen(false)} onRenameSubdomain={renameStoreSubdomain} getVisits={getSiteVisits} onOpenAnalytics={() => { setPublishPanelOpen(false); setTab('site-analytics') }} onAskSeltra={(prompt) => { void runCorePrompt(prompt, 'build', activeStore) }} onFixWithSeltra={(logTail) => {
+                            <PublishPanel open store={activeStore} isAgentBusy={sending} getCoreSession={getPublishCoreSession} beforePublish={async () => { await coreRunEventQueueRef.current.catch(() => undefined); await coreRunFinalizationRef.current?.promise.catch(() => undefined) }} onClose={() => setPublishPanelOpen(false)} onRenameSubdomain={renameStoreSubdomain} onSlugChanged={applyRenamedSubdomain} getVisits={getSiteVisits} onOpenAnalytics={() => { setPublishPanelOpen(false); setTab('site-analytics') }} onAskSeltra={(prompt) => { void runCorePrompt(prompt, 'build', activeStore) }} onFixWithSeltra={(logTail) => {
                               void runCorePrompt(`Fix the failed production deployment. Build log tail:\n${logTail}`, 'build', activeStore)
                               setPublishPanelOpen(false)
                             }} />

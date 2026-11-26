@@ -2228,6 +2228,12 @@ async function main(): Promise<void> {
             sendJson(response, 200, { publicationStatus: "UNPUBLISHED" });
             return;
           }
+          if (url.pathname === "/api/publish/rename" && request.method === "POST") {
+            const body = await readJson();
+            if (typeof body.slug !== "string" || body.slug.length > 63) throw new HttpError(400, "INVALID_REQUEST", "slug is required.");
+            sendJson(response, 200, await publishOrchestrator.rename(publishClaims, needAppId(body.appId), body.slug.trim().toLowerCase()));
+            return;
+          }
           if (url.pathname === "/api/publish/appearance" && request.method === "GET") {
             // What the published site will show in search results and link previews, read from its own index.html.
             const appId = Number(url.searchParams.get("appId"));

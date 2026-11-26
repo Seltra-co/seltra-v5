@@ -24,6 +24,8 @@ type Props = {
   onFixWithSeltra: (logTail: string) => void
   /** Renames the store's subdomain (only offered while the app is not published). Resolves to the saved slug. */
   onRenameSubdomain?: (slug: string) => Promise<string>
+  /** Called after a LIVE site's address was changed through Core, so the dashboard's copies of the store follow it. */
+  onSlugChanged?: (slug: string) => void
   /** Sends a request to the builder, for the "Ask Seltra to edit" button. */
   onAskSeltra?: (prompt: string) => void
   /** Visits to the published site over the last 7 days, for the eye icon. */
@@ -49,7 +51,7 @@ const ROW = 'flex w-full items-center gap-3 px-4 py-3.5 text-left text-[15px]'
 // Last status seen per app: reopening the panel shows it straight away (then refreshes) instead of flashing "Not published".
 const statusCache = new Map<string, PublishStatus>()
 
-export function PublishPanel({ open, store, isAgentBusy, getCoreSession, beforePublish, onClose, onFixWithSeltra, onRenameSubdomain, onAskSeltra, getVisits, onOpenAnalytics }: Props) {
+export function PublishPanel({ open, store, isAgentBusy, getCoreSession, beforePublish, onClose, onFixWithSeltra, onRenameSubdomain, onSlugChanged, onAskSeltra, getVisits, onOpenAnalytics }: Props) {
   const language = useDashboardLanguage()
   const tx = (text: string) => translateDashboardText(text, language)
   const stageLabel = (status: string) => tx(STAGE_LABELS[status] || status)
@@ -279,9 +281,20 @@ export function PublishPanel({ open, store, isAgentBusy, getCoreSession, beforeP
     const next = draftSlug.trim().toLowerCase()
     if (next === slug) { setEditing(false); return }
     if (!SLUG_PATTERN.test(next)) { setSlugError(tx('Use 3 to 63 letters, numbers or hyphens, starting and ending with a letter or number.')); return }
-    if (!onRenameSubdomain) return
     setRenaming(true); setSlugError('')
-    try { await onRenameSubdomain(next); setEditing(false) }
+    try {
+      if (published && coreAppId) {
+        // A live site moves with its address: Core binds the new hostname to the live deployment, proves it serves,
+        // then retires the old one. The site never goes down and nothing has to be unpublished.
+        const result = await request<{ slug?: string }>('/api/publish/rename', { method: 'POST', body: JSON.stringify({ appId: coreAppId, slug: next }) })
+        onSlugChanged?.(result.slug ?? next)
+        await load()
+      } else {
+        if (!onRenameSubdomain) return
+        await onRenameSubdomain(next)
+      }
+      setEditing(false)
+    }
     catch (cause) { setSlugError(cause instanceof Error ? cause.message : tx('That address is not available.')) }
     finally { setRenaming(false) }
   }
@@ -406,14 +419,13 @@ export function PublishPanel({ open, store, isAgentBusy, getCoreSession, beforeP
               <div className={ROW}>
                 <img src="/assets/brand/favicon.png" alt="" className="h-4 w-4 shrink-0 rounded-sm" />
                 <span className="min-w-0 flex-1 truncate"><span className="font-semibold">{address.sub}</span><span className="text-white/45">{address.rest}</span></span>
-                {published && liveUrl ? (
+                {published && liveUrl && (
                   <>
                     <button type="button" onClick={() => void copyUrl()} aria-label={tx('Copy URL')} title={tx('Copy URL')} className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-white/60 hover:bg-white/10 hover:text-white">{copied ? <Check className="h-4 w-4" /> : <Clipboard className="h-4 w-4" />}</button>
                     <a href={liveUrl} target="_blank" rel="noreferrer" aria-label={tx('Open site')} title={tx('Open site')} className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-white/60 hover:bg-white/10 hover:text-white"><ExternalLink className="h-4 w-4" /></a>
                   </>
-                ) : (
-                  <button type="button" onClick={beginEdit} disabled={!onRenameSubdomain || active || published} aria-label={tx('Edit subdomain')} title={published ? tx('Unpublish to change the address') : tx('Edit subdomain')} className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-white/60 hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"><Pencil className="h-4 w-4" /></button>
                 )}
+                  <button type="button" onClick={beginEdit} disabled={(!onRenameSubdomain && !published) || active || renaming} aria-label={tx('Edit subdomain')} title={tx('Edit subdomain')} className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-white/60 hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"><Pencil className="h-4 w-4" /></button>
               </div>
             )}
             <button type="button" onClick={() => setView('visibility')} className={`${ROW} hover:bg-white/[0.04]`}>

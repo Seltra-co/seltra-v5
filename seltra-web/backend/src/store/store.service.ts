@@ -954,11 +954,11 @@ export class StoreService {
       // A live site is routed by its slug (Cloudflare route + Vercel alias). Renaming it here would orphan the
       // route, so the address can only change while nothing is published; unpublish first to rename.
       const live = await prisma.tenantApp.findFirst({ where: { tenantId: id, liveDeploymentId: { not: null } }, select: { id: true } })
-      if (live) throw new ConflictException('This site is published. Unpublish it before changing its address.')
+      if (live) throw new ConflictException('This site is live. Change its address from the Publish panel so the live site moves with it.')
       const taken = await prisma.tenant.findFirst({
         where: { slug: nextSlug, NOT: { id } },
         select: { id: true },
-      })
+      }) ?? await prisma.deployment.findFirst({ where: { slug: nextSlug, tenantId: { not: id } }, select: { id: true } })
       if (taken) {
         throw new ConflictException('That subdomain is already taken. Please choose another.')
       }
@@ -1103,7 +1103,7 @@ export class StoreService {
     const base = baseSlug || `seltra-store-${Date.now()}`
     let slug = base
     let suffix = 2
-    while (await prisma.tenant.findUnique({ where: { slug }, select: { id: true } })) {
+    while (await prisma.tenant.findUnique({ where: { slug }, select: { id: true } }) || await prisma.deployment.findFirst({ where: { slug }, select: { id: true } })) {
       slug = `${base}-${suffix}`
       suffix += 1
     }

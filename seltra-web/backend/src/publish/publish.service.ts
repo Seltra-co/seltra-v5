@@ -443,6 +443,55 @@ export class PublishService implements OnModuleInit {
     return { coreAppId: app.coreAppId, slug: app.tenant.slug, idempotencyKey: input.idempotencyKey }
   }
 
+  /**
+   * Changing the address of a LIVE site. Core moves the public route (new route first, proven, then the old one is
+   * retired); the Backend validates the new address here and records the change in `finishRename`.
+   */
+  async beginRename(input: { userId: string; coreAppId: number; workspaceKey: string; newSlug: string }) {
+    this.requireEnabled()
+    const app = await this.resolveOwnedApp(input.userId, input.coreAppId, input.workspaceKey)
+    const newSlug = String(input.newSlug ?? '').trim().toLowerCase()
+    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(newSlug) || newSlug.length < 3 || newSlug.length > 63) {
+      throw httpError(HttpStatus.UNPROCESSABLE_ENTITY, 'SLUG_INVALID', 'Use 3 to 63 letters, numbers or hyphens, starting and ending with a letter or number.')
+    }
+    this.assertSlugAllowed(newSlug)
+    const live = app.publicationStatus === PublishPublicationStatus.PUBLISHED && Boolean(app.liveDeploymentId)
+    if (newSlug === app.tenant.slug) return { slug: app.tenant.slug, live, unchanged: true }
+    if (await this.slugInUseByOthers(newSlug, app.tenant.id)) throw httpError(HttpStatus.CONFLICT, 'SLUG_TAKEN', 'That address is already taken. Please choose another.')
+    return { slug: app.tenant.slug, live, unchanged: false }
+  }
+
+  async finishRename(input: { userId: string; coreAppId: number; workspaceKey: string; newSlug: string }) {
+    this.requireEnabled()
+    const app = await this.resolveOwnedApp(input.userId, input.coreAppId, input.workspaceKey)
+    const newSlug = String(input.newSlug ?? '').trim().toLowerCase()
+    if (newSlug === app.tenant.slug) return { slug: newSlug } // idempotent: a retried finish
+    this.assertSlugAllowed(newSlug)
+    if (await this.slugInUseByOthers(newSlug, app.tenant.id)) throw httpError(HttpStatus.CONFLICT, 'SLUG_TAKEN', 'That address is already taken. Please choose another.')
+    const root = process.env.PUBLISH_ROOT_DOMAIN || 'seltra.co'
+    try {
+      await prisma.$transaction([
+        prisma.tenant.update({ where: { id: app.tenant.id }, data: { slug: newSlug, storeUrl: `${newSlug}.${root}` } }),
+        // Direct (dev) mode publishes at the Vercel URL, which does not depend on the slug.
+        ...(process.env.PUBLISH_DIRECT_URL === 'true' ? [] : [prisma.tenantApp.updateMany({ where: { tenantId: app.tenant.id, publishedUrl: { not: null } }, data: { publishedUrl: `https://${newSlug}.${root}` } })]),
+      ])
+    } catch (error) {
+      if ((error as { code?: string }).code === 'P2002') throw httpError(HttpStatus.CONFLICT, 'SLUG_TAKEN', 'That address is already taken. Please choose another.')
+      throw error
+    }
+    this.logger.log(JSON.stringify({ event: 'publish_slug_renamed', tenantId: app.tenant.id, appId: app.id }))
+    return { slug: newSlug }
+  }
+
+  /** A slug is taken if another store uses it now, or served a published site at it before (old bundles still call that address). */
+  private async slugInUseByOthers(slug: string, tenantId: string): Promise<boolean> {
+    const [tenant, deployment] = await Promise.all([
+      prisma.tenant.findFirst({ where: { slug, NOT: { id: tenantId } }, select: { id: true } }),
+      prisma.deployment.findFirst({ where: { slug, tenantId: { not: tenantId } }, select: { id: true } }),
+    ])
+    return Boolean(tenant || deployment)
+  }
+
   async finishUnpublish(input: { userId: string; coreAppId: number; workspaceKey: string }) {
     this.requireEnabled()
     const app = await this.resolveOwnedApp(input.userId, input.coreAppId, input.workspaceKey)

@@ -109,6 +109,56 @@ export class PublishOrchestrator {
     await backend.call("unpublish/finish", input);
   }
 
+  /**
+   * Changes the address of a LIVE site without taking it down. The new hostname is bound to the SAME deployment and
+   * proven to serve it, the change is recorded with the Backend, and only then is the old hostname retired. Any
+   * failure before the Backend commit removes the new route again and leaves the old address exactly as it was.
+   */
+  async rename(claims: PublishClaims, coreAppId: number, newSlug: string): Promise<{ slug: string; previousSlug: string }> {
+    const { backend } = this.options;
+    const input = { userId: claims.sub, workspaceKey: claims.coreWorkspaceKey, coreAppId, newSlug };
+    // The Backend checks ownership, the format, reserved names and that nobody else holds (or held) the address.
+    const begun = await backend.call<{ slug: string; live: boolean; unchanged?: boolean }>("rename/begin", input);
+    if (begun.unchanged) return { slug: begun.slug, previousSlug: begun.slug };
+    const routes = this.options.routes;
+    const moveRoute = Boolean(routes && begun.live);
+    const newKey = `routes/${newSlug}.json`;
+    const newPrevKey = `routes/${newSlug}.prev.json`;
+    const removeNew = async () => {
+      if (!routes) return;
+      await routes.store.delete(newKey).catch(() => undefined);
+      await routes.store.delete(newPrevKey).catch(() => undefined);
+    };
+    if (routes && moveRoute) {
+      const current = await this.readRoute(begun.slug);
+      if (!current) throw fail("ROUTE_MISSING", "The live address could not be found, so it was not changed.");
+      if (await this.readRoute(newSlug)) throw fail("SLUG_TAKEN", "That address is already taken. Please choose another.");
+      const previous = await this.readRouteObject(`routes/${begun.slug}.prev.json`);
+      try {
+        // Keep the rollback copy with the site, then bind the new hostname to the deployment that is live right now.
+        if (previous) await routes.store.put(newPrevKey, Buffer.from(JSON.stringify({ ...previous, slug: newSlug })), "application/json");
+        await routes.store.put(newKey, Buffer.from(JSON.stringify({ ...current, slug: newSlug, updatedAt: new Date().toISOString() })), "application/json");
+        await this.waitForHost(newSlug, (response) => response.status === 200 && response.headers.get("x-seltra-deployment") === current.deploymentId, "HOSTNAME_VERIFY_FAILED", "The new address did not confirm the live site, so it was not changed.");
+      } catch (error) {
+        await removeNew();
+        throw fail(codeOf(error), error instanceof PublishFailure ? error.message : "The address could not be changed safely.");
+      }
+    }
+    try {
+      await backend.call("rename/finish", input);
+    } catch (error) {
+      await removeNew();
+      throw error;
+    }
+    // The new address is live and recorded: retire the old one.
+    if (routes && moveRoute) {
+      await routes.store.delete(`routes/${begun.slug}.json`).catch((e) => this.log({ event: "rename_old_route_delete_failed", code: codeOf(e) }));
+      await routes.store.delete(`routes/${begun.slug}.prev.json`).catch(() => undefined);
+    }
+    this.log({ event: "publish_renamed", routed: moveRoute });
+    return { slug: newSlug, previousSlug: begun.slug };
+  }
+
   private seq = new Map<string, number>();
   private status = new Map<string, string>();
 

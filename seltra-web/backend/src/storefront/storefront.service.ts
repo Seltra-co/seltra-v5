@@ -1,6 +1,6 @@
 import { BadRequestException, HttpException, HttpStatus, Injectable, NotFoundException } from '@nestjs/common'
 import { randomUUID } from 'crypto'
-import { prisma } from '../db'
+import { DeploymentStatus, prisma } from '../db'
 import { OrdersService } from '../orders/orders.service'
 import { StorefrontCheckoutDto } from './storefront.dto'
 
@@ -130,15 +130,18 @@ export class StorefrontService {
   }
 
   private async findTenant(slug: string) {
-    const tenant = await prisma.tenant.findUnique({
-      where: { slug },
-      select: {
+    const select = {
         id: true, name: true, slug: true, businessType: true, country: true,
         status: true, fulfillmentMode: true, contactPhone: true, pickupAddress: true,
         pickupInstructions: true, deliveryDays: true, deliveryEstimate: true,
         deliveryFeeNote: true, deliveryTiers: true,
-      },
-    })
+    } as const
+    let tenant = await prisma.tenant.findUnique({ where: { slug }, select })
+    if (!tenant) {
+      // A renamed site's earlier bundles still call its old address: resolve it through its deployment history.
+      const earlier = await prisma.deployment.findFirst({ where: { slug, status: DeploymentStatus.LIVE }, orderBy: { createdAt: 'desc' }, select: { tenantId: true } })
+      if (earlier) tenant = await prisma.tenant.findUnique({ where: { id: earlier.tenantId }, select })
+    }
     if (!tenant || tenant.status !== 'active') throw new NotFoundException('Store not found')
     return tenant
   }
