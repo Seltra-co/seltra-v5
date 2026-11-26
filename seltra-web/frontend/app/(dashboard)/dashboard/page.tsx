@@ -6664,9 +6664,9 @@ function MobileScreenHeader({ title, query, onQuery, menu }: {
   menu: React.ReactNode
 }) {
   return (
-    <div className="flex items-center gap-3">
-      <h1 className="shrink-0 text-[28px] font-semibold leading-none tracking-[-0.03em]">{title}</h1>
-      <label className="mobile-glass ml-auto flex h-11 w-[9.75rem] shrink-0 items-center gap-2 rounded-full px-3.5 text-white/90">
+    <div className="flex min-w-0 items-center gap-2">
+      <h1 className="min-w-0 shrink text-[clamp(1.35rem,6.5vw,1.75rem)] font-semibold leading-none tracking-[-0.03em]">{title}</h1>
+      <label className="mobile-glass ml-auto flex h-11 w-[9.75rem] min-w-0 max-w-[9.75rem] flex-1 items-center gap-2 rounded-full px-3 text-white/90">
         <Search className="relative z-10 h-4 w-4 shrink-0" />
         <input value={query} onChange={(event) => onQuery(event.target.value)} placeholder="Search" aria-label="Search" className="relative z-10 w-full min-w-0 bg-transparent text-[15px] text-white outline-none placeholder:text-white/70" />
       </label>
@@ -6804,92 +6804,187 @@ function storeCover(store: StoreData) {
     || imageUrl(store.canonical?.logoUrl)
 }
 
-function StoreThumb({ store }: { store: StoreData }) {
+const storePreviewCache = new Map<string, string>()
+
+function previewKey(slug: string, shape: 'square' | 'wide') {
+  return `${shape}:${slug}`
+}
+
+function readStorePreview(slug: string, shape: 'square' | 'wide') {
+  const key = previewKey(slug, shape)
+  const cached = storePreviewCache.get(key)
+  if (cached) return cached
+  try {
+    const saved = sessionStorage.getItem(`seltra:thumb:v3:${key}`)
+    if (saved) {
+      storePreviewCache.set(key, saved)
+      return saved
+    }
+  } catch {
+    /* Private mode can block session storage; the still is kept in memory. */
+  }
+  return null
+}
+
+function saveStorePreview(slug: string, shape: 'square' | 'wide', url: string) {
+  const key = previewKey(slug, shape)
+  storePreviewCache.set(key, url)
+  try { sessionStorage.setItem(`seltra:thumb:v3:${key}`, url) } catch { /* The in-memory still is enough. */ }
+}
+
+function solidColor(el: Element | null | undefined) {
+  if (!el) return ''
+  const color = el.ownerDocument.defaultView?.getComputedStyle(el).backgroundColor ?? ''
+  return !color || color === 'transparent' || color === 'rgba(0, 0, 0, 0)' ? '' : color
+}
+
+function wrapLines(ctx: CanvasRenderingContext2D, text: string, maxWidth: number) {
+  const words = text.split(/\s+/).filter(Boolean)
+  const lines: string[] = []
+  let line = ''
+  for (const word of words) {
+    const next = line ? `${line} ${word}` : word
+    if (line && ctx.measureText(next).width > maxWidth) {
+      lines.push(line)
+      line = word
+    } else {
+      line = next
+    }
+  }
+  if (line) lines.push(line)
+  return lines
+}
+
+function paintStorePreview(doc: Document, shape: 'square' | 'wide') {
+  if (!doc.getElementById('seltra-thumb-still')) {
+    const style = doc.createElement('style')
+    style.id = 'seltra-thumb-still'
+    style.textContent = '*,*::before,*::after{animation:none!important;transition:none!important}.seltra-hero,.seltra-hero *{opacity:1!important;transform:none!important}'
+    doc.head.appendChild(style)
+  }
+  const hero = doc.querySelector('.seltra-hero') ?? doc.body
+  const view = doc.defaultView
+  if (!view) return null
+  const heading = hero.querySelector('h1')
+  const action = hero.querySelector('a, button')
+  const title = (heading?.textContent || '').replace(/\s+/g, ' ').trim()
+  if (!title) return null
+  const cta = (action?.textContent || '').replace(/\s+/g, ' ').trim()
+  const titleStyle = heading ? view.getComputedStyle(heading) : null
+  const actionStyle = action ? view.getComputedStyle(action) : null
+  const fontFamily = (titleStyle?.fontFamily || 'sans-serif').replace(/"/g, '')
+  const width = shape === 'wide' ? 720 : 320
+  const height = 320
+  const canvas = doc.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return null
+  ctx.fillStyle = solidColor(hero.querySelector('.store-hero-gradient-card')) || solidColor(hero) || solidColor(doc.body) || '#f7f7f5'
+  ctx.fillRect(0, 0, width, height)
+  // The tile is a 64px square with a 16px corner, so the name and button stay in the middle.
+  const maxW = 188
+  let titleSize = 64
+  ctx.font = `700 ${titleSize}px ${fontFamily}`
+  let titleLines = wrapLines(ctx, title, maxW)
+  while ((titleLines.length > 3 || titleLines.length * titleSize * 1.08 > 168) && titleSize > 36) {
+    titleSize -= 4
+    ctx.font = `700 ${titleSize}px ${fontFamily}`
+    titleLines = wrapLines(ctx, title, maxW)
+  }
+  const titleLH = titleSize * 1.08
+  const ctaH = cta ? 46 : 0
+  const gap = cta ? 22 : 0
+  const blockH = titleLines.length * titleLH + gap + ctaH
+  let y = (height - blockH) / 2
+  ctx.fillStyle = titleStyle?.color || '#171717'
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'top'
+  ctx.font = `700 ${titleSize}px ${fontFamily}`
+  for (const line of titleLines) {
+    ctx.fillText(line, width / 2, y)
+    y += titleLH
+  }
+  if (cta && action) {
+    y += gap
+    const label = cta.length > 18 ? `${cta.slice(0, 16)}…` : cta
+    ctx.font = `600 18px ${fontFamily}`
+    const btnW = Math.min(maxW, Math.max(ctx.measureText(label).width + 40, 132))
+    const x = (width - btnW) / 2
+    ctx.fillStyle = solidColor(action) || '#171717'
+    ctx.beginPath()
+    ctx.roundRect(x, y, btnW, ctaH, ctaH / 2)
+    ctx.fill()
+    ctx.fillStyle = actionStyle?.color || '#ffffff'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(label, width / 2, y + ctaH / 2)
+  }
+  return canvas.toDataURL('image/png')
+}
+
+function StoreThumb({ store, variant = 'tile' }: { store: StoreData; variant?: 'tile' | 'banner' }) {
   const cover = storeCover(store)
+  const shape = variant === 'banner' ? 'wide' : 'square'
   const [failed, setFailed] = useState(false)
-  const frameRef = useRef<HTMLIFrameElement>(null)
-  const fontHook = useRef(false)
-  const [fit, setFit] = useState({ scale: 64 / 280, x: 0, y: 0 })
-  const bleed = () => {
-    const doc = frameRef.current?.contentDocument
-    if (!doc?.head) return
-    if (!doc.getElementById('seltra-thumb-bleed')) {
-      const style = doc.createElement('style')
-      style.id = 'seltra-thumb-bleed'
-      style.textContent = 'html,body{margin:0!important;padding:0!important;overflow:hidden!important;background:#fbfbfa!important}.seltra-hero{padding:0!important;background:#fbfbfa!important}.store-hero-gradient-card,.seltra-hero-content{border-radius:0!important;box-shadow:none!important}'
-      doc.head.appendChild(style)
-    }
-    if (doc.fonts && !fontHook.current) {
-      fontHook.current = true
-      const again = () => window.setTimeout(bleed, 40)
-      doc.fonts.ready.then(again).catch(() => {})
-      doc.fonts.addEventListener?.('loadingdone', again)
-    }
-    const box = 64
-    const hero = doc.querySelector('.seltra-hero') ?? doc.body
-    const photo = [...hero.querySelectorAll('img')].find((el) => {
-      const rect = el.getBoundingClientRect()
-      return rect.width > 80 && rect.height > 80
-    })
-    if (photo) {
-      const rect = photo.getBoundingClientRect()
-      const scale = Math.max(box / Math.max(rect.width, 1), box / Math.max(rect.height, 1))
-      const view = box / scale
-      setFit({ scale, x: rect.left + Math.max(0, (rect.width - view) / 2), y: rect.top })
-      return
-    }
-    const ink = (el: Element) => {
-      const range = doc.createRange()
-      range.selectNodeContents(el)
-      const rect = range.getBoundingClientRect()
-      return rect.width > 4 && rect.height > 4 ? rect : el.getBoundingClientRect()
-    }
-    const lines = [...hero.querySelectorAll('h1, p')].slice(0, 3)
-    const button = hero.querySelector('a, button')
-    const rects = [...lines.map(ink), button?.getBoundingClientRect()].filter((rect): rect is DOMRect => Boolean(rect && rect.width > 4))
-    if (!rects.length) {
-      setFit({ scale: box / (doc.documentElement.clientWidth || 280), x: 0, y: 0 })
-      return
-    }
-    const left = Math.min(...rects.map((rect) => rect.left))
-    const top = Math.min(...rects.map((rect) => rect.top))
-    const right = Math.max(...rects.map((rect) => rect.right))
-    const bottom = Math.max(...rects.map((rect) => rect.bottom))
-    const pad = 18
-    const width = Math.max(right - left + pad * 2, 1)
-    const height = Math.max(bottom - top + pad * 2, 1)
-    const scale = Math.min(box / width, box / height)
-    const view = box / scale
-    setFit({
-      scale,
-      x: left - pad + (width - view) / 2,
-      y: top - pad + (height - view) / 2,
-    })
-  }
+  const [shot, setShot] = useState<string | null>(() => readStorePreview(store.slug, shape))
   useEffect(() => {
-    fontHook.current = false
-    const timers = [200, 700, 1400, 2200].map((delay) => window.setTimeout(bleed, delay))
-    return () => timers.forEach((timer) => window.clearTimeout(timer))
-  }, [store.slug])
-  if (cover && !failed) {
-    return (
-      <span className="block h-16 w-16 shrink-0 overflow-hidden rounded-[16px] bg-[#111]">
-        <img src={cover} alt="" onError={() => setFailed(true)} className="block h-full w-full object-cover object-top" />
-      </span>
-    )
-  }
+    if ((cover && !failed) || shot) return
+    let cancel = false
+    let tries = 0
+    const frame = document.createElement('iframe')
+    frame.tabIndex = -1
+    frame.setAttribute('aria-hidden', 'true')
+    frame.title = ''
+    frame.style.cssText = 'position:fixed;left:-4000px;top:0;width:390px;height:720px;opacity:0;pointer-events:none;border:0'
+    const paint = () => {
+      if (cancel || !frame.isConnected) return
+      const doc = frame.contentDocument
+      if (!doc?.body) return
+      try {
+        const url = paintStorePreview(doc, shape)
+        if (!url && tries < 5) {
+          tries += 1
+          window.setTimeout(paint, 220)
+          return
+        }
+        if (url) {
+          saveStorePreview(store.slug, shape, url)
+          setShot(url)
+        }
+      } catch {
+        /* A still could not be drawn; the box keeps its calm placeholder. */
+      }
+      frame.remove()
+    }
+    const finish = () => {
+      if (cancel) return
+      const href = frame.contentWindow?.location?.href || ''
+      if (!href.includes('/store/')) return
+      const doc = frame.contentDocument
+      const ready = doc?.fonts?.ready
+      if (ready && typeof ready.then === 'function') ready.then(paint).catch(paint)
+      else window.setTimeout(paint, 80)
+    }
+    frame.addEventListener('load', finish)
+    document.body.appendChild(frame)
+    frame.src = `/store/${encodeURIComponent(store.slug)}?still=1`
+    return () => {
+      cancel = true
+      frame.remove()
+    }
+  }, [store.slug, cover, failed, shot, shape])
+  const image = (cover && !failed) ? cover : shot
+  const frameClass = variant === 'banner'
+    ? 'absolute inset-0 block h-full w-full overflow-hidden bg-[#f7f7f5]'
+    : 'relative block h-16 w-16 shrink-0 overflow-hidden rounded-[16px] bg-[#f7f7f5]'
   return (
-    <span data-thumb="flush" className="relative block h-16 w-16 shrink-0 overflow-hidden rounded-[16px] bg-[#fbfbfa]" aria-hidden="true">
-      <iframe
-        ref={frameRef}
-        title=""
-        src={`/store/${encodeURIComponent(store.slug)}`}
-        tabIndex={-1}
-        loading="eager"
-        onLoad={bleed}
-        className="pointer-events-none absolute left-0 top-0 block max-w-none border-0"
-        style={{ width: 280, height: 640, transform: `scale(${fit.scale}) translate(${-fit.x}px, ${-fit.y}px)`, transformOrigin: 'top left' }}
-      />
+    <span className={frameClass} aria-hidden="true">
+      {image ? (
+        <img src={image} alt="" draggable={false} onError={() => setFailed(true)} className="block h-full w-full object-cover object-center" />
+      ) : (
+        <span className="grid h-full w-full place-items-center bg-[#f6f7f6] text-[12px] font-semibold text-[#148754]">{storeInitials(store)}</span>
+      )}
     </span>
   )
 }
@@ -7361,14 +7456,9 @@ function EmptyState({
                   const cover = storeCover(store)
                   return (
                     <button key={store.dashboardApp ? `${store.id}:${store.dashboardApp.coreAppId}` : store.id ?? store.slug} type="button" onClick={() => onOpenStore(store)} onPointerEnter={() => onWarmStore?.(store)} onFocus={() => onWarmStore?.(store)} className="overflow-hidden rounded-2xl bg-[#242624] text-left transition-colors hover:bg-[#2c2e2c]">
-                      <div className="relative h-36 bg-[#101211] sm:h-[168px]">
-                        {store.dashboardApp ? <ProjectCardPreview store={store} cover={cover} /> : cover ? (
-                          <img src={cover} alt="" className="h-full w-full object-cover" />
-                        ) : (
-                          <div className="flex h-full items-end justify-between bg-[radial-gradient(circle_at_30%_20%,rgba(74,222,128,0.35),transparent_55%),linear-gradient(160deg,#10241a,#1a1c1b)] p-4">
-                            <span className="flex h-12 w-12 items-center justify-center rounded-xl border border-white/15 bg-black/10 text-lg font-semibold text-white/85">{storeInitials(store)}</span>
-                            <span className="text-sm font-medium text-white/80">{store.name}</span>
-                          </div>
+                      <div className="relative h-36 overflow-hidden bg-[#f6f7f6] sm:h-[168px]">
+                        {store.dashboardApp && cover ? <ProjectCardPreview store={store} cover={cover} /> : (
+                          <StoreThumb store={store} variant="banner" />
                         )}
                         <span className="absolute bottom-3 left-3 rounded-md bg-[#123024] px-2 py-1 text-[11px] font-medium text-[#b7f7cf]">{storeStatusLabel(store)}</span>
                       </div>
@@ -7867,17 +7957,30 @@ function PaginationControls({ page, total, pageSize, onPage }: { page: number; t
 function OrderList({ rows, amountField }: { rows: OrderRecord[]; amountField?: 'merchant' | 'total' }) {
   return (
     <>
-      <GridHeader cols="grid-cols-[.8fr_1.4fr_.7fr_.8fr_.8fr]" items={['order ref', 'customer', 'items', 'amount', 'date']} />
+      <div className="hidden md:block">
+        <GridHeader cols="grid-cols-[.8fr_1.4fr_.7fr_.8fr_.8fr]" items={['order ref', 'customer', 'items', 'amount', 'date']} />
+      </div>
       <div className="divide-y divide-border">
         {rows.map((order) => {
           const ref = order.paystackRef ?? order.id
+          const amount = money(amountField === 'merchant' ? order.merchantAmount ?? order.totalAmount : order.totalAmount, order.currency)
           return (
-            <div key={order.id} className="grid grid-cols-[.8fr_1.4fr_.7fr_.8fr_.8fr] gap-3 px-4 py-2.5 text-[13px]">
-              <div className="min-w-0 truncate font-mono text-xs" title={ref}>{shortOrderRef(ref)}</div>
-              <div className="min-w-0 truncate">{order.customerName || order.customerEmail}</div>
-              <div>{order.items?.length ?? 0} items</div>
-              <div>{money(amountField === 'merchant' ? order.merchantAmount ?? order.totalAmount : order.totalAmount, order.currency)}</div>
-              <div className="text-muted-foreground">{new Date(order.createdAt).toLocaleDateString()}</div>
+            <div key={order.id} className="px-4 py-3 text-[13px] md:grid md:grid-cols-[.8fr_1.4fr_.7fr_.8fr_.8fr] md:items-center md:gap-3 md:py-2.5">
+              <div className="flex items-start justify-between gap-3 md:hidden">
+                <div className="min-w-0">
+                  <div className="truncate font-medium">{order.customerName || order.customerEmail}</div>
+                  <div className="mt-1 text-xs text-muted-foreground">{order.items?.length ?? 0} items · {new Date(order.createdAt).toLocaleDateString()}</div>
+                </div>
+                <div className="shrink-0 text-right">
+                  <div className="font-semibold">{amount}</div>
+                  <div className="mt-1 font-mono text-[11px] text-muted-foreground" title={ref}>{shortOrderRef(ref)}</div>
+                </div>
+              </div>
+              <div className="hidden min-w-0 truncate font-mono text-xs md:block" title={ref}>{shortOrderRef(ref)}</div>
+              <div className="hidden min-w-0 truncate md:block">{order.customerName || order.customerEmail}</div>
+              <div className="hidden md:block">{order.items?.length ?? 0} items</div>
+              <div className="hidden md:block">{amount}</div>
+              <div className="hidden text-muted-foreground md:block">{new Date(order.createdAt).toLocaleDateString()}</div>
             </div>
           )
         })}
@@ -8725,7 +8828,9 @@ function PaymentsTab({ activeStore }: { activeStore: StoreData | null }) {
         </div>
         <DashPanel className="mt-5">
           <TableFrame>
-          <GridHeader cols="grid-cols-[.75fr_.65fr_1.2fr_1.35fr_.85fr_.8fr]" items={['date', 'type', 'description', 'payout to', 'amount', 'balance']} />
+          <div className="hidden md:block">
+            <GridHeader cols="grid-cols-[.75fr_.65fr_1.2fr_1.35fr_.85fr_.8fr]" items={['date', 'type', 'description', 'payout to', 'amount', 'balance']} />
+          </div>
           {transactions.length === 0 ? <EmptyArtwork icon={DASH_ICONS.coins} text="No ledger transactions yet." /> : (
             <div className="divide-y divide-border">
               {visibleTransactions.map((tx) => {
@@ -8737,17 +8842,33 @@ function PaymentsTab({ activeStore }: { activeStore: StoreData | null }) {
                 const description = tx.type === 'debit'
                   ? 'Disbursement paid'
                   : tx.description?.replace(/\s*\(.+\)\s*$/, '') || 'Order payment credited'
+                const signed = `${tx.type === 'credit' ? '+' : '-'}${money(tx.amount, tx.currency)}`
                 return (
-                  <div key={tx.id} className="grid grid-cols-[.75fr_.65fr_1.2fr_1.35fr_.85fr_.8fr] gap-3 px-5 py-4 text-sm">
-                    <div>{new Date(tx.createdAt).toLocaleDateString()}</div>
-                    <StatusBadge status={tx.type} />
-                    <div className="min-w-0">
+                  <div key={tx.id} className="px-4 py-4 text-sm md:grid md:grid-cols-[.75fr_.65fr_1.2fr_1.35fr_.85fr_.8fr] md:items-center md:gap-3 md:px-5">
+                    <div className="md:hidden">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="truncate font-medium">{description}</div>
+                          <div className="mt-1 text-xs text-muted-foreground">{new Date(tx.createdAt).toLocaleDateString()}</div>
+                        </div>
+                        <div className={cn('shrink-0 font-semibold', tx.type === 'credit' ? 'text-emerald-500' : 'text-red-500')}>{signed}</div>
+                      </div>
+                      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                        <StatusBadge status={tx.type} />
+                        <span className="min-w-0 truncate" title={payoutLabel}>{payoutLabel}</span>
+                        <span className="font-mono">{money(balance, currency)}</span>
+                      </div>
+                      {reference && <div className="mt-1 truncate font-mono text-[11px] text-muted-foreground" title={reference}>{reference}</div>}
+                    </div>
+                    <div className="hidden md:block">{new Date(tx.createdAt).toLocaleDateString()}</div>
+                    <div className="hidden md:block"><StatusBadge status={tx.type} /></div>
+                    <div className="hidden min-w-0 md:block">
                       <div className="truncate">{description}</div>
                       {reference && <div className="mt-1 truncate font-mono text-[11px] text-muted-foreground" title={reference}>{reference}</div>}
                     </div>
-                    <div className="min-w-0 truncate text-muted-foreground" title={payoutLabel}>{payoutLabel}</div>
-                    <div className={tx.type === 'credit' ? 'text-emerald-500' : 'text-red-500'}>{tx.type === 'credit' ? '+' : '-'}{money(tx.amount, tx.currency)}</div>
-                    <div className="font-mono">{money(balance, currency)}</div>
+                    <div className="hidden min-w-0 truncate text-muted-foreground md:block" title={payoutLabel}>{payoutLabel}</div>
+                    <div className={cn('hidden md:block', tx.type === 'credit' ? 'text-emerald-500' : 'text-red-500')}>{signed}</div>
+                    <div className="hidden font-mono md:block">{money(balance, currency)}</div>
                   </div>
                 )
               })}
@@ -9310,7 +9431,25 @@ function CustomersTab({ activeStore, mode, onCreateStore }: { activeStore: Store
               </>
             ) : (
               <>
-            <div className="overflow-x-auto">
+            <div className="divide-y divide-border lg:hidden">
+              {history.map((item) => (
+                <div key={item.id} className="px-4 py-4 text-sm">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="truncate font-medium">{item.subject || (item.audience === 'bulk' ? `Bulk - ${item.recipientCount ?? 0} recipients` : item.customerName || 'Single customer')}</div>
+                      <div className="mt-1 line-clamp-2 text-muted-foreground">{item.message}</div>
+                    </div>
+                    <StatusBadge status={item.channel} />
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                    <span>{new Date(item.createdAt).toLocaleDateString()}</span>
+                    <StatusBadge status={item.status || (item.failed ? 'partial' : 'sent')} />
+                  </div>
+                  <Button size="sm" variant="outline" className="mt-3 h-8 rounded-full px-3" onClick={() => useTemplate({ channel: item.channel, subject: item.subject, message: item.message || '', name: item.subject || 'Previous message' })}>Use as template</Button>
+                </div>
+              ))}
+            </div>
+            <div className="hidden overflow-x-auto lg:block">
             <div className="min-w-[720px]">
             <GridHeader cols="grid-cols-[.65fr_.9fr_1.35fr_1fr_.65fr_1fr]" items={['channel', 'audience', 'message', 'sent', 'status', 'action']} />
               <div className="divide-y divide-border">
@@ -9358,35 +9497,66 @@ function CustomersTab({ activeStore, mode, onCreateStore }: { activeStore: Store
         ) : (
         <DashPanel>
           <TableFrame>
-          <GridHeader cols={mode === 'marketing' ? "grid-cols-[.25fr_1.35fr_.7fr_.7fr_.8fr_1fr]" : "grid-cols-[1.4fr_.7fr_.7fr_.8fr_1fr]"} items={mode === 'marketing' ? ['', 'customer', 'spent', 'orders', 'last bought', 'contact'] : ['customer', 'spent', 'orders', 'last bought', 'contact']} />
+          <div className="hidden md:block">
+            <GridHeader cols={mode === 'marketing' ? "grid-cols-[.25fr_1.35fr_.7fr_.7fr_.8fr_1fr]" : "grid-cols-[1.4fr_.7fr_.7fr_.8fr_1fr]"} items={mode === 'marketing' ? ['', 'customer', 'spent', 'orders', 'last bought', 'contact'] : ['customer', 'spent', 'orders', 'last bought', 'contact']} />
+          </div>
           {loading ? <EmptyRows text="Loading customers…" /> : customers.length === 0 ? (
             <EmptyArtwork icon={DASH_ICONS.store} text={activeStore ? 'Checkout customers will appear here after their first order.' : 'Select or create a store first.'} action={!activeStore && onCreateStore ? <CreateStoreButton onClick={onCreateStore} /> : undefined} />
           ) : (
             <div className="divide-y divide-border">
-              {customers.map((customer) => (
-                <div key={customer.id} className={`grid ${mode === 'marketing' ? 'grid-cols-[.25fr_1.35fr_.7fr_.7fr_.8fr_1fr]' : 'grid-cols-[1.4fr_.7fr_.7fr_.8fr_1fr]'} gap-3 px-5 py-4 text-sm`}>
+              {customers.map((customer) => {
+                const place = [customer.city, customer.country].filter(Boolean).join(', ') || customer.address || 'No location yet'
+                return (
+                <div key={customer.id} className={cn('px-4 py-4 text-sm md:grid md:gap-3 md:px-5', mode === 'marketing' ? 'md:grid-cols-[.25fr_1.35fr_.7fr_.7fr_.8fr_1fr]' : 'md:grid-cols-[1.4fr_.7fr_.7fr_.8fr_1fr]')}>
+                  <div className="md:hidden">
+                    <div className="flex items-start gap-3">
+                      {mode === 'marketing' && (
+                        <input
+                          type="checkbox"
+                          checked={selectedIds.includes(customer.id)}
+                          onChange={(e) => setSelectedIds((current) => e.target.checked ? [...current, customer.id] : current.filter((id) => id !== customer.id))}
+                          className="mt-1 h-4 w-4 shrink-0 accent-primary"
+                          aria-label={`Select ${customer.name || customer.email}`}
+                        />
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate font-medium">{customer.name || customer.email}</div>
+                        <div className="truncate font-mono text-[11px] text-muted-foreground">{customer.email}</div>
+                        <div className="mt-0.5 text-xs text-muted-foreground">{place}</div>
+                      </div>
+                      <div className="shrink-0 font-semibold">{money(customer.totalSpent, customer.currency)}</div>
+                    </div>
+                    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                      <span className="rounded-full border border-border px-2.5 py-1 font-mono text-[10px]">{customer.orderCount} {customer.isRecurring ? 'repeat' : 'new'}</span>
+                      <span>{customer.lastOrderAt ? new Date(customer.lastOrderAt).toLocaleDateString() : 'Never'}</span>
+                      <span className="min-w-0 truncate">{customer.phone || 'No phone'}</span>
+                      <span className={customer.marketingOptIn ? 'text-primary' : ''}>{customer.marketingOptIn ? 'marketing ok' : 'transactional only'}</span>
+                    </div>
+                  </div>
                   {mode === 'marketing' && (
                     <input
                       type="checkbox"
                       checked={selectedIds.includes(customer.id)}
                       onChange={(e) => setSelectedIds((current) => e.target.checked ? [...current, customer.id] : current.filter((id) => id !== customer.id))}
-                      className="mt-1 h-4 w-4 accent-primary"
+                      className="mt-1 hidden h-4 w-4 accent-primary md:block"
+                      aria-label={`Select ${customer.name || customer.email}`}
                     />
                   )}
-                  <div className="min-w-0">
+                  <div className="hidden min-w-0 md:block">
                     <div className="truncate font-medium">{customer.name || customer.email}</div>
                     <div className="truncate font-mono text-[11px] text-muted-foreground">{customer.email}</div>
-                    <div className="mt-0.5 text-xs text-muted-foreground">{[customer.city, customer.country].filter(Boolean).join(', ') || customer.address || 'No location yet'}</div>
+                    <div className="mt-0.5 text-xs text-muted-foreground">{place}</div>
                   </div>
-                  <div className="font-semibold">{money(customer.totalSpent, customer.currency)}</div>
-                  <div><span className="rounded-full border border-border px-2.5 py-1 font-mono text-[10px] text-muted-foreground">{customer.orderCount} {customer.isRecurring ? 'repeat' : 'new'}</span></div>
-                  <div className="text-muted-foreground">{customer.lastOrderAt ? new Date(customer.lastOrderAt).toLocaleDateString() : 'Never'}</div>
-                  <div className="min-w-0 text-xs text-muted-foreground">
+                  <div className="hidden font-semibold md:block">{money(customer.totalSpent, customer.currency)}</div>
+                  <div className="hidden md:block"><span className="rounded-full border border-border px-2.5 py-1 font-mono text-[10px] text-muted-foreground">{customer.orderCount} {customer.isRecurring ? 'repeat' : 'new'}</span></div>
+                  <div className="hidden text-muted-foreground md:block">{customer.lastOrderAt ? new Date(customer.lastOrderAt).toLocaleDateString() : 'Never'}</div>
+                  <div className="hidden min-w-0 text-xs text-muted-foreground md:block">
                     <div className="truncate">{customer.phone || 'No phone'}</div>
                     <div className={customer.marketingOptIn ? 'text-primary' : ''}>{customer.marketingOptIn ? 'marketing ok' : 'transactional only'}</div>
                   </div>
                 </div>
-              ))}
+                )
+              })}
             </div>
           )}
           </TableFrame>
@@ -9491,12 +9661,14 @@ function AnalyticsTab({ activeStore }: { activeStore: StoreData | null }) {
           <MetricCard label="catalog items" value={String(activeStore?.products?.length ?? 0)} />
         </div>
         <DashPanel className="mt-5 px-5 py-4">
-          <div className="flex items-center gap-4 text-[11px] font-medium uppercase tracking-[0.08em] text-white/70">
-            <span className="shrink-0">Estimated checkout conversion</span>
-            <div className="h-[3px] min-w-0 flex-1 rounded-full bg-white/15">
-              <div className="h-full rounded-full bg-white/70" style={{ width: `${Math.max(conversionHint, 0)}%` }} />
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[11px] font-medium uppercase tracking-[0.08em] text-white/70">
+            <span className="min-w-0">Estimated checkout conversion</span>
+            <div className="flex min-w-[8rem] flex-1 items-center gap-3">
+              <div className="h-[3px] min-w-0 flex-1 rounded-full bg-white/15">
+                <div className="h-full rounded-full bg-white/70" style={{ width: `${Math.max(conversionHint, 0)}%` }} />
+              </div>
+              <span className="shrink-0 text-sm normal-case tracking-normal text-white/80">{conversionHint}%</span>
             </div>
-            <span className="shrink-0 text-sm normal-case tracking-normal text-white/80">{conversionHint}%</span>
           </div>
           <p className="mt-3 text-xs text-white/40">This becomes more accurate as storefront visits and checkout events accumulate.</p>
         </DashPanel>
@@ -10329,9 +10501,9 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
     <div className="fixed inset-0 z-[80] flex bg-black/70 lg:items-center lg:justify-center lg:bg-black/55 lg:p-6" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose?.() }} onKeyDown={(event) => { if (event.key === 'Escape') onClose?.() }} role="presentation">
       <div role="dialog" aria-modal="true" aria-label="Settings" className="settings-dialog flex h-dvh w-full flex-col overflow-hidden bg-[#1c1c1c] shadow-[0_24px_80px_rgba(0,0,0,0.45)] lg:h-[min(720px,calc(100dvh-2rem))] lg:max-w-[980px] lg:flex-row lg:rounded-2xl">
       <aside className={cn('flex min-h-0 w-full flex-1 flex-col bg-[#1c1c1c] px-5 pb-8 pt-5 text-white lg:w-[228px] lg:flex-none lg:bg-black lg:px-3 lg:pb-3 lg:pt-3', !mobileMenu && 'hidden lg:flex')}>
-        <div className="mb-5 flex items-center gap-3 lg:hidden">
-          <h2 className="shrink-0 text-[28px] font-semibold leading-none tracking-[-0.03em]">{tx('Settings')}</h2>
-          <label className="mobile-glass ml-auto flex h-11 w-[9.75rem] shrink-0 items-center gap-2 rounded-full px-3.5 text-white/90">
+        <div className="mb-5 flex min-w-0 items-center gap-2 lg:hidden">
+          <h2 className="min-w-0 shrink text-[clamp(1.35rem,6.5vw,1.75rem)] font-semibold leading-none tracking-[-0.03em]">{tx('Settings')}</h2>
+          <label className="mobile-glass ml-auto flex h-11 w-[9.75rem] min-w-0 max-w-[9.75rem] flex-1 items-center gap-2 rounded-full px-3 text-white/90">
             <Search className="relative z-10 h-4 w-4 shrink-0 text-white/70" />
             <input value={settingsQuery} onChange={(event) => setSettingsQuery(event.target.value)} placeholder={tx('Search')} aria-label={tx('Search settings')} className="relative z-10 w-full min-w-0 bg-transparent text-[15px] text-white outline-none placeholder:text-white/70" />
           </label>
@@ -10423,13 +10595,13 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
               <span className="shrink-0">{tx('Full name')}</span>
               <input value={fullName} onChange={(event) => setFullName(event.target.value)} onBlur={() => void saveDisplayName()} className="h-10 w-[min(220px,58%)] rounded-lg border border-white/10 bg-[#141414] px-3 text-right text-[14px] text-white outline-none focus:ring-1 focus:ring-[#1f8f4a] lg:h-8 lg:text-left lg:text-[13px]" />
             </div>
-            <div className="flex items-center justify-between gap-4 border-b border-white/10 py-3 text-[14px] lg:text-[13px]">
-              <span>{tx('What best describes your work?')}</span>
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 py-3 text-[14px] lg:text-[13px]">
+              <span className="min-w-0 flex-1">{tx('What best describes your work?')}</span>
               <SettingsPick value={workLabel} onChange={(value) => { setWorkLabel(value); void persistDashboardPreferences({ workLabel: value }) }} options={['Founder', 'Store operator', 'Marketer', 'Developer', 'Other']} />
             </div>
             <h3 className="pb-1 pt-5 text-[14px] font-semibold">{tx('Account')}</h3>
-            <div className="flex items-center justify-between gap-4 border-b border-white/10 py-3.5 text-[14px] lg:text-[13px]">
-              <span>{tx('Log out of all devices')}</span>
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 py-3.5 text-[14px] lg:text-[13px]">
+              <span className="min-w-0">{tx('Log out of all devices')}</span>
               <button type="button" onClick={() => {
                 if (!window.confirm('Log out all active sessions? You will need to sign in again.')) return
                 void apiFetch('/api/v5/auth/sessions', { method: 'DELETE' }).then(({ error }) => {

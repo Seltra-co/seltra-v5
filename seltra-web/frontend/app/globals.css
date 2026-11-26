@@ -1688,7 +1688,8 @@ html {
 }
 
 @media (max-width: 1023px) {
-  .dash-canvas { border-radius: 0; }
+  .dash-canvas { border-radius: 0; max-width: 100%; }
+  .settings-dialog { max-width: 100%; }
   /* The bottom menu is part of the screen, so the column above it scrolls and the bar stays put. */
   .dash-scroll:has(.mobile-dock) { overflow: hidden; }
   .dash-scroll:has(.mobile-dock) > .relative {
