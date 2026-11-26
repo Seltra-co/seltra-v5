@@ -29,6 +29,7 @@ type AuthResponse = {
   otpRequired?: boolean
   merchantId?: string
   email?: string
+  devLoginCode?: string
 }
 
 function readableError(message: string) {
@@ -40,6 +41,9 @@ function readableError(message: string) {
   }
   if (/invalid login credentials|invalid_credentials/i.test(message)) {
     return 'That email or password is incorrect.'
+  }
+  if (/can't reach database server|database server is running at|database is unavailable/i.test(message)) {
+    return 'The database is unavailable. Please try again in a moment.'
   }
   return message
 }
@@ -133,6 +137,7 @@ export function AuthFlowModal({
   const [otp, setOtp] = useState('')
   const [loginMerchantId, setLoginMerchantId] = useState('')
   const [maskedEmail, setMaskedEmail] = useState('')
+  const [localLoginCode, setLocalLoginCode] = useState(false)
   const [nextPassword, setNextPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [loading, setLoading] = useState(false)
@@ -236,9 +241,10 @@ export function AuthFlowModal({
       if (data.otpRequired && data.merchantId) {
         setLoginMerchantId(data.merchantId)
         setMaskedEmail(data.email || trimmedEmail)
-        setOtp('')
+        setLocalLoginCode(Boolean(data.devLoginCode))
+        setOtp(data.devLoginCode ?? '')
         setStep('login-otp')
-        toast.success('Sign-in code sent to your email')
+        toast.success(data.devLoginCode ? 'Local sign-in code is ready' : 'Sign-in code sent to your email')
       }
       return
     }
@@ -257,9 +263,10 @@ export function AuthFlowModal({
     if (data.otpRequired && data.merchantId) {
       setLoginMerchantId(data.merchantId)
       setMaskedEmail(data.email || trimmedEmail)
-      setOtp('')
+      setLocalLoginCode(Boolean(data.devLoginCode))
+      setOtp(data.devLoginCode ?? '')
       setStep('login-otp')
-      toast.success('Sign-in code sent to your email')
+      toast.success(data.devLoginCode ? 'Local sign-in code is ready' : 'Sign-in code sent to your email')
       return
     }
     await finish(data)
@@ -426,13 +433,13 @@ export function AuthFlowModal({
 
           {step === 'login-otp' && (
             <div>
-              <p className="text-sm font-medium text-neutral-900">We sent a one-time code to {maskedEmail}.</p>
+              <p className="text-sm font-medium text-neutral-900">{localLoginCode ? 'Email is not configured on this machine, so the local sign-in code is filled in below.' : `We sent a one-time code to ${maskedEmail}.`}</p>
               <p className="mt-1 text-xs text-neutral-500">Enter the 6-digit code. It expires in 10 minutes.</p>
               <label className="sr-only" htmlFor="seltra-login-otp">6-digit sign-in code</label>
               <input id="seltra-login-otp" inputMode="numeric" autoComplete="one-time-code" maxLength={6} required placeholder="000000" value={otp}
                 onChange={(event) => setOtp(event.target.value.replace(/\D/g, '').slice(0, 6))}
                 className="mt-4 h-14 w-full rounded-xl border border-neutral-300 bg-white text-center text-2xl font-semibold tracking-[0.65em] text-neutral-900 outline-none transition focus:border-[#16a34a] focus:ring-4 focus:ring-[#16a34a]/10" />
-              <button type="button" className="mt-3 text-sm font-medium text-[#16803c] hover:underline" onClick={() => { setStep('login'); setOtp(''); setError(null) }}>Use another email or sign-in method</button>
+              <button type="button" className="mt-3 text-sm font-medium text-[#16803c] hover:underline" onClick={() => { setStep('login'); setOtp(''); setLocalLoginCode(false); setError(null) }}>Use another email or sign-in method</button>
             </div>
           )}
 

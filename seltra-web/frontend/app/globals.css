@@ -1687,6 +1687,10 @@ html {
   isolation: isolate;
 }
 
+@media (max-width: 1023px) {
+  .dash-canvas { border-radius: 0; }
+}
+
 @media (min-width: 1024px) {
   .dash-canvas { border-radius: 28px; }
 }

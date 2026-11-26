@@ -330,13 +330,14 @@ export class AuthService {
       throw new UnauthorizedException(WRONG_MERCHANT_ID_ERROR)
     }
 
-    await this.issueLoginOtp(merchant.merchantId, email)
+    const devLoginCode = await this.issueLoginOtp(merchant.merchantId, email)
     // const user = await this.findOrCreateMerchantUser(email, merchant.fullName)
 
     return {
       otpRequired: true,
       merchantId: merchant.merchantId,
       email: this.maskEmail(email),
+      ...(devLoginCode ? { devLoginCode } : {}),
     }
   }
 
@@ -402,11 +403,12 @@ export class AuthService {
     this.enforceLoginRateLimit(`${ip}:${email}`, TOO_MANY_SIGNINS)
     const application = await prisma.merchantApplication.findFirst({ where: { email, status: 'approved' }, select: { merchantId: true } })
     if (!application?.merchantId) throw new UnauthorizedException(ACCOUNT_NOT_READY_ERROR)
-    await this.issueLoginOtp(application.merchantId, email)
+    const devLoginCode = await this.issueLoginOtp(application.merchantId, email)
     return {
       otpRequired: true,
       merchantId: application.merchantId,
       email: this.maskEmail(email),
+      ...(devLoginCode ? { devLoginCode } : {}),
     }
   }
 
@@ -846,9 +848,15 @@ export class AuthService {
     try {
       await this.resend.sendLoginOtp({ to: email, code })
     } catch (error) {
+      const missingEmail = error instanceof Error && /RESEND_API_KEY is not configured/i.test(error.message)
+      if (missingEmail && process.env.NODE_ENV !== 'production') {
+        this.logger.warn(`Sign-in email is not configured. Local code for ${email}: ${code}`)
+        return code
+      }
       console.error('[auth] login OTP email delivery failed', error)
       throw new BadRequestException('We could not send your sign-in code. Please try again shortly.')
     }
+    return undefined
   }
 
   private maskEmail(email: string) {

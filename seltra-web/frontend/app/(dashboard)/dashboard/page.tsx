@@ -14,7 +14,7 @@ import {
   Sparkles, ArrowRight, Megaphone, Paperclip, Image as ImageIcon, Figma, Wrench, ListTodo, Check,
   Bell, CreditCard, ShieldCheck, CheckCheck, Settings, Workflow, Shield, AlertTriangle, Sun, Moon, Laptop,
   FileText, UserCircle, HelpCircle, Globe, Globe2, Download,
-  Eye, Pencil, Mic, ChevronDown, PanelLeft, Search, UserRound, RefreshCw, Tablet,
+  Eye, Pencil, Mic, ChevronDown, PanelLeft, Search, UserRound, RefreshCw, Tablet, LayoutGrid,
   MoreHorizontal, Expand, MessageSquare, Monitor, Smartphone, Asterisk, Circle, Loader2, CheckCircle2, MousePointer2, ExternalLink, Type,
 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -495,8 +495,8 @@ function UserPromptBubble({ content, attachments, createdAt, onEdit }: { content
   const time = formatChatTime(createdAt)
 
   return (
-    <div className="flex min-w-0 justify-end">
-      <div className="min-w-0 max-w-[min(100%,520px)]">
+    <div className="flex min-w-0 lg:justify-end">
+      <div className="min-w-0 w-full max-w-[min(100%,520px)]">
         {attachments?.length ? (
           <div className="mb-2 flex flex-wrap justify-end gap-2">
             {attachments.map((attachment, index) => (
@@ -659,19 +659,19 @@ function PlannerQuestionCard({
   )
 }
 
-function BuildFlow({ progress, onOpenPreview, onRetry }: { progress: BuildProgress; onOpenPreview: () => void; onRetry?: () => void }) {
+function BuildFlow({ progress, onRetry }: { progress: BuildProgress; onOpenPreview: () => void; onRetry?: () => void }) {
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [cardOpen, setCardOpen] = useState(true)
   const failed = progress.phase === 'error'
   return (
     <div className="max-w-[640px] space-y-4">
       {cardOpen && (
-        <div className="relative overflow-hidden rounded-2xl border border-white/10 bg-[#1a1c1b] px-4 py-3 shadow-[inset_3px_0_0_#22c55e]">
-          <div className="flex items-start justify-between gap-3 pl-2">
+        <div className="relative overflow-hidden rounded-2xl border border-[#3ddc84]/45 bg-[#1a1c1b] px-4 py-3.5 shadow-[0_0_0_1px_rgba(61,220,132,0.18),0_10px_28px_-18px_rgba(61,220,132,0.9)]">
+          <div className="flex items-start justify-between gap-3">
             <div className={cn('text-[15px] font-medium', failed ? 'text-[#f07178]' : 'text-white')}>{progress.cardTitle}</div>
             <button type="button" onClick={() => setCardOpen(false)} className="text-white/35 hover:text-white" aria-label="Dismiss status"><X className="h-4 w-4" /></button>
           </div>
-          <div className={cn('mt-3 flex items-center pl-2', failed ? 'justify-end' : 'justify-between')}>
+          <div className={cn('mt-4 flex items-center', failed ? 'justify-end' : 'justify-between')}>
             {!failed && (
               <div className="flex items-center gap-1 text-white/30">
                 <ChevronLeft className="h-4 w-4" />
@@ -680,10 +680,8 @@ function BuildFlow({ progress, onOpenPreview, onRetry }: { progress: BuildProgre
             )}
             <div className="flex items-center gap-3">
               <button type="button" onClick={() => setDetailsOpen((current) => !current)} className="text-[13px] text-white/70 hover:text-white">View Details</button>
-              {failed ? (
+              {failed && (
                 <button type="button" onClick={onRetry} className="rounded-full bg-[#22c55e] px-3.5 py-1.5 text-[13px] font-semibold text-white">Retry</button>
-              ) : (
-                <button type="button" onClick={onOpenPreview} className="rounded-full bg-[#22c55e] px-3.5 py-1.5 text-[13px] font-semibold text-white">Preview</button>
               )}
             </div>
           </div>
@@ -739,16 +737,15 @@ function BuildFailedPreview({ storeName, onRetry }: { storeName: string; onRetry
 
 function StoppedCard({ onDismiss, onOpenPreview }: { onDismiss: () => void; onOpenPreview: () => void }) {
   return (
-    <div className="w-full max-w-[680px] rounded-2xl border border-white/10 bg-[#171b19] p-4">
-      <div className="flex min-w-0 items-center gap-3">
-        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-white/[0.07] text-white/65"><Circle className="h-4 w-4" /></span>
-        <div className="min-w-0 flex-1"><p className="text-sm font-semibold text-white">Build stopped</p><p className="text-xs text-white/45">The current run ended before all steps were complete.</p></div>
-        <button type="button" onClick={onDismiss} className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-white/40 hover:bg-white/10 hover:text-white" aria-label="Dismiss stopped status">
+    <div className="w-full max-w-[680px] rounded-2xl border border-[#3ddc84]/45 bg-[#1a1c1b] px-4 py-3.5 shadow-[0_0_0_1px_rgba(61,220,132,0.18),0_10px_28px_-18px_rgba(61,220,132,0.9)]">
+      <div className="flex items-start justify-between gap-3">
+        <p className="text-[15px] font-medium text-white">Stopped</p>
+        <button type="button" onClick={onDismiss} className="text-white/35 hover:text-white" aria-label="Dismiss stopped status">
           <X className="h-4 w-4" />
         </button>
       </div>
       <div className="mt-4 flex justify-end">
-        <button type="button" onClick={onOpenPreview} className="rounded-xl border border-white/10 px-3.5 py-2 text-[13px] font-medium text-white/80 hover:bg-white/[0.06]">Open preview</button>
+        <button type="button" onClick={onOpenPreview} className="text-[13px] text-white/70 hover:text-white">View Details</button>
       </div>
     </div>
   )
@@ -5152,6 +5149,16 @@ const send = async () => {
     }
   }
 
+  const leaveChat = () => {
+    resetProjectSurface()
+    setCoreWorkspaceOpened(false)
+    setProjectSessionActive(false)
+    setResumeProjectAvailable(false)
+    setPreviewOpen(false)
+    setMobileView('chat')
+    setTab('home')
+  }
+
   const newStore = async () => {
     const limitCheck = await apiFetch<{ allowed: boolean; reason?: string; currentStoreCount?: number; maxStores?: number; plan?: 'free' | 'premium' }>('/api/v5/seltra/store/check-limit')
     if (limitCheck.error || !limitCheck.data) {
@@ -5482,14 +5489,33 @@ const handleAgentAttach = async (f: File) => {
         onDismissConnection={dismissConnection}
         chatSkeleton={false}
       >
-        <main className="dash-canvas relative flex h-[calc(100dvh-1rem)] min-h-[calc(100dvh-1rem)] min-w-0 w-full flex-1 flex-col overflow-hidden">
-          <DashboardTopBar
-            activeStore={activeStore}
-            sidebarOpen={sidebarOpen}
-            runActive={sending}
-            onToggleSidebar={() => setSidebarOpen((p) => !p)}
-            onMenu={() => setMobileSidebar(true)}
-          />
+        <main className="dash-canvas relative flex h-dvh min-h-0 min-w-0 w-full flex-1 flex-col overflow-hidden lg:h-[calc(100dvh-1rem)] lg:min-h-[calc(100dvh-1rem)]">
+          {tab !== 'history' && tab !== 'library' && (
+            <DashboardTopBar
+              user={user}
+              activeStore={activeStore}
+              sidebarOpen={sidebarOpen}
+              runActive={sending}
+              onToggleSidebar={() => setSidebarOpen((p) => !p)}
+              onMenu={() => setMobileSidebar(true)}
+            />
+          )}
+          {tab === 'history' ? (
+            <MobileHistoryScreen
+              conversations={conversations}
+              onOpen={(conversation) => { void loadConversationMessages(conversation) }}
+              onNew={() => sidebarProps.setTab('home')}
+              onMenu={() => setMobileSidebar(true)}
+            />
+          ) : tab === 'library' ? (
+            <MobileStoresScreen
+              stores={stores}
+              owner={user?.name || 'You'}
+              onOpen={openStoreProject}
+              onNew={newStore}
+              onMenu={() => setMobileSidebar(true)}
+            />
+          ) : (
           <TabContent
             tab={tab} activeStore={activeStore} stores={stores}
             onSelectStore={openStoreProject}
@@ -5521,6 +5547,8 @@ const handleAgentAttach = async (f: File) => {
             onNavigate={setTab}
             onCloseSettings={() => setTab(settingsReturn.current || 'mission')}
           />
+          )}
+          {(tab === 'history' || tab === 'library') && <MobileDock tab={tab} onChange={(next) => sidebarProps.setTab(next)} />}
         </main>
         <FigmaImportDialog open={figmaDialogOpen} value={figmaUrl} onChange={setFigmaUrl} busy={figmaImporting} onClose={() => setFigmaDialogOpen(false)} onSubmit={submitFigmaImport} />
         <ProjectLimitDialog open={projectLimitOpen} info={projectLimitInfo} onClose={() => setProjectLimitOpen(false)} onUpgrade={() => { setProjectLimitOpen(false); setTab('billing') }} />
@@ -5566,7 +5594,8 @@ const handleAgentAttach = async (f: File) => {
       >
         {showAgentHome ? (
           <EmptyState
-            input={input} setInput={setInput} send={send} sending={sending} name={user?.name ?? ''} userId={user?.id ?? ''}
+            input={input} setInput={setInput} send={send} sending={sending} name={user?.name ?? ''} email={user?.email ?? ''} userId={user?.id ?? ''}
+            onMobileNav={(next) => sidebarProps.setTab(next)}
             merchantProfile={merchantProfile}
             pendingAttachment={pendingAttachment}
             onClearAttachment={clearPendingAttachment}
@@ -5603,49 +5632,46 @@ const handleAgentAttach = async (f: File) => {
         ) : (
           <div className="relative flex min-h-0 flex-1 flex-col">
             {workbenchRestoring && <WorkbenchSkeleton showPreview={previewPaneOpen} />}
-            <div className={cn('relative z-20 flex h-12 shrink-0 items-center justify-between gap-3 px-3', previewPaneOpen && mobileView === 'chat' && 'lg:w-[clamp(300px,25%,380px)]')}>
-              <div className="flex min-w-0 items-center gap-2">
-                <button type="button" onClick={() => setMobileSidebar(true)} className="grid h-8 w-8 place-items-center rounded-lg border border-white/10 text-white lg:hidden" aria-label="Open menu">
-                  <Menu className="h-4 w-4" />
+            <div className={cn('relative z-20 flex h-14 shrink-0 items-center gap-2 px-3 lg:h-12', mobileView === 'store' && 'hidden lg:flex', previewPaneOpen && mobileView === 'chat' && 'lg:w-[clamp(300px,25%,380px)]')}>
+              <button type="button" onClick={leaveChat} className="grid h-10 w-10 shrink-0 place-items-center rounded-full border border-white/15 text-white lg:hidden" aria-label="Close chat">
+                <X className="h-4 w-4" />
+              </button>
+              <button type="button" onClick={() => setSidebarOpen((current) => !current)} className="hidden h-8 w-8 shrink-0 place-items-center rounded-lg border border-white/10 text-white lg:grid" aria-label={sidebarOpen ? 'Collapse sidebar' : 'Open sidebar'} title={sidebarOpen ? 'Collapse sidebar' : 'Open sidebar'}>
+                <PanelLeft className="h-4 w-4" />
+              </button>
+              <div className={cn('relative min-w-0 flex-1 max-lg:pointer-events-none max-lg:absolute max-lg:inset-x-0 max-lg:flex max-lg:justify-center', sidebarOpen && 'lg:hidden')}>
+                <button type="button" onClick={() => setChatMenuOpen((current) => !current)} className="pointer-events-auto mx-auto flex max-w-[calc(100%-9rem)] items-center justify-center gap-1.5 rounded-xl px-1 py-1 text-[15px] font-medium text-white lg:mx-0 lg:max-w-[240px] lg:justify-start lg:text-[14px]">
+                  {workbench.phase === 'submitted' && !workbench.projectName ? <span aria-label="Generating project name" className="h-3 w-36 animate-pulse rounded-full bg-white/10" /> : <span className="truncate">{chatTitle}</span>}
+                  <ChevronDown className="h-4 w-4 flex-shrink-0 text-white/50" />
                 </button>
-                <button type="button" onClick={() => setSidebarOpen((current) => !current)} className="hidden h-8 w-8 place-items-center rounded-lg border border-white/10 text-white lg:grid" aria-label={sidebarOpen ? 'Collapse sidebar' : 'Open sidebar'} title={sidebarOpen ? 'Collapse sidebar' : 'Open sidebar'}>
-                  <PanelLeft className="h-4 w-4" />
-                </button>
-                {!sidebarOpen && (
-                  <div className="relative">
-                    <button type="button" onClick={() => setChatMenuOpen((current) => !current)} className="flex max-w-[240px] items-center gap-1.5 rounded-xl px-1 py-1 text-[14px] font-medium text-white">
-                      {workbench.phase === 'submitted' && !workbench.projectName ? <span aria-label="Generating project name" className="h-3 w-36 animate-pulse rounded-full bg-white/10" /> : <span className="truncate">{chatTitle}</span>}
-                      <ChevronDown className="h-4 w-4 flex-shrink-0 text-white/50" />
-                    </button>
-                    {chatMenuOpen && (
-                      <div className="absolute left-0 top-full z-30 mt-1 w-64 overflow-hidden rounded-xl border border-white/10 bg-[#262826] py-1 shadow-2xl">
-                        {conversations.length === 0 ? (
-                          <p className="px-3 py-2 text-xs text-white/40">No conversations yet.</p>
-                        ) : conversations.slice(0, 8).map((conversation) => (
-                          <button
-                            key={conversation.id}
-                            type="button"
-                            onClick={() => { void loadConversationMessages(conversation); setChatMenuOpen(false) }}
-                            className="block w-full truncate px-3 py-2 text-left text-[13px] text-white/80 hover:bg-white/5"
-                          >
-                            {conversation.title || 'Conversation'}
-                          </button>
-                        ))}
-                      </div>
-                    )}
+                {chatMenuOpen && (
+                  <div className="absolute left-1/2 top-full z-30 mt-1 w-64 -translate-x-1/2 overflow-hidden rounded-xl border border-white/10 bg-[#262826] py-1 shadow-2xl lg:left-0 lg:translate-x-0">
+                    {conversations.length === 0 ? (
+                      <p className="px-3 py-2 text-xs text-white/40">No conversations yet.</p>
+                    ) : conversations.slice(0, 8).map((conversation) => (
+                      <button
+                        key={conversation.id}
+                        type="button"
+                        onClick={() => { void loadConversationMessages(conversation); setChatMenuOpen(false) }}
+                        className="block w-full truncate px-3 py-2 text-left text-[13px] text-white/80 hover:bg-white/5"
+                      >
+                        {conversation.title || 'Conversation'}
+                      </button>
+                    ))}
                   </div>
                 )}
               </div>
-              <div className="flex items-center gap-2">
-                {!previewPaneOpen && (
-                  <button type="button" onClick={() => setPreviewOpen(true)} className="grid h-8 w-8 place-items-center rounded-lg border border-white/10 text-white/80 hover:text-white" aria-label="Open app preview" title="Open app preview">
-                    <Expand className="h-4 w-4" />
-                  </button>
-                )}
-              </div>
+              <button type="button" onClick={() => { setPreviewOpen(true); setMobileView('store') }} className="ml-auto h-9 shrink-0 rounded-full border border-white/15 px-4 text-[13px] text-white/85 lg:ml-0 lg:hidden" aria-label="Open preview">
+                Preview
+              </button>
+              {!previewPaneOpen && (
+                <button type="button" onClick={() => setPreviewOpen(true)} className="hidden h-8 w-8 place-items-center rounded-lg border border-white/10 text-white/80 hover:text-white lg:grid" aria-label="Open app preview" title="Open app preview">
+                  <Expand className="h-4 w-4" />
+                </button>
+              )}
             </div>
 
-            <div data-workbench-layout={workbench.layout} className={cn('grid min-h-0 min-w-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)] overflow-x-clip transition-[grid-template-columns,gap] duration-300 ease-in-out motion-reduce:transition-none', previewPaneOpen && mobileView === 'chat' ? 'gap-0 lg:-mt-12 lg:grid-cols-[clamp(300px,25%,380px)_minmax(0,1fr)]' : 'gap-0 px-3 pb-4 sm:px-5 sm:pb-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,0fr)]')}>
+            <div data-workbench-layout={workbench.layout} className={cn('grid min-h-0 min-w-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)] overflow-x-clip transition-[grid-template-columns,gap] duration-300 ease-in-out motion-reduce:transition-none', previewPaneOpen && mobileView === 'chat' ? 'gap-0 lg:-mt-12 lg:grid-cols-[clamp(300px,25%,380px)_minmax(0,1fr)]' : mobileView === 'store' ? 'gap-0 lg:grid-cols-[minmax(0,1fr)_minmax(0,0fr)] lg:px-3 lg:pb-4' : 'gap-0 px-3 pb-4 sm:px-5 sm:pb-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,0fr)]')}>
               {buildId && (
                 <AgentBuildStream
                   headless
@@ -5684,7 +5710,7 @@ const handleAgentAttach = async (f: File) => {
                         <StoppedCard
                           key={`stopped-${index}`}
                           onDismiss={() => setMsgs((prev) => prev.map((item, itemIndex) => itemIndex === index ? { ...item, dismissed: true } : item))}
-                          onOpenPreview={() => setPreviewOpen(true)}
+                          onOpenPreview={() => { setPreviewOpen(true); setMobileView('store') }}
                         />
                       )
                     }
@@ -5720,7 +5746,7 @@ const handleAgentAttach = async (f: File) => {
                           loadAsset={loadCoreGeneratedAsset}
                           onRetryAsset={(prompt) => coreRetryAssetRef.current(prompt)}
                           structuredOnly={false}
-                          blueprintApproved={structuredWorkflow && Boolean(workflowBlueprint && !coreBlueprint)} onOpenPreview={() => setPreviewOpen(true)}
+                          blueprintApproved={structuredWorkflow && Boolean(workflowBlueprint && !coreBlueprint)} onOpenPreview={() => { setPreviewOpen(true); setMobileView('store') }}
                           merchantMode
                         />
                         {isLatestAssistant && coreFrameError && <section className="my-3 rounded-xl border border-red-400/25 bg-red-400/[0.06] px-3.5 py-3" role="alert"><p className="text-sm font-medium text-red-100">Core error</p><details className="mt-1 text-[13px] text-white/65"><summary className="w-fit cursor-pointer text-xs text-white/50">Show error details</summary><pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words">{coreFrameError}</pre></details></section>}
@@ -5812,7 +5838,7 @@ const handleAgentAttach = async (f: File) => {
                   {coreGenericEvents.length > 0 && <details className="w-full max-w-[680px] rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2"><summary className="cursor-pointer text-xs text-white/60">Additional agent events ({coreGenericEvents.length})</summary><div className="mt-2 max-h-64 overflow-auto space-y-2">{coreGenericEvents.map((event) => <pre key={event.id} className="whitespace-pre-wrap break-words text-xs text-white/45">{event.payload}</pre>)}</div></details>}
                   {coreQuestionnaire && coreQuestionnaire.questions.length > 0 && <button type="button" onClick={() => document.querySelector("[aria-label='Build questionnaire']")?.scrollIntoView({ block: "nearest", behavior: "smooth" })} className="flex w-fit items-center gap-1 rounded-md px-1 py-0.5 text-[13px] text-white/55 hover:text-white/85" aria-label="Waiting for answers">Waiting for answers<ChevronRight className="h-3.5 w-3.5" /></button>}
                   {coreQuestionnaireSummary?.length && !structuredWorkflow ? <section className="w-full max-w-[680px] rounded-xl border border-white/[0.08] bg-[#171b19] p-3" aria-label="Answered questions"><p className="mb-2 text-xs font-medium text-white/55">Your answers</p>{coreQuestionnaireSummary.map((item) => <p key={item.question} className="py-1 text-sm text-white/75"><span className="text-white/45">{item.question} </span>{item.answer}</p>)}</section> : null}
-                  {!sending && agentStreamPhase === 'ready' && corePreviewUrl && corePreviewDisplayUrl ? <FinishedBuildingCard previewUrl={corePreviewDisplayUrl} appName={(workflowBlueprint ?? coreBlueprint)?.appName} onOpenPreview={() => setPreviewOpen(true)} /> : null}
+                  {!sending && agentStreamPhase === 'ready' && corePreviewUrl && corePreviewDisplayUrl ? <FinishedBuildingCard previewUrl={corePreviewDisplayUrl} appName={(workflowBlueprint ?? coreBlueprint)?.appName} onOpenPreview={() => { setPreviewOpen(true); setMobileView('store') }} /> : null}
                   {structuredWorkflow ? null
                     : workbench.steps.map((step) => <WorkbenchStepCard key={step.id} step={step} onPreview={() => setPreviewOpen(true)} />)}
         {workbench.phase === 'error' && <section className="w-full max-w-[680px] rounded-xl border border-rose-300/15 bg-[#171b19] p-3" role="alert"><p className="text-sm text-white/75">{workbench.error || 'Seltra couldn’t finish this request. Retry to continue.'}</p><button type="button" className="mt-2 rounded-lg bg-emerald-400 px-3 py-1.5 text-sm font-semibold text-[#082012]" onClick={() => { const last = coreLastPromptRef.current; if (last?.store) { dispatchWorkbench({ type: 'send', keepSplit: Boolean(corePreviewUrl) }); void runCorePrompt(last.text, last.mode, last.store, [], false, true) } }}>Retry</button></section>}
@@ -5822,7 +5848,7 @@ const handleAgentAttach = async (f: File) => {
                     <BuildFlow
                       key={buildProgress.phase === 'error' ? 'failed' : (buildId ?? 'done')}
                       progress={buildProgress}
-                      onOpenPreview={() => setPreviewOpen(true)}
+                      onOpenPreview={() => { setPreviewOpen(true); setMobileView('store') }}
                       onRetry={retryBuild}
                     />
                   )}
@@ -5870,7 +5896,26 @@ const handleAgentAttach = async (f: File) => {
               {(
                 <WorkbenchPreviewDock open={previewPaneOpen} className={cn('h-full min-h-0 min-w-0 w-full flex-col overflow-hidden transition-opacity duration-300 lg:flex lg:w-auto', !previewPaneOpen && 'pointer-events-none opacity-0', mobileView === 'chat' ? 'hidden lg:flex' : 'flex')}>
                   <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[oklch(0.2474_0.002_107)]">
-                    <div className="flex h-12 shrink-0 items-center justify-between gap-2 px-3">
+                    <div className="relative flex h-14 shrink-0 items-center justify-between px-3 lg:hidden">
+                      <button type="button" onClick={() => { setRouteMenuOpen(false); setMobileView('chat') }} className="grid h-10 w-10 place-items-center rounded-full border border-white/15 text-white" aria-label="Back to chat">
+                        <ChevronLeft className="h-5 w-5" />
+                      </button>
+                      <div className="flex items-center gap-2">
+                        <button type="button" onClick={() => setRouteMenuOpen((open) => !open)} className="grid h-10 w-10 place-items-center rounded-full border border-white/15 text-white/80" aria-label="Preview actions" aria-expanded={routeMenuOpen}>
+                          <MoreHorizontal className="h-4 w-4" />
+                        </button>
+                        <button type="button" onClick={() => setPublishPanelOpen((open) => !open)} className="inline-flex h-9 items-center rounded-full bg-[#1f9d55] px-4 text-[14px] font-medium text-white" aria-label="Publish project">
+                          Publish
+                        </button>
+                      </div>
+                      {routeMenuOpen && (
+                        <div className="absolute right-3 top-12 z-40 w-52 overflow-hidden rounded-xl border border-white/10 bg-[#262826] py-1 shadow-2xl">
+                          <button type="button" className="block w-full px-3 py-2.5 text-left text-[13px] text-white/80 hover:bg-white/5" onClick={() => { setRouteMenuOpen(false); corePreviewUrl ? void recoverCorePreview() : setPreviewReloadKey((key) => key + 1) }}>Reload preview</button>
+                          {corePreviewUrl && <a href={corePreviewDisplayUrl} target="_blank" rel="noreferrer" className="block px-3 py-2.5 text-[13px] text-white/80 hover:bg-white/5" onClick={() => setRouteMenuOpen(false)}>Open in a new tab</a>}
+                        </div>
+                      )}
+                    </div>
+                    <div className="hidden h-12 shrink-0 items-center justify-between gap-2 px-3 lg:flex">
                       <div className="flex min-w-0 items-center gap-1.5">
                         <button type="button" disabled={!corePreviewUrl} onClick={() => setPreviewDevice((device) => device === 'desktop' ? 'tablet' : device === 'tablet' ? 'mobile' : 'desktop')} className="grid h-8 w-8 place-items-center rounded-lg text-white/65 hover:bg-white/10 hover:text-white disabled:opacity-30" aria-label={`Preview size: ${previewDevice}. Click to change`} title={`Preview size: ${previewDevice}`}>
                           {previewDevice === 'mobile' ? <Smartphone className="h-4 w-4" /> : previewDevice === 'tablet' ? <Tablet className="h-4 w-4" /> : <Monitor className="h-4 w-4" />}
@@ -5905,7 +5950,7 @@ const handleAgentAttach = async (f: File) => {
                         </button>
                       </div>
                     </div>
-                    <div className="relative mb-2 mr-2 min-h-0 flex-1 overflow-hidden rounded-2xl bg-[oklch(0.2474_0.002_107)]">
+                    <div className="relative min-h-0 flex-1 overflow-hidden bg-[oklch(0.2474_0.002_107)] lg:mb-2 lg:mr-2 lg:rounded-2xl">
                       {structuredWorkflow && sending && previewRevealed && corePreviewUrl && corePreviewUrl !== 'about:blank#seltra-replay' && <div role="status" className="pointer-events-none absolute left-1/2 top-3 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full border border-white/15 bg-black/70 px-3.5 py-1.5 text-xs text-white/85 shadow-lg backdrop-blur"><span aria-hidden="true" className="h-3 w-3 animate-spin rounded-full border-2 border-white/25 border-t-emerald-300 motion-reduce:animate-none" />Applying changes…</div>}
                       {corePreviewUrl && previewRevealed && corePreviewUrl !== 'about:blank#seltra-replay' && <div className="absolute bottom-4 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1 rounded-full border border-white/10 bg-[#202422]/95 p-1 shadow-xl backdrop-blur" role="toolbar" aria-label="Preview tools">
                         <button type="button" onClick={toggleCoreElementPicker} className={cn('grid h-9 w-9 place-items-center rounded-full text-white/70 hover:bg-white/10 hover:text-white', coreElementPickerActive && 'bg-emerald-400/15 text-emerald-300')} aria-label="Select an element to edit" title="Select an element to edit"><MousePointer2 className="h-4 w-4" /></button>
@@ -5958,10 +6003,6 @@ const handleAgentAttach = async (f: File) => {
                 </WorkbenchPreviewDock>
               )}
             </div>
-            <div className="flex border-t border-white/10 lg:hidden">
-              <button type="button" onClick={() => setMobileView('chat')} className={cn('flex-1 py-2.5 text-xs', mobileView === 'chat' ? 'text-white' : 'text-white/40')}>Agent</button>
-              <button type="button" onClick={() => { setPreviewOpen(true); setMobileView('store') }} className={cn('flex-1 py-2.5 text-xs', mobileView === 'store' ? 'text-white' : 'text-white/40')}>Preview</button>
-            </div>
           </div>
         )}
       </main>
@@ -5983,8 +6024,21 @@ function BillingPlansModal({ plan, credits, onClose, onUpgrade }: {
   const proFeatures = ['3 stores or projects', 'Capped shared AI credits sized for all your projects', 'Pro Design Intelligence: chat, component edits, and annotator', 'Custom domain search with managed purchase and store setup', 'Conversation agents with commerce tools', 'Advanced SEO and AEO for search and AI recommendations', 'Tier 2 support with priority', 'Remove the Seltra badge', 'Opt out of internal model training at any time']
   const creditUsage = credits ? Math.min(100, Math.round((credits.used / Math.max(credits.limit, 1)) * 100)) : 0
 
+  const mobileUnlocks = ['3 stores', '100 product upgrades for each store', 'User roles and permissions', 'Custom domains', 'Remove the Seltra badge', 'ChatBot on stores', 'Instant and priority support', 'Unused credits rollover', 'On-demand credit top-ups']
   return (
-    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }} className="fixed inset-0 z-[100] flex items-end justify-center bg-slate-950/35 p-0 backdrop-blur-[3px] sm:items-center sm:p-5" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
+    <>
+    <div className="fixed inset-0 z-[100] grid place-items-center bg-black/60 p-4 lg:hidden" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
+      <section role="dialog" aria-modal="true" aria-labelledby="pro-unlocks-title" className="relative w-full max-w-[420px] overflow-hidden rounded-[28px] bg-[#1a1c1b] px-5 pb-5 pt-5 text-white shadow-2xl">
+        <button type="button" onClick={onClose} aria-label="Close upgrade" className="absolute right-4 top-4 grid h-9 w-9 place-items-center rounded-full text-white/70 hover:bg-white/10"><X className="h-4 w-4" /></button>
+        <h2 id="pro-unlocks-title" className="pr-10 text-[22px] font-semibold tracking-[-0.03em] text-[#3ddc84]">Pro plan unlocks</h2>
+        <ul className="relative z-10 mt-4 max-w-[230px] space-y-2.5 text-[14px] text-white/90">
+          {mobileUnlocks.map((item) => <li key={item} className="flex items-start gap-2"><Check className="mt-0.5 h-4 w-4 shrink-0 text-[#3ddc84]" />{item}</li>)}
+        </ul>
+        <img src="/assets/brand/mark.png" alt="" className="pointer-events-none absolute -bottom-6 -right-4 h-44 w-44 object-contain opacity-90" />
+        <button type="button" onClick={onUpgrade} disabled={plan === 'premium'} className="relative z-10 mt-6 h-12 w-full rounded-xl bg-[#1f8f4a] text-[15px] font-medium text-white hover:bg-[#187a3e] disabled:opacity-60">{plan === 'premium' ? 'You’re on Pro' : 'Upgrade to Pro'}</button>
+      </section>
+    </div>
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }} className="fixed inset-0 z-[100] hidden items-end justify-center bg-slate-950/35 p-0 backdrop-blur-[3px] sm:items-center sm:p-5 lg:flex" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
       <motion.section initial={{ opacity: 0, y: 26, scale: 0.985 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 16, scale: 0.99 }} transition={{ type: 'spring', stiffness: 300, damping: 28 }} role="dialog" aria-modal="true" aria-labelledby="billing-plans-title" className="relative flex max-h-[94dvh] w-full max-w-[1180px] flex-col overflow-hidden rounded-t-[28px] border border-slate-200 bg-[#fbfcfb] text-slate-950 shadow-[0_32px_100px_rgba(0,0,0,.24)] sm:rounded-[28px]">
         <header className="shrink-0 border-b border-slate-200/80 px-5 pb-4 pt-3 sm:px-8 sm:pb-5 sm:pt-4">
           <div className="mx-auto mb-4 h-1.5 w-16 rounded-full bg-slate-300 sm:hidden" />
@@ -5997,6 +6051,7 @@ function BillingPlansModal({ plan, credits, onClose, onUpgrade }: {
         </div></div>
       </motion.section>
     </motion.div>
+    </>
   )
 }
 
@@ -6205,8 +6260,9 @@ function NotificationBell({ activeStore, tone = 'dark', runActive = false }: { a
 }
 
 function DashboardTopBar({
-  activeStore, sidebarOpen, runActive, onToggleSidebar, onMenu,
+  user, activeStore, sidebarOpen, runActive, onToggleSidebar, onMenu,
 }: {
+  user: { name?: string; email?: string } | null
   activeStore: StoreData | null
   sidebarOpen: boolean
   runActive: boolean
@@ -6215,19 +6271,22 @@ function DashboardTopBar({
 }) {
   const language = useDashboardLanguage()
   return (
-    <div className="relative z-40 flex flex-shrink-0 items-center justify-between px-4 py-3">
-      <div className="flex items-center gap-2">
-        <button type="button" onClick={onMenu} className="grid h-10 w-10 place-items-center rounded-xl border border-white/10 bg-white/5 text-white lg:hidden" aria-label={translateDashboardText('Open menu', language)}>
-          <Menu className="h-4 w-4" />
-        </button>
-        {!sidebarOpen && (
-          <button type="button" onClick={onToggleSidebar} className="hidden h-10 w-10 place-items-center rounded-xl border border-white/10 bg-white/5 text-white lg:grid" aria-label={translateDashboardText('Open sidebar', language)}>
-            <PanelLeft className="h-4 w-4" />
-          </button>
-        )}
+    <>
+      <div className="flex flex-shrink-0 items-center justify-between px-4 pb-1 pt-4 lg:hidden">
+        <InitialAvatar name={user?.name || ''} email={user?.email || ''} className="h-11 w-11 text-sm ring-2 ring-[#3ddc84]" />
+        <MobileMenuButton onClick={onMenu} />
       </div>
-      <NotificationBell activeStore={activeStore} runActive={runActive} />
-    </div>
+      <div className="relative z-40 hidden flex-shrink-0 items-center justify-between px-4 py-3 lg:flex">
+        <div className="flex items-center gap-2">
+          {!sidebarOpen && (
+            <button type="button" onClick={onToggleSidebar} className="grid h-10 w-10 place-items-center rounded-xl border border-white/10 bg-white/5 text-white" aria-label={translateDashboardText('Open sidebar', language)}>
+              <PanelLeft className="h-4 w-4" />
+            </button>
+          )}
+        </div>
+        <NotificationBell activeStore={activeStore} runActive={runActive} />
+      </div>
+    </>
   )
 }
 
@@ -6249,7 +6308,7 @@ function DashboardFrame({
       <SidebarDesktop {...sidebarProps} />
       {/* Keep the workbench fixed; other dashboard views scroll in this column. */}
       <div className={cn('dash-scroll relative h-full min-h-0 min-w-0 flex-1 overflow-x-hidden', chatSkeleton ? 'overflow-hidden' : 'overflow-y-auto')}>
-        <div className={cn('relative flex w-full flex-col', chatSkeleton ? 'h-full min-h-0 overflow-hidden' : 'min-h-full p-2 pl-2')}>
+        <div className={cn('relative flex w-full flex-col', chatSkeleton ? 'h-full min-h-0 overflow-hidden' : 'min-h-full max-lg:p-0 lg:p-2 lg:pl-2')}>
           {children}
           {disconnected && (chatSkeleton ? <ConnectionCanvas /> : <div className="absolute inset-2 z-30 rounded-[28px] bg-[#141615]/80" />)}
         </div>
@@ -6456,8 +6515,7 @@ function SidebarDesktop({
 
 // ── Mobile sidebar drawer ──────────────────────────────────────────────────────
 function MobileSidebarDrawer({
-  open, onClose, user, tab, setTab, onSignOut, onNewStore,
-  conversations, activeConversationId, onLoadConversation, onDeleteConversation,
+  open, onClose, tab, setTab,
 }: {
   open: boolean
   onClose: () => void
@@ -6473,117 +6531,186 @@ function MobileSidebarDrawer({
 }) {
   const language = useDashboardLanguage()
   const tx = (text: string) => translateDashboardText(text, language)
-  const [profileOpen, setProfileOpen] = useState(false)
-  const profileItems = [
-    { id: 'account', label: 'Account', icon: UserCircle },
-    { id: 'billing', label: 'Billing', icon: CreditCard },
-    { id: 'domains', label: 'Domains', icon: Globe2 },
-    { id: 'help', label: 'Get Help', icon: HelpCircle },
-  ]
-
-  useEffect(() => { if (!open) setProfileOpen(false) }, [open])
 
   return (
     <AnimatePresence>
       {open && (
-        <>
-          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-            className="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm lg:hidden" onClick={onClose} />
-          <motion.div initial={{ x: '-100%' }} animate={{ x: 0 }} exit={{ x: '-100%' }}
-            transition={{ type: 'spring', damping: 28, stiffness: 280 }}
-            className="dash-sidebar landing-menu fixed left-0 top-0 z-50 flex h-full w-[272px] flex-col lg:hidden"
-          >
-            <div className="flex h-[72px] items-center justify-between px-4">
-              <img src="/assets/brand/logo.png" alt="seltra" className="h-7 w-auto" />
-              <button onClick={onClose} className="text-white/55 hover:text-white" aria-label={tx('Close menu')}><X className="h-5 w-5" /></button>
-            </div>
-            <div className="px-3 pb-3">
-              <button onClick={() => { onNewStore(); onClose() }}
-                className="flex w-full items-center justify-center gap-2 rounded-full border border-white/10 px-4 py-2.5 text-[13.5px] font-medium text-white hover:bg-white/5">
-                <Plus className="h-4 w-4 text-[#3ddc84]" /> {tx('New store')}
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: 12 }}
+          transition={{ duration: 0.18 }}
+          className="fixed inset-0 z-50 flex flex-col bg-[#1c1c1c] px-5 pb-8 pt-5 text-white lg:hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-label={tx('Workspace')}
+        >
+          <div className="flex items-center justify-between">
+            <h2 className="text-[1.65rem] font-semibold tracking-[-0.03em]">{tx('Workspace')}</h2>
+            <button type="button" onClick={onClose} aria-label={tx('Close menu')} className="grid h-11 w-11 place-items-center rounded-full border border-white/15 text-white/80">
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+          <nav className="mt-8 flex-1 overflow-y-auto">
+            {NAV_TABS.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setTab(item.id)}
+                className={cn('flex w-full items-center gap-3 border-b border-white/[0.04] py-3.5 text-left text-[15px] text-white/80', tab === item.id && 'text-white')}
+              >
+                <item.icon className="h-[18px] w-[18px] shrink-0 text-white/55" />
+                <span className="flex-1">{tx(item.label)}</span>
+                <ChevronRight className="h-4 w-4 text-white/35" />
               </button>
-            </div>
-            <nav className="flex-1 overflow-y-auto scrollbar-none px-3 pb-3">
-              <div className="px-2.5 py-2 text-[11px] font-medium uppercase tracking-[0.14em] text-white/40">{tx('Workspace')}</div>
-              <div className="space-y-0.5">
-                {NAV_TABS.map((t) => (
-                  <button key={t.id} onClick={() => setTab(t.id)} data-nav={t.id}
-                    className={cn('dash-nav-item flex w-full items-center gap-3 rounded-[10px] px-3 py-2 text-[13.5px] font-medium', tab === t.id && 'is-active')}>
-                    <LottieIcon name={t.id} fallback={t.icon} className="h-4 w-4 flex-shrink-0" /> {tx(t.label)}
-                  </button>
-                ))}
-              </div>
-              <div className="mt-5">
-                <div className="px-2.5 py-2 text-[11px] font-medium uppercase tracking-[0.14em] text-white/40">{tx('History')}</div>
-                {conversations.length === 0
-                  ? <p className="px-2.5 py-1.5 text-[13px] leading-relaxed text-white/35">{tx('Your conversations will appear here.')}</p>
-                  : conversations.slice(0, 8).map((conv) => (
-                    <div key={conv.id} className={`group flex items-center gap-1 rounded-xl ${activeConversationId === conv.id ? 'bg-primary/10' : ''}`}>
-                      <button type="button" onClick={() => onLoadConversation(conv)}
-                        className={`min-w-0 flex-1 px-2.5 py-2 text-left text-xs ${activeConversationId === conv.id ? 'text-primary' : 'text-muted-foreground'}`}>
-                        <div className="truncate font-medium">{conv.title || tx('Conversation')}</div>
-                        <div className="font-mono text-[9px] opacity-50">{conv.updated_at ? new Date(conv.updated_at).toLocaleDateString(language === 'French' ? 'fr-FR' : language === 'Arabic' ? 'ar' : 'en-US') : tx('agent chat')}</div>
-                      </button>
-                      <button type="button" onClick={() => onDeleteConversation(conv.id)}
-                        className="mr-1 flex h-7 w-7 items-center justify-center rounded-lg text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                        aria-label={`${tx('Delete')} ${conv.title}`}>
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  ))
-                }
-              </div>
-            </nav>
-            {user && (
-              <div className="relative flex-shrink-0 border-t border-border">
-                <AnimatePresence>
-                  {profileOpen && (
-                    <motion.div
-                      initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 6 }}
-                      className="absolute inset-x-3 bottom-[68px] z-10 overflow-hidden rounded-2xl border border-border bg-card shadow-2xl"
-                    >
-                      <div className="border-b border-border px-4 py-3">
-                        <div className="truncate text-sm font-semibold">{user.name || 'Merchant'}</div>
-                        <div className="truncate font-mono text-[11px] text-muted-foreground">{user.email}</div>
-                      </div>
-                      <div className="space-y-1.5 p-2.5">
-                        {profileItems.map((item) => (
-                          <button
-                            key={item.id}
-                            type="button"
-                            onClick={() => { setTab(item.id); setProfileOpen(false) }}
-                            className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
-                          >
-                            <item.icon className="h-4 w-4" />
-                            <span>{tx(item.label)}</span>
-                          </button>
-                        ))}
-                      </div>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-                <div className="flex items-center gap-2.5 px-4 py-3.5">
-                  <button
-                    type="button"
-                    onClick={() => setProfileOpen((current) => !current)}
-                    className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl text-left outline-none"
-                    data-tour="account-settings"
-                  >
-                    <InitialAvatar name={user.name} email={user.email} className="border border-border" />
-                    <div className="min-w-0 flex-1">
-                      {user.name && <div className="truncate text-xs font-medium">{user.name}</div>}
-                      <div className="truncate font-mono text-[10px] text-muted-foreground">{user.email}</div>
-                    </div>
-                    <ChevronRight className={`h-3.5 w-3.5 flex-shrink-0 text-muted-foreground transition-transform ${profileOpen ? 'rotate-90' : ''}`} />
-                  </button>
-                  <Button variant="ghost" size="icon" className="h-8 w-8 flex-shrink-0 rounded-xl" onClick={onSignOut}><LogOut className="h-3.5 w-3.5" /></Button>
-                </div>
-              </div>
-            )}
-          </motion.div>
-        </>
+            ))}
+            <button
+              type="button"
+              onClick={() => setTab('settings')}
+              className={cn('flex w-full items-center gap-3 border-b border-white/[0.04] py-3.5 text-left text-[15px] text-white/80', tab === 'settings' && 'text-white')}
+            >
+              <Settings className="h-[18px] w-[18px] shrink-0 text-white/55" />
+              <span className="flex-1">{tx('Settings')}</span>
+              <ChevronRight className="h-4 w-4 text-white/35" />
+            </button>
+          </nav>
+        </motion.div>
       )}
     </AnimatePresence>
+  )
+}
+
+function MobileDock({ tab, onChange }: { tab: string; onChange: (next: string) => void }) {
+  const items = [
+    { id: 'home', label: 'Home', icon: Home },
+    { id: 'library', label: 'My stores', icon: StoreIcon },
+    { id: 'history', label: 'History', icon: LayoutGrid },
+  ]
+  return (
+    <nav className="fixed inset-x-0 bottom-0 z-40 flex items-end justify-center gap-8 bg-gradient-to-t from-[#1a1a1a] via-[#1a1a1a]/95 to-transparent px-6 pb-5 pt-8 lg:hidden" aria-label="Mobile">
+      {items.map((item) => {
+        const active = tab === item.id
+        const Icon = item.icon
+        return (
+          <button key={item.id} type="button" onClick={() => onChange(item.id)} aria-label={item.label} aria-current={active ? 'page' : undefined} className={cn('grid h-12 w-14 place-items-center rounded-2xl text-white/45', active && 'bg-white/10 text-white')}>
+            <Icon className="h-6 w-6" strokeWidth={1.75} />
+          </button>
+        )
+      })}
+    </nav>
+  )
+}
+
+function MobileMenuButton({ onClick }: { onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick} aria-label="Open menu" className="grid h-11 w-11 place-items-center rounded-full border border-white/15 text-white/85">
+      <Menu className="h-5 w-5" />
+    </button>
+  )
+}
+
+function relativeAgo(iso?: string) {
+  const date = safeDate(iso)
+  if (!date) return ''
+  const minutes = Math.max(0, Math.floor((Date.now() - date.getTime()) / 60000))
+  if (minutes < 60) return minutes <= 1 ? 'Just now' : `${minutes} minutes ago`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 48) return hours === 1 ? '1 hour ago' : `${hours} hours ago`
+  const days = Math.floor(hours / 24)
+  return days === 1 ? '1 day ago' : `${days} days ago`
+}
+
+function MobileHistoryScreen({
+  conversations, onOpen, onNew, onMenu,
+}: {
+  conversations: Conversation[]
+  onOpen: (conversation: Conversation) => void
+  onNew: () => void
+  onMenu: () => void
+}) {
+  const [query, setQuery] = useState('')
+  const shown = conversations.filter((conversation) => (conversation.title || 'Conversation').toLowerCase().includes(query.trim().toLowerCase()))
+  return (
+    <div className="flex min-h-0 flex-1 flex-col bg-[#1c1c1c] px-4 pb-28 pt-4 text-white">
+      <div className="flex items-center gap-3">
+        <h1 className="text-[1.7rem] font-semibold tracking-[-0.03em]">History</h1>
+        <label className="ml-auto flex h-11 min-w-0 flex-1 items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-3 text-white/45">
+          <Search className="h-4 w-4 shrink-0" />
+          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search" className="w-full bg-transparent text-sm text-white outline-none placeholder:text-white/35" />
+        </label>
+        <MobileMenuButton onClick={onMenu} />
+      </div>
+      <div className="mt-6 min-h-0 flex-1 overflow-y-auto">
+        {shown.length === 0 ? (
+          <div className="grid h-full place-items-center px-6 text-center">
+            <div>
+              <span className="mx-auto grid h-16 w-16 place-items-center rounded-2xl bg-gradient-to-br from-[#a78bfa] to-[#7c3aed] text-white shadow-lg">
+                <MessageSquare className="h-7 w-7" />
+              </span>
+              <p className="mt-4 text-[15px] text-white/80">Your conversations will appear here.</p>
+            </div>
+          </div>
+        ) : shown.map((conversation) => (
+          <button key={conversation.id} type="button" onClick={() => onOpen(conversation)} className="flex w-full items-start gap-3 border-b border-white/[0.04] py-4 text-left">
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[15px]">{conversation.title || 'Conversation'}</span>
+              <span className="mt-0.5 block text-[13px] text-white/40">{relativeAgo(conversation.updated_at || conversation.created_at)}</span>
+            </span>
+            <MoreHorizontal className="mt-1 h-4 w-4 shrink-0 text-white/35" />
+          </button>
+        ))}
+      </div>
+      <button type="button" onClick={onNew} className="mx-auto mt-3 inline-flex h-11 items-center gap-2 rounded-full border border-white/15 px-5 text-sm text-white/90">
+        <Plus className="h-4 w-4" /> New chat
+      </button>
+    </div>
+  )
+}
+
+function MobileStoresScreen({
+  stores, owner, onOpen, onNew, onMenu,
+}: {
+  stores: StoreData[]
+  owner: string
+  onOpen: (store: StoreData) => void
+  onNew: () => void
+  onMenu: () => void
+}) {
+  const [query, setQuery] = useState('')
+  const shown = stores.filter((store) => store.name.toLowerCase().includes(query.trim().toLowerCase()))
+  return (
+    <div className="flex min-h-0 flex-1 flex-col bg-[#1c1c1c] px-4 pb-28 pt-4 text-white">
+      <div className="flex items-center gap-3">
+        <h1 className="text-[1.7rem] font-semibold tracking-[-0.03em]">My stores</h1>
+        <label className="ml-auto flex h-11 min-w-0 flex-1 items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-3 text-white/45">
+          <Search className="h-4 w-4 shrink-0" />
+          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search" className="w-full bg-transparent text-sm text-white outline-none placeholder:text-white/35" />
+        </label>
+        <MobileMenuButton onClick={onMenu} />
+      </div>
+      <div className="mt-5 min-h-0 flex-1 space-y-4 overflow-y-auto">
+        {shown.length === 0 ? (
+          <p className="px-1 py-10 text-center text-sm text-white/45">Stores you build will show up here.</p>
+        ) : shown.map((store) => {
+          const cover = storeCover(store)
+          return (
+            <button key={store.id ?? store.slug} type="button" onClick={() => onOpen(store)} className="flex w-full items-center gap-3 text-left">
+              <span className="grid h-14 w-14 shrink-0 place-items-center overflow-hidden rounded-xl bg-[#242624] text-sm font-semibold text-white/80">
+                {cover ? <img src={cover} alt="" className="h-full w-full object-cover" /> : storeInitials(store)}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[15px]">{store.name}</span>
+                <span className="mt-0.5 block truncate text-[13px] text-white/40">{owner} · {relativeAgo(store.updatedAt) || 'Recently'}</span>
+              </span>
+              <MoreHorizontal className="h-4 w-4 shrink-0 text-white/35" />
+            </button>
+          )
+        })}
+      </div>
+      <button type="button" onClick={onNew} className="mx-auto mt-3 inline-flex h-11 items-center gap-2 rounded-full border border-white/15 px-5 text-sm text-white/90">
+        <Plus className="h-4 w-4" /> New store
+      </button>
+    </div>
   )
 }
 
@@ -6676,13 +6803,15 @@ function ProjectCardPreview({ store, cover }: {
 }
 
 function EmptyState({
-  input, setInput, send, sending, name, userId, merchantProfile, onAttach, pendingAttachment, onClearAttachment, coreFiles = [], onRemoveCoreFile,
+  input, setInput, send, sending, name, email = '', userId, merchantProfile, onAttach, pendingAttachment, onClearAttachment, coreFiles = [], onRemoveCoreFile, onMobileNav,
   builderMode = 'build', onBuilderModeChange, onOpenCoreComposer,
   stores, storesLoading = false, sidebarOpen, onToggleSidebar, onMenu, onUpgrade, showUpgrade, activeStore, onOpenStore, onWarmStore, onSeeAllStores,
   announcementVisible, onDismissAnnouncement, runActive = false,
 }: {
   input: string; setInput: (v: string) => void; send: () => void
   userId: string
+  email?: string
+  onMobileNav?: (tab: string) => void
   merchantProfile?: { businessType?: string; businessName?: string; storeName?: string; whatYouSell?: string; basedIn?: string } | null
   sending: boolean; name: string; onAttach: (f: File) => void
   pendingAttachment?: PendingAttachment | null; onClearAttachment?: () => void
@@ -6904,16 +7033,14 @@ function EmptyState({
     : firstName ? `Welcome, ${firstName}.` : 'Welcome.'
 
   return (
-    <div className="relative flex w-full flex-col">
+    <div className="relative flex w-full flex-col pb-24 lg:pb-0">
       <Aurora tone="hero" />
 
-      {/* Block 1 — hero: fills viewport minus ~85px peek for the dark panel */}
-      <section className="relative z-10 flex w-full min-h-0 flex-col items-center pb-6 sm:min-h-[calc(100dvh-1rem-77px)] sm:pb-0">
+      {/* Block 1 — hero: fills the viewport and keeps the white composer clear of the dark panel */}
+      <section className="relative z-20 flex w-full min-h-0 flex-col items-center pb-6 sm:min-h-[calc(100dvh_-_1rem_-_77px)] sm:pb-0">
         <div className="absolute inset-x-0 top-0 z-40 grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 px-4 pt-5 sm:px-7 sm:pt-6 lg:px-8">
           <div className="flex items-center gap-2">
-            <button type="button" onClick={onMenu} className="grid h-10 w-10 place-items-center rounded-xl bg-[#1c1e1d] text-white lg:hidden" aria-label="Open menu">
-              <Menu className="h-4 w-4" />
-            </button>
+            <span className="lg:hidden"><InitialAvatar name={name} email={email} className="h-11 w-11 text-sm ring-2 ring-[#3ddc84]" /></span>
             {!sidebarOpen && (
               <button type="button" onClick={onToggleSidebar} className="hidden h-10 w-10 place-items-center rounded-xl bg-[#1c1e1d] text-white lg:grid" aria-label="Open sidebar">
                 <PanelLeft className="h-4 w-4" />
@@ -6934,7 +7061,10 @@ function EmptyState({
               </button>
             )}
           </div>
-          <NotificationBell activeStore={activeStore} tone="wash" runActive={runActive} />
+          <div className="flex justify-end">
+            <span className="lg:hidden"><MobileMenuButton onClick={onMenu} /></span>
+            <span className="hidden lg:inline-flex"><NotificationBell activeStore={activeStore} tone="wash" runActive={runActive} /></span>
+          </div>
         </div>
 
         {announcementVisible && onDismissAnnouncement && (
@@ -7006,8 +7136,8 @@ function EmptyState({
         </div>
       </section>
 
-      {/* Block 2 — dark panel; only ~85px peeks on first load */}
-      <div className="relative z-10 mt-0 w-full px-4 pb-8 sm:-mt-20 sm:px-12">
+      {/* Block 2 — dark panel sits below the composer; only a peek shows on first load */}
+      <div className="relative z-10 mt-4 w-full px-4 pb-8 sm:mt-0 sm:px-12">
         {storesLoading ? (
           <section className="rounded-[32px] bg-[#161817] px-4 py-5 text-white sm:px-6 sm:py-6" aria-label={tx('Loading stores')}>
             <div className="h-4 w-28 animate-pulse rounded bg-white/10" />
@@ -7091,6 +7221,7 @@ function EmptyState({
           </section>
         )}
       </div>
+      {onMobileNav && <MobileDock tab="home" onChange={onMobileNav} />}
     </div>
   )
 }
@@ -7354,17 +7485,17 @@ function TabContent({
 }) {
   if (tab === 'store') return <StoreTab stores={stores} activeStore={activeStore} onSelectStore={onSelectStore} onStoreDeleted={onStoreDeleted} deleteStoreAppsFromCore={deleteStoreAppsFromCore} reloadStores={reloadStores} />
   if (tab === 'mission') return <MissionControlTab activeStore={activeStore} onNavigate={onNavigate} />
-  if (tab === 'orders') return <OrdersTab activeStore={activeStore} />
+  if (tab === 'orders') return <OrdersTab activeStore={activeStore} onCreateStore={() => onNavigate?.('home')} />
   if (tab === 'sales') return <SalesTab activeStore={activeStore} />
   if (tab === 'payments') return <PaymentsTab activeStore={activeStore} />
   if (tab === 'products') return <ProductsTab activeStore={activeStore} />
-  if (tab === 'invoices') return <InvoicesTab activeStore={activeStore} />
-  if (tab === 'customers' || tab === 'marketing') return <CustomersTab activeStore={activeStore} mode={tab} />
+  if (tab === 'invoices') return <InvoicesTab activeStore={activeStore} onCreateStore={() => onNavigate?.('home')} />
+  if (tab === 'customers' || tab === 'marketing') return <CustomersTab activeStore={activeStore} mode={tab} onCreateStore={() => onNavigate?.('home')} />
   if (tab === 'analytics') return <AnalyticsTab activeStore={activeStore} />
-  if (['account', 'billing', 'domains', 'help', 'agent', 'advanced', 'site-analytics'].includes(tab)) {
+  if (['account', 'billing', 'domains', 'help', 'agent', 'advanced', 'site-analytics', 'settings'].includes(tab)) {
     return (
       <ProfileCenterTab
-        mode={tab as 'account' | 'billing' | 'domains' | 'help' | 'agent' | 'advanced' | 'site-analytics'}
+        mode={tab as 'account' | 'billing' | 'domains' | 'help' | 'agent' | 'advanced' | 'site-analytics' | 'settings'}
         activeStore={activeStore}
         user={user}
         stores={stores}
@@ -7391,8 +7522,8 @@ function PageHeader({ title, subtitle, action }: { tab?: string; title: string; 
   return (
     <div className="dash-page-header flex min-w-0 flex-1 flex-wrap items-start justify-between gap-3">
       <div className="min-w-0">
-        <h1 className="text-[1.25rem] font-semibold leading-tight tracking-[-0.03em] text-[#3ddc84]">{translateDashboardText(title, language)}</h1>
-        <p className="mt-0.5 max-w-2xl text-[13px] leading-snug text-white/55">{translateDashboardText(subtitle, language)}</p>
+        <h1 className="text-[1.7rem] font-semibold leading-tight tracking-[-0.03em] text-[#3ddc84] lg:text-[1.25rem]">{translateDashboardText(title, language)}</h1>
+        <p className="mt-1 max-w-2xl text-[15px] leading-snug text-white/75 lg:mt-0.5 lg:text-[13px] lg:text-white/55">{translateDashboardText(subtitle, language)}</p>
       </div>
       {action}
     </div>
@@ -7402,12 +7533,12 @@ function PageHeader({ title, subtitle, action }: { tab?: string; title: string; 
 function MetricCard({ label, value, delta }: { label: string; value: string; delta?: string }) {
   const language = useDashboardLanguage()
   return (
-    <div className="dash-metric-card rounded-xl border border-[#3a3a38] bg-[#21211f] px-3 py-2.5">
+    <div className="dash-metric-card rounded-2xl border border-[#3a3a38] bg-[#21211f] px-3.5 py-4 lg:rounded-xl lg:px-3 lg:py-2.5">
       <div className="text-[10px] font-medium uppercase tracking-[0.08em] text-white/45">{translateDashboardText(label, language)}</div>
-      <div className="mt-1.5 flex items-end gap-1.5">
-        <div className="text-[1.15rem] font-semibold leading-none tracking-tight text-white">{value}</div>
+      <div className="mt-3 flex flex-col items-start gap-1.5 lg:mt-1.5 lg:flex-row lg:items-end lg:gap-1.5">
+        <div className="text-[1.65rem] font-semibold leading-none tracking-tight text-white lg:text-[1.15rem]">{value}</div>
         {delta != null && (
-          <span className="mb-0.5 inline-flex items-center gap-0.5 text-[11px] font-medium text-[#3ddc84]">
+          <span className="inline-flex items-center gap-0.5 text-[12px] font-medium text-[#3ddc84] lg:mb-0.5 lg:text-[11px]">
             + {delta} <ArrowUp aria-hidden className="h-3 w-3" />
           </span>
         )}
@@ -7439,14 +7570,23 @@ const DASH_ICONS = {
   database: '/assets/icons/icons8-database%201.png',
 }
 
-function EmptyArtwork({ icon, text, size = 'table' }: { icon: string; text: string; size?: 'home' | 'table' | 'page' }) {
+function CreateStoreButton({ onClick }: { onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick} className="mt-4 inline-flex h-11 min-w-[220px] items-center justify-center rounded-xl bg-[#22c55e] px-6 text-sm font-semibold text-white hover:bg-[#16a34a]">
+      Create a store
+    </button>
+  )
+}
+
+function EmptyArtwork({ icon, text, size = 'table', action }: { icon: string; text: string; size?: 'home' | 'table' | 'page'; action?: React.ReactNode }) {
   const language = useDashboardLanguage()
-  const height = size === 'page' ? 'min-h-[440px]' : size === 'home' ? 'min-h-[220px]' : 'min-h-[300px]'
+  const height = size === 'page' ? 'min-h-[280px] lg:min-h-[440px]' : size === 'home' ? 'min-h-[180px] lg:min-h-[220px]' : 'min-h-[240px] lg:min-h-[300px]'
   return (
     <div className={cn('grid place-items-center px-4 py-8 text-center', height)}>
       <div>
         <img src={icon} alt="" className="mx-auto h-11 w-11 object-contain" />
-        <p className="mt-2.5 text-[13px] text-white/90">{translateDashboardText(text, language)}</p>
+        <p className="mt-2.5 text-[15px] text-white/90 lg:text-[13px]">{translateDashboardText(text, language)}</p>
+        {action}
       </div>
     </div>
   )
@@ -7619,13 +7759,14 @@ function MissionControlTab({ activeStore, onNavigate }: { activeStore: StoreData
     <div className="flex-1 overflow-y-auto">
       <div className="mx-auto max-w-6xl px-4 py-5 sm:px-5">
         <PageHeader title="Home" subtitle="Revenue, fulfillment, invoices, customer signals, and agent recommendations." />
-        <div className="mt-4 grid gap-2.5 md:grid-cols-4">
+        <div className="mt-4 grid grid-cols-2 gap-2.5 lg:grid-cols-4">
           <MetricCard label="today revenue" value={money(revenue)} delta="0%" />
           <MetricCard label="pending orders" value={String(pending.length)} delta="0%" />
           <MetricCard label="customers" value={String(customers.length)} delta="0%" />
           <MetricCard label="invoices due" value={String(dueInvoices.length)} delta="0%" />
         </div>
-        <DashPanel className="mt-3">
+        <div className="mt-3 flex flex-col gap-3 lg:grid lg:grid-cols-[1.35fr_.75fr]">
+        <DashPanel className="order-2 lg:order-1 lg:col-span-2">
           <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-3.5">
             <h2 className="text-[15px] font-semibold text-white">Analytics</h2>
             <div className="flex flex-wrap items-center gap-1.5">
@@ -7645,8 +7786,7 @@ function MissionControlTab({ activeStore, onNavigate }: { activeStore: StoreData
           <RevenueChart orders={orders} range={range} />
           {orders.filter(hasConfirmedPayment).length === 0 && <EmptyArtwork size="home" icon={DASH_ICONS.database} text="No data available" />}
         </DashPanel>
-        <div className="mt-3 grid gap-3 lg:grid-cols-[1.35fr_.75fr]">
-          <DashPanel>
+          <DashPanel className="order-3 lg:order-2">
             <div className="flex items-start justify-between gap-3 px-4 py-3">
               <div>
                 <h2 className="text-[13px] font-semibold text-white">Latest orders</h2>
@@ -7658,7 +7798,7 @@ function MissionControlTab({ activeStore, onNavigate }: { activeStore: StoreData
             </div>
             {orders.length === 0 ? <EmptyArtwork size="home" icon={DASH_ICONS.store} text={activeStore ? 'Orders will appear here after checkout.' : 'Select or create a store first.'} /> : <OrderList rows={orders.slice(0, 5)} />}
           </DashPanel>
-          <DashPanel className="p-3.5">
+          <DashPanel className="order-1 p-3.5 lg:order-3">
             <h2 className="text-[13px] font-semibold text-white">Agent suggestions</h2>
             <div className="mt-2.5 space-y-2">
               {[pending.length ? `${pending.length} pending orders need fulfillment.` : 'No pending orders right now.', dueInvoices.length ? `${dueInvoices.length} invoices are still open.` : 'Invoices are clear.', optedIn ? `${optedIn} customers can receive marketing updates.` : 'Collect opt-ins at checkout before bulk marketing.'].map((item) => (
@@ -7674,7 +7814,7 @@ function MissionControlTab({ activeStore, onNavigate }: { activeStore: StoreData
   )
 }
 
-function InvoicesTab({ activeStore }: { activeStore: StoreData | null }) {
+function InvoicesTab({ activeStore, onCreateStore }: { activeStore: StoreData | null; onCreateStore?: () => void }) {
   const [rows, setRows] = useState<InvoiceRecord[]>([])
   const [saving, setSaving] = useState(false)
   const [modalOpen, setModalOpen] = useState(false)
@@ -7768,7 +7908,7 @@ function InvoicesTab({ activeStore }: { activeStore: StoreData | null }) {
           <div className="hidden md:block">
             <GridHeader cols="grid-cols-[.8fr_1.3fr_.8fr_.7fr_.8fr_1fr]" items={['number', 'customer', 'total', 'status', 'due', 'actions']} />
           </div>
-          {rows.length === 0 ? <EmptyArtwork icon={DASH_ICONS.store} text={activeStore ? 'No invoices yet.' : 'Select or create a store first.'} /> : (
+          {rows.length === 0 ? <EmptyArtwork icon={DASH_ICONS.store} text={activeStore ? 'No invoices yet.' : 'Select or create a store first.'} action={!activeStore && onCreateStore ? <CreateStoreButton onClick={onCreateStore} /> : undefined} /> : (
             <div className="divide-y divide-border">
               {visibleRows.map((invoice) => (
                 <div key={invoice.id} className="grid gap-3 px-4 py-4 text-sm md:grid-cols-[.8fr_1.3fr_.8fr_.7fr_.8fr_1fr] md:px-5">
@@ -8100,7 +8240,7 @@ function OrderDetailModal({ order, productImages, updating, onStatusChange, onCl
   )
 }
 
-function OrdersTab({ activeStore }: { activeStore: StoreData | null }) {
+function OrdersTab({ activeStore, onCreateStore }: { activeStore: StoreData | null; onCreateStore?: () => void }) {
   const [rows, setRows] = useState<OrderRecord[]>([])
   const [loading, setLoading] = useState(false)
   const [updatingId, setUpdatingId] = useState<string | null>(null)
@@ -8171,7 +8311,7 @@ function OrdersTab({ activeStore }: { activeStore: StoreData | null }) {
             <GridHeader cols="grid-cols-[.9fr_1.3fr_.6fr_.8fr_1.1fr_.7fr]" items={['order ref', 'customer', 'items', 'amount', 'status', '']} />
           </div>
           {loading ? <EmptyRows text="Loading orders…" /> : rows.length === 0 ? (
-            <EmptyArtwork icon={DASH_ICONS.store} text={activeStore ? 'Orders appear after your first sale.' : 'Select or create a store first.'} />
+            <EmptyArtwork icon={DASH_ICONS.store} text={activeStore ? 'Orders appear after your first sale.' : 'Select or create a store first.'} action={!activeStore && onCreateStore ? <CreateStoreButton onClick={onCreateStore} /> : undefined} />
           ) : (
             <div className="divide-y divide-border">
               {visibleRows.map((order) => {
@@ -8294,13 +8434,13 @@ function SalesTab({ activeStore }: { activeStore: StoreData | null }) {
       <div className="mx-auto max-w-6xl px-4 py-5 sm:px-5">
         <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
           <PageHeader title="Sales" subtitle="Paid orders, revenue, and merchant proceeds." />
-          <div className="flex flex-wrap gap-2">
+          <div className="hidden flex-wrap gap-2 lg:flex">
             {['Last 7 days', '30 days', '90 days', 'All time'].map((item) => (
               <Button key={item} size="sm" className="rounded-lg" variant={range === item ? 'default' : 'outline'} onClick={() => setRange(item)}>{item}</Button>
             ))}
           </div>
         </div>
-        <div className="grid gap-3 md:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           <MetricCard label="today revenue" value={money(revenue)} delta="0%" />
           <MetricCard label="orders count" value={String(filteredRows.length)} delta="0%" />
           <MetricCard label="avg order value" value={money(average)} delta="0%" />
@@ -8616,9 +8756,9 @@ const uploadImage = async (productId: string, file: File) => {
   return (
     <div className="flex-1 overflow-y-auto">
       <div className="mx-auto max-w-6xl px-4 py-5 sm:px-5">
-        <div className="mb-6 flex items-start justify-between gap-4">
+        <div className="mb-6 flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
           <PageHeader title="Products" subtitle="Your agent-generated product catalog. Edit inline or ask the agent." />
-          <Button size="sm" className={dashActionClass()} onClick={() => setAdding(true)} disabled={!storeId}>
+          <Button size="sm" className={dashActionClass('h-12 w-full justify-center rounded-xl lg:h-8 lg:w-auto')} onClick={() => setAdding(true)} disabled={!storeId}>
             Add product <Plus className="h-4 w-4" />
           </Button>
         </div>
@@ -8827,7 +8967,7 @@ const uploadImage = async (productId: string, file: File) => {
   )
 }
 
-function CustomersTab({ activeStore, mode }: { activeStore: StoreData | null; mode: string }) {
+function CustomersTab({ activeStore, mode, onCreateStore }: { activeStore: StoreData | null; mode: string; onCreateStore?: () => void }) {
   const [customers, setCustomers] = useState<CustomerRecord[]>([])
   const [loading, setLoading] = useState(false)
   const [page, setPage] = useState(1)
@@ -8957,19 +9097,19 @@ function CustomersTab({ activeStore, mode }: { activeStore: StoreData | null; mo
   return (
     <div className="flex-1 overflow-y-auto">
       <div className="mx-auto max-w-6xl px-4 py-5 sm:px-5">
-        <div className="mb-5 flex flex-wrap items-start justify-between gap-4">
+        <div className="mb-5 flex flex-col gap-4 lg:flex-row lg:flex-wrap lg:items-start lg:justify-between">
           <PageHeader
             title={mode === 'marketing' ? 'Marketing' : 'Customers'}
             subtitle={mode === 'marketing' ? 'Email and SMS-ready customer contacts for transactional and marketing work.' : 'Know who bought, what they paid, and when they last ordered.'}
           />
           {mode === 'marketing' && (
-            <div className="flex flex-wrap gap-2">
+            <div className="flex w-full flex-col gap-2 lg:w-auto lg:flex-row lg:flex-wrap">
               {selectedCount > 0 && <Button variant="outline" className="rounded-xl" onClick={() => openCompose({ audience: selectedCount > 1 ? 'bulk' : 'single' })}><Mail className="h-4 w-4" /> Message selected</Button>}
-              <Button className={dashActionClass()} disabled={!activeStore} onClick={() => openCompose({ audience: 'bulk' })}>New message <Plus className="h-4 w-4" /></Button>
+              <Button className={dashActionClass('h-12 w-full justify-center rounded-xl text-[15px] lg:h-8 lg:w-auto')} disabled={!activeStore} onClick={() => openCompose({ audience: 'bulk' })}>New message <Plus className="h-4 w-4" /></Button>
             </div>
           )}
         </div>
-        <div className="mb-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
           {mode === 'marketing' ? (
             <>
               <MetricCard label="paid revenue" value={money(totalRevenue, currency)} />
@@ -8987,17 +9127,28 @@ function CustomersTab({ activeStore, mode }: { activeStore: StoreData | null; mo
           )}
         </div>
         {mode === 'marketing' && (
-          <div className="mb-4 inline-flex rounded-full border border-[#3a3a38] bg-[#21211f] p-1">
+          <div className="mb-4 flex w-full justify-center lg:inline-flex lg:w-auto">
+          <div className="inline-flex rounded-full border border-[#3a3a38] bg-[#21211f] p-1">
             {(['customers', 'history', 'templates'] as const).map((view) => (
               <button key={view} type="button" onClick={() => setMarketingView(view)} className={cn('rounded-full px-4 py-1.5 text-sm capitalize', marketingView === view ? 'bg-[#2c2e2c] text-white' : 'text-white/55')}>{view}</button>
             ))}
+          </div>
           </div>
         )}
         {mode === 'marketing' && marketingView === 'history' ? (
           <DashPanel>
             <TableFrame>
+            {history.length === 0 ? (
+              <>
+                <div className="lg:hidden"><GridHeader cols="grid-cols-4" items={['#', 'Customer', 'Total', 'Status']} /></div>
+                <div className="hidden lg:block"><GridHeader cols="grid-cols-[.65fr_.9fr_1.35fr_1fr_.65fr_1fr]" items={['channel', 'audience', 'message', 'sent', 'status', 'action']} /></div>
+                <EmptyArtwork icon={DASH_ICONS.store} text={activeStore ? 'Sent campaigns and transactional messages will appear here.' : 'Select or create a store first.'} action={!activeStore && onCreateStore ? <CreateStoreButton onClick={onCreateStore} /> : undefined} />
+              </>
+            ) : (
+              <>
+            <div className="overflow-x-auto">
+            <div className="min-w-[720px]">
             <GridHeader cols="grid-cols-[.65fr_.9fr_1.35fr_1fr_.65fr_1fr]" items={['channel', 'audience', 'message', 'sent', 'status', 'action']} />
-            {history.length === 0 ? <EmptyArtwork icon={DASH_ICONS.store} text={activeStore ? 'Sent campaigns and transactional messages will appear here.' : 'Select or create a store first.'} /> : (
               <div className="divide-y divide-border">
                 {history.map((item) => (
                   <div key={item.id} className="grid grid-cols-[.65fr_.9fr_1.35fr_1fr_.65fr_1fr] gap-3 px-5 py-4 text-sm">
@@ -9013,6 +9164,9 @@ function CustomersTab({ activeStore, mode }: { activeStore: StoreData | null; mo
                   </div>
                 ))}
               </div>
+            </div>
+            </div>
+              </>
             )}
             </TableFrame>
             <PaginationControls page={historyPage} total={historyTotal} pageSize={historyPageSize} onPage={setHistoryPage} />
@@ -9020,7 +9174,7 @@ function CustomersTab({ activeStore, mode }: { activeStore: StoreData | null; mo
         ) : mode === 'marketing' && marketingView === 'templates' ? (
           <DashPanel>
             {templates.length === 0 ? (
-              <EmptyArtwork size="page" icon={DASH_ICONS.booklet} text="Saved templates will appear here" />
+              <EmptyArtwork size="page" icon="/assets/brand/mark.png" text="Saved templates will appear here" />
             ) : (
             <div className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-3">
             {templates.map((template) => (
@@ -9042,7 +9196,7 @@ function CustomersTab({ activeStore, mode }: { activeStore: StoreData | null; mo
           <TableFrame>
           <GridHeader cols={mode === 'marketing' ? "grid-cols-[.25fr_1.35fr_.7fr_.7fr_.8fr_1fr]" : "grid-cols-[1.4fr_.7fr_.7fr_.8fr_1fr]"} items={mode === 'marketing' ? ['', 'customer', 'spent', 'orders', 'last bought', 'contact'] : ['customer', 'spent', 'orders', 'last bought', 'contact']} />
           {loading ? <EmptyRows text="Loading customers…" /> : customers.length === 0 ? (
-            <EmptyArtwork icon={DASH_ICONS.store} text={activeStore ? 'Checkout customers will appear here after their first order.' : 'Select or create a store first.'} />
+            <EmptyArtwork icon={DASH_ICONS.store} text={activeStore ? 'Checkout customers will appear here after their first order.' : 'Select or create a store first.'} action={!activeStore && onCreateStore ? <CreateStoreButton onClick={onCreateStore} /> : undefined} />
           ) : (
             <div className="divide-y divide-border">
               {customers.map((customer) => (
@@ -9166,7 +9320,7 @@ function AnalyticsTab({ activeStore }: { activeStore: StoreData | null }) {
     <div className="flex-1 overflow-y-auto">
       <div className="mx-auto max-w-6xl px-4 py-5 sm:px-5">
         <PageHeader title="Analytics" subtitle="Revenue, customer, catalog, and conversion signals." />
-        <div className="mt-4 grid gap-2.5 md:grid-cols-4">
+        <div className="mt-4 grid grid-cols-2 gap-2.5 lg:grid-cols-4">
           <MetricCard label="paid revenue" value={money(revenue)} />
           <MetricCard label="paid orders" value={String(paid.length)} />
           <MetricCard label="store visits" value="0" />
@@ -9293,7 +9447,8 @@ const SETTINGS_NAV: { id: SettingsSection; label: string; icon: typeof Settings 
   { id: 'help', label: 'Help', icon: HelpCircle },
 ]
 
-function sectionForMode(mode: 'account' | 'billing' | 'domains' | 'help' | 'agent' | 'advanced' | 'site-analytics'): SettingsSection {
+function sectionForMode(mode: 'account' | 'billing' | 'domains' | 'help' | 'agent' | 'advanced' | 'site-analytics' | 'settings'): SettingsSection {
+  if (mode === 'settings') return 'general'
   if (mode === 'site-analytics') return 'analytics'
   if (mode === 'billing') return 'billing'
   if (mode === 'domains') return 'domain'
@@ -9310,19 +9465,25 @@ function currentDevice() {
   return { os, browser }
 }
 
+function sessionDeviceParts(userAgent: string | null) {
+  const os = !userAgent ? 'Unknown device'
+    : /Windows/i.test(userAgent) ? 'Windows PC'
+      : /Mac OS/i.test(userAgent) ? 'Mac'
+        : /Android/i.test(userAgent) ? 'Android'
+          : /iPhone|iPad/i.test(userAgent) ? 'iPhone'
+            : /Linux/i.test(userAgent) ? 'Linux'
+              : 'Unknown device'
+  const browser = !userAgent ? 'Browser'
+    : /Edg\//i.test(userAgent) ? 'Edge'
+      : /Chrome\//i.test(userAgent) ? 'Chrome'
+        : /Safari\//i.test(userAgent) ? 'Safari'
+          : /Firefox\//i.test(userAgent) ? 'Firefox'
+            : 'Browser'
+  return { os, browser, mobile: /Android|iPhone|iPad/i.test(userAgent ?? '') }
+}
+
 function sessionDeviceLabel(userAgent: string | null) {
-  if (!userAgent) return 'Unknown device'
-  const os = /Windows/i.test(userAgent) ? 'Windows PC'
-    : /Mac OS/i.test(userAgent) ? 'Mac'
-      : /Android/i.test(userAgent) ? 'Android'
-        : /iPhone|iPad/i.test(userAgent) ? 'iPhone'
-          : /Linux/i.test(userAgent) ? 'Linux'
-            : 'Unknown device'
-  const browser = /Edg\//i.test(userAgent) ? 'Edge'
-    : /Chrome\//i.test(userAgent) ? 'Chrome'
-      : /Safari\//i.test(userAgent) ? 'Safari'
-        : /Firefox\//i.test(userAgent) ? 'Firefox'
-          : 'Browser'
+  const { os, browser } = sessionDeviceParts(userAgent)
   return `${os} · ${browser}`
 }
 
@@ -9444,7 +9605,7 @@ function SettingsChoice({ options, value, onChange }: { options: string[]; value
 function SettingsRow({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
   const language = useDashboardLanguage()
   return (
-    <div className="flex items-center justify-between gap-8 border-b border-white/[0.08] py-3.5">
+    <div className="flex items-center justify-between gap-4 border-b border-white/[0.08] py-3.5 lg:gap-8">
       <div className="min-w-0">
         <div className="text-[13.5px] leading-tight text-white">{translateDashboardText(label, language)}</div>
         {hint && <p className="mt-1 max-w-md text-[12px] leading-snug text-white/40">{translateDashboardText(hint, language)}</p>}
@@ -9628,7 +9789,7 @@ function SiteAnalyticsSettings({ store }: { store: StoreData | null }) {
 }
 
 function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantProfile, coreSettingsApi, onStoreUpdated, onProfileUpdated, onPreferencesUpdated, onUpgradePro, sessions, sessionsLoading, onSessionsUpdated, onClose }: {
-  mode: 'account' | 'billing' | 'domains' | 'help' | 'agent' | 'advanced' | 'site-analytics'
+  mode: 'account' | 'billing' | 'domains' | 'help' | 'agent' | 'advanced' | 'site-analytics' | 'settings'
   activeStore: StoreData | null
   user: { id?: string; email: string; name: string; joinedAt?: string; plan?: 'free' | 'premium'; preferences?: Record<string, unknown> } | null
   stores: StoreData[]
@@ -9661,6 +9822,9 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
   const [editDomainOpen, setEditDomainOpen] = useState(false)
   const [settingsQuery, setSettingsQuery] = useState('')
   const [settingsSection, setSettingsSection] = useState<SettingsSection>(sectionForMode(mode))
+  const [mobileMenu, setMobileMenu] = useState(mode === 'settings')
+  const [connectorQuery, setConnectorQuery] = useState('')
+  const settingsBodyRef = useRef<HTMLDivElement>(null)
   const [fullName, setFullName] = useState(user?.name ?? '')
   const [workLabel, setWorkLabel] = useState('Other')
   const [privacyOpen, setPrivacyOpen] = useState<'protect' | 'use' | null>(null)
@@ -9719,7 +9883,13 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
     ? { maxStores: 3, maxProductsPerStore: 100 }
     : { maxStores: 1, maxProductsPerStore: 50 }
   const payoutOptions = payout.method === 'bank' ? GHANA_BANKS : GHANA_TELCOS
-  useEffect(() => { setSettingsSection(sectionForMode(mode)) }, [mode])
+  useEffect(() => {
+    setSettingsSection(sectionForMode(mode))
+    setMobileMenu(mode === 'settings')
+  }, [mode])
+  useEffect(() => {
+    settingsBodyRef.current?.scrollTo({ top: 0 })
+  }, [settingsSection, mobileMenu])
   useEffect(() => { setFullName(user?.name ?? '') }, [user?.name])
   useEffect(() => {
     setDisabledConnectorKeys(activeStore?.preferences?.disabledConnectors ?? [])
@@ -9882,12 +10052,16 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
     toast.success('Subdomain updated')
   }
 
-  const fieldClass = 'h-9 w-full rounded-lg border border-white/10 bg-[#1a1a1a] px-3 text-[13px] text-white caret-white outline-none placeholder:text-white/35 focus:ring-1 focus:ring-[#1f8f4a] disabled:text-white disabled:opacity-100'
-  const dangerActionButtonClass = 'inline-flex h-8 flex-shrink-0 items-center justify-center rounded-lg bg-[#dc2626] px-3 text-[13px] font-medium text-white transition-colors hover:bg-[#b91c1c] disabled:cursor-not-allowed disabled:opacity-60'
+  const fieldClass = 'h-11 w-full rounded-lg border border-white/10 bg-[#141414] px-3 text-[14px] text-white caret-white outline-none placeholder:text-white/35 focus:ring-1 focus:ring-[#1f8f4a] disabled:text-white disabled:opacity-100 lg:h-9 lg:text-[13px]'
+  const dangerActionButtonClass = 'inline-flex h-10 flex-shrink-0 items-center justify-center rounded-lg bg-[#dc2626] px-4 text-[13px] font-medium text-white transition-colors hover:bg-[#b91c1c] disabled:cursor-not-allowed disabled:opacity-60 lg:h-8 lg:px-3'
   const device = currentDevice()
   const connectors = storeConnectors(activeStore)
   const orgId = user?.id || ''
+  const mobileSectionIds = ['general', 'account', 'billing', 'workflow', 'domain', 'privacy', 'danger']
   const visibleNav = SETTINGS_NAV.filter((item) => tx(item.label).toLowerCase().includes(settingsQuery.trim().toLowerCase()))
+  const menuNav = visibleNav.filter((item) => mobileSectionIds.includes(item.id))
+  const sectionTitle = SETTINGS_NAV.find((item) => item.id === settingsSection)?.label ?? 'Settings'
+  const shownConnectors = connectors.filter((connector) => connector.name.toLowerCase().includes(connectorQuery.trim().toLowerCase()))
   const persistDashboardPreferences = async (patch: DashboardPreferences) => {
     const key = dashboardPreferencesKey(user?.id)
     let local: DashboardPreferences
@@ -9987,26 +10161,40 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
   }
 
   return (
-    <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/55 p-3 sm:p-6" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose?.() }} onKeyDown={(event) => { if (event.key === 'Escape') onClose?.() }} role="presentation">
-      <div role="dialog" aria-modal="true" aria-label="Settings" className="settings-dialog flex h-[min(720px,calc(100dvh-2rem))] w-full max-w-[980px] overflow-hidden rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.45)]">
-      <aside className="flex w-[228px] shrink-0 flex-col bg-black px-3 pb-3 pt-3 text-white">
-        <label className="relative mb-3 block">
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/35" />
-          <input value={settingsQuery} onChange={(event) => setSettingsQuery(event.target.value)} placeholder={tx('Search')} className="h-8 w-full rounded-lg border border-white/10 bg-white/[0.06] pl-8 pr-2 text-[13px] outline-none placeholder:text-white/35 focus:ring-1 focus:ring-white/20" />
+    <div className="fixed inset-0 z-[80] flex bg-black/70 lg:items-center lg:justify-center lg:bg-black/55 lg:p-6" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose?.() }} onKeyDown={(event) => { if (event.key === 'Escape') onClose?.() }} role="presentation">
+      <div role="dialog" aria-modal="true" aria-label="Settings" className="settings-dialog flex h-dvh w-full flex-col overflow-hidden bg-[#1c1c1c] shadow-[0_24px_80px_rgba(0,0,0,0.45)] lg:h-[min(720px,calc(100dvh-2rem))] lg:max-w-[980px] lg:flex-row lg:rounded-2xl">
+      <aside className={cn('flex min-h-0 w-full flex-1 flex-col bg-[#1c1c1c] px-5 pb-8 pt-5 text-white lg:w-[228px] lg:flex-none lg:bg-black lg:px-3 lg:pb-3 lg:pt-3', !mobileMenu && 'hidden lg:flex')}>
+        <div className="mb-5 flex items-center justify-between lg:hidden">
+          <h2 className="text-[1.7rem] font-semibold tracking-[-0.03em]">{tx('Settings')}</h2>
+          <button type="button" onClick={() => onClose?.()} aria-label={tx('Close settings')} className="grid h-11 w-11 place-items-center rounded-full border border-white/15 text-white/80">
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+        <label className="relative mb-5 block lg:mb-3">
+          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-white/35 lg:left-2.5 lg:h-3.5 lg:w-3.5" />
+          <input value={settingsQuery} onChange={(event) => setSettingsQuery(event.target.value)} placeholder={tx('Search')} className="h-11 w-full rounded-full border border-white/10 bg-white/[0.06] pl-10 pr-3 text-[14px] outline-none placeholder:text-white/35 focus:ring-1 focus:ring-white/20 lg:h-8 lg:rounded-lg lg:pl-8 lg:text-[13px]" />
         </label>
-        <p className="px-2.5 pb-1.5 text-[12px] text-white/40">{tx('Settings')}</p>
-        <div className="space-y-0.5">
+        <p className="hidden px-2.5 pb-1.5 text-[12px] text-white/40 lg:block">{tx('Settings')}</p>
+        <div className="min-h-0 flex-1 overflow-y-auto lg:space-y-0.5">
           {visibleNav.map((item) => (
-            <button key={item.id} type="button" onClick={() => setSettingsSection(item.id)} className={cn('flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] text-white/70 hover:bg-white/[0.05] hover:text-white', settingsSection === item.id && 'bg-[#3a3a38] text-white')}>
-              <item.icon className="h-3.5 w-3.5 shrink-0" />
-              {tx(item.label)}
+            <button key={item.id} type="button" onClick={() => { setSettingsSection(item.id); setMobileMenu(false) }} className={cn('flex w-full items-center gap-3 border-b border-white/[0.06] py-3.5 text-left text-[15px] text-white/80 lg:h-8 lg:gap-2.5 lg:rounded-lg lg:border-0 lg:px-2.5 lg:py-0 lg:text-[13px] lg:text-white/70 lg:hover:bg-white/[0.05] lg:hover:text-white', !mobileSectionIds.includes(item.id) && 'hidden lg:flex', settingsSection === item.id && 'lg:bg-[#3a3a38] lg:text-white')}>
+              <item.icon className="h-[18px] w-[18px] shrink-0 text-white/55 lg:h-3.5 lg:w-3.5" />
+              <span className="flex-1">{tx(item.label)}</span>
+              <ChevronRight className="h-4 w-4 text-white/35 lg:hidden" />
             </button>
           ))}
-          {visibleNav.length === 0 && <p className="px-2.5 py-2 text-[12px] text-white/35">{tx('No matching setting.')}</p>}
+          {menuNav.length === 0 && <p className="px-2.5 py-2 text-[12px] text-white/35">{tx('No matching setting.')}</p>}
         </div>
       </aside>
-      <div className="relative min-w-0 flex-1 overflow-y-auto bg-[#2a2a2a] px-6 pb-8 pr-12 pt-4 text-white sm:px-8 sm:pr-14">
-        <button type="button" onClick={() => onClose?.()} aria-label={tx('Close settings')} className="absolute right-3 top-3 grid h-8 w-8 place-items-center rounded-lg text-white/55 hover:bg-white/10 hover:text-white">
+      <div ref={settingsBodyRef} className={cn('relative min-h-0 min-w-0 flex-1 overflow-y-auto bg-[#1c1c1c] px-5 pb-10 pt-4 text-white lg:bg-[#2a2a2a] lg:px-8 lg:pb-8 lg:pr-14 lg:pt-4', mobileMenu && 'hidden lg:block')}>
+        <div className="sticky top-0 z-10 -mx-5 mb-5 flex items-center bg-[#1c1c1c] px-5 pb-3 lg:hidden">
+          <button type="button" onClick={() => setMobileMenu(true)} aria-label={tx('Back to settings')} className="grid h-11 w-11 place-items-center rounded-full border border-white/15 text-white/80">
+            <ChevronLeft className="h-5 w-5" />
+          </button>
+          <h2 className="flex-1 text-center text-[17px] font-semibold">{tx(sectionTitle)}</h2>
+          <span className="h-11 w-11" />
+        </div>
+        <button type="button" onClick={() => onClose?.()} aria-label={tx('Close settings')} className="absolute right-3 top-3 hidden h-8 w-8 place-items-center rounded-lg text-white/55 hover:bg-white/10 hover:text-white lg:grid">
           <X className="h-4 w-4" />
         </button>
         {settingsSection === 'general' && (
@@ -10026,13 +10214,16 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
                 <SettingsPick value={appearance.font} onChange={(font) => patchAppearance({ font })} options={['Poppins', 'Inter', 'System']} />
               </SettingsRow>
               <SettingsRow label="Transcript text size" hint="Size of the conversation transcript text.">
-                <SettingsChoice options={['Small', 'Medium', 'Large']} value={appearance.textSize} onChange={(textSize) => patchAppearance({ textSize: textSize as AppearancePrefs['textSize'] })} />
+                <span className="lg:hidden"><SettingsPick value={appearance.textSize} onChange={(textSize) => patchAppearance({ textSize: textSize as AppearancePrefs['textSize'] })} options={['Small', 'Medium', 'Large']} /></span>
+                <span className="hidden lg:inline-flex"><SettingsChoice options={['Small', 'Medium', 'Large']} value={appearance.textSize} onChange={(textSize) => patchAppearance({ textSize: textSize as AppearancePrefs['textSize'] })} /></span>
               </SettingsRow>
               <SettingsRow label="Transcript width" hint="Maximum width of the transcript and composer columns.">
-                <SettingsChoice options={['Narrow', 'Medium', 'Wide']} value={appearance.width} onChange={(width) => patchAppearance({ width: width as AppearancePrefs['width'] })} />
+                <span className="lg:hidden"><SettingsPick value={appearance.width} onChange={(width) => patchAppearance({ width: width as AppearancePrefs['width'] })} options={['Narrow', 'Medium', 'Wide']} /></span>
+                <span className="hidden lg:inline-flex"><SettingsChoice options={['Narrow', 'Medium', 'Wide']} value={appearance.width} onChange={(width) => patchAppearance({ width: width as AppearancePrefs['width'] })} /></span>
               </SettingsRow>
               <SettingsRow label="Motion" hint="Reduce animation in streaming responses and other interface elements.">
-                <SettingsChoice options={['System', 'Reduced']} value={appearance.motion} onChange={(motion) => patchAppearance({ motion: motion as AppearancePrefs['motion'] })} />
+                <span className="lg:hidden"><SettingsPick value={appearance.motion} onChange={(motion) => patchAppearance({ motion: motion as AppearancePrefs['motion'] })} options={['System', 'Reduced']} /></span>
+                <span className="hidden lg:inline-flex"><SettingsChoice options={['System', 'Reduced']} value={appearance.motion} onChange={(motion) => patchAppearance({ motion: motion as AppearancePrefs['motion'] })} /></span>
               </SettingsRow>
             </div>
             <h3 className="mb-1 mt-8 text-[15px] font-semibold">{tx('Style')}</h3>
@@ -10059,16 +10250,16 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
         {settingsSection === 'account' && (
           <div className="max-w-3xl">
             <h2 className="text-[17px] font-semibold tracking-[-0.02em]">{tx('Profile')}</h2>
-            <div className="mt-3 flex items-center justify-between gap-6 border-b border-white/10 py-3 text-[13px]">
+            <div className="mt-3 flex items-center justify-between gap-4 border-b border-white/10 py-3 text-[14px] lg:text-[13px]">
               <span className="shrink-0">{tx('Full name')}</span>
-              <input value={fullName} onChange={(event) => setFullName(event.target.value)} onBlur={() => void saveDisplayName()} className="h-8 w-[220px] rounded-lg border border-white/10 bg-[#1c1c1c] px-3 text-left text-[13px] text-white outline-none focus:ring-1 focus:ring-[#1f8f4a]" />
+              <input value={fullName} onChange={(event) => setFullName(event.target.value)} onBlur={() => void saveDisplayName()} className="h-10 w-[min(220px,58%)] rounded-lg border border-white/10 bg-[#141414] px-3 text-right text-[14px] text-white outline-none focus:ring-1 focus:ring-[#1f8f4a] lg:h-8 lg:text-left lg:text-[13px]" />
             </div>
-            <div className="flex items-center justify-between gap-6 border-b border-white/10 py-3 text-[13px]">
+            <div className="flex items-center justify-between gap-4 border-b border-white/10 py-3 text-[14px] lg:text-[13px]">
               <span>{tx('What best describes your work?')}</span>
               <SettingsPick value={workLabel} onChange={(value) => { setWorkLabel(value); void persistDashboardPreferences({ workLabel: value }) }} options={['Founder', 'Store operator', 'Marketer', 'Developer', 'Other']} />
             </div>
             <h3 className="pb-1 pt-5 text-[14px] font-semibold">{tx('Account')}</h3>
-            <div className="flex items-center justify-between gap-4 border-b border-white/10 py-3 text-[13px]">
+            <div className="flex items-center justify-between gap-4 border-b border-white/10 py-3.5 text-[14px] lg:text-[13px]">
               <span>{tx('Log out of all devices')}</span>
               <button type="button" onClick={() => {
                 if (!window.confirm('Log out all active sessions? You will need to sign in again.')) return
@@ -10077,9 +10268,13 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
                   clearAuth()
                   router.push('/auth')
                 })
-              }} className="h-8 rounded-lg bg-[#1f8f4a] px-3 text-[13px] text-white hover:bg-[#187a3e]">{tx('Log out')}</button>
+              }} className="h-9 rounded-lg bg-[#1f8f4a] px-4 text-[13px] text-white hover:bg-[#187a3e]">{tx('Log out')}</button>
             </div>
-            <div className="flex items-center justify-between gap-4 border-b border-white/10 py-3 text-[13px]">
+            <div className="flex items-center justify-between gap-4 border-b border-white/10 py-3.5 text-[14px] lg:hidden">
+              <span>{tx('Delete your account')}</span>
+              <button type="button" onClick={() => void deleteAccount()} disabled={deletingAccount} className="h-9 rounded-lg bg-[#dc2626] px-4 text-[13px] text-white hover:bg-[#b91c1c] disabled:opacity-60">{tx(deletingAccount ? 'Deleting…' : 'Delete')}</button>
+            </div>
+            <div className="hidden items-center justify-between gap-4 border-b border-white/10 py-3 text-[13px] lg:flex">
               <span>{tx('Organization ID')}</span>
               <button type="button" onClick={() => { if (!orgId) return; void navigator.clipboard.writeText(orgId); toast.success('Organization ID copied') }} className="inline-flex items-center gap-2 font-mono text-[12px] text-white/70">
                 {orgId || tx('Not available')}
@@ -10094,11 +10289,26 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
                 </div>
                 <span className="text-[12px] text-white/45">{sessionsLoading ? tx('Loading…') : `${sessions.length} ${tx(sessions.length === 1 ? 'session' : 'sessions')}`}</span>
               </div>
-              <div className="grid grid-cols-[1.3fr_.8fr_.7fr_.7fr] gap-3 border-y border-white/10 bg-black/20 px-4 py-2 text-[12px] text-white/45">
+              <div className="hidden grid-cols-[1.3fr_.8fr_.7fr_.7fr] gap-3 border-y border-white/10 bg-black/20 px-4 py-2 text-[12px] text-white/45 lg:grid">
                 <span>{tx('Device')}</span><span>{tx('Location')}</span><span>{tx('Created')}</span><span>{tx('Updated')}</span>
               </div>
-              {sessionsLoading ? <p className="px-4 py-3 text-[12px] text-white/45">{tx('Loading sessions…')}</p> : sessions.map((session) => (
-                <div key={session.id} className="grid grid-cols-[1.3fr_.8fr_.7fr_.7fr] items-center gap-3 border-b border-white/5 px-4 py-3 text-[12px] last:border-0">
+              <div className="border-y border-white/10 px-4 py-2 text-[13px] text-white/45 lg:hidden">{tx('Device')}</div>
+              {sessionsLoading ? <p className="px-4 py-3 text-[12px] text-white/45">{tx('Loading sessions…')}</p> : sessions.map((session) => {
+                const parts = sessionDeviceParts(session.userAgent)
+                const DeviceIcon = parts.mobile ? Smartphone : /Mac/i.test(parts.os) ? Laptop : Monitor
+                return (
+                <div key={session.id} className="border-b border-white/5 last:border-0">
+                <div className="flex items-center gap-3 px-4 py-3 lg:hidden">
+                  <span className="grid h-10 w-10 place-items-center rounded-xl bg-[#14532d] text-[#86efac]"><DeviceIcon className="h-4 w-4" /></span>
+                  <span className="min-w-0">
+                    <span className="flex items-center gap-2 text-[14px] font-medium">
+                      {session.current && !session.userAgent ? device.os : parts.os}
+                      {session.current && <span className="rounded-md bg-[#14532d] px-1.5 py-0.5 text-[11px] font-medium text-[#86efac]">{tx('This device')}</span>}
+                    </span>
+                    <span className="mt-0.5 block text-[13px] text-white/45">{session.current && !session.userAgent ? device.browser : parts.browser}</span>
+                  </span>
+                </div>
+                <div className="hidden grid-cols-[1.3fr_.8fr_.7fr_.7fr] items-center gap-3 px-4 py-3 text-[12px] lg:grid">
                   <div className="flex items-center gap-2.5">
                     <span className="grid h-8 w-8 place-items-center rounded-lg bg-[#14532d] text-[#86efac]"><Laptop className="h-4 w-4" /></span>
                     <span className="min-w-0">
@@ -10124,7 +10334,8 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
                   <span className="text-white/70">{new Date(session.createdAt).toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })}</span>
                   <span className="text-white/70">{new Date(session.updatedAt).toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })}</span>
                 </div>
-              ))}
+                </div>
+              )})}
               {!sessionsLoading && sessions.length === 0 && <p className="px-4 py-3 text-[12px] text-white/45">{tx('No active sessions are available.')}</p>}
               <div className="flex items-center justify-between border-t border-white/10 px-4 py-2 text-[11px] text-white/35">
                 <span>{tx('Session details are cached at sign-in.')}</span>
@@ -10136,7 +10347,7 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
 
         {settingsSection === 'workflow' && (
           <div className="max-w-3xl">
-            <h2 className="text-[17px] font-semibold tracking-[-0.02em]">{tx('Notification')}</h2>
+            <h2 className="hidden text-[17px] font-semibold tracking-[-0.02em] lg:block">{tx('Notification')}</h2>
             <div className="mt-3 flex items-center justify-between gap-4 border-b border-white/10 py-3">
               <div>
                 <div className="text-[13px]">{tx('Enable Notification')}</div>
@@ -10155,15 +10366,21 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
                 })()
               }} />
             </div>
-            <h3 className="pb-2 pt-5 text-[14px] font-semibold">{tx('Connectors')}</h3>
+            <h3 className="pb-2 pt-5 text-[15px] font-semibold">{tx('Connectors')}</h3>
             <section aria-label="Connectors" className="mb-1 overflow-hidden rounded-xl border border-white/10">
-              <div className="grid grid-cols-[1.3fr_.8fr_.7fr] gap-3 bg-black/20 px-4 py-2 text-[12px] text-white/45">
-                <span>{tx('Connector')}</span><span>{tx('Type')}</span><span>{tx('Status')}</span>
+              <div className="flex items-center gap-2 border-b border-white/10 px-3 py-3">
+                <label className="relative min-w-0 flex-1">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/35" />
+                  <input value={connectorQuery} onChange={(event) => setConnectorQuery(event.target.value)} placeholder={tx('Search')} className="h-9 w-full rounded-lg border border-white/10 bg-[#141414] pl-8 pr-2 text-[13px] outline-none placeholder:text-white/35" />
+                </label>
               </div>
-              {connectors.map((connector) => {
+              <div className="grid grid-cols-[1fr_auto] gap-3 bg-black/20 px-4 py-2 text-[12px] text-white/45 lg:grid-cols-[1.3fr_.8fr_.7fr]">
+                <span>{tx('Connector')}</span><span className="hidden lg:block">{tx('Type')}</span><span>{tx('Status')}</span>
+              </div>
+              {shownConnectors.map((connector) => {
                 const enabled = !disabledConnectorKeys.includes(connector.id)
                 return (
-                  <div key={connector.id} className="grid grid-cols-[1.3fr_.8fr_.7fr] items-center gap-3 border-t border-white/5 px-4 py-3 text-[12px]">
+                  <div key={connector.id} className="grid grid-cols-[1fr_auto] items-center gap-3 border-t border-white/5 px-4 py-3 text-[13px] lg:grid-cols-[1.3fr_.8fr_.7fr] lg:text-[12px]">
                     <span className="flex min-w-0 items-center gap-2.5">
                       <ConnectorLogo name={connector.name} />
                       <span className="min-w-0">
@@ -10171,7 +10388,7 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
                         {connector.scope && <span className="block truncate text-[10px] text-white/35">{connector.scope}</span>}
                       </span>
                     </span>
-                    <span className="text-white/50">{connector.type}</span>
+                    <span className="hidden text-white/50 lg:block">{connector.type}</span>
                     <span className="flex items-center justify-between gap-2">
                       <span className={enabled ? 'text-emerald-300' : 'text-white/45'}>{tx(enabled ? 'Connected' : 'Off')}</span>
                       <SettingsSwitch
@@ -10184,7 +10401,7 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
                   </div>
                 )
               })}
-              {connectors.length === 0 && (
+              {shownConnectors.length === 0 && (
                 <p className="px-4 py-4 text-[12px] text-white/45">
                   {tx(activeStore ? 'Integrated services for this store will appear here.' : 'Select a store to view its connectors.')}
                 </p>
@@ -10194,7 +10411,7 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
             {!activeStore && <p className="mb-3 rounded-xl border border-amber-300/15 bg-amber-200/5 p-3 text-[12px] leading-relaxed text-amber-100/70">{tx('No active store is required. Save these details as a browser draft, then apply them when you create or select a store. Payout account details are not saved until a store is selected.')}</p>}
             <section className="rounded-xl border border-white/10 p-4">
               <h4 className="text-[14px] font-semibold">{tx('Workspace Details')}</h4>
-              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              <div className="mt-3 grid gap-3 lg:grid-cols-2">
                 <label className="grid gap-1 text-[13px] text-white">{tx('Store name')}
                   <input value={name} onChange={(event) => setName(event.target.value)} placeholder={tx('Store name')} className={fieldClass} style={{ color: '#fff', WebkitTextFillColor: '#fff' }} />
                 </label>
@@ -10229,12 +10446,12 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
                   <input value={payout.account} onChange={(event) => setPayout((current) => ({ ...current, account: event.target.value }))} inputMode="numeric" placeholder={tx(payout.method === 'bank' ? 'Account number' : 'MoMo number')} className={fieldClass} style={{ color: '#fff', WebkitTextFillColor: '#fff' }} />
                   <span className={`text-right text-[11px] ${payoutError ? 'text-red-400' : 'text-[#3ddc84]'}`}>{payoutError || (payout.accountName ? `${tx('Verified')} ${payout.accountName}` : tx('Verify on save'))}</span>
                 </label>
-                <label className="grid gap-1 text-[13px] text-white sm:col-span-2">{tx('Target audience')}
+                <label className="grid gap-1 text-[13px] text-white lg:col-span-2">{tx('Target audience')}
                   <textarea value={targetAudience} onChange={(event) => setTargetAudience(event.target.value)} rows={3} placeholder={tx('Who you sell to')} className={`${fieldClass} h-auto py-2`} style={{ color: '#fff', WebkitTextFillColor: '#fff' }} />
                 </label>
               </div>
               <p className="mt-3 text-[12px] text-white/40">{tx('Changing payout details will require phone OTP verification before disbursement.')}</p>
-              <button type="button" onClick={() => void saveAccount()} disabled={saving} className="mt-3 h-8 rounded-lg bg-[#1f8f4a] px-3 text-[13px] text-white hover:bg-[#187a3e] disabled:opacity-50">{tx(saving ? 'Saving...' : 'Save')}</button>
+              <button type="button" onClick={() => void saveAccount()} disabled={saving} className="mt-4 h-11 w-full rounded-xl bg-[#1f8f4a] text-[14px] text-white hover:bg-[#187a3e] disabled:opacity-50 lg:h-8 lg:w-auto lg:rounded-lg lg:px-3 lg:text-[13px]">{tx(saving ? 'Saving...' : 'Save')}</button>
             </section>
           </div>
         )}
@@ -10251,7 +10468,7 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
 
         {settingsSection === 'privacy' && (
           <div className="max-w-3xl">
-            <h2 className="border-b border-white/10 pb-3 text-[17px] font-semibold tracking-[-0.02em]">{tx('Privacy')}</h2>
+            <h2 className="hidden border-b border-white/10 pb-3 text-[17px] font-semibold tracking-[-0.02em] lg:block">{tx('Privacy')}</h2>
             {([
               ['protect', 'How we protect your data', [
                 'Passwords are stored as hashes. Sign-in uses a one-time code sent to your inbox, and payout details stay on the merchant account that owns the store.',
@@ -10304,11 +10521,11 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
 
         {settingsSection === 'danger' && (
           <div className="max-w-3xl">
-            <h2 className="border-b border-white/10 pb-3 text-[17px] font-semibold tracking-[-0.02em]">{tx('Danger zone')}</h2>
-            <div className="flex items-center justify-between gap-6 py-3">
+            <h2 className="hidden border-b border-white/10 pb-3 text-[17px] font-semibold tracking-[-0.02em] lg:block">{tx('Danger zone')}</h2>
+            <div className="flex flex-col items-start gap-3 border-b border-white/10 py-3 lg:flex-row lg:items-center lg:justify-between lg:gap-6">
               <div className="min-w-0">
-                <div className="text-[13px]">{tx('Reset Everything')}</div>
-                <p className="text-[12px] text-white/40">{tx('Resets dashboard preferences for your account. Stores, orders, Core permissions, and your account stay in place.')}</p>
+                <div className="text-[15px] lg:text-[13px]">{tx('Reset Everything')}</div>
+                <p className="mt-1 max-w-md text-[13px] leading-relaxed text-white/45 lg:text-[12px]">{tx('Resets dashboard preferences for your account. Stores, orders, Core permissions, and your account stay in place.')}</p>
               </div>
               <button type="button" onClick={() => {
                 if (!window.confirm('Reset settings saved for your account? Stores and orders will stay.')) return
@@ -10321,7 +10538,7 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
                 })
               }} className={dangerActionButtonClass}>{tx('Reset')}</button>
             </div>
-            <div className="mt-2 flex items-center justify-between gap-6 border-t border-white/10 pt-4">
+            <div className="mt-2 hidden items-center justify-between gap-6 border-t border-white/10 pt-4 lg:flex">
               <div className="min-w-0">
                 <div className="text-[13px]">{tx('Delete your account')}</div>
                 <p className="text-[12px] text-white/40">{tx('Deletes your account and signs out all devices. Your stores and orders are retained.')}</p>
@@ -10335,12 +10552,12 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
 
         {settingsSection === 'billing' && (
           <div className="max-w-3xl">
-            <div className="flex items-start justify-between gap-4">
+            <div className="flex flex-col items-start gap-3 lg:flex-row lg:items-start lg:justify-between lg:gap-4">
               <div className="min-w-0">
                 <h2 className="text-[17px] font-semibold tracking-[-0.02em]">{tx('Billing')}</h2>
-                <p className="mt-1 text-[13px] text-white/45">{tx('Plan, credits, and billing controls for your Seltra workspace.')}</p>
+                <p className="mt-1 text-[14px] text-white/55 lg:text-[13px] lg:text-white/45">{tx('Plan, credits, and billing controls for your Seltra workspace.')}</p>
               </div>
-              {plan !== 'premium' && <button type="button" onClick={onUpgradePro} className="h-8 shrink-0 rounded-lg bg-[#148754] px-3 text-[13px] font-medium text-white hover:bg-[#117a49]">{tx('Upgrade to Pro')}</button>}
+              {plan !== 'premium' && <button type="button" onClick={onUpgradePro} className="h-10 shrink-0 rounded-lg bg-[#1f8f4a] px-4 text-[14px] font-medium text-white hover:bg-[#187a3e] lg:h-8 lg:px-3 lg:text-[13px]">{tx('Upgrade to Pro')}</button>}
             </div>
             <section className="settings-billing-panel mt-4 rounded-xl border border-white/10 bg-[#181918] p-4 sm:p-5">
               <div className="flex flex-wrap items-start justify-between gap-3">
@@ -10352,22 +10569,22 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
               <div className="mt-3 inline-flex rounded-full border border-[#1f8f4a]/40 bg-[#14532d]/30 px-2.5 py-1 text-[12px] font-medium text-[#86efac]">
                 {credits ? `${credits.limit.toLocaleString()} ${tx('credits / day')}` : tx('Credit allowance unavailable')}
               </div>
-              <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+              <div className="mt-4 grid grid-cols-2 gap-2.5 lg:grid-cols-3">
                 {([
                   ['Used', credits ? credits.used.toLocaleString() : '—'],
                   ['Limit', credits ? credits.limit.toLocaleString() : '—'],
                   ['Resets', credits ? new Date(credits.resetsAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '—'],
                 ] as const).map(([label, value]) => (
-                  <div key={label} className="settings-billing-card rounded-lg border border-white/10 bg-[#202120] px-3.5 py-3">
+                  <div key={label} className={cn('settings-billing-card rounded-lg border border-white/10 bg-[#202120] px-3.5 py-3', label === 'Resets' && 'col-span-2 lg:col-span-1')}>
                     <div className="text-[10px] font-medium uppercase tracking-[0.06em] text-white/40">{tx(label)}</div>
                     <div className="mt-2 text-[15px] font-semibold leading-none text-white">{value}</div>
                   </div>
                 ))}
               </div>
-              <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <div className="mt-3 grid grid-cols-2 gap-2.5">
                 {([
                   { name: 'Free Plan', price: '$0', current: plan === 'free' },
-                  { name: 'Premium Plan', price: '$15', current: plan === 'premium' },
+                  { name: 'Pro Plan', price: '$15', current: plan === 'premium' },
                 ] as const).map((tier) => (
                   <div key={tier.name} className={cn('settings-billing-card min-h-[82px] rounded-lg border bg-[#202120] px-3.5 py-3', tier.current ? 'settings-billing-card-current border-[#30A66F]' : 'border-white/10')}>
                     <div className="flex items-start justify-between gap-2">
@@ -10378,10 +10595,10 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
                   </div>
                 ))}
               </div>
-              <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <div className="mt-3 grid grid-cols-2 gap-2.5">
                 {([
                   ['Stores used', `${stores.length}/${planCaps.maxStores}`],
-                  ['Products per plan', String(planCaps.maxProductsPerStore)],
+                  ['Products per store', String(planCaps.maxProductsPerStore)],
                 ] as const).map(([label, value]) => (
                   <div key={label} className="settings-billing-card rounded-lg border border-white/10 bg-[#202120] px-3.5 py-3">
                     <div className="text-[10px] font-medium uppercase tracking-[0.06em] text-white/40">{tx(label)}</div>
@@ -10395,7 +10612,7 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
 
         {settingsSection === 'domain' && (
           <div className="settings-domain rounded-2xl border border-white/10 bg-[#181918] p-4 sm:p-5">
-            <h2 className="mb-4 text-[17px] font-semibold tracking-[-0.02em]">{tx('Domain')}</h2>
+            <h2 className="mb-4 hidden text-[17px] font-semibold tracking-[-0.02em] lg:block">{tx('Domain')}</h2>
             <section className="settings-domain-panel border-b border-white/10 pb-4">
               <h3 className="text-sm font-semibold">{tx('Your Seltra subdomain')}</h3>
               <p className="mt-1 text-sm text-muted-foreground">{tx('Every store gets a free, permanent subdomain the moment it launches.')}</p>
@@ -10436,24 +10653,24 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
                   </div>
                 </div>
               ) : (
-                <div className="settings-domain-empty mt-4 grid min-h-[88px] place-items-center rounded-lg border border-dashed border-border bg-[#101111] p-4 text-center text-sm text-muted-foreground">
-                  <div className="flex items-center gap-3">
-                    <img src={DASH_ICONS.store} alt="" className="h-8 w-8 flex-shrink-0 object-contain" />
-                    <span>{tx('Create a store to get your subdomain.')}</span>
+                <div className="settings-domain-empty mt-4 grid min-h-[180px] place-items-center rounded-xl border border-dashed border-white/10 bg-[#141414] p-6 text-center">
+                  <div>
+                    <img src={DASH_ICONS.store} alt="" className="mx-auto h-14 w-14 object-contain" />
+                    <p className="mt-3 max-w-[220px] text-[14px] leading-relaxed text-white/70">{tx('Create a store to get your subdomain.')}</p>
                   </div>
                 </div>
               )}
             </section>
 
             <section className="settings-domain-panel pt-4">
-              <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex flex-col items-start gap-3 lg:flex-row lg:flex-wrap lg:items-start lg:justify-between">
                 <div>
                   <h3 className="text-sm font-semibold">{tx('Custom domains')}</h3>
                   <p className="mt-1 text-sm text-muted-foreground">{tx('Buy a domain here or connect one you already own.')}</p>
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  <Button variant="outline" className="h-8 rounded-lg border border-white/10 bg-[#0d0e0e] px-3 text-white hover:bg-[#262826]" onClick={onUpgradePro}>{tx('Transfer in')}</Button>
-                  <Button className="h-8 rounded-lg bg-[#1f8f4a] px-3 text-white hover:bg-[#187a3e]" onClick={onUpgradePro}>{tx('Buy a domain')}</Button>
+                  <Button variant="outline" className="h-10 rounded-full border border-white/15 bg-transparent px-4 text-white hover:bg-white/5 lg:h-8 lg:rounded-lg" onClick={onUpgradePro}>{tx('Transfer in')}</Button>
+                  <Button variant="outline" className="h-10 rounded-full border border-white/20 bg-white/10 px-4 text-white hover:bg-white/15 lg:h-8 lg:rounded-lg lg:border-transparent lg:bg-[#1f8f4a] lg:hover:bg-[#187a3e]" onClick={onUpgradePro}>{tx('Buy a domain')}</Button>
                 </div>
               </div>
               <div className="settings-domain-empty mt-4 grid min-h-[124px] place-items-center rounded-lg border border-dashed border-border bg-[#101111] p-6 text-center">

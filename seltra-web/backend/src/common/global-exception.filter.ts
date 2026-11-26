@@ -9,6 +9,14 @@ import {
 import type { Request, Response } from 'express'
 import { logStructuredError } from './structured-logger'
 
+function isDatabaseUnavailable(exception: unknown) {
+  if (!exception || typeof exception !== 'object') return false
+  const code = 'code' in exception ? String((exception as { code?: unknown }).code ?? '') : ''
+  if (code === 'P1001' || code === 'P1000' || code === 'P1017') return true
+  const message = exception instanceof Error ? exception.message : ''
+  return /can't reach database server|database server is running at/i.test(message)
+}
+
 @Catch()
 export class GlobalExceptionFilter implements ExceptionFilter {
   private readonly logger = new Logger(GlobalExceptionFilter.name)
@@ -17,9 +25,12 @@ export class GlobalExceptionFilter implements ExceptionFilter {
     const ctx = host.switchToHttp()
     const response = ctx.getResponse<Response>()
     const request = ctx.getRequest<Request>()
-    const status = exception instanceof HttpException
-      ? exception.getStatus()
-      : HttpStatus.INTERNAL_SERVER_ERROR
+    const databaseUnavailable = isDatabaseUnavailable(exception)
+    const status = databaseUnavailable
+      ? HttpStatus.SERVICE_UNAVAILABLE
+      : exception instanceof HttpException
+        ? exception.getStatus()
+        : HttpStatus.INTERNAL_SERVER_ERROR
 
     logStructuredError('http_request_failed', {
       requestId:
@@ -51,8 +62,10 @@ export class GlobalExceptionFilter implements ExceptionFilter {
         response: exceptionResponse,
       }))
     }
-    let message: unknown = exception instanceof Error ? exception.message : String(exception)
-    if (typeof exceptionResponse === 'object' && exceptionResponse && 'message' in exceptionResponse) {
+    let message: unknown = databaseUnavailable
+      ? 'The database is unavailable. Start Postgres and try again.'
+      : exception instanceof Error ? exception.message : String(exception)
+    if (!databaseUnavailable && typeof exceptionResponse === 'object' && exceptionResponse && 'message' in exceptionResponse) {
       message = (exceptionResponse as { message: unknown }).message
     }
 
