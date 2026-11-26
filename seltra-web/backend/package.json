@@ -6,6 +6,7 @@
     "dev": "nest start --watch",
     "build": "prisma generate && nest build",
     "build:compile": "nest build",
+    "prestart": "node scripts/migrate-on-start.mjs",
     "start": "node dist/main",
     "test": "jest --runInBand",
     "db:push": "prisma db push",

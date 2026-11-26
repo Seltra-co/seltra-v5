@@ -48,7 +48,7 @@ PROJECT_DATA_STORAGE_LIMIT_BYTES=1073741824                     # set to the pla
 # optional tuning: PROJECT_DATA_POOL_SIZE, PROJECT_MAX_RECORDS, PROJECT_MAX_USERS, PROJECT_MAX_RPM,
 #                  APP_SESSION_TTL_DAYS, PROJECT_DELETE_RETENTION_DAYS, PROJECT_GUARDIAN_ENABLED
 ```
-Apply the Prisma migration `20261126000000_canonical_products_and_capabilities` with `prisma migrate deploy` (additive; backfills product slugs).
+The Prisma migration `20261126000000_canonical_products_and_capabilities` (additive; backfills product slugs) is applied automatically when the Backend starts in production (`npm prestart` -> `scripts/migrate-on-start.mjs`, a no-op when nothing is pending; `MIGRATE_ON_START=false` disables it, in which case run `prisma migrate deploy` before releasing). A failed migration stops the start so the previous release keeps serving.
 
 ### Neon Free limits that matter (from the dev account console)
 100 compute hours/project, 1 GB storage, 10 branches, 5 GB transfer. Compute suspends after 5 min idle (first request after idle is slower). The guardian watches storage; **upgrade or move heavy projects before 80%**. A dev-account example from the console: 96 MB used, 4 CU-hrs.
