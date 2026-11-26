@@ -3,3 +3,4 @@
 !Dockerfile
 !bootstrap.mjs
 !.dockerignore
+!browser_qa.mjs
