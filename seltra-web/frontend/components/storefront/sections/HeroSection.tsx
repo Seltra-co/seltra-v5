@@ -8,9 +8,14 @@ import { Button } from '@/components/ui/button'
 import type { StoreProduct } from './types'
 import { isValidImageUrl } from './utils'
 
-const container = { hidden: {}, show: { transition: { staggerChildren: 0.12, delayChildren: 0.1 } } }
-const item = { hidden: { opacity: 0, y: 20 }, show: { opacity: 1, y: 0, transition: { duration: 0.55, ease: [0.4, 0, 0.2, 1] } } }
-const imgReveal = { hidden: { opacity: 0, scale: 1.04 }, show: { opacity: 1, scale: 1, transition: { duration: 0.8, ease: [0.4, 0, 0.2, 1] } } }
+const stillPreview = typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('still')
+const container = stillPreview ? { hidden: {}, show: {} } : { hidden: {}, show: { transition: { staggerChildren: 0.12, delayChildren: 0.1 } } }
+const item = stillPreview
+  ? { hidden: { opacity: 1, y: 0 }, show: { opacity: 1, y: 0 } }
+  : { hidden: { opacity: 0, y: 20 }, show: { opacity: 1, y: 0, transition: { duration: 0.55, ease: [0.4, 0, 0.2, 1] } } }
+const imgReveal = stillPreview
+  ? { hidden: { opacity: 1, scale: 1 }, show: { opacity: 1, scale: 1 } }
+  : { hidden: { opacity: 0, scale: 1.04 }, show: { opacity: 1, scale: 1, transition: { duration: 0.8, ease: [0.4, 0, 0.2, 1] } } }
 
 function Eyebrow({ text }: { text: string }) {
   return <motion.div variants={item}><Badge variant="secondary" className="font-mono text-[0.6rem] uppercase tracking-widest px-2.5 py-1" style={{ background:'var(--store-accent-soft)', color:'var(--store-accent)', borderRadius:'var(--store-radius-full)' }}>{text}</Badge></motion.div>
