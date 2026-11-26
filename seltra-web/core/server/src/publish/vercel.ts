@@ -86,6 +86,10 @@ export class VercelPublisher {
       project: input.project.id,
       target: "production",
       gitSource: { type: "github", repoId: input.repoId, ref: "main", sha: input.sourceSha },
+      // Generated apps routinely add dependencies to package.json without a regenerated lockfile, and Vercel runs
+      // CI installs with a frozen lockfile, which turned every such publish into a BUILD_FAILED. Resolve instead
+      // of failing, for whichever package manager the saved source uses.
+      projectSettings: { installCommand: INSTALL_COMMAND },
       meta: { seltraDeploymentId: input.seltraDeploymentId, seltraTenantAppId: input.tenantAppId, seltraSourceSha: input.sourceSha },
     } });
     const deployment = parseDeployment(value);
@@ -166,6 +170,9 @@ export class VercelPublisher {
     throw vercelError("VERCEL_RATE_LIMITED", "Vercel request retry budget was exhausted.");
   }
 }
+
+export const INSTALL_COMMAND =
+  "if [ -f pnpm-lock.yaml ]; then pnpm install --no-frozen-lockfile; elif [ -f yarn.lock ]; then yarn install --no-immutable || yarn install; else npm install; fi";
 
 export class VercelApiError extends Error { constructor(readonly status: number, readonly code: string, message: string) { super(message); this.name = "VercelApiError"; } }
 function projectName(tenantAppId: string): string { return `app-${tenantAppId.toLowerCase()}`.slice(0, 52); }

@@ -473,8 +473,7 @@ export class TenantRuntimeSupervisor {
   ): void {
     if (
       runtime.workspaceKey !== claims.coreWorkspaceKey ||
-      runtime.claims.sub !== claims.sub ||
-      runtime.claims.storeSlug !== claims.storeSlug
+      runtime.claims.sub !== claims.sub
     ) {
       throw new TenantRuntimeError(
         403,
@@ -482,6 +481,10 @@ export class TenantRuntimeSupervisor {
         "Workspace identity does not match the active runtime.",
       );
     }
+    // The slug is a label the owner may rename while the runtime is alive: follow it instead of locking the
+    // owner out of their own workspace.
+    if (runtime.claims.storeSlug !== claims.storeSlug)
+      runtime.claims = { ...runtime.claims, storeSlug: claims.storeSlug };
   }
 
   /**

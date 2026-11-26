@@ -182,8 +182,7 @@ export class SeltraBackendClient {
     if (
       !isRecord(entitlement) ||
       entitlement.userId !== claims.sub ||
-      entitlement.coreWorkspaceKey !== claims.coreWorkspaceKey ||
-      entitlement.storeSlug !== claims.storeSlug
+      entitlement.coreWorkspaceKey !== claims.coreWorkspaceKey
     ) {
       this.invalidate(claims.workspaceId);
       throw new SeltraBackendError(
@@ -211,8 +210,17 @@ export class SeltraBackendClient {
       );
     }
 
+    // The store slug is a mutable label (the owner can rename the subdomain before publishing), not part of
+    // the workspace identity: workspace id, owner and workspace key above bind the token. The backend's current
+    // slug is authoritative, so a token minted before a rename keeps working.
+    const currentSlug =
+      typeof entitlement.storeSlug === "string" &&
+      /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(entitlement.storeSlug)
+        ? entitlement.storeSlug
+        : claims.storeSlug;
     const entry: SeltraEntitlement = {
       ...claims,
+      storeSlug: currentSlug,
       active: true,
       ...(typeof entitlement.reason === "string"
         ? { reason: entitlement.reason }
@@ -233,7 +241,6 @@ export class SeltraBackendClient {
       entitlement.email === claims.email &&
       entitlement.workspaceId === claims.workspaceId &&
       entitlement.coreWorkspaceKey === claims.coreWorkspaceKey &&
-      entitlement.storeSlug === claims.storeSlug &&
       entitlement.creditWorkspaceId === claims.creditWorkspaceId &&
       entitlement.plan === claims.plan
     );

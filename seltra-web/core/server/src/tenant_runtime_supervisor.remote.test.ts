@@ -179,6 +179,21 @@ describe("TenantRuntimeSupervisor with the Cloudflare provider", () => {
     await sup.closeAll();
   });
 
+  it("keeps serving the owner after the store subdomain is renamed, but still rejects other identities", async () => {
+    const { provider, requests } = fakeProvider();
+    const sup = supervisor(provider);
+    const first = await sup.get(claims);
+    // Renamed before publishing: the slug is a label, not part of the workspace identity.
+    const renamed = await sup.get({ ...claims, storeSlug: "demo-renamed" });
+    expect(renamed).toBe(first);
+    expect(renamed.claims.storeSlug).toBe("demo-renamed");
+    expect(requests).toHaveLength(1);
+    // A different owner or a different workspace key must still be refused.
+    await expect(sup.get({ ...claims, sub: "user_2" })).rejects.toMatchObject({ code: "WORKSPACE_IDENTITY_MISMATCH" });
+    await expect(sup.get({ ...claims, coreWorkspaceKey: "ba9876543210" })).rejects.toMatchObject({ code: "WORKSPACE_IDENTITY_MISMATCH" });
+    await sup.closeAll();
+  });
+
   it("reuses the active remote runtime instead of allocating a second sandbox", async () => {
     const { provider, requests } = fakeProvider();
     const sup = supervisor(provider);
