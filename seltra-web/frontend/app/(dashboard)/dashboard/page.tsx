@@ -771,7 +771,7 @@ function ConnectionPill({ state, onDismiss }: { state: Exclude<LinkState, 'onlin
 }
 
 /** What Lovable shows while a project opens: the workbench's own outline, filled in once the thread is ready. */
-function WorkbenchSkeleton({ showPreview }: { showPreview: boolean }) {
+function WorkbenchSkeleton({ showPreview, snapshotUrl }: { showPreview: boolean; snapshotUrl?: string }) {
   const pill = 'animate-pulse rounded-full bg-white/[0.07]'
   return (
     <div className="absolute inset-0 z-[15] grid bg-[oklch(0.2474_0.002_107)] lg:grid-cols-[clamp(300px,25%,380px)_minmax(0,1fr)]" role="status" aria-label="Opening your project">
@@ -784,7 +784,10 @@ function WorkbenchSkeleton({ showPreview }: { showPreview: boolean }) {
       </div>
       {showPreview && <div className="hidden min-h-0 flex-col lg:flex">
         <div className="flex h-12 shrink-0 items-center justify-between px-3"><div className="flex gap-2"><div className={`h-8 w-8 ${pill}`} /><div className={`h-8 w-44 ${pill}`} /><div className={`h-8 w-8 ${pill}`} /></div><div className={`h-8 w-20 ${pill}`} /></div>
-        <div className="mb-2 mr-2 min-h-0 flex-1 rounded-2xl shadow-[0_0_0_1px_rgba(119,119,113,0.32)]" />
+        {/* The app itself, blurred, from the first paint (Lovable's reopen); the live preview replaces it when ready. */}
+        <div className="relative mb-2 mr-2 min-h-0 flex-1 overflow-hidden rounded-2xl shadow-[0_0_0_1px_rgba(119,119,113,0.32)]">
+          {snapshotUrl && <img src={snapshotUrl} alt="" aria-hidden="true" decoding="async" fetchPriority="high" className="h-full w-full scale-105 object-cover object-top blur-xl" />}
+        </div>
       </div>}
     </div>
   )
@@ -1109,6 +1112,15 @@ export default function DashboardPage() {
   }, [])
   const [coreFrameError, setCoreFrameError] = useState('')
   const [corePreviewLoaded, setCorePreviewLoaded] = useState(false)
+  // The iframe's `load` fires before a heavy app (WebGL) has painted. When the project has a saved screenshot, keep it
+  // (blurred) on screen for a moment after `load`, then swap straight to the live app: never through a blank frame.
+  const [previewSettled, setPreviewSettled] = useState(false)
+  useEffect(() => {
+    if (!corePreviewLoaded) { setPreviewSettled(false); return }
+    if (!(activeStore?.dashboardApp?.heroSnapshotUrl || activeStore?.heroSnapshotUrl)) { setPreviewSettled(true); return }
+    const timer = window.setTimeout(() => setPreviewSettled(true), 1200)
+    return () => window.clearTimeout(timer)
+  }, [corePreviewLoaded, activeStore?.dashboardApp?.heroSnapshotUrl, activeStore?.heroSnapshotUrl])
   const [previewRoute, setPreviewRoute] = useState('/')
   const [previewRoutes, setPreviewRoutes] = useState<string[]>(['/'])
   const [routeMenuOpen, setRouteMenuOpen] = useState(false)
@@ -2361,6 +2373,8 @@ export default function DashboardPage() {
         await client.invoke('select-app-for-preview', [{ appId }], runtimeId)
         const previewUrl = actor.encodedState?.url?.appUrl
         if (previewUrl && coreRuntimeRef.current === runtimeId) {
+          // The iframe starts loading now, hidden behind the blurred snapshot (see previewSettled), so the load runs in
+          // parallel with everything else instead of waiting for a readiness poll.
           logCorePhase('preview ready')
           setCorePreviewLoaded(false)
           setCorePreviewUrl(previewUrl)
@@ -5579,6 +5593,8 @@ const handleAgentAttach = async (f: File) => {
   // it is held back until the run is finished, so the merchant never sees a half-written scaffold.
   const previewPaneOpen = previewOpen
   const previewRevealed = corePreviewLoaded && !firstBuildHold
+  // Reopening an app that already has a saved screenshot (no build running): show it while the live preview starts.
+  const previewSnapshotUrl = !sending && !previewSettled && !coreQuestionnaire && !coreBlueprint ? (activeStore?.dashboardApp?.heroSnapshotUrl || activeStore?.heroSnapshotUrl || '') : ''
   if (activeStore?.id && previewPaneOpen && corePreviewLoaded) revealedPreviewProjectsRef.current.add(activeStore.id)
   const latestPreviewEvent = [...workflowEvents].reverse().find((event) => ['preview.restoring', 'preview.failed', 'preview.ready'].includes(event.sourceType ?? ''))
   const previewActivityState = latestPreviewEvent?.sourceType === 'preview.failed' ? 'failed' : latestPreviewEvent?.sourceType === 'preview.restoring' ? 'restoring' : latestPreviewEvent?.sourceType === 'preview.ready' ? 'ready' : structuredWorkflow ? 'building' : undefined
@@ -5644,7 +5660,7 @@ const handleAgentAttach = async (f: File) => {
           />
         ) : (
           <div className="relative flex min-h-0 flex-1 flex-col">
-            {workbenchRestoring && <WorkbenchSkeleton showPreview={previewPaneOpen} />}
+            {workbenchRestoring && <WorkbenchSkeleton showPreview={previewPaneOpen} snapshotUrl={activeStore?.dashboardApp?.heroSnapshotUrl || activeStore?.heroSnapshotUrl || undefined} />}
             <div className={cn('relative z-20 flex h-14 shrink-0 items-center gap-2 px-3 lg:h-12', mobileView === 'store' && 'hidden lg:flex', previewPaneOpen && mobileView === 'chat' && 'lg:w-[clamp(300px,25%,380px)]')}>
               <button type="button" onClick={leaveChat} className="grid h-10 w-10 shrink-0 place-items-center rounded-full border border-white/15 text-white lg:hidden" aria-label="Close chat">
                 <X className="h-4 w-4" />
@@ -5974,9 +5990,9 @@ const handleAgentAttach = async (f: File) => {
                       {corePreviewUrl && corePreviewUrl !== 'about:blank#seltra-replay' ? (
                         <div className="relative h-full min-w-0 overflow-hidden">
                           <div className="absolute inset-y-0 left-1/2 -translate-x-1/2 overflow-hidden rounded-2xl shadow-[0_0_0_1px_rgba(119,119,113,0.32)] transition-[width] duration-150 ease-out motion-reduce:transition-none" style={{ width: previewDevice === 'mobile' ? 'min(393px, 100%)' : previewDevice === 'tablet' ? 'min(834px, 100%)' : '100%' }}>
-                          <iframe ref={corePreviewFrameRef} key={previewReloadKey} title="Seltra app preview" src={corePreviewDisplayUrl} onLoad={() => { setCorePreviewLoaded(true); setCorePreviewError(''); setCoreConnectionError('') }} sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-modals allow-orientation-lock allow-pointer-lock allow-presentation allow-downloads" className={cn('h-full w-full border-0 bg-white transition-opacity duration-500', !previewRevealed && 'opacity-0')} allow="clipboard-read; clipboard-write; fullscreen; microphone; camera; display-capture; geolocation; autoplay; picture-in-picture" />
+                          <iframe ref={corePreviewFrameRef} key={previewReloadKey} title="Seltra app preview" src={corePreviewDisplayUrl} onLoad={() => { setCorePreviewLoaded(true); setCorePreviewError(''); setCoreConnectionError('') }} sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-modals allow-orientation-lock allow-pointer-lock allow-presentation allow-downloads" className="h-full w-full border-0 bg-white" allow="clipboard-read; clipboard-write; fullscreen; microphone; camera; display-capture; geolocation; autoplay; picture-in-picture" />
                           </div>
-                          {(!previewRevealed || previewActivityState === 'failed') && <div className="absolute inset-0 z-10"><WorkbenchPreviewSurface questionnaire={Boolean(coreQuestionnaire)} planReady={Boolean(coreBlueprint)} replay={!coreQuestionnaire && !coreBlueprint} tip={previewTipIndex} paused={previewTipPaused} dismissed={previewTipsDismissed} onPause={() => setPreviewTipPaused((value) => !value)} onDismiss={() => setPreviewTipsDismissed(true)} onTip={setPreviewTipIndex} previewState={previewActivityState} previewMessage={typeof previewActivityPayload.error === 'string' ? previewActivityPayload.error : undefined} previewAttempt={typeof previewActivityPayload.attempt === 'number' ? previewActivityPayload.attempt : typeof previewActivityPayload.attempts === 'number' ? previewActivityPayload.attempts : undefined} onRetryPreview={() => setPreviewReloadKey((key) => key + 1)} onOpenLogs={() => setCorePreviewConsoleOpen(true)} /></div>}
+                          {(!previewRevealed || !previewSettled || previewActivityState === 'failed') && <div className="absolute inset-0 z-10"><WorkbenchPreviewSurface snapshotUrl={previewSnapshotUrl} questionnaire={Boolean(coreQuestionnaire)} planReady={Boolean(coreBlueprint)} replay={!coreQuestionnaire && !coreBlueprint} tip={previewTipIndex} paused={previewTipPaused} dismissed={previewTipsDismissed} onPause={() => setPreviewTipPaused((value) => !value)} onDismiss={() => setPreviewTipsDismissed(true)} onTip={setPreviewTipIndex} previewState={previewActivityState} previewMessage={typeof previewActivityPayload.error === 'string' ? previewActivityPayload.error : undefined} previewAttempt={typeof previewActivityPayload.attempt === 'number' ? previewActivityPayload.attempt : typeof previewActivityPayload.attempts === 'number' ? previewActivityPayload.attempts : undefined} onRetryPreview={() => setPreviewReloadKey((key) => key + 1)} onOpenLogs={() => setCorePreviewConsoleOpen(true)} /></div>}
                           {(previewRecovering || previewRecoveryError) && <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-[#141615]/95 px-6 text-center text-white backdrop-blur-sm" role={previewRecoveryError && !previewRecovering ? 'alert' : 'status'}>
                             <div className="grid h-12 w-12 place-items-center rounded-2xl bg-emerald-400/10 text-emerald-300">{previewRecovering ? <Loader2 className="h-5 w-5 animate-spin" /> : <RefreshCw className="h-5 w-5" />}</div>
                             <p className="text-sm font-medium">{previewRecovering ? 'Restoring preview' : 'Preview needs to reconnect'}</p>
@@ -6009,7 +6025,7 @@ const handleAgentAttach = async (f: File) => {
                           </div>}
                         </div>
                       ) : (
-                        corePreviewUrl === 'about:blank#seltra-replay' ? <ReplayPreviewMock /> : <WorkbenchPreviewSurface questionnaire={Boolean(coreQuestionnaire)} planReady={Boolean(coreBlueprint)} replay={(sending || Boolean(workflowRunId)) && !coreQuestionnaire && !coreBlueprint} tip={previewTipIndex} paused={previewTipPaused} dismissed={previewTipsDismissed} onPause={() => setPreviewTipPaused((value) => !value)} onDismiss={() => setPreviewTipsDismissed(true)} onTip={setPreviewTipIndex} previewState={previewActivityState} previewMessage={typeof previewActivityPayload.error === 'string' ? previewActivityPayload.error : undefined} previewAttempt={typeof previewActivityPayload.attempt === 'number' ? previewActivityPayload.attempt : typeof previewActivityPayload.attempts === 'number' ? previewActivityPayload.attempts : undefined} onRetryPreview={() => setPreviewReloadKey((key) => key + 1)} onOpenLogs={() => setCorePreviewConsoleOpen(true)} />
+                        corePreviewUrl === 'about:blank#seltra-replay' ? <ReplayPreviewMock /> : <WorkbenchPreviewSurface snapshotUrl={previewSnapshotUrl} questionnaire={Boolean(coreQuestionnaire)} planReady={Boolean(coreBlueprint)} replay={(sending || Boolean(workflowRunId)) && !coreQuestionnaire && !coreBlueprint} tip={previewTipIndex} paused={previewTipPaused} dismissed={previewTipsDismissed} onPause={() => setPreviewTipPaused((value) => !value)} onDismiss={() => setPreviewTipsDismissed(true)} onTip={setPreviewTipIndex} previewState={previewActivityState} previewMessage={typeof previewActivityPayload.error === 'string' ? previewActivityPayload.error : undefined} previewAttempt={typeof previewActivityPayload.attempt === 'number' ? previewActivityPayload.attempt : typeof previewActivityPayload.attempts === 'number' ? previewActivityPayload.attempts : undefined} onRetryPreview={() => setPreviewReloadKey((key) => key + 1)} onOpenLogs={() => setCorePreviewConsoleOpen(true)} />
                       )}
                     </div>
                   </div>
