@@ -5910,7 +5910,7 @@ const handleAgentAttach = async (f: File) => {
                       </div>
                       {routeMenuOpen && (
                         <div className="absolute right-3 top-12 z-40 w-52 overflow-hidden rounded-xl border border-white/10 bg-[#262826] py-1 shadow-2xl">
-                          <button type="button" className="block w-full px-3 py-2.5 text-left text-[13px] text-white/80 hover:bg-white/5" onClick={() => { setRouteMenuOpen(false); corePreviewUrl ? void recoverCorePreview() : setPreviewReloadKey((key) => key + 1) }}>Reload preview</button>
+                          <button type="button" className="block w-full px-3 py-2.5 text-left text-[13px] text-white/80 hover:bg-white/5" onClick={() => { setRouteMenuOpen(false); if (corePreviewUrl) void recoverCorePreview(); else setPreviewReloadKey((key) => key + 1) }}>Reload preview</button>
                           {corePreviewUrl && <a href={corePreviewDisplayUrl} target="_blank" rel="noreferrer" className="block px-3 py-2.5 text-[13px] text-white/80 hover:bg-white/5" onClick={() => setRouteMenuOpen(false)}>Open in a new tab</a>}
                         </div>
                       )}
