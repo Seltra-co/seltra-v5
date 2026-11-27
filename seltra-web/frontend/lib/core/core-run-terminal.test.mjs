@@ -50,3 +50,10 @@ test('a user-input checkpoint is not treated as an empty failed build', () => {
     awaitingUser: true,
   }), null)
 })
+
+test("an approved build that wrote no app source fails even with a blueprint and a preview", () => {
+  const failure = terminalCoreFailure({ outcome: "completed", hasBlueprint: true, hasSource: true, expectedBuild: true, appSourceWritten: false })
+  assert.match(failure.reason, /before any app code was written/)
+  assert.equal(terminalCoreFailure({ outcome: "completed", hasBlueprint: true, hasSource: true, expectedBuild: true, appSourceWritten: true }), null)
+  assert.equal(terminalCoreFailure({ outcome: "completed", hasBlueprint: true, hasSource: true, expectedBuild: false, appSourceWritten: false }), null)
+})

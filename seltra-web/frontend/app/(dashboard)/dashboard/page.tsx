@@ -3512,6 +3512,8 @@ export default function DashboardPage() {
             hasBlueprint: Boolean(coreBlueprintRef.current),
             hasSource: coreAppSourceWrittenRef.current || coreSourceEditsRef.current > 0 || Boolean(corePreviewUrlRef.current),
             awaitingUser,
+            expectedBuild: coreBuildActiveRef.current,
+            appSourceWritten: coreAppSourceWrittenRef.current || coreSourceEditsRef.current > 0,
             error: completion.error ? String(completion.error).slice(0, 500) : [...coreToolFailuresRef.current.values()].at(-1),
           })
           if (terminalFailure) previewProbeGenerationRef.current += 1

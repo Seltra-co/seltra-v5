@@ -1909,7 +1909,17 @@ async function main(): Promise<void> {
           : status === 400
             ? "client_error"
             : "retryable";
-      if (!response.destroyed)
+      if (response.headersSent && !response.destroyed) {
+        // The stream had already started (200 sent), so a JSON error can no longer be sent. Doing nothing left the
+        // connection open and the agent saw a stream that just stopped: the turn ended with no message and no file written
+        // while the run was reported as completed. Send an error event, then cut the connection so the caller sees a failure.
+        try {
+          response.write(`data: ${JSON.stringify({ error: { message, type: "seltra_error", code: "provider_stream_error" } })}\n\n`);
+        } catch {
+          /* the socket may already be gone */
+        }
+        response.destroy(new Error(message));
+      } else if (!response.destroyed)
         openAiError(
           response,
           status === 503 ? 503 : status >= 400 && status < 500 ? status : 502,
