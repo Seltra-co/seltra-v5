@@ -1459,7 +1459,8 @@ export default function DashboardPage() {
     return `data:${result.mimeType};base64,${result.base64}`
   }, [])
 
-  const approveCoreBlueprint = async () => {
+  // quiet: an automatic attempt that will be retried; it neither shows the error card nor a toast.
+  const approveCoreBlueprint = async (options?: { quiet?: boolean }) => {
     if (blueprintApprovalInFlightRef.current) return
     const blueprint = coreBlueprint
     const client = coreClientRef.current
@@ -1717,10 +1718,12 @@ export default function DashboardPage() {
       blueprintApprovalInFlightRef.current = false
       setSending(false)
       setCoreStartupStatus('')
-      setAgentStreamPhase('error')
       console.warn('[agent-stream] blueprint approval failed')
-      setCoreBlueprintApprovalError('Seltra could not start the build. Your plan is saved; retry approval to continue.')
-      toast.error('Seltra could not start the build. Retry from the plan.')
+      if (!options?.quiet) {
+        setAgentStreamPhase('error')
+        setCoreBlueprintApprovalError('Seltra could not start the build. Your plan is saved; retry approval to continue.')
+        toast.error('Seltra could not start the build. Retry from the plan.')
+      }
       throw error
     }
   }
@@ -2107,7 +2110,15 @@ export default function DashboardPage() {
     const approvalKey = `seltra:core:blueprint-approved:${activeStore?.id ?? ''}`
     if (localStorage.getItem(approvalKey) === '1') return
     autoApproveAttemptedRef.current.add(coreBlueprint.chatId)
-    void approveBlueprintRef.current().catch(() => undefined)
+    // Approval can fail while the sandbox is still waking or the runtime connection is being re-established.
+    // Build mode has no approve button, so retry on our own (2.5s, 5s, 7.5s) and only surface an error after the last try.
+    const attempt = (n: number) => {
+      const last = n >= 3
+      void approveBlueprintRef.current(last ? undefined : { quiet: true }).catch(() => {
+        if (!last) window.setTimeout(() => attempt(n + 1), 2500 * (n + 1))
+      })
+    }
+    attempt(0)
   }, [coreBlueprint, builderMode, activeStore?.id])
   const [sending, setSending] = useState(false)
   const sendingRef = useRef(false)

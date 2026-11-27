@@ -1218,6 +1218,23 @@ async function main(): Promise<void> {
   // OpenAI-compatible image generation for the sandbox's generate_image tool. Without this route the agent's
   // image calls 404 and builds fall back to unrelated stock photos. Uses the Workers AI image model on the same
   // account/key as the chat models.
+  // Parallel image calls to the provider; the rest wait their turn instead of all timing out together.
+  const IMAGE_MAX_PARALLEL = Number(process.env.SELTRA_IMAGE_MAX_PARALLEL ?? 6);
+  const IMAGE_UPSTREAM_ATTEMPTS = 3;
+  const IMAGE_UPSTREAM_TIMEOUT_MS = 30_000;
+  let imageSlotsInUse = 0;
+  const imageSlotWaiters: Array<() => void> = [];
+  async function withImageSlot<T>(task: () => Promise<T>): Promise<T> {
+    if (imageSlotsInUse >= IMAGE_MAX_PARALLEL) await new Promise<void>((resolve) => imageSlotWaiters.push(resolve));
+    imageSlotsInUse++;
+    try {
+      return await task();
+    } finally {
+      imageSlotsInUse--;
+      imageSlotWaiters.shift()?.();
+    }
+  }
+
   async function handleImageRequest(
     request: IncomingMessage,
     response: ServerResponse,
@@ -1238,14 +1255,32 @@ async function main(): Promise<void> {
       return;
     }
     const imageModel = process.env.AI_MODEL_IMAGE_GEN?.trim() || "@cf/black-forest-labs/flux-1-schnell";
-    const upstream = await fetch(`${runBase}/${imageModel}`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${config.MODEL_API_KEY}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt, steps: 6 }),
-      signal: AbortSignal.timeout(90_000),
-    }).catch(() => undefined);
+    // A store needs ten or more photos at once. One hung or rate-limited request used to hold a photo for the whole
+    // 90s budget and then fail silently, so: cap how many run against the provider together, give each attempt a short
+    // deadline, retry rate limits and server errors with jitter, and log what happened.
+    const upstream = await withImageSlot(async () => {
+      let last: Response | undefined;
+      for (let attempt = 1; attempt <= IMAGE_UPSTREAM_ATTEMPTS; attempt++) {
+        const startedAt = Date.now();
+        last = await fetch(`${runBase}/${imageModel}`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${config.MODEL_API_KEY}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ prompt, steps: 4 }),
+          signal: AbortSignal.timeout(IMAGE_UPSTREAM_TIMEOUT_MS),
+        }).catch(() => undefined);
+        const elapsedMs = Date.now() - startedAt;
+        if (last?.ok) {
+          console.info(JSON.stringify({ event: "image_upstream_ok", attempt, elapsedMs }));
+          return last;
+        }
+        console.warn(JSON.stringify({ event: "image_upstream_failed", status: last?.status ?? 0, attempt, elapsedMs }));
+        const retryable = !last || last.status === 429 || last.status >= 500;
+        if (!retryable || attempt === IMAGE_UPSTREAM_ATTEMPTS) return undefined;
+        await new Promise((resolve) => setTimeout(resolve, 400 * attempt + Math.random() * 400));
+      }
+      return undefined;
+    });
     if (!upstream?.ok) {
-      console.warn(JSON.stringify({ event: "image_upstream_failed", status: upstream?.status ?? 0 }));
       openAiError(response, 502, "IMAGE_PROVIDER_FAILED", "The image provider did not return an image.");
       return;
     }
