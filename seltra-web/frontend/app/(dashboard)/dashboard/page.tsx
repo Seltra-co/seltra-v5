@@ -58,9 +58,11 @@ import { CorePreviewAnnotator } from '@/components/dashboard/CorePreviewAnnotato
 import { PublishPanel } from '@/components/dashboard/PublishPanel'
 import { CoreAgentMessage, CoreQuestionnaireCard, CoreTodoProgress, FinishedBuildingCard, type CoreBlueprint, type CoreQuestion, type CoreQuestionnaire, type CoreTodo } from '@/components/dashboard/CoreAgentMessage'
 import { AdvancedBuildSettingsPanel, BuildAgentPermissionsPanel, CORE_ADVANCED_SETTINGS_KEY, CORE_AGENT_CONSENTS_KEY, type CoreAgentTool, type CoreSettingsApi, type AgentToolConsent, type WebAdvancedSettings } from '@/components/dashboard/CoreSettingsPanels'
-import { AgentStreamStatus } from '@/components/dashboard/AgentStreamStatus'
+import { AgentStream, LiveStatusLine, type StreamMeta } from '@/components/dashboard/AgentStream'
+import { RunNotices, useRunMeta } from '@/components/dashboard/RunNotices'
+import { parseMessage } from '@/components/dashboard/CoreAgentMessage'
+import { planStream, suggestionChips, type RawBlock } from '@/lib/run-activity/stream-model'
 import { WorkbenchPreviewDock } from '@/components/dashboard/WorkbenchPreviewDock'
-import { RunActivityPanel } from '@/components/dashboard/RunActivityPanel'
 import { PREVIEW_TIPS, ReplayPreviewMock, WorkbenchPreviewSurface } from '@/components/dashboard/WorkbenchPreviewSurface'
 import { AnimatedGlobe } from '@/components/dashboard/AnimatedGlobe'
 import { LottieIcon } from '@/components/dashboard/LottieIcon'
@@ -555,11 +557,8 @@ function PendingImageChip({ attachment, onRemove, tone = 'light' }: { attachment
   )
 }
 
-function AgentReply({ content, streamingPreview, isStreaming, statusText, phase, todos, todoOutcome, onRetryTodos, questionnaire, blueprint, approvalError, onQuestionnaireSubmit, onBlueprintApprove, onBlueprintNameChange, loadAsset, onRetryAsset, structuredOnly, blueprintApproved, onOpenPreview, merchantMode }: { merchantMode?: boolean; content: string; streamingPreview?: string; isStreaming?: boolean; statusText?: string; phase?: string; todos?: CoreTodo[]; todoOutcome?: CoreTodoRunOutcome; onRetryTodos?: () => void; questionnaire?: CoreQuestionnaire; blueprint?: CoreBlueprint; approvalError?: string; onQuestionnaireSubmit?: (answers: Record<string, string> | null) => void; onBlueprintApprove?: () => Promise<void>; onBlueprintNameChange?: (name: string) => void; loadAsset?: (path: string) => Promise<string>; onRetryAsset?: (prompt: string) => Promise<void>; structuredOnly?: boolean; blueprintApproved?: boolean; onOpenPreview?: () => void }) {
-  if (!structuredOnly && !content.trim() && (isStreaming || phase === 'asking')) return <><AgentStreamStatus status={statusText || (phase === 'asking' ? 'Waiting for answers' : undefined)} skeleton={isStreaming && !statusText} phase={phase} />{todos?.length ? <CoreTodoProgress todos={todos} outcome={todoOutcome} onRetry={onRetryTodos} /> : null}</>
-  if (structuredOnly) return <CoreAgentMessage content={content} blueprint={blueprint} onBlueprintApprove={onBlueprintApprove} onBlueprintNameChange={onBlueprintNameChange} approvalError={approvalError} compactStream structuredOnly blueprintApproved={blueprintApproved} onOpenPreview={onOpenPreview} />
-  const showStatus = Boolean(statusText && (isStreaming || phase === 'asking' || phase === 'building' || phase === 'ready'))
-  return <>{showStatus ? <AgentStreamStatus status={statusText} phase={phase} /> : null}<CoreAgentMessage content={content} streamingPreview={streamingPreview} isStreaming={isStreaming} todos={todos} todoOutcome={todoOutcome} onRetryTodos={onRetryTodos} questionnaire={questionnaire} blueprint={blueprint} approvalError={approvalError} onQuestionnaireSubmit={onQuestionnaireSubmit} onBlueprintApprove={onBlueprintApprove} onBlueprintNameChange={onBlueprintNameChange} loadAsset={loadAsset} onRetryAsset={onRetryAsset} compactStream merchantMode={merchantMode} blueprintApproved={blueprintApproved} onOpenPreview={onOpenPreview} />{todos?.length ? <CoreTodoProgress todos={todos} outcome={todoOutcome} onRetry={onRetryTodos} /> : null}</>
+function AgentReply({ content, previewContent, running, awaiting, appName, firstBuild, isLatest, previewShowing, meta, messageKey, blueprint, approvalError, onBlueprintApprove, onBlueprintNameChange, loadAsset, blueprintApproved, onOpenPreview, rating, onRate, onUndo, planNote }: { content: string; previewContent?: string; running: boolean; awaiting?: boolean; appName?: string; firstBuild: boolean; isLatest: boolean; previewShowing: boolean; meta?: StreamMeta; messageKey: string; blueprint?: CoreBlueprint; approvalError?: string; onBlueprintApprove?: () => Promise<void>; onBlueprintNameChange?: (name: string) => void; loadAsset?: (path: string) => Promise<string>; blueprintApproved?: boolean; onOpenPreview?: () => void; rating?: 'up' | 'down' | null; onRate?: (value: 'up' | 'down' | null) => void; onUndo?: () => void; planNote?: string }) {
+  return <AgentStream content={content} previewContent={previewContent} running={running} awaiting={awaiting} appName={appName} firstBuild={firstBuild} isLatest={isLatest} previewShowing={previewShowing} meta={meta} messageKey={messageKey} blueprint={blueprint} blueprintApproved={blueprintApproved} onBlueprintApprove={onBlueprintApprove} onBlueprintNameChange={onBlueprintNameChange} approvalError={approvalError} onOpenPreview={onOpenPreview} loadAsset={loadAsset} rating={rating} onRate={onRate} onUndo={onUndo} planNote={planNote} />
 }
 
 function WorkbenchStepCard({ step, onPreview }: { step: { id: string; title: string; detail?: string; status: 'active' | 'done' }; onPreview: () => void }) {
@@ -774,7 +773,7 @@ function ConnectionPill({ state, onDismiss }: { state: Exclude<LinkState, 'onlin
 function WorkbenchSkeleton({ showPreview, snapshotUrl }: { showPreview: boolean; snapshotUrl?: string }) {
   const pill = 'animate-pulse rounded-full bg-white/[0.07]'
   return (
-    <div className="absolute inset-0 z-[15] grid bg-[oklch(0.2474_0.002_107)] lg:grid-cols-[clamp(300px,25%,380px)_minmax(0,1fr)]" role="status" aria-label="Opening your project">
+    <div className="absolute inset-0 z-[15] grid bg-[oklch(0.2474_0.002_107)] lg:grid-cols-[clamp(340px,31%,420px)_minmax(0,1fr)]" role="status" aria-label="Opening your project">
       <div className="flex min-h-0 flex-col justify-end px-2 pb-2 pt-12">
         <div className="flex flex-1 items-center justify-center"><span className="h-4 w-4 animate-spin rounded-full border-2 border-white/15 border-t-white/55 motion-reduce:animate-none" aria-hidden /></div>
         <div className="flex h-[96px] flex-col justify-between rounded-[24px] bg-[oklch(0.272_0.002_107)] p-3 shadow-[0_0_0_1px_rgba(255,255,255,0.1)]">
@@ -5208,6 +5207,42 @@ const send = async () => {
   const signOut = () => { clearAuth(); clearDashboardCache(); setCoreWorkspaceOpened(false); setProjectSessionActive(false); storeContext.setActiveStore(null); router.push('/auth') }
 
   const storeTitle = workbench.projectName ?? activeStore?.name ?? 'New project'
+  const streamAppName = (workflowBlueprint ?? coreBlueprint)?.appName || storeTitle
+  const runMeta = useRunMeta({ events: workflowEvents, active: sending, appName: streamAppName })
+  const [runUsage, setRunUsage] = useState<{ runId: string; credits: number; imageCredits: number } | null>(null)
+  useEffect(() => {
+    if (!workflowRunId || sending) return
+    let cancelled = false
+    void apiFetch<{ credits: number; imageCredits: number }>(`/api/v5/runs/${encodeURIComponent(workflowRunId)}/usage`, { cache: 'no-store' }).then(({ data }) => {
+      if (!cancelled && data && typeof data.credits === 'number') setRunUsage({ runId: workflowRunId, credits: data.credits, imageCredits: data.imageCredits ?? 0 })
+    })
+    return () => { cancelled = true }
+  }, [workflowRunId, sending])
+  const streamMeta: StreamMeta = { elapsedSeconds: runMeta.elapsedSeconds || undefined, credits: runUsage?.runId === workflowRunId ? runUsage.credits : undefined, imageCredits: runUsage?.runId === workflowRunId ? runUsage.imageCredits : undefined, runId: workflowRunId }
+  const latestAssistantContent = msgs.findLast((message) => message.role === 'assistant')?.content ?? ''
+  const awaitingUser = Boolean(coreBlueprint || coreQuestionnaire)
+  const liveStatus = useMemo(() => {
+    if (!sending || awaitingUser) return null
+    return planStream(parseMessage(latestAssistantContent) as RawBlock[], { running: true }).live ?? 'Thinking…'
+  }, [sending, awaitingUser, latestAssistantContent])
+  const finishedChips = useMemo(() => (!sending && !awaitingUser && latestAssistantContent.trim() ? suggestionChips(latestAssistantContent) : []), [sending, awaitingUser, latestAssistantContent])
+  // Projects whose first runnable version has already appeared (or that were reopened): the preview never waits again.
+  const firstVersionSeenRef = useRef(new Set<string>())
+  const [scrolledUp, setScrolledUp] = useState(false)
+  const [ratings, setRatings] = useState<Record<string, 'up' | 'down'>>({})
+  useEffect(() => {
+    try { setRatings(JSON.parse(localStorage.getItem(`seltra:feedback:${activeStore?.id ?? ''}`) ?? '{}') as Record<string, 'up' | 'down'>) } catch { setRatings({}) }
+  }, [activeStore?.id])
+  const rateMessage = useCallback((messageKey: string, value: 'up' | 'down' | null) => {
+    setRatings((current) => {
+      const next = { ...current }
+      if (value) next[messageKey] = value
+      else delete next[messageKey]
+      try { localStorage.setItem(`seltra:feedback:${activeStore?.id ?? ''}`, JSON.stringify(next)) } catch { /* the rating still shows for this visit */ }
+      return next
+    })
+    if (workflowRunId) void apiFetch(`/api/v5/runs/${encodeURIComponent(workflowRunId)}/feedback`, { method: 'POST', body: JSON.stringify({ messageKey, rating: value }) })
+  }, [activeStore?.id, workflowRunId])
   const handleBuildPreview = useCallback((store?: StoreData | null) => {
     setBuildLaunchStarted(true)
     if (!store) return
@@ -5589,14 +5624,17 @@ const handleAgentAttach = async (f: File) => {
   const structuredWorkflow = Boolean(activeStore && coreLastPromptRef.current?.mode === 'build' && (sending || workflowRunId))
   // The first build of a project renders its preview in the background and reveals it only when the run is
   // finished. Later edits keep the finished app on screen with the "Applying changes" pill.
-  const firstBuildHold = Boolean(
-    structuredWorkflow && sending && activeStore?.id
-    && !revealedPreviewProjectsRef.current.has(activeStore.id)
-    && !((activeStore.dashboardApp?.version ?? 0) > 0),
-  )
+  const firstBuildHold = false
   // The pane itself stays open (it shows the tips and suggestions while the app is built); only the app inside
   // it is held back until the run is finished, so the merchant never sees a half-written scaffold.
-  const previewPaneOpen = previewOpen
+  // The pane stays closed (the chat is the whole screen) until the first runnable version of the app is written:
+  // a completed write of a page or the router. Reopening a finished project, or any follow-up edit, opens it as usual.
+  const latestAssistantText = latestAssistantContent
+  const firstVersionWritten = /<dyad-write\s[^>]*path="src\/(?:pages\/|App\.tsx)[^"]*"[\s\S]*?<\/dyad-write>/.test(latestAssistantText)
+  const projectKey = activeStore?.id ?? ''
+  if (projectKey && (firstVersionWritten || runMeta.complete || workbenchRestoring || (activeStore?.dashboardApp?.version ?? 0) > 0)) firstVersionSeenRef.current.add(projectKey)
+  const holdForFirstVersion = Boolean(sending && coreLastPromptRef.current?.mode === 'build' && projectKey && !firstVersionSeenRef.current.has(projectKey))
+  const previewPaneOpen = previewOpen && !holdForFirstVersion
   const previewRevealed = corePreviewLoaded && !firstBuildHold
   // Reopening an app that already has a saved screenshot (no build running): show it while the live preview starts.
   const previewSnapshotUrl = !sending && !previewSettled && !coreQuestionnaire && !coreBlueprint ? (activeStore?.dashboardApp?.heroSnapshotUrl || activeStore?.heroSnapshotUrl || '') : ''
@@ -5705,7 +5743,7 @@ const handleAgentAttach = async (f: File) => {
               )}
             </div>
 
-            <div data-workbench-layout={workbench.layout} className={cn('grid min-h-0 min-w-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)] overflow-x-clip transition-[grid-template-columns,gap] duration-300 ease-in-out motion-reduce:transition-none', previewPaneOpen && mobileView === 'chat' ? 'gap-0 lg:-mt-12 lg:grid-cols-[clamp(300px,25%,380px)_minmax(0,1fr)]' : mobileView === 'store' ? 'gap-0 lg:grid-cols-[minmax(0,1fr)_minmax(0,0fr)] lg:px-3 lg:pb-4' : 'gap-0 px-3 pb-4 sm:px-5 sm:pb-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,0fr)]')}>
+            <div data-workbench-layout={workbench.layout} className={cn('grid min-h-0 min-w-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)] overflow-x-clip transition-[grid-template-columns,gap] duration-300 ease-in-out motion-reduce:transition-none', previewPaneOpen && mobileView === 'chat' ? 'gap-0 lg:-mt-12 lg:grid-cols-[clamp(340px,31%,420px)_minmax(0,1fr)]' : mobileView === 'store' ? 'gap-0 lg:grid-cols-[minmax(0,1fr)_minmax(0,0fr)] lg:px-3 lg:pb-4' : 'gap-0 px-3 pb-4 sm:px-5 sm:pb-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,0fr)]')}>
               {buildId && (
                 <AgentBuildStream
                   headless
@@ -5722,7 +5760,7 @@ const handleAgentAttach = async (f: File) => {
               <section className={cn('flex h-full min-h-0 min-w-0 flex-col overflow-x-clip', previewPaneOpen && mobileView === 'chat' && 'lg:pt-12', mobileView === 'store' && 'hidden lg:flex')}>
                 <div className="workbench-content relative mx-auto flex min-h-0 w-full min-w-0 flex-1 flex-col">
                 {coreGatewayError && <div role="status" className="mx-3 mt-3 flex items-center justify-between gap-3 rounded-xl border border-amber-300/20 bg-amber-300/5 px-3 py-2 text-xs text-amber-100"><span>{coreGatewayError}</span><button type="button" className="shrink-0 rounded-lg bg-amber-200/10 px-2.5 py-1.5 font-medium hover:bg-amber-200/20" onClick={() => void retryCoreConnection()}>Retry connection</button></div>}
-                <div ref={scrollRef} onScroll={(event) => { const viewport = event.currentTarget; shouldFollowStreamRef.current = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 96; if (shouldFollowStreamRef.current) setHasNewActivity(false) }} className="workbench-scroll flex min-h-0 w-full min-w-0 flex-1 flex-col gap-4 overflow-x-clip overflow-y-auto overscroll-y-contain px-5 py-3">
+                <div ref={scrollRef} onScroll={(event) => { const viewport = event.currentTarget; shouldFollowStreamRef.current = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 96; if (shouldFollowStreamRef.current) setHasNewActivity(false); setScrolledUp(!shouldFollowStreamRef.current) }} className={cn('workbench-scroll flex min-h-0 w-full min-w-0 flex-1 flex-col gap-4 overflow-x-clip overflow-y-auto overscroll-y-contain px-5 pt-3', liveStatus ? 'pb-10' : 'pb-3')}>
                   {msgs.map((message, index) => {
                     if (message.role === 'planner-question' && message.question) {
                       const isLatest = index === msgs.length - 1
@@ -5760,28 +5798,33 @@ const handleAgentAttach = async (f: File) => {
                       )
                     }
                     const isLatestAssistant = index === msgs.map((item) => item.role).lastIndexOf('assistant')
+                    const firstAssistantIndex = msgs.findIndex((item) => item.role === 'assistant')
+                    const messageKey = `m${index}-${String(message.createdAt ?? '').replace(/[^0-9A-Za-z]/g, '')}`
+                    const activeBlueprint = structuredWorkflow ? workflowBlueprint : coreBlueprint
                     return (
-                      <div key={`${message.createdAt ?? 'assistant'}-${index}-assistant`} className="w-full min-w-0 max-w-[680px]">
+                      <div key={`${message.createdAt ?? 'assistant'}-${index}-assistant`} className="w-full min-w-0 max-w-[788px]">
                         <AgentReply
                           content={message.content}
-                          streamingPreview={isLatestAssistant && coreStreamingPreview ? coreStreamingPreview : undefined}
-                          isStreaming={isLatestAssistant && sending && !workbench.currentStep && !(structuredWorkflow && !message.content.trim())}
-                          statusText={!structuredWorkflow && isLatestAssistant && !workbench.currentStep ? coreStartupStatus : undefined}
-                          phase={isLatestAssistant ? agentStreamPhase : undefined}
-                          todos={!structuredWorkflow && isLatestAssistant && coreTodos && coreTodos.chatId === coreChatRef.current ? coreTodos.todos : undefined}
-                          todoOutcome={!structuredWorkflow && isLatestAssistant && coreTodoOutcomeState && coreTodoOutcomeState.chatId === coreChatRef.current ? coreTodoOutcomeState.outcome : undefined}
-                          onRetryTodos={!structuredWorkflow && isLatestAssistant ? retryCoreTodoRun : undefined}
-                          questionnaire={undefined}
-                          blueprint={isLatestAssistant && (structuredWorkflow ? workflowBlueprint : coreBlueprint) && (structuredWorkflow ? workflowBlueprint : coreBlueprint)?.chatId === coreChatRef.current ? (structuredWorkflow ? workflowBlueprint : coreBlueprint) ?? undefined : undefined}
+                          previewContent={isLatestAssistant && coreStreamingPreview ? coreStreamingPreview : undefined}
+                          running={isLatestAssistant && sending}
+                          awaiting={isLatestAssistant && Boolean(coreBlueprint || coreQuestionnaire)}
+                          appName={streamAppName}
+                          firstBuild={index === firstAssistantIndex}
+                          isLatest={isLatestAssistant}
+                          previewShowing={previewPaneOpen && mobileView !== 'chat'}
+                          meta={isLatestAssistant ? streamMeta : undefined}
+                          messageKey={messageKey}
+                          blueprint={isLatestAssistant && activeBlueprint && activeBlueprint.chatId === coreChatRef.current ? activeBlueprint : undefined}
                           approvalError={isLatestAssistant ? coreBlueprintApprovalError : undefined}
-                          onQuestionnaireSubmit={respondToCoreQuestionnaire}
                           onBlueprintApprove={coreBlueprint ? approveCoreBlueprint : undefined}
                           onBlueprintNameChange={setCoreBlueprintName}
                           loadAsset={loadCoreGeneratedAsset}
-                          onRetryAsset={(prompt) => coreRetryAssetRef.current(prompt)}
-                          structuredOnly={false}
-                          blueprintApproved={structuredWorkflow && Boolean(workflowBlueprint && !coreBlueprint)} onOpenPreview={() => { setPreviewOpen(true); setMobileView('store') }}
-                          merchantMode
+                          blueprintApproved={Boolean(workflowBlueprint && !coreBlueprint)}
+                          onOpenPreview={() => { setPreviewOpen(true); setMobileView('store') }}
+                          rating={ratings[messageKey] ?? null}
+                          onRate={(value) => rateMessage(messageKey, value)}
+                          onUndo={isLatestAssistant && index !== firstAssistantIndex && !sending && activeStore ? () => { void runCorePrompt('Undo the last change you made and put the store back exactly as it was before it. Then tell me in one sentence what you reverted.', 'build', activeStore, [], false, false) } : undefined}
+                          planNote={isLatestAssistant && workflowBlueprint ? [workflowBlueprint.designDirection, workflowBlueprint.primaryColor ? `Brand colour ${workflowBlueprint.primaryColor}` : ''].filter(Boolean).join(' · ') : undefined}
                         />
                         {isLatestAssistant && coreFrameError && <section className="my-3 rounded-xl border border-red-400/25 bg-red-400/[0.06] px-3.5 py-3" role="alert"><p className="text-sm font-medium text-red-100">Core error</p><details className="mt-1 text-[13px] text-white/65"><summary className="w-fit cursor-pointer text-xs text-white/50">Show error details</summary><pre className="mt-2 max-h-64 overflow-y-auto overflow-x-hidden whitespace-pre-wrap break-words">{coreFrameError}</pre></details></section>}
                         {!structuredWorkflow && isLatestAssistant && builderMode === 'plan' && !sending && message.content.trim() && activeStore && <button type="button" onClick={() => { setBuilderMode('build'); void runCorePrompt('Use the plan above as the specification and continue to build this app.', 'build', activeStore) }} className="mt-3 inline-flex items-center gap-2 rounded-xl bg-[#22c55e] px-4 py-2.5 text-sm font-semibold text-[#07210f] shadow-sm hover:bg-[#4ade80]">Continue to build <ArrowRight className="h-4 w-4" /></button>}
@@ -5867,17 +5910,11 @@ const handleAgentAttach = async (f: File) => {
                     </section>
                   )}
                   {sending && !structuredWorkflow && <div className="w-full max-w-[680px]"><AgentOrbit state={pendingUserInputVisible ? 'waiting' : coreWatchdog?.status === 'stalled' ? 'stalled' : 'working'} secondsSinceFrame={Math.max(0, Math.floor((nowTick - (coreLastFrameAtRef.current ?? nowTick)) / 1000))} elapsedSeconds={Math.max(0, Math.floor((nowTick - (coreRunRef.current?.startedAt ?? nowTick)) / 1000))} /></div>}
-                  {structuredWorkflow && (workflowEvents.length > 0 || sending) && <RunActivityPanel appName={(workflowBlueprint ?? coreBlueprint)?.appName || storeTitle} onOpenPreview={() => { setPreviewOpen(true); setMobileView('store') }} onPublish={() => setPublishPanelOpen(true)} onSuggest={(text) => { const last = coreLastPromptRef.current; if (last?.store) void runCorePrompt(text, last.mode, last.store, [], false, false) }} startupLabel={!workflowRunId ? 'Getting started' : !coreConnected ? 'Starting your workspace' : 'Reading your request'} events={workflowEvents} active={sending} connection={runEventStream.connection} clientSteps={clientRunSteps} liveItems={coreActivity.map((item) => ({ id: item.id, label: item.label, detail: item.detail, status: item.status, at: item.lastEventAt }))} onRetry={retryCoreTodoRun} onOpenLogs={() => { setPreviewOpen(true); setCorePreviewConsoleOpen(true) }} onContinue={() => { const last = coreLastPromptRef.current; if (last?.store) void runCorePrompt(last.text, last.mode, last.store, [], true, true) }} />}
-                  {structuredWorkflow && sending && <FinishNotifyCard userId={user?.id} />}
-                  {coreGenericEvents.length > 0 && <details className="w-full max-w-[680px] rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2"><summary className="cursor-pointer text-xs text-white/60">Additional agent events ({coreGenericEvents.length})</summary><div className="mt-2 max-h-64 overflow-y-auto overflow-x-hidden space-y-2">{coreGenericEvents.map((event) => <pre key={event.id} className="whitespace-pre-wrap break-words text-xs text-white/45">{event.payload}</pre>)}</div></details>}
+                  <RunNotices meta={runMeta} active={sending} onRetry={retryCoreTodoRun} onOpenLogs={() => { setPreviewOpen(true); setCorePreviewConsoleOpen(true) }} onContinue={() => { const last = coreLastPromptRef.current; if (last?.store) void runCorePrompt(last.text, last.mode, last.store, [], true, true) }} />
                   {coreQuestionnaire && coreQuestionnaire.questions.length > 0 && <button type="button" onClick={() => document.querySelector("[aria-label='Build questionnaire']")?.scrollIntoView({ block: "nearest", behavior: "smooth" })} className="flex w-fit items-center gap-1 rounded-md px-1 py-0.5 text-[13px] text-white/55 hover:text-white/85" aria-label="Waiting for answers">Waiting for answers<ChevronRight className="h-3.5 w-3.5" /></button>}
                   {coreQuestionnaireSummary?.length && !structuredWorkflow ? <section className="w-full max-w-[680px] rounded-xl border border-white/[0.08] bg-[#171b19] p-3" aria-label="Answered questions"><p className="mb-2 text-xs font-medium text-white/55">Your answers</p>{coreQuestionnaireSummary.map((item) => <p key={item.question} className="py-1 text-sm text-white/75"><span className="text-white/45">{item.question} </span>{item.answer}</p>)}</section> : null}
-                  {!sending && agentStreamPhase === 'ready' && corePreviewUrl && corePreviewDisplayUrl ? <FinishedBuildingCard previewUrl={corePreviewDisplayUrl} appName={(workflowBlueprint ?? coreBlueprint)?.appName} onOpenPreview={() => { setPreviewOpen(true); setMobileView('store') }} /> : null}
-                  {structuredWorkflow ? null
-                    : workbench.steps.map((step) => <WorkbenchStepCard key={step.id} step={step} onPreview={() => setPreviewOpen(true)} />)}
         {workbench.phase === 'error' && <section className="w-full max-w-[680px] rounded-xl border border-rose-300/15 bg-[#171b19] p-3" role="alert"><p className="text-sm text-white/75">{workbench.error || 'Seltra couldn’t finish this request. Retry to continue.'}</p><button type="button" className="mt-2 rounded-lg bg-emerald-400 px-3 py-1.5 text-sm font-semibold text-[#082012]" onClick={() => { const last = coreLastPromptRef.current; if (last?.store) { dispatchWorkbench({ type: 'send', keepSplit: Boolean(corePreviewUrl) }); void runCorePrompt(last.text, last.mode, last.store, [], false, true) } }}>Retry</button></section>}
                   {!structuredWorkflow && workbench.phase === 'planReady' && !coreBlueprint && <section className="w-full max-w-[680px] rounded-2xl border border-emerald-400/20 bg-[#171b19] p-4" aria-label="App plan"><p className="font-semibold text-white">Your app plan is ready</p><p className="mt-1 text-sm text-white/55">A focused services catalog with clear tiers and contact details.</p><button type="button" onClick={() => { setAgentStreamPhase('building'); setPreviewOpen(true); setSidebarOpen(false); replayApprovalResolveRef.current?.(); replayApprovalResolveRef.current = null }} className="mt-3 rounded-xl bg-emerald-400 px-4 py-2.5 text-sm font-semibold text-[#082012]">Approve and build</button></section>}
-                  {!structuredWorkflow && !workflowEvents.length && !sending && !activeAssistantVisible && activeTodos.length > 0 && <CoreTodoProgress todos={activeTodos} outcome={activeTodoOutcome} onRetry={retryCoreTodoRun} />}
                   {!structuredWorkflow && (buildProgress && (buildId || buildProgress.phase === 'ready' || buildProgress.phase === 'error')) && (
                     <BuildFlow
                       key={buildProgress.phase === 'error' ? 'failed' : (buildId ?? 'done')}
@@ -5887,7 +5924,8 @@ const handleAgentAttach = async (f: File) => {
                     />
                   )}
                 </div>
-                {!shouldFollowStreamRef.current && hasNewActivity && <button type="button" onClick={() => { const viewport = scrollRef.current; if (viewport) viewport.scrollTo({ top: viewport.scrollHeight, behavior: 'smooth' }); shouldFollowStreamRef.current = true; setHasNewActivity(false) }} className="absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-full border border-white/15 bg-[#252925] px-3.5 py-2 text-xs font-medium text-white shadow-lg hover:bg-[#303530]">↓ New activity</button>}
+                {liveStatus ? <LiveStatusLine text={liveStatus} onClick={() => { const viewport = scrollRef.current; if (viewport) viewport.scrollTo({ top: viewport.scrollHeight, behavior: 'smooth' }) }} /> : null}
+                {scrolledUp && <button type="button" aria-label="Scroll to the latest message" onClick={() => { const viewport = scrollRef.current; if (viewport) viewport.scrollTo({ top: viewport.scrollHeight, behavior: 'smooth' }); shouldFollowStreamRef.current = true; setScrolledUp(false); setHasNewActivity(false) }} className={cn('absolute left-1/2 z-20 grid h-9 w-9 -translate-x-1/2 place-items-center rounded-full border border-white/15 bg-[#252925] text-white shadow-lg hover:bg-[#303530]', liveStatus ? 'bottom-10' : 'bottom-3')}><ChevronDown className="h-4 w-4" /></button>}
                 </div>
                 <div className="workbench-composer mx-auto w-full min-w-0 shrink-0 px-2 pb-2 pt-1">
                   {coreQuestionnaire && <div className="mb-3" aria-label="Questionnaire"><CoreQuestionnaireCard questionnaire={coreQuestionnaire} onSubmit={respondToCoreQuestionnaire} onRetry={() => {
@@ -5897,6 +5935,9 @@ const handleAgentAttach = async (f: File) => {
                       void runCorePrompt(last.text, last.mode, last.store, [], false, true)
                     }
                   }} /></div>}
+                  {finishedChips.length > 0 && <div className="mb-2 flex gap-2 overflow-x-auto px-1 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" aria-label="Suggestions" data-testid="suggestion-chips">
+                    {finishedChips.map((chip, chipIndex) => <button key={chip.label} type="button" onClick={() => { if (chip.kind === 'publish') { setPublishPanelOpen(true); return } const last = coreLastPromptRef.current; const store = last?.store ?? activeStore; if (store && chip.prompt) void runCorePrompt(chip.prompt, 'build', store, [], false, false) }} className={cn('shrink-0 whitespace-nowrap rounded-full px-3.5 py-2 text-[14px] font-medium', chipIndex === 0 ? 'bg-sky-500 text-white hover:bg-sky-400' : 'border border-white/[0.14] text-white/85 hover:bg-white/[0.06]')}>{chip.label}</button>)}
+                  </div>}
                   <ChatInput
                     input={input}
                     setInput={setInput}
@@ -5905,7 +5946,7 @@ const handleAgentAttach = async (f: File) => {
                     busy={sending || Boolean(buildId)}
                     onStop={stopGeneration}
                     variant="chat"
-                    placeholder='Ask seltra what to do instead...'
+                    placeholder={sending || buildId ? (latestAssistantContent.trim() ? 'Send follow-up…' : 'Tell Seltra what to do instead…') : 'Ask Seltra…'}
                     onAttach={handleAgentAttach}
                     pendingAttachment={pendingAttachment}
                     coreFiles={coreFiles}
@@ -5985,7 +6026,6 @@ const handleAgentAttach = async (f: File) => {
                       </div>
                     </div>
                     <div className="relative min-h-0 flex-1 overflow-hidden bg-[oklch(0.2474_0.002_107)] lg:mb-2 lg:mr-2 lg:rounded-2xl">
-                      {structuredWorkflow && sending && previewRevealed && corePreviewUrl && corePreviewUrl !== 'about:blank#seltra-replay' && <div role="status" className="pointer-events-none absolute left-1/2 top-3 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full border border-white/15 bg-black/70 px-3.5 py-1.5 text-xs text-white/85 shadow-lg backdrop-blur"><span aria-hidden="true" className="h-3 w-3 animate-spin rounded-full border-2 border-white/25 border-t-emerald-300 motion-reduce:animate-none" />Applying changes…</div>}
                       {corePreviewUrl && previewRevealed && corePreviewUrl !== 'about:blank#seltra-replay' && <div className="absolute bottom-4 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1 rounded-full border border-white/10 bg-[#202422]/95 p-1 shadow-xl backdrop-blur" role="toolbar" aria-label="Preview tools">
                         <button type="button" onClick={toggleCoreElementPicker} className={cn('grid h-9 w-9 place-items-center rounded-full text-white/70 hover:bg-white/10 hover:text-white', coreElementPickerActive && 'bg-emerald-400/15 text-emerald-300')} aria-label="Select an element to edit" title="Select an element to edit"><MousePointer2 className="h-4 w-4" /></button>
                         <button type="button" onClick={() => setCorePreviewConsoleOpen((open) => !open)} className={cn('grid h-9 w-9 place-items-center rounded-full text-white/70 hover:bg-white/10 hover:text-white', corePreviewConsoleOpen && 'bg-white/10 text-white')} aria-label="Toggle preview console" title="Preview console"><Type className="h-4 w-4" /></button>
@@ -7732,8 +7772,10 @@ function ChatInput({ input, setInput, send, sending, onAttach, compact = false, 
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() } }}
           rows={1}
           wrap="soft"
+          readOnly={variant !== 'chat' && sending}
+          aria-busy={variant !== 'chat' && sending ? true : undefined}
           placeholder={placeholder ?? (pendingAttachment ? 'Describe what to do with this image...' : 'Message your agent...')}
-          className={cn('min-w-0 resize-none bg-transparent py-1.5 px-1 text-sm outline-none leading-[1.5] overflow-x-hidden whitespace-pre-wrap break-words composer-textarea', variant === 'chat' ? 'row-start-1 col-span-5 w-full self-start text-[15px] leading-6 text-white placeholder:text-white/35' : 'flex-1 placeholder:text-muted-foreground')}
+          className={cn('min-w-0 resize-none bg-transparent py-1.5 px-1 text-sm outline-none leading-[1.5] overflow-x-hidden whitespace-pre-wrap break-words composer-textarea', variant !== 'chat' && sending && 'text-muted-foreground opacity-60', variant === 'chat' ? 'row-start-1 col-span-5 w-full self-start text-[15px] leading-6 text-white placeholder:text-white/35' : 'flex-1 placeholder:text-muted-foreground')}
           style={{ minHeight: variant === 'chat' ? 34 : 36, maxHeight: compact || variant === 'chat' ? 120 : 160, overflowY: 'auto', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}
         />
         {variant === 'chat' && <div className="relative row-start-2 col-start-3 mb-0.5"><button ref={modeButtonRef} type="button" onClick={() => { setAttachmentsOpen(false); setModeOpen((value) => !value) }} className={cn('inline-flex items-center gap-1 rounded-lg px-2 py-2 text-[13px] transition-colors sm:text-sm', modeOpen ? 'bg-white/10 text-white' : 'text-white/55 hover:bg-white/5 hover:text-white')}>{builderMode === 'plan' ? 'Plan' : builderMode === 'chat' ? 'Chat' : 'Build'} <ChevronDown className={cn('h-4 w-4 transition-transform duration-200', modeOpen && 'rotate-180')} /></button>{modeOpen && typeof document !== 'undefined' && createPortal(<div style={{ position: 'fixed', top: floatingMenuPosition?.top ?? 8, left: floatingMenuPosition?.left ?? 8, width: floatingMenuPosition?.width, maxHeight: floatingMenuPosition?.maxHeight, visibility: floatingMenuPosition ? 'visible' : 'hidden' }} className="z-[1000] w-64 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-xl border border-white/10 bg-[#222624] p-1 shadow-xl shadow-black/30">{([{mode:'build',title:'Build',description:'Make changes directly',icon:Wrench},{mode:'chat',title:'Chat',description:'Ask anything, explore ideas',icon:MessageSquare},{mode:'plan',title:'Plan',description:'Detailed spec for complex builds',icon:ListTodo}] as const).map(({mode,title,description,icon:ModeIcon})=><button key={mode} type="button" onClick={() => { onBuilderModeChange?.(mode); setModeOpen(false) }} className={cn('flex w-full items-start gap-2.5 rounded-lg px-3 py-2.5 text-left text-white/80 transition-colors', builderMode===mode ? 'bg-white/10' : 'hover:bg-white/5')}><ModeIcon className="mt-0.5 h-4 w-4 shrink-0 text-emerald-300"/><span className="min-w-0 flex-1"><span className="flex items-center gap-2 text-sm font-medium">{title}{mode==='chat'&&<span className="rounded-full bg-blue-500/20 px-2 py-0.5 text-[10px] font-semibold text-blue-200">Free</span>}</span><span className="mt-0.5 block text-xs text-white/50">{description}</span></span>{builderMode===mode&&<Check className="mt-0.5 h-4 w-4 text-emerald-300"/>}</button>)}</div>, document.body)}</div>}
@@ -7747,7 +7789,7 @@ function ChatInput({ input, setInput, send, sending, onAttach, compact = false, 
           aria-label={busy ? 'Stop' : 'Send'}
           className={cn('mb-0.5 flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full bg-[#22c55e] text-white transition-opacity hover:opacity-90 disabled:opacity-35 sm:h-9 sm:w-9', variant === 'chat' && 'row-start-2 col-start-5')}
         >
-          {busy ? <span className="block h-3 w-3 rounded-[3px] bg-white" /> : variant === 'chat' ? <img src="/seltra/icons/send.png" alt="" className="h-[18px] w-[18px] object-contain" /> : <Send className="h-4 w-4" />}
+          {busy && variant !== 'chat' && sending ? <Loader2 className="h-4 w-4 animate-spin" /> : busy ? <span className="block h-3 w-3 rounded-[3px] bg-white" /> : variant === 'chat' ? <img src="/seltra/icons/send.png" alt="" className="h-[18px] w-[18px] object-contain" /> : <Send className="h-4 w-4" />}
         </button>
       </div>
     </div>

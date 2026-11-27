@@ -1,4 +1,4 @@
-import { generateBriefImage, sourceStockImage } from '../builder/stock-image'
+import { generateBriefImage, sourceStockImage, stripTextCues } from '../builder/stock-image'
 
 const jpegBytes = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(30 * 1024, 7)])
 const okResponse = () => new Response(JSON.stringify({ result: { image: jpegBytes.toString('base64') }, success: true }), { status: 200 })
@@ -52,5 +52,17 @@ describe('generated blueprint images', () => {
     const image = await sourceStockImage('Black soap bars stacked on a tray', fetcher as unknown as typeof fetch)
     expect(image.provider).toBe('seltra-ai')
     expect(fetcher).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('stripTextCues', () => {
+  it('removes the words that make an image model draw pseudo-text, and keeps the product description', () => {
+    const cleaned = stripTextCues('Clean product photograph of a short amber glass jar with a white paper label reading Shea Butter, on a stone plinth, handwritten tag')
+    expect(cleaned).toMatch(/amber glass jar/)
+    expect(cleaned).toMatch(/stone plinth/)
+    expect(cleaned).not.toMatch(/label|handwritten|tag|reading/i)
+  })
+  it('leaves a brief without text cues untouched', () => {
+    expect(stripTextCues('Warm lifestyle photograph of hands whipping shea butter in a calabash')).toBe('Warm lifestyle photograph of hands whipping shea butter in a calabash')
   })
 })

@@ -7,14 +7,28 @@ const INTERNAL_CORE_CONTEXT_SUFFIX = /\s*Building a first version based on:[\s\S
 const PROMPT_CONTRACT = /for every new build request|first visible assistant output|streamed build narration|do not call update_todos|do not .*before the user approves|first call write_app_blueprint|do not create todos, edit files|before approval|prompt[- ]contract|system prompt/i
 
 /** Keep implementation traces out of customer-facing assistant text. Core phase events own preview status. */
-export function projectAssistantStreamText(content: string): string {
-  if (INTERNAL_CORE_CONTROL_MESSAGE.test(content.trim())) return ''
-  return content
+// Tool and reasoning markup (a whole file body can sit inside one tag). Lines inside it must never be filtered:
+// dropping a line from the middle of a tag corrupts the tag and loses everything after it on reload.
+const PROTECTED_MARKUP = /<think\b[^>]*>[\s\S]*?(?:<\/think>|$)|<((?:dyad|seltra)-[a-z-]+)\b[^>]*>[\s\S]*?(?:<\/\1>|$)/gi
+
+function filterVisibleLines(text: string): string {
+  return text
     .split(/\r?\n/)
     .filter((line) => isVisibleCoreFailureLine(line) || !INTERNAL_STREAM_CHATTER.test(line) && !MODEL_PREVIEW_CLAIM.test(line) && !PROMPT_CONTRACT.test(line))
     .join('\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim()
+}
+
+export function projectAssistantStreamText(content: string): string {
+  if (INTERNAL_CORE_CONTROL_MESSAGE.test(content.trim())) return ''
+  let out = ''
+  let cursor = 0
+  for (const match of content.matchAll(PROTECTED_MARKUP)) {
+    const start = match.index ?? 0
+    out += filterVisibleLines(content.slice(cursor, start)) + match[0]
+    cursor = start + match[0].length
+  }
+  out += filterVisibleLines(content.slice(cursor))
+  return out.replace(/\n{3,}/g, '\n\n').trim()
 }
 
 export function projectCoreConversationMessage(role: 'user' | 'assistant', content: string): string {

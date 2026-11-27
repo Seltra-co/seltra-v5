@@ -68,7 +68,7 @@
   html[data-seltra-chat-width='Wide'] .workbench-content,
   html[data-seltra-chat-width='Wide'] .workbench-composer { max-width: 920px; }
   .workbench-content,
-  .workbench-composer { font-family: var(--seltra-chat-font, inherit); }
+  .workbench-composer { font-family: var(--seltra-chat-font, inherit); max-width: 788px; }
   html[data-seltra-chat-size='Small'] .workbench-scroll [class*='text-'] { font-size: 13px !important; }
   html[data-seltra-chat-size='Medium'] .workbench-scroll [class*='text-'] { font-size: 15px !important; }
   html[data-seltra-chat-size='Large'] .workbench-scroll [class*='text-'] { font-size: 17px !important; }
@@ -2291,4 +2291,27 @@ html.light .settings-dialog .settings-privacy-consent {
     transform: none;
     opacity: 1;
   }
+}
+
+/* Lovable-parity live status line: one line, tertiary text, a slow shimmer, and a soft swap when the text changes. */
+@keyframes status-shimmer {
+  0% { background-position: 120% 0; }
+  100% { background-position: -120% 0; }
+}
+@keyframes status-swap-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.status-shimmer {
+  background: linear-gradient(90deg, rgb(255 255 255 / 0.42) 0%, rgb(255 255 255 / 0.42) 40%, rgb(255 255 255 / 0.9) 50%, rgb(255 255 255 / 0.42) 60%, rgb(255 255 255 / 0.42) 100%);
+  background-size: 240% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: status-shimmer 3.45s ease-in-out infinite;
+}
+.status-swap-in { animation: status-swap-in 200ms ease-out 150ms both; }
+@media (prefers-reduced-motion: reduce) {
+  .status-shimmer { animation: none; background: none; color: rgb(255 255 255 / 0.55); }
+  .status-swap-in { animation: none; }
 }

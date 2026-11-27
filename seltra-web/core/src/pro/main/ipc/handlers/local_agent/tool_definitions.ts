@@ -41,6 +41,7 @@ import { runTypeChecksTool } from "./tools/run_type_checks";
 import { runTestsTool } from "./tools/run_tests";
 import { runPreCommitTool } from "./tools/run_pre_commit";
 import { runBuildTool } from "./tools/run_build";
+import { checkInBrowserTool } from "./tools/check_in_browser";
 import { generateTestAssertionsTool } from "./tools/generate_test_assertions";
 import {
   reinstallAndRestartAppTool,
@@ -223,6 +224,7 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
   runPreCommitTool,
   runShellTool,
   runBuildTool,
+  checkInBrowserTool,
   runTestsTool,
   generateTestAssertionsTool,
   restartAppTool,

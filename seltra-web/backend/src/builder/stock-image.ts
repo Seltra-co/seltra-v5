@@ -126,7 +126,23 @@ export function simplifyStockQuery(query: string): string {
 }
 
 const GENERATED_IMAGE_MODEL = process.env.AI_MODEL_IMAGE_GEN?.trim() || '@cf/black-forest-labs/flux-1-schnell'
-const GENERATED_IMAGE_SUFFIX = ' Photorealistic professional photograph, natural lighting, sharp focus. No text, no logos, no brand names, no watermarks, no packaging labels.'
+const GENERATED_IMAGE_SUFFIX = ' Photorealistic professional photograph, natural lighting, sharp focus. No text, no logos, no brand names, no watermarks. Every jar, bottle, tube and box is plain and completely blank: no label, no writing, no letters, no numbers, no symbols anywhere in the picture.'
+
+const WORDING_CUE = /(?:with|and|featuring|bearing)?\s*(?:a|an|the)?\s*(?:white|cream|kraft|paper|matte|printed|minimal(?:ist)?|elegant|branded)?\s*\b(?:label|labels|labelled|labeled|sticker|tag|logo|logos|wordmark|lettering|typography|inscription|caption|brand name)\b[^,.;]*/gi
+const WRITING_VERB = /\b(?:printed|embossed|engraved|stamped|written|handwritten)\b[^,.;]*/gi
+
+/**
+ * Image models draw garbled pseudo-text on anything described as a label, a brand or lettering. Remove those words from
+ * the brief so the model is never invited to write, and keep the rest of the description intact.
+ */
+export function stripTextCues(brief: string): string {
+  return brief
+    .replace(WORDING_CUE, ' ')
+    .replace(WRITING_VERB, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/\s+([,.;])/g, '$1')
+    .trim()
+}
 
 /**
  * Generate the photo from the full image brief. Stock search only receives four keywords of the brief and returns
@@ -137,7 +153,7 @@ export async function generateBriefImage(brief: string, fetcher: typeof fetch = 
   const accountId = (process.env.IMAGE_GEN_ACCOUNT_ID || process.env.MODEL_ACCOUNT_ID || process.env.CLOUDFLARE_ACCOUNT_ID || '').trim()
   const token = (process.env.IMAGE_GEN_API_TOKEN || process.env.MODEL_API_KEY || process.env.CLOUDFLARE_API_TOKEN || '').trim()
   if (!accountId || !token || process.env.IMAGE_GEN_DISABLED === 'true') return undefined
-  const prompt = `${brief.replace(/[\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 1500)}${GENERATED_IMAGE_SUFFIX}`
+  const prompt = `${stripTextCues(brief.replace(/[\u0000-\u001f]/g, ' ')).replace(/\s+/g, ' ').trim().slice(0, 1500)}${GENERATED_IMAGE_SUFFIX}`
   try {
     const response = await fetcher(`https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/ai/run/${GENERATED_IMAGE_MODEL}`, {
       method: 'POST',

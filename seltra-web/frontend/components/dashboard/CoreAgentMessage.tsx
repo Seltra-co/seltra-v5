@@ -12,7 +12,7 @@ export type CoreQuestion = { id: string; type: 'text' | 'radio' | 'checkbox'; qu
 export type CoreQuestionnaire = { requestId: string; chatId: number; questions: CoreQuestion[]; isResponding?: boolean; generationError?: boolean }
 export type CoreBlueprint = { chatId: number; appName: string; userPrompt: string; templateId: string; themeId: string; designDirection: string; primaryColor: string; visuals?: Array<{ type: string; description: string; prompt: string }> }
 
-type MessageBlock =
+export type MessageBlock =
   | { kind: 'text'; content: string }
   | { kind: 'thought'; complete: boolean }
   | { kind: 'status'; title: string; state: string; content: string }
@@ -49,7 +49,7 @@ export function closeOrphanThinks(raw: string): string {
   }
 }
 
-function parseMessage(rawSource: string): MessageBlock[] {
+export function parseMessage(rawSource: string): MessageBlock[] {
   const source = closeOrphanThinks(rawSource)
   const blocks: MessageBlock[] = []
   const token = /<(think)\s*>([\s\S]*?)(?:<\/think>|$)|<((?:dyad|seltra)-[a-z-]+)\b([^>]*)>([\s\S]*?)(?:<\/\3>|$)/gi
@@ -285,7 +285,7 @@ function renderInline(text: string): ReactNode[] {
   })
 }
 
-function MarkdownText({ text, className }: { text: string; className?: string }) {
+export function MarkdownText({ text, className }: { text: string; className?: string }) {
   const lines = text.replace(/\n{3,}/g, '\n\n').trim().split('\n')
   const out: ReactNode[] = []
   let list: string[] = []
@@ -320,7 +320,7 @@ function NarrativeText({ text, merchant, final = false }: { text: string; mercha
   </div>
 }
 
-function BlueprintCard({ blueprint, onApprove, onNameChange, approvalError, approved = false, onOpenPreview }: { blueprint: CoreBlueprint; onApprove?: () => Promise<void>; onNameChange: (name: string) => void; approvalError?: string; approved?: boolean; onOpenPreview?: () => void }) {
+export function BlueprintCard({ blueprint, onApprove, onNameChange, approvalError, approved = false, onOpenPreview }: { blueprint: CoreBlueprint; onApprove?: () => Promise<void>; onNameChange: (name: string) => void; approvalError?: string; approved?: boolean; onOpenPreview?: () => void }) {
   const [name, setName] = useState(blueprint.appName)
   const [approving, setApproving] = useState(false)
   const [expanded, setExpanded] = useState(!approved)

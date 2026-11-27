@@ -25,6 +25,17 @@ export class RunController {
     return this.runs.start(body.projectId, body.workspaceId, authorization, body.idempotencyKey ?? headerKey)
   }
 
+  @Get(':id/usage')
+  usage(@Param('id') id: string, @Headers('authorization') authorization?: string) {
+    return this.runs.usage(id, authorization)
+  }
+
+  @Post(':id/feedback')
+  @HttpCode(HttpStatus.OK)
+  feedback(@Param('id') id: string, @Body() body: { messageKey?: string; rating?: string | null }, @Headers('authorization') authorization?: string) {
+    return this.runs.feedback(id, body, authorization)
+  }
+
   @Get(':id/snapshot')
   snapshot(@Param('id') id: string, @Headers('authorization') authorization?: string) {
     return this.runs.snapshot(id, authorization)

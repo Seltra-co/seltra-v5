@@ -8,6 +8,7 @@ import { Prisma } from '@prisma/client'
 import { Observable } from 'rxjs'
 import { EventEmitter } from 'node:events'
 import { assertRunEventPayloadSize } from './run-payload-limits'
+import { runItemCost } from '../credits/credits.service'
 
 const RUN_EVENT_TRANSACTION_OPTIONS = { maxWait: 10_000, timeout: 20_000 }
 
@@ -1049,6 +1050,44 @@ export class RunService implements OnModuleInit, OnModuleDestroy {
   async files(projectId: string, authorization?: string) {
     await this.ownerId(projectId, authorization)
     return prisma.projectFile.findMany({ where: { projectId }, orderBy: { path: 'asc' } })
+  }
+
+  /** What a run cost and how long it worked, for the "..." menu under the agent's message. */
+  async usage(runId: string, authorization?: string) {
+    const run = await prisma.run.findUnique({ where: { id: runId }, select: { projectId: true, state: true, startedAt: true, endedAt: true } })
+    if (!run) throw new NotFoundException('Run not found.')
+    await this.ownerId(run.projectId, authorization)
+    const rows = await prisma.userCreditLedger.findMany({ where: { runId, kind: 'usage' }, select: { delta: true, meta: true } })
+    let credits = 0
+    let imageCredits = 0
+    for (const row of rows) {
+      credits += -row.delta
+      const items = (row.meta as { items?: Array<{ role?: string; calls: number; tokensIn: number; tokensOut: number; cachedTokensIn?: number }> } | null)?.items
+      if (!Array.isArray(items)) continue
+      for (const item of items) if (item.role === 'image') imageCredits += runItemCost(item as Parameters<typeof runItemCost>[0])
+    }
+    return { credits, imageCredits, state: run.state, startedAt: run.startedAt, endedAt: run.endedAt }
+  }
+
+  /** A thumbs up or down on one agent message. Stored as a run event (replacing an earlier rating), so no table is needed. */
+  async feedback(runId: string, body: { messageKey?: string; rating?: string | null }, authorization?: string) {
+    const messageKey = String(body?.messageKey ?? '').replace(/[^A-Za-z0-9:_-]/g, '').slice(0, 80)
+    if (!messageKey) throw new BadRequestException('A message key is required.')
+    const rating = body?.rating === 'up' || body?.rating === 'down' ? body.rating : null
+    await this.ownerIdForRun(runId, authorization)
+    const eventKey = `feedback:${messageKey}`
+    return prisma.$transaction(async (tx) => {
+      const existing = await tx.runEvent.findUnique({ where: { runId_eventKey: { runId, eventKey } } })
+      if (existing) {
+        await tx.runEvent.update({ where: { id: existing.id }, data: { payload: { rating, messageKey } } })
+        return { recorded: true }
+      }
+      const last = await tx.runEvent.findFirst({ where: { runId }, orderBy: { seq: 'desc' }, select: { seq: true } })
+      const seq = (last?.seq ?? 0) + 1
+      await tx.runEvent.create({ data: { runId, seq, eventKey, type: 'user.feedback', phase: 'ready', agent: 'user', payload: { rating, messageKey } } })
+      await tx.run.update({ where: { id: runId }, data: { lastEventSeq: seq } })
+      return { recorded: true }
+    }, RUN_EVENT_TRANSACTION_OPTIONS)
   }
 
   async snapshots(projectId: string, authorization?: string) {
