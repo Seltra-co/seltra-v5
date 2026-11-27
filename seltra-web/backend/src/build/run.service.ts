@@ -616,6 +616,15 @@ export class RunService implements OnModuleInit, OnModuleDestroy {
       if (storedType === 'run.completed') {
         await this.createWorkspaceSnapshot(tx, run.projectId, runId, 'final')
         const summarySeq = seq + 1
+        // Say only what the browser check really did; "unavailable" and "issues" must never read as "verified".
+        const qaEvent = await tx.runEvent.findFirst({ where: { runId, type: 'browser.qa' }, orderBy: { seq: 'desc' } })
+        const qaPayload = qaEvent?.payload && typeof qaEvent.payload === 'object' && !Array.isArray(qaEvent.payload) ? qaEvent.payload as Record<string, unknown> : null
+        const qaFindings = Array.isArray(qaPayload?.findings) ? qaPayload.findings.length : 0
+        const verifiedSummary = qaPayload?.status === 'passed'
+          ? 'Build completed: production build, browser check, workspace manifest, and preview readiness were verified.'
+          : qaPayload?.status === 'issues'
+            ? `Build completed: production build, workspace manifest, and preview readiness were verified. The browser check found ${qaFindings || 'some'} thing${qaFindings === 1 ? '' : 's'} to review.`
+            : 'Build completed: production build, workspace manifest, and preview readiness were verified. The browser check could not run.'
         await tx.runEvent.create({
           data: {
             runId,
@@ -626,7 +635,7 @@ export class RunService implements OnModuleInit, OnModuleDestroy {
             payload: {
               summary: degradedCompletion
                 ? 'Build completed with required build, workspace manifest, and preview checks; an image fallback or unavailable browser QA was recorded.'
-                : 'Build completed: production build, browser QA, workspace manifest, and preview readiness were verified.',
+                : verifiedSummary,
             },
           },
         })

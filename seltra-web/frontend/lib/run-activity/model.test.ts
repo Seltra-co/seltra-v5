@@ -110,3 +110,15 @@ test('terminal replay retains only the latest 2,000 output chunks', () => {
   assert.equal(restored.filter((event) => event.sourceType === 'terminal.output').length, 2000)
   assert.equal(restored.at(-1)?.trimmedTerminalLines, 3000)
 })
+
+test('a verified run.completed is complete even when the agent never ticked its own checklist', () => {
+  const base = { runId: 'r', ts: '2026-11-27T05:00:00Z', agent: 'builder', phase: 'build' }
+  const make = (seq: number, type: string, payload: Record<string, unknown>) => normalizeRunRecord({ ...base, id: `r:${seq}`, seq, eventKey: `k${seq}`, type, payload })!
+  const todos = make(1, 'step.progress', { todos: [{ id: 'a', status: 'pending', content: 'Build the shell' }] })
+  const completed = make(2, 'run.completed', { outcome: 'completed' })
+  assert.equal(summarizeActivity([todos, completed]).status, 'completed')
+  // Without the backend's verified completion, an unfinished checklist still means "finished with issues".
+  assert.equal(summarizeActivity([todos, make(2, 'run.worker.completed', { error: null })]).status, 'finished_with_issues')
+  // A failed preview always wins.
+  assert.equal(summarizeActivity([todos, completed, make(3, 'preview.failed', {})]).status, 'finished_with_issues')
+})

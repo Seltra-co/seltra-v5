@@ -34,6 +34,10 @@ function unavailable(reason) {
 if (!appDir || !fs.existsSync(path.join(appDir, "package.json"))) unavailable("App directory has no package.json.");
 if (!fs.existsSync(path.join(appDir, "dist"))) unavailable("The app has no production build (dist) to check.");
 
+// The sandbox exec does not inherit the image's ENV, so playwright would look for its browser under the workspace
+// cache (/workspace/.cache/ms-playwright) instead of where the image baked it. Point it at the baked folder.
+if (fs.existsSync("/ms-playwright")) process.env.PLAYWRIGHT_BROWSERS_PATH = "/ms-playwright";
+
 // Use the playwright-core that installed the baked browser (the global one). The runtime's own node_modules can carry a
 // different version that expects a different Chromium build.
 let chromium;

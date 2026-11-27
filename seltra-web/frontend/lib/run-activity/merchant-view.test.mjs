@@ -245,3 +245,18 @@ test('works for non-store applications and tolerates an empty run', () => {
   assert.equal(shortStepTitle('x'.repeat(100)).length, 70)
   assert.equal(shortStepTitle('Build appointment request flow (service, date, time slot, pet details, confirmation)'), 'Build appointment request flow')
 })
+
+test('a verified complete run shows its plan as done even if the agent never ticked the steps', () => {
+  const records = [
+    rec('blueprint.ready', { appName: 'Adwoa' }),
+    rec('blueprint.approved', {}),
+    todos([['a', 'pending', 'Storefront shell'], ['b', 'pending', 'Cart and checkout']]),
+    rec('preview.ready', {}),
+  ]
+  const running = buildMerchantView(records, { status: 'running', active: true })
+  assert.equal(running.plan.done, 0)
+  const complete = buildMerchantView(records, { status: 'completed', active: false })
+  assert.equal(complete.state, 'complete')
+  assert.equal(complete.plan.done, 2)
+  assert.equal(complete.plan.currentId, null)
+})

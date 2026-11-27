@@ -32,12 +32,25 @@ function attributes(source: string) {
   return result
 }
 
+// Some models close their reasoning with </think> without ever opening it, and can do so more than once in a
+// message. Everything before an orphan closing tag is reasoning, so wrap it as a thought block instead of
+// showing it as chat.
+export function closeOrphanThinks(raw: string): string {
+  let out = ''
+  let rest = raw
+  for (;;) {
+    const close = rest.match(/<\/think\s*>/i)
+    if (!close || close.index === undefined) return out + rest
+    const open = rest.search(/<think\s*>/i)
+    const end = close.index + close[0].length
+    if (open >= 0 && open < close.index) out += rest.slice(0, end)
+    else out += `<think>${rest.slice(0, close.index)}</think>`
+    rest = rest.slice(end)
+  }
+}
+
 function parseMessage(rawSource: string): MessageBlock[] {
-  // Some models close their reasoning with </think> without ever opening it. Everything before that
-  // orphan closing tag is reasoning, so treat it as one thought block instead of showing it as chat.
-  const firstClose = rawSource.search(/<\/think\s*>/i)
-  const firstOpen = rawSource.search(/<think\s*>/i)
-  const source = firstClose >= 0 && (firstOpen < 0 || firstClose < firstOpen) ? `<think>${rawSource}` : rawSource
+  const source = closeOrphanThinks(rawSource)
   const blocks: MessageBlock[] = []
   const token = /<(think)\s*>([\s\S]*?)(?:<\/think>|$)|<((?:dyad|seltra)-[a-z-]+)\b([^>]*)>([\s\S]*?)(?:<\/\3>|$)/gi
   const pushText = (content: string) => {
@@ -291,9 +304,11 @@ function MarkdownText({ text, className }: { text: string; className?: string })
 }
 
 /** Lovable-style: a short narrative stays in the thread; a long report folds into "More details". */
-function NarrativeText({ text, merchant }: { text: string; merchant: boolean }) {
+function NarrativeText({ text, merchant, final = false }: { text: string; merchant: boolean; final?: boolean }) {
   const clean = text.replace(/\n{3,}/g, '\n\n').trim()
   if (!merchant) return <MarkdownText text={clean} className="my-2" />
+  // The closing message is the one the merchant must read (what is live, what is still open), so it is never folded away.
+  if (final) return <MarkdownText text={clean} className="my-3 text-[15px] leading-[1.65] text-white" />
   const paragraphs = clean.split(/\n\s*\n/)
   const isReport = clean.length > 420 || /^\s*(?:[-*•]|\d+[.)])\s/m.test(clean)
   if (!isReport) return <MarkdownText text={clean} className="my-3 text-[16px] font-medium leading-[1.6] text-white" />
@@ -473,7 +488,7 @@ export function CoreAgentMessage({ content, streamingPreview = '', isStreaming, 
         const earlier = hiddenTextIndexes.map((position) => (visibleBlocks[position] as { content: string }).content.trim()).filter(Boolean)
         return earlier.length ? <details key={`notes-${index}`} className="my-2 w-full min-w-0 max-w-[680px] rounded-xl border border-white/[0.07] bg-white/[0.02]"><summary className="cursor-pointer list-none px-3 py-2 text-[13px] text-white/50 hover:text-white/80">Agent notes · {earlier.length}</summary><div className="space-y-1.5 px-3 pb-3 text-[13px] leading-6 text-white/60">{earlier.map((note, noteIndex) => <p key={noteIndex} className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{note.replace(/\n{3,}/g, '\n\n')}</p>)}</div></details> : null
       }
-      return <NarrativeText key={`text-${index}`} text={block.content} merchant={merchantMode} />
+      return <NarrativeText key={`text-${index}`} text={block.content} merchant={merchantMode} final={!isStreaming && index === visibleBlocks.findLastIndex((item) => item.kind === 'text')} />
       })()
       return lead ? <Fragment key={`lead-${index}`}>{lead}{node}</Fragment> : node
     })}

@@ -291,9 +291,12 @@ export function buildMerchantView(
 
   // Plan progress is derived only from the plan steps' own states.
   const currentStep = steps.find((step) => step.status === 'in_progress') ?? null
-  const done = steps.filter((step) => step.status === 'completed').length
-  const currentIndex = currentStep ? steps.indexOf(currentStep) : Math.min(done, Math.max(steps.length - 1, 0))
-  const plan = steps.length ? { steps, done, total: steps.length, currentId: currentStep?.id ?? null, currentIndex } : null
+  // Once the run is verified complete, a checklist the agent never ticked off ("0 of 9 done") would contradict the
+  // finish, so show the steps as done.
+  const shownSteps = ready ? steps.map((step) => (step.status === 'failed' ? step : { ...step, status: 'completed' as const })) : steps
+  const done = shownSteps.filter((step) => step.status === 'completed').length
+  const currentIndex = currentStep && !ready ? steps.indexOf(currentStep) : Math.min(done, Math.max(steps.length - 1, 0))
+  const plan = steps.length ? { steps: shownSteps, done, total: steps.length, currentId: ready ? null : currentStep?.id ?? null, currentIndex } : null
 
   // One current activity: the latest meaningful operation, framed by the active plan step.
   let category: string | null = null

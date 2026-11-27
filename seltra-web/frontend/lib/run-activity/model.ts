@@ -59,7 +59,11 @@ export function deriveRunStatus(events: ActivityRecord[]): ActivityStatus {
     const todos = [...events].reverse().find((event) => event.type === 'step.progress' && Array.isArray(event.payload.todos))?.payload.todos
     const incomplete = Array.isArray(todos) && todos.some((todo) => !todo || typeof todo !== 'object' || (todo as Record<string, unknown>).status !== 'completed')
     const previewFailed = events.some((event) => event.type === 'preview.failed')
-    return incomplete || previewFailed ? 'finished_with_issues' : 'completed'
+    // The backend only records run.completed (outcome "completed") after its completion gate passed: a verified
+    // build, a clean file manifest and a live preview. An agent that forgot to tick its own checklist must not
+    // override that, or a finished store never shows as done.
+    const verifiedComplete = events.some((event) => event.type === 'run.completed' && event.payload.outcome === 'completed')
+    return (incomplete && !verifiedComplete) || previewFailed ? 'finished_with_issues' : 'completed'
   }
   const interrupted = events.map((event) => event.type).lastIndexOf('run.interrupted')
   if (interrupted >= 0 && interrupted === events.length - 1) return 'interrupted'
