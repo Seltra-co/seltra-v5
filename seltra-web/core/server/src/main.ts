@@ -64,7 +64,8 @@ import { parseAppearance } from "./publish/appearance.js";
 
 const encoder = new TextEncoder();
 const COOKIE_NAME = "seltra_session";
-const MAX_RPC_BODY_BYTES = 1024 * 1024;
+// Photos are saved to the app through this RPC; a 1 MiB cap rejected larger JPEGs (and the stock fallback), leaving tiles blank.
+const MAX_RPC_BODY_BYTES = 8 * 1024 * 1024;
 const MAX_MODEL_BODY_BYTES = 10 * 1024 * 1024;
 const FAILURE_WINDOW_MS = 60_000;
 

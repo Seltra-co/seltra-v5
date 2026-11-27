@@ -99,7 +99,7 @@ export function planStream(blocks: RawBlock[], options: { running: boolean; awai
   const hasFinal = !running && !awaiting && lastTextIndex >= 0
 
   const flushImages = () => {
-    if (imageGroup?.length) { items.push({ kind: 'images', key: `images-${items.length}`, assets: imageGroup }); imageOnlyPhase = true }
+    if (imageGroup?.length) { items.push({ kind: 'images', key: `images-${imageGroup[0]?.path ?? items.length}`, assets: imageGroup }); imageOnlyPhase = true }
     imageGroup = null
   }
   const flushPhase = () => {

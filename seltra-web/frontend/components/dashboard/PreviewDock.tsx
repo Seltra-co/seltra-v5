@@ -10,6 +10,10 @@ export type DockMode = 'idle' | 'select' | 'text' | 'annotate' | 'comment'
 type Props = {
   mode: DockMode
   selectionCount: number
+  /** Text edits made in the preview that have not been sent yet (Lovable batches them: nothing is sent until Send). */
+  textChanges?: number
+  onSendText?: () => void
+  onClearText?: () => void
   commentsCount: number
   clickToAdd: boolean
   annotation: { canUndo: boolean; canRedo: boolean; hasStrokes: boolean }
@@ -35,7 +39,7 @@ const TOOLS = [
  * (a selection shows "1 selection · Clear", drawing shows undo / redo / Clear, comments show "Click to add").
  * Colours come from the theme (see .preview-dock in globals.css).
  */
-export function PreviewDock({ mode, selectionCount, commentsCount, clickToAdd, annotation, busy, onTool, onClearSelection, onUndo, onRedo, onClearAnnotation, onDoneAnnotation, onToggleClickToAdd }: Props) {
+export function PreviewDock({ mode, selectionCount, textChanges = 0, onSendText, onClearText, commentsCount, clickToAdd, annotation, busy, onTool, onClearSelection, onUndo, onRedo, onClearAnnotation, onDoneAnnotation, onToggleClickToAdd }: Props) {
   const pill = 'preview-dock absolute bottom-4 left-1/2 z-30 flex -translate-x-1/2 items-center gap-1 rounded-full p-1 text-[13px]'
 
   if (mode === 'annotate') {
@@ -57,6 +61,15 @@ export function PreviewDock({ mode, selectionCount, commentsCount, clickToAdd, a
         <span className={cn('relative h-5 w-9 rounded-full transition-colors', clickToAdd ? 'bg-[#16a34a]' : 'bg-current/25')}><span className={cn('absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all', clickToAdd ? 'left-[18px]' : 'left-0.5')} /></span>
         Click to add
       </button>
+    </div>
+  }
+
+  if (textChanges > 0) {
+    return <div className={pill} role="toolbar" aria-label="Text changes">
+      <button type="button" onClick={() => onTool('text')} aria-pressed={mode === 'text'} aria-label="Edit text inline" className="preview-dock-tile grid h-8 w-8 place-items-center rounded-full"><Type className="h-4 w-4" /></button>
+      <span className="px-1 font-medium">{textChanges} text change{textChanges === 1 ? '' : 's'}</span>
+      <button type="button" onClick={onClearText} className="h-8 rounded-full px-3 font-medium">Clear</button>
+      <button type="button" onClick={onSendText} className="inline-flex h-8 items-center rounded-full bg-[#16a34a] px-3 font-medium text-white hover:bg-[#15803d]">Send</button>
     </div>
   }
 

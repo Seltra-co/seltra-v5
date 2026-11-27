@@ -2415,3 +2415,59 @@ html.light .status-shimmer {
   background-clip: text;
   color: transparent;
 }
+
+/* ── Image viewer (opened from the chat's image grid) ─────────────────────────────
+   A solid rounded card over a dimmed, blurred page, like Lovable's: header and tools inside the card, image centred. */
+.image-viewer {
+  --iv-card: #262626;
+  --iv-fg: #fafafa;
+  --iv-muted: rgba(250, 250, 250, 0.55);
+  --iv-line: rgba(255, 255, 255, 0.14);
+  --iv-hover: rgba(255, 255, 255, 0.08);
+  --iv-pill: rgba(18, 18, 18, 0.82);
+  background: rgba(0, 0, 0, 0.6);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  color: var(--iv-fg);
+  animation: iv-fade 140ms ease-out;
+}
+html.light .image-viewer {
+  --iv-card: #ffffff;
+  --iv-fg: #1b201d;
+  --iv-muted: rgba(27, 32, 29, 0.55);
+  --iv-line: rgba(20, 26, 22, 0.16);
+  --iv-hover: rgba(20, 26, 22, 0.06);
+  --iv-pill: rgba(255, 255, 255, 0.9);
+  background: rgba(20, 26, 22, 0.4);
+}
+.image-viewer .iv-card { background: var(--iv-card); box-shadow: 0 0 0 1px var(--iv-line), 0 30px 80px rgba(0, 0, 0, 0.45); animation: iv-pop 160ms ease-out; }
+.image-viewer .iv-chip { background: var(--iv-hover); box-shadow: inset 0 0 0 1px var(--iv-line); }
+.image-viewer .iv-muted { color: var(--iv-muted); }
+.image-viewer .iv-button { box-shadow: inset 0 0 0 1px var(--iv-line); transition: background-color 120ms; }
+.image-viewer .iv-button:hover:not(:disabled) { background: var(--iv-hover); }
+.image-viewer .iv-button[aria-pressed="true"] { background: #16a34a; color: #fff; box-shadow: none; }
+.image-viewer .iv-button:disabled { opacity: 0.45; }
+.image-viewer .iv-arrow { background: var(--iv-pill); color: var(--iv-fg); box-shadow: inset 0 0 0 1px var(--iv-line), 0 6px 18px rgba(0, 0, 0, 0.25); transition: transform 120ms; }
+.image-viewer .iv-arrow:hover { transform: translateY(-50%) scale(1.06); }
+.image-viewer .iv-pill { background: var(--iv-pill); color: var(--iv-fg); box-shadow: inset 0 0 0 1px var(--iv-line), 0 8px 24px rgba(0, 0, 0, 0.3); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+.image-viewer .iv-pill-button { transition: background-color 120ms; }
+.image-viewer .iv-pill-button:hover:not(:disabled) { background: var(--iv-hover); }
+.image-viewer .iv-pill-button:disabled { opacity: 0.4; }
+.image-viewer .iv-pill-divider { background: var(--iv-line); }
+@keyframes iv-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes iv-pop { from { opacity: 0; transform: scale(0.985); } to { opacity: 1; transform: scale(1); } }
+
+/* Pending image tiles: a clearly visible sweep so the eye is drawn to what is still being made */
+.tile-shimmer {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(105deg, rgba(255, 255, 255, 0.03) 20%, rgba(255, 255, 255, 0.2) 50%, rgba(255, 255, 255, 0.03) 80%) rgba(255, 255, 255, 0.05);
+  background-size: 250% 100%;
+  animation: tile-sweep 1.1s linear infinite;
+}
+html.light .tile-shimmer {
+  background: linear-gradient(105deg, rgba(20, 26, 22, 0.03) 20%, rgba(20, 26, 22, 0.14) 50%, rgba(20, 26, 22, 0.03) 80%) rgba(20, 26, 22, 0.04);
+  background-size: 250% 100%;
+}
+@keyframes tile-sweep { from { background-position: 150% 0; } to { background-position: -100% 0; } }
+@media (prefers-reduced-motion: reduce) { .tile-shimmer { animation: none; } .image-viewer, .image-viewer .iv-card { animation: none; } }

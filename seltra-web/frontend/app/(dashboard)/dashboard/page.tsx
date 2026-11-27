@@ -560,8 +560,8 @@ function PendingImageChip({ attachment, onRemove, tone = 'light' }: { attachment
   )
 }
 
-function AgentReply({ content, previewContent, running, awaiting, appName, firstBuild, isLatest, previewShowing, meta, messageKey, blueprint, approvalError, onBlueprintApprove, onBlueprintNameChange, loadAsset, blueprintApproved, onOpenPreview, rating, onRate, onUndo, planNote }: { content: string; previewContent?: string; running: boolean; awaiting?: boolean; appName?: string; firstBuild: boolean; isLatest: boolean; previewShowing: boolean; meta?: StreamMeta; messageKey: string; blueprint?: CoreBlueprint; approvalError?: string; onBlueprintApprove?: () => Promise<void>; onBlueprintNameChange?: (name: string) => void; loadAsset?: (path: string) => Promise<string>; blueprintApproved?: boolean; onOpenPreview?: () => void; rating?: 'up' | 'down' | null; onRate?: (value: 'up' | 'down' | null) => void; onUndo?: () => void; planNote?: string }) {
-  return <AgentStream content={content} previewContent={previewContent} running={running} awaiting={awaiting} appName={appName} firstBuild={firstBuild} isLatest={isLatest} previewShowing={previewShowing} meta={meta} messageKey={messageKey} blueprint={blueprint} blueprintApproved={blueprintApproved} onBlueprintApprove={onBlueprintApprove} onBlueprintNameChange={onBlueprintNameChange} approvalError={approvalError} onOpenPreview={onOpenPreview} loadAsset={loadAsset} rating={rating} onRate={onRate} onUndo={onUndo} planNote={planNote} />
+function AgentReply({ content, previewContent, running, awaiting, appName, firstBuild, isLatest, previewShowing, meta, messageKey, blueprint, approvalError, onBlueprintApprove, onBlueprintNameChange, loadAsset, blueprintApproved, onOpenPreview, rating, onRate, onUndo, planNote, onAddImageToChat }: { content: string; previewContent?: string; running: boolean; awaiting?: boolean; appName?: string; firstBuild: boolean; isLatest: boolean; previewShowing: boolean; meta?: StreamMeta; messageKey: string; blueprint?: CoreBlueprint; approvalError?: string; onBlueprintApprove?: () => Promise<void>; onBlueprintNameChange?: (name: string) => void; loadAsset?: (path: string) => Promise<string>; blueprintApproved?: boolean; onOpenPreview?: () => void; rating?: 'up' | 'down' | null; onRate?: (value: 'up' | 'down' | null) => void; onUndo?: () => void; planNote?: string; onAddImageToChat?: (file: File) => void }) {
+  return <AgentStream content={content} previewContent={previewContent} running={running} awaiting={awaiting} appName={appName} firstBuild={firstBuild} isLatest={isLatest} previewShowing={previewShowing} meta={meta} messageKey={messageKey} blueprint={blueprint} blueprintApproved={blueprintApproved} onBlueprintApprove={onBlueprintApprove} onBlueprintNameChange={onBlueprintNameChange} approvalError={approvalError} onOpenPreview={onOpenPreview} loadAsset={loadAsset} rating={rating} onRate={onRate} onUndo={onUndo} planNote={planNote} onAddImageToChat={onAddImageToChat} />
 }
 
 function WorkbenchStepCard({ step, onPreview }: { step: { id: string; title: string; detail?: string; status: 'active' | 'done' }; onPreview: () => void }) {
@@ -1822,8 +1822,14 @@ export default function DashboardPage() {
         const edit = data as unknown as { component?: { id?: string; name?: string; tag?: string }; before?: string; after?: string }
         if (!edit.component?.id || typeof edit.before !== 'string' || typeof edit.after !== 'string') return
         const parts = edit.component.id.split(':'); const col = Number(parts.pop()); const line = Number(parts.pop())
-        selectedForEditRef.current = [{ id: edit.component.id, name: edit.component.name ?? 'text', relativePath: parts.join(':').replace(/\\/g, '/'), lineNumber: line, columnNumber: col, tag: edit.component.tag, text: edit.before }]
-        previewTextEditRef.current(edit.before, edit.after, edit.component.name ?? edit.component.tag ?? 'text')
+        const component = { id: edit.component.id, name: edit.component.name ?? 'text', relativePath: parts.join(':').replace(/\\/g, '/'), lineNumber: line, columnNumber: col, tag: edit.component.tag, text: edit.before }
+        // Edits are batched like Lovable's: the preview already shows the new text, and nothing is sent until Send.
+        setTextChanges((current) => {
+          const existing = current.find((item) => item.component.id === component.id)
+          const original = existing?.before ?? edit.before!
+          const rest = current.filter((item) => item.component.id !== component.id)
+          return original === edit.after ? rest : [...rest, { component: { ...component, text: original }, before: original, after: edit.after! }]
+        })
         return
       }
       if (data.type === 'dyad-component-selector-initialized') {
@@ -1921,15 +1927,25 @@ export default function DashboardPage() {
     setCoreElementPickerActive((active) => !active)
   }
 
-  const selectedForEditRef = useRef<typeof coreSelectedComponents>([])
-  const previewTextEditRef = useRef<(before: string, after: string, name: string) => void>(() => undefined)
-  previewTextEditRef.current = (before, after, name) => {
-    if (!activeStore || sending) { toast.error('Wait for the current run to finish, then edit the text again.'); return }
-    coreSelectedRef.current = selectedForEditRef.current
-    setCoreSelectedComponents(selectedForEditRef.current)
+  const [textChanges, setTextChanges] = useState<Array<{ component: (typeof coreSelectedComponents)[number]; before: string; after: string }>>([])
+  const sendTextChanges = () => {
+    if (!activeStore || sending) { toast.error('Wait for the current run to finish, then send your text changes.'); return }
+    if (textChanges.length === 0) return
+    const components = textChanges.map((item) => item.component)
+    coreSelectedRef.current = components
+    setCoreSelectedComponents(components)
+    const list = textChanges.map((item) => `- In the selected ${item.component.name ?? 'text'}: change "${item.before}" to "${item.after}"`).join('\n')
+    setTextChanges([])
     setPreviewTool(null)
     postToPreview({ type: 'seltra-text-edit-deactivate' })
-    void runCorePrompt(`Change the text of the selected ${name} from "${before}" to "${after}". Change only that wording, keep the layout, styling and everything else exactly as it is.`, 'build', activeStore, [], false, false)
+    void runCorePrompt(`Apply these text changes. Change only the wording, keep the layout, styling and everything else exactly as it is.\n${list}`, 'build', activeStore, [], false, false)
+  }
+  const clearTextChanges = () => {
+    setTextChanges([])
+    // The preview holds the edited text; reload it so the original wording comes back.
+    const frame = corePreviewFrameRef.current
+    if (frame) { try { frame.src = frame.src } catch { /* ignore */ } }
+    setPreviewTool(null)
   }
   const postToPreview = (message: Record<string, unknown>) => {
     if (!corePreviewFrameRef.current?.contentWindow || !corePreviewUrl) return
@@ -5965,6 +5981,7 @@ const handleAgentAttach = async (f: File) => {
                           loadAsset={loadCoreGeneratedAsset}
                           blueprintApproved={Boolean(workflowBlueprint && !coreBlueprint)}
                           onOpenPreview={() => { setPreviewOpen(true); setMobileView('store') }}
+                          onAddImageToChat={(file) => setCoreFiles((current) => [...current, file])}
                           rating={ratings[messageKey] ?? null}
                           onRate={(value) => rateMessage(messageKey, value)}
                           onUndo={isLatestAssistant && index !== firstAssistantIndex && !sending && activeStore ? () => { void runCorePrompt('Undo the last change you made and put the store back exactly as it was before it. Then tell me in one sentence what you reverted.', 'build', activeStore, [], false, false) } : undefined}
@@ -6171,7 +6188,7 @@ const handleAgentAttach = async (f: File) => {
                       </div>
                     </div>
                     <div className="relative min-h-0 flex-1 overflow-hidden bg-[oklch(0.2474_0.002_107)] lg:mb-2 lg:mr-2 lg:rounded-2xl">
-                      {corePreviewUrl && previewRevealed && corePreviewUrl !== 'about:blank#seltra-replay' && <PreviewDock mode={coreElementPickerActive ? 'select' : previewTool ?? 'idle'} selectionCount={coreSelectedComponents.length} commentsCount={previewComments.length} clickToAdd={commentClickToAdd} annotation={{ canUndo: annotStrokes.length > 0, canRedo: annotRedo.length > 0, hasStrokes: annotStrokes.length > 0 }} busy={Boolean(annotateCaptureRef.current)} onTool={selectPreviewTool} onClearSelection={() => { coreSelectedRef.current = []; setCoreSelectedComponents([]) }} onUndo={undoAnnotation} onRedo={redoAnnotation} onClearAnnotation={() => { setAnnotStrokes([]); setAnnotRedo([]) }} onDoneAnnotation={finishAnnotation} onToggleClickToAdd={() => setCommentClickToAdd((value) => !value)} />}
+                      {corePreviewUrl && previewRevealed && corePreviewUrl !== 'about:blank#seltra-replay' && <PreviewDock mode={coreElementPickerActive ? 'select' : previewTool ?? 'idle'} selectionCount={coreSelectedComponents.length} textChanges={textChanges.length} onSendText={sendTextChanges} onClearText={clearTextChanges} commentsCount={previewComments.length} clickToAdd={commentClickToAdd} annotation={{ canUndo: annotStrokes.length > 0, canRedo: annotRedo.length > 0, hasStrokes: annotStrokes.length > 0 }} busy={Boolean(annotateCaptureRef.current)} onTool={selectPreviewTool} onClearSelection={() => { coreSelectedRef.current = []; setCoreSelectedComponents([]) }} onUndo={undoAnnotation} onRedo={redoAnnotation} onClearAnnotation={() => { setAnnotStrokes([]); setAnnotRedo([]) }} onDoneAnnotation={finishAnnotation} onToggleClickToAdd={() => setCommentClickToAdd((value) => !value)} />}
                       {corePreviewUrl && corePreviewUrl !== 'about:blank#seltra-replay' ? (
                         <div className="relative h-full min-w-0 overflow-hidden">
                           <div className="absolute inset-y-0 left-1/2 -translate-x-1/2 overflow-hidden rounded-2xl shadow-[0_0_0_1px_rgba(119,119,113,0.32)] transition-[width] duration-150 ease-out motion-reduce:transition-none bg-[oklch(0.2474_0.002_107)]" style={{ width: previewDevice === 'mobile' ? 'min(393px, 100%)' : previewDevice === 'tablet' ? 'min(834px, 100%)' : '100%' }}>
