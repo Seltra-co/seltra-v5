@@ -4823,10 +4823,9 @@ export default function DashboardPage() {
       const preAnswers = prePlanRef.current
         ? await new Promise<Record<string, string> | null>((resolve) => {
           let finished = false
-          let poll: number | undefined
           const finish = (value: Record<string, string> | null) => { if (finished) return; finished = true; window.clearInterval(poll); resolve(value) }
           void prePlanRef.current?.promise.then(finish)
-          poll = window.setInterval(() => {
+          const poll = window.setInterval(() => {
             if (preAnsweredRef.current || (preShownRef.current && coreQuestionnaireRef.current?.requestId !== 'pre-plan')) finish(preAnswersRef.current)
           }, 250)
         })
