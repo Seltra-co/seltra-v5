@@ -12,7 +12,7 @@ export type BlueprintAssetSource = { provider: 'pexels' | 'pixabay' | 'unsplash'
 const MAX_IMAGE_PROMPT_LENGTH = 1_900
 const IMAGE_GENERATION_TIMEOUT_MS = 60_000
 const IMAGE_GENERATION_RETRIES = 2
-const IMAGE_GENERATION_CONCURRENCY = 3
+const IMAGE_GENERATION_CONCURRENCY = 8
 
 function isValidAssetReference(path: string) {
   return /^public\/assets\/[a-z0-9-]+\.(?:png|jpe?g|webp)$/i.test(path)

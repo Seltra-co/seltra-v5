@@ -1,6 +1,6 @@
 'use client'
 
-import { Check, MessageSquare, MousePointer2, Pencil, Redo2, Type, Undo2 } from 'lucide-react'
+import { Check, MessageCircle, MousePointer2, Pencil, Redo2, SquareDashedMousePointer, Type, Undo2 } from 'lucide-react'
 import { motion } from 'framer-motion'
 import { Dock, DockItem } from '@/components/ui/dock'
 import { cn } from '@/lib/utils'
@@ -24,10 +24,10 @@ type Props = {
 }
 
 const TOOLS = [
-  { id: 'select', label: 'Select an element', icon: MousePointer2 },
-  { id: 'text', label: 'Edit text', icon: Type },
-  { id: 'annotate', label: 'Draw on the preview', icon: Pencil },
-  { id: 'comment', label: 'Comment', icon: MessageSquare },
+  { id: 'select', label: 'Select elements', icon: SquareDashedMousePointer },
+  { id: 'text', label: 'Edit text inline', icon: Type },
+  { id: 'annotate', label: 'Annotate', icon: Pencil },
+  { id: 'comment', label: 'Comments', icon: MessageCircle },
 ] as const
 
 /**
@@ -51,7 +51,7 @@ export function PreviewDock({ mode, selectionCount, commentsCount, clickToAdd, a
 
   if (mode === 'comment') {
     return <div className={pill} role="toolbar" aria-label="Comment tools">
-      <button type="button" onClick={() => onTool('comment')} aria-pressed="true" aria-label="Stop commenting" className="grid h-8 w-8 place-items-center rounded-full"><MessageSquare className="h-4 w-4" /></button>
+      <button type="button" onClick={() => onTool('comment')} aria-pressed="true" aria-label="Stop commenting" className="grid h-8 w-8 place-items-center rounded-full"><MessageCircle className="h-4 w-4" /></button>
       <span className="px-1 font-medium">Comments{commentsCount ? ` · ${commentsCount}` : ''}</span>
       <button type="button" role="switch" aria-checked={clickToAdd} onClick={onToggleClickToAdd} className="flex h-8 items-center gap-2 rounded-full pl-2 pr-3 font-medium">
         <span className={cn('relative h-5 w-9 rounded-full transition-colors', clickToAdd ? 'bg-[#16a34a]' : 'bg-current/25')}><span className={cn('absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all', clickToAdd ? 'left-[18px]' : 'left-0.5')} /></span>
@@ -68,10 +68,11 @@ export function PreviewDock({ mode, selectionCount, commentsCount, clickToAdd, a
     </div>
   }
 
-  // Idle: the macOS-style dock. Icons rise towards the pointer and settle back; the pill keeps its height.
-  return <Dock axis="x" size={30} magnification={38} distance={90} gap={4} className="preview-dock absolute bottom-4 left-1/2 z-30 h-[46px] items-center -translate-x-1/2 gap-1 rounded-full p-1" role="toolbar" aria-label="Preview tools">
-    {TOOLS.map((tool) => <DockItem key={tool.id} fixed className="group relative">
-      <motion.button type="button" whileTap={{ scale: 0.86 }} onClick={() => onTool(tool.id)} aria-pressed={mode === tool.id} aria-label={tool.label} className="grid h-full w-full place-items-center rounded-full transition-colors"><tool.icon className="h-4 w-4" /></motion.button>
+  // Idle: the macOS dock. The pill keeps its small resting size; the tool under the pointer rises out of it to 1.8x and
+  // its neighbours spread apart, easing back with Magic UI's spring.
+  return <Dock axis="x" size={32} magnification={56} distance={100} gap={4} centered className="preview-dock absolute bottom-4 left-1/2 z-30 h-10 -translate-x-1/2 items-end gap-1 rounded-full p-1" role="toolbar" aria-label="Preview tools">
+    {TOOLS.map((tool) => <DockItem key={tool.id} className="group relative">
+      <motion.button type="button" whileTap={{ scale: 0.9 }} onClick={() => onTool(tool.id)} aria-pressed={mode === tool.id} aria-label={tool.label} className="preview-dock-tile grid h-full w-full place-items-center rounded-full transition-colors"><tool.icon className="h-1/2 w-1/2" /></motion.button>
       <span role="tooltip" className="preview-dock-tip pointer-events-none absolute bottom-full left-1/2 mb-3 -translate-x-1/2 whitespace-nowrap rounded-md px-2 py-1 text-[11px] opacity-0 shadow-lg transition-opacity group-hover:opacity-100">{tool.label}</span>
     </DockItem>)}
   </Dock>

@@ -2358,12 +2358,12 @@ html.light .settings-dialog .settings-privacy-consent {
   to { opacity: 1; transform: translateY(0); }
 }
 .status-shimmer {
-  background: linear-gradient(90deg, rgb(255 255 255 / 0.42) 0%, rgb(255 255 255 / 0.42) 40%, rgb(255 255 255 / 0.9) 50%, rgb(255 255 255 / 0.42) 60%, rgb(255 255 255 / 0.42) 100%);
+  background: linear-gradient(90deg, rgb(255 255 255 / 0.26) 0%, rgb(255 255 255 / 0.26) 28%, rgb(190 255 215 / 1) 50%, rgb(255 255 255 / 0.26) 72%, rgb(255 255 255 / 0.26) 100%);
   background-size: 240% 100%;
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  animation: status-shimmer 3.45s ease-in-out infinite;
+  animation: status-shimmer 1.6s linear infinite;
 }
 .status-swap-in { animation: status-swap-in 200ms ease-out 150ms both; }
 @media (prefers-reduced-motion: reduce) {
@@ -2372,27 +2372,46 @@ html.light .settings-dialog .settings-privacy-consent {
 }
 
 /* ── Preview dock (select / edit text / draw / comment) ─────────────────────────
-   Dark glass in dark mode, light glass in light mode. Opaque enough that the icons stay readable over any page. */
+   Glass that follows the theme and the page passing under it: the tint, hairline, icon colour and the round tile
+   behind each icon all come from the tokens below, and the backdrop is blurred and re-saturated so a bright or a dark
+   page behind it never washes the icons out. Shape and sizes are Lovable's (40px pill, 32px round tools, 16px icons). */
 .preview-dock {
-  background: rgba(24, 26, 25, 0.86);
-  color: #ffffff;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.4);
-  -webkit-backdrop-filter: blur(14px) saturate(1.4);
-  backdrop-filter: blur(14px) saturate(1.4);
+  --dock-fg: #ffffff;
+  --dock-tint: rgba(10, 11, 11, 0.6);
+  --dock-edge: rgba(255, 255, 255, 0.12);
+  --dock-tile: rgba(255, 255, 255, 0.16);
+  --dock-tile-hover: rgba(255, 255, 255, 0.24);
+  --dock-shadow: 0 10px 28px rgba(0, 0, 0, 0.38);
+  background: var(--dock-tint);
+  color: var(--dock-fg);
+  border: 0;
+  box-shadow: inset 0 0 0 1px var(--dock-edge), var(--dock-shadow);
+  -webkit-backdrop-filter: blur(14px) saturate(1.6) brightness(0.92);
+  backdrop-filter: blur(14px) saturate(1.6) brightness(0.92);
 }
 html.light .preview-dock {
-  background: rgba(255, 255, 255, 0.92);
-  color: #1b201d;
-  border-color: rgba(20, 26, 22, 0.12);
-  box-shadow: 0 10px 30px rgba(20, 26, 22, 0.18);
+  --dock-fg: #1b201d;
+  --dock-tint: rgba(255, 255, 255, 0.66);
+  --dock-edge: rgba(20, 26, 22, 0.1);
+  --dock-tile: rgba(20, 26, 22, 0.07);
+  --dock-tile-hover: rgba(20, 26, 22, 0.13);
+  --dock-shadow: 0 10px 28px rgba(20, 26, 22, 0.16);
+  -webkit-backdrop-filter: blur(14px) saturate(1.6) brightness(1.06);
+  backdrop-filter: blur(14px) saturate(1.6) brightness(1.06);
 }
 .preview-dock button { color: inherit; }
-.preview-dock button:hover:not(:disabled) { background: color-mix(in srgb, currentColor 12%, transparent); }
-.preview-dock button[aria-pressed="true"] { background: #16a34a; color: #ffffff; }
 .preview-dock button:disabled { opacity: 0.4; }
-.preview-dock-tip {
-  background: rgba(24, 26, 25, 0.92);
-  color: #ffffff;
-}
+.preview-dock button:hover:not(:disabled) { background: var(--dock-tile); }
+.preview-dock-tip { background: rgba(10, 11, 11, 0.92); color: #ffffff; }
 html.light .preview-dock-tip { background: rgba(255, 255, 255, 0.96); color: #1b201d; box-shadow: 0 4px 14px rgba(20, 26, 22, 0.16); }
+/* the dock tools: a round tile behind each icon, stronger under the pointer, green when the tool is on */
+.preview-dock .preview-dock-tile { background: var(--dock-tile); transition: background-color 120ms; }
+.preview-dock .preview-dock-tile:hover:not(:disabled) { background: var(--dock-tile-hover); }
+.preview-dock .preview-dock-tile[aria-pressed="true"] { background: #16a34a; color: #fff; }
+html.light .status-shimmer {
+  background: linear-gradient(90deg, rgb(20 26 22 / 0.4) 0%, rgb(20 26 22 / 0.4) 28%, rgb(22 163 74 / 1) 50%, rgb(20 26 22 / 0.4) 72%, rgb(20 26 22 / 0.4) 100%);
+  background-size: 240% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}

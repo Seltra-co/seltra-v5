@@ -28,8 +28,10 @@ type DockContextValue = {
 const DockContext = createContext<DockContextValue | null>(null)
 const IndexContext = createContext(0)
 
-export function Dock({ axis = 'x', size = 40, magnification = 60, distance = 140, gap = 8, className, children, ...rest }: {
+export function Dock({ axis = 'x', size = 40, magnification = 60, distance = 140, gap = 8, centered = false, className, children, ...rest }: {
   axis?: 'x' | 'y'; size?: number; magnification?: number; distance?: number
+  /** The dock is centred on a fixed point (for example `left-1/2 -translate-x-1/2`) and grows around it as items magnify. */
+  centered?: boolean
   /** The gap between slots in px; it must match the `gap-*` class on `className`. */
   gap?: number; className?: string; children: ReactNode
 } & Omit<React.HTMLAttributes<HTMLDivElement>, 'children' | 'className'>) {
@@ -38,6 +40,7 @@ export function Dock({ axis = 'x', size = 40, magnification = 60, distance = 140
   const reduceMotion = useReducedMotion()
   const ref = useRef<HTMLDivElement>(null)
   const padding = useRef(0)
+  const count = Children.count(children)
 
   const readPadding = () => {
     const element = ref.current
@@ -55,7 +58,12 @@ export function Dock({ axis = 'x', size = 40, magnification = 60, distance = 140
       onPointerMove={(event) => {
         if (event.pointerType !== 'mouse' || !ref.current) return
         const box = ref.current.getBoundingClientRect()
-        start.set((axis === 'x' ? box.left : box.top) + padding.current)
+        if (centered) {
+          // Rest length is known, so the rest start is exact however far the dock has grown around its centre.
+          const restLength = count * size + (count - 1) * gap + padding.current * 2
+          const middle = axis === 'x' ? box.left + box.width / 2 : box.top + box.height / 2
+          start.set(middle - restLength / 2 + padding.current)
+        } else start.set((axis === 'x' ? box.left : box.top) + padding.current)
         pointer.set(axis === 'x' ? event.clientX : event.clientY)
       }}
       onPointerLeave={() => pointer.set(Infinity)}

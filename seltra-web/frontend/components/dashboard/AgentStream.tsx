@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Bookmark, Check, ChevronDown, ChevronRight, Copy, MoreHorizontal, Terminal, ThumbsDown, ThumbsUp, Undo2, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { BlueprintCard, MarkdownText, parseMessage, type CoreBlueprint } from '@/components/dashboard/CoreAgentMessage'
+import { ImageViewer } from '@/components/dashboard/ImageViewer'
 import { planStream, versionTitle, type RawBlock, type StreamAsset, type StreamItem, type StreamRow } from '@/lib/run-activity/stream-model'
 
 /**
@@ -17,10 +18,16 @@ export type StreamMeta = { elapsedSeconds?: number; credits?: number; imageCredi
 const formatElapsed = (seconds: number) => seconds >= 60 ? `${Math.floor(seconds / 60)}m ${seconds % 60}s` : `${seconds}s`
 const formatCredits = (value: number) => value.toFixed(2)
 
-function ImageGrid({ assets, loadAsset }: { assets: StreamAsset[]; loadAsset?: (path: string) => Promise<string> }) {
+const assetName = (asset: StreamAsset, index: number) => {
+  const base = (asset.path || '').split(/[\\/]/).filter(Boolean).at(-1)?.split('?')[0]
+  return base && !base.startsWith('data:') ? decodeURIComponent(base) : `image-${index + 1}.png`
+}
+
+function ImageGrid({ assets, loadAsset, onAddImageToChat }: { assets: StreamAsset[]; loadAsset?: (path: string) => Promise<string>; onAddImageToChat?: (file: File) => void }) {
   const [images, setImages] = useState<Record<string, string>>({})
   const [failed, setFailed] = useState<string[]>([])
-  const [selected, setSelected] = useState<string | null>(null)
+  const [viewing, setViewing] = useState<number | null>(null)
+  const [expanded, setExpanded] = useState(false)
   const requested = useRef(new Set<string>())
   useEffect(() => {
     assets.forEach((asset) => {
@@ -32,28 +39,31 @@ function ImageGrid({ assets, loadAsset }: { assets: StreamAsset[]; loadAsset?: (
       void loadAsset(key).then((url) => setImages((current) => ({ ...current, [key]: url }))).catch(() => setFailed((current) => current.includes(key) ? current : [...current, key]))
     })
   }, [assets, loadAsset])
-  useEffect(() => {
-    if (!selected) return
-    const close = (event: KeyboardEvent) => { if (event.key === 'Escape') setSelected(null) }
-    window.addEventListener('keydown', close)
-    return () => window.removeEventListener('keydown', close)
-  }, [selected])
-  const shown = assets.slice(0, 6)
-  const more = assets.length - shown.length
-  return <div className="my-3 grid w-full max-w-[788px] grid-cols-3 gap-2" data-testid="image-grid">
-    {shown.map((asset, index) => {
-      const url = images[asset.path]
-      const last = index === shown.length - 1 && more > 0
-      const pending = !url && !failed.includes(asset.path)
-      return <button key={`${asset.path}:${index}`} type="button" disabled={!url} onClick={() => url && setSelected(url)} aria-label={`Image ${index + 1} of ${assets.length}`} className="relative block aspect-square min-w-0 overflow-hidden rounded-lg bg-white/[0.04]">
-        {url ? <img src={url} alt="" loading="lazy" className="h-full w-full object-cover" /> : pending ? <span className="absolute inset-0 animate-pulse bg-white/[0.06]" /> : null}
-        {last && <span className="absolute inset-0 grid place-items-center bg-black/55 text-[15px] font-semibold text-white">+{more} more</span>}
-      </button>
-    })}
-    {selected && <div className="fixed inset-0 z-[140] flex items-center justify-center bg-black/85 p-4" role="dialog" aria-modal="true" aria-label="Image preview" onMouseDown={(event) => { if (event.target === event.currentTarget) setSelected(null) }}>
-      <button type="button" onClick={() => setSelected(null)} aria-label="Close image preview" className="absolute right-5 top-5 grid h-10 w-10 place-items-center rounded-full bg-white/10 text-white hover:bg-white/20"><X className="h-5 w-5" /></button>
-      <img src={selected} alt="" className="max-h-[86vh] max-w-full rounded-2xl object-contain" />
-    </div>}
+
+  // The viewer pages through the images that have loaded, in grid order.
+  const ready = assets.map((asset, index) => ({ asset, index })).filter(({ asset }) => images[asset.path])
+  const viewerImages = ready.map(({ asset, index }) => ({ url: images[asset.path], name: assetName(asset, index) }))
+  const shown = expanded ? assets : assets.slice(0, 6)
+  const more = assets.length - 6
+  return <div className="my-3 w-full max-w-[788px]" data-testid="image-grid">
+    <div className="grid grid-cols-3 gap-2">
+      {shown.map((asset, index) => {
+        const url = images[asset.path]
+        const collapsedLast = !expanded && index === shown.length - 1 && more > 0
+        const pending = !url && !failed.includes(asset.path)
+        const open = () => {
+          if (collapsedLast) { setExpanded(true); return }
+          const at = ready.findIndex((entry) => entry.index === index)
+          if (at >= 0) setViewing(at)
+        }
+        return <button key={`${asset.path}:${index}`} type="button" disabled={!url && !collapsedLast} onClick={open} aria-label={collapsedLast ? `Show ${more} more images` : `Open image ${index + 1} of ${assets.length}`} className="group relative block aspect-square min-w-0 overflow-hidden rounded-lg bg-white/[0.04] outline-none ring-offset-2 transition-transform focus-visible:ring-2 focus-visible:ring-[#22c55e] enabled:hover:scale-[1.015]">
+          {url ? <img src={url} alt="" loading="lazy" className="h-full w-full object-cover transition-transform duration-300 group-enabled:group-hover:scale-105" /> : pending ? <span className="tile-shimmer" /> : null}
+          {collapsedLast && <span className="absolute inset-0 grid place-items-center bg-black/55 text-[15px] font-semibold text-white transition-colors group-hover:bg-black/45">+{more} more</span>}
+        </button>
+      })}
+    </div>
+    {expanded && assets.length > 6 && <button type="button" onClick={() => setExpanded(false)} className="mt-2 text-[13px] text-white/45 hover:text-white/75">Show fewer</button>}
+    {viewing !== null && viewerImages.length > 0 && <ImageViewer images={viewerImages} index={Math.min(viewing, viewerImages.length - 1)} onIndex={setViewing} onClose={() => setViewing(null)} onAddToChat={onAddImageToChat} />}
   </div>
 }
 
@@ -162,11 +172,11 @@ export function LiveStatusLine({ text, onClick }: { text: string; onClick?: () =
 export function AgentStream({
   content, previewContent, running, awaiting = false, appName, firstBuild, isLatest, previewShowing, meta, messageKey,
   blueprint, blueprintApproved = false, onBlueprintApprove, onBlueprintNameChange, approvalError, onOpenPreview,
-  loadAsset, rating = null, onRate, onUndo, planNote,
+  loadAsset, rating = null, onRate, onUndo, planNote, onAddImageToChat,
 }: {
   content: string; previewContent?: string; running: boolean; awaiting?: boolean; appName?: string; firstBuild: boolean; isLatest: boolean; previewShowing: boolean; meta?: StreamMeta; messageKey: string
   blueprint?: CoreBlueprint; blueprintApproved?: boolean; onBlueprintApprove?: () => Promise<void>; onBlueprintNameChange?: (name: string) => void; approvalError?: string; onOpenPreview?: () => void
-  loadAsset?: (path: string) => Promise<string>; rating?: 'up' | 'down' | null; onRate?: (value: 'up' | 'down' | null) => void; onUndo?: () => void; planNote?: string
+  loadAsset?: (path: string) => Promise<string>; rating?: 'up' | 'down' | null; onRate?: (value: 'up' | 'down' | null) => void; onUndo?: () => void; planNote?: string; onAddImageToChat?: (file: File) => void
 }) {
   // Images that are still being written into the in-flight step show up as tiles right away.
   const blocks = useMemo(() => {
@@ -198,7 +208,7 @@ export function AgentStream({
     }
     if (item.kind === 'narration') nodes.push(<p key={item.key} className="my-3 min-w-0 text-[16px] font-medium leading-[1.6] text-white [overflow-wrap:anywhere]">{item.text}</p>)
     else if (item.kind === 'phase') nodes.push(<PhaseLine key={item.key} item={item} open={openPhases.has(item.key)} onToggle={() => toggle(item.key)} />)
-    else if (item.kind === 'images') nodes.push(<ImageGrid key={item.key} assets={item.assets} loadAsset={loadAsset} />)
+    else if (item.kind === 'images') nodes.push(<ImageGrid key={item.key} assets={item.assets} loadAsset={loadAsset} onAddImageToChat={onAddImageToChat} />)
     else if (item.kind === 'blueprint') nodes.push(blueprint && (onBlueprintApprove || blueprintApproved) && !blueprintApproved ? <BlueprintCard key={item.key} blueprint={blueprint} onApprove={onBlueprintApprove} onNameChange={onBlueprintNameChange ?? (() => undefined)} approvalError={approvalError} approved={false} onOpenPreview={onOpenPreview} /> : null)
     else if (item.kind === 'error') nodes.push(<div key={item.key} role="alert" className="my-3 min-w-0 rounded-xl border border-red-400/25 bg-red-400/[0.06] px-3.5 py-3"><p className="break-words text-sm font-medium text-red-100">{item.title}</p>{item.content.trim() ? <details className="mt-1 text-[13px] text-white/65"><summary className="w-fit cursor-pointer select-none text-xs text-white/50 hover:text-white/80">Show details</summary><pre className="mt-2 max-h-64 overflow-y-auto overflow-x-hidden whitespace-pre-wrap break-words font-sans">{item.content.trim()}</pre></details> : null}</div>)
     else if (item.kind === 'final') nodes.push(<MarkdownText key={item.key} text={item.text} className="my-3 text-[15px] leading-[1.65] text-white" />)
