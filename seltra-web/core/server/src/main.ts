@@ -1221,6 +1221,11 @@ async function main(): Promise<void> {
   // account/key as the chat models.
   // Parallel image calls to the provider; the rest wait their turn instead of all timing out together.
   const IMAGE_MAX_PARALLEL = Number(process.env.SELTRA_IMAGE_MAX_PARALLEL ?? 6);
+  // A model request that never answers used to hold the agent on "Thinking…" forever (the only abort was the browser
+  // disconnecting). Give the first byte a deadline and retry, and give a stream an idle deadline.
+  const MODEL_FIRST_BYTE_TIMEOUT_MS = Number(process.env.SELTRA_MODEL_FIRST_BYTE_TIMEOUT_MS ?? 90_000);
+  const MODEL_STREAM_IDLE_TIMEOUT_MS = Number(process.env.SELTRA_MODEL_STREAM_IDLE_TIMEOUT_MS ?? 120_000);
+  const MODEL_JSON_TIMEOUT_MS = Number(process.env.SELTRA_MODEL_JSON_TIMEOUT_MS ?? 180_000);
   const IMAGE_UPSTREAM_ATTEMPTS = 3;
   const IMAGE_UPSTREAM_TIMEOUT_MS = 30_000;
   let imageSlotsInUse = 0;
@@ -1680,22 +1685,34 @@ async function main(): Promise<void> {
           try {
             upstreamResponse = await breaker.execute(
               async () => {
-                const result = await fetch(
-                  config.modelBaseUrl.replace(/\/+$/, "") +
-                    "/chat/completions",
-                  {
-                    method: "POST",
-                    headers: {
-                      authorization: "Bearer " + config.MODEL_API_KEY,
-                      "content-type": "application/json",
-                      accept: streaming
-                        ? "text/event-stream"
-                        : "application/json",
+                const attemptController = new AbortController();
+                const forwardAbort = () => attemptController.abort();
+                controller.signal.addEventListener("abort", forwardAbort, { once: true });
+                const firstByteTimer = setTimeout(() => {
+                  console.warn(JSON.stringify({ event: "model_first_byte_timeout", model: candidateModel, afterMs: MODEL_FIRST_BYTE_TIMEOUT_MS }));
+                  attemptController.abort();
+                }, MODEL_FIRST_BYTE_TIMEOUT_MS);
+                let result: Response;
+                try {
+                  result = await fetch(
+                    config.modelBaseUrl.replace(/\/+$/, "") +
+                      "/chat/completions",
+                    {
+                      method: "POST",
+                      headers: {
+                        authorization: "Bearer " + config.MODEL_API_KEY,
+                        "content-type": "application/json",
+                        accept: streaming
+                          ? "text/event-stream"
+                          : "application/json",
+                      },
+                      body: JSON.stringify(candidateBody),
+                      signal: attemptController.signal,
                     },
-                    body: JSON.stringify(candidateBody),
-                    signal: controller.signal,
-                  },
-                );
+                  );
+                } finally {
+                  clearTimeout(firstByteTimer);
+                }
                 if (!result.ok) {
                   const providerBody = await result.text().catch(() => "");
                   const details = providerErrorDetails(providerBody);
@@ -1811,7 +1828,19 @@ async function main(): Promise<void> {
         let pending = "";
         let outputChars = 0;
         while (true) {
-          const { done, value } = await reader.read();
+          let idleTimer: ReturnType<typeof setTimeout> | undefined;
+          const chunk = await Promise.race([
+            reader.read(),
+            new Promise<never>((_, reject) => {
+              idleTimer = setTimeout(() => {
+                console.warn(JSON.stringify({ event: "model_stream_idle_timeout", afterMs: MODEL_STREAM_IDLE_TIMEOUT_MS }));
+                controller.abort();
+                void reader.cancel().catch(() => undefined);
+                reject(new Error("Seltra model gateway: the model stopped responding mid-stream."));
+              }, MODEL_STREAM_IDLE_TIMEOUT_MS);
+            }),
+          ]).finally(() => clearTimeout(idleTimer));
+          const { done, value } = chunk;
           if (done) break;
           const text = decoder.decode(value, { stream: true });
           outputChars += text.length;
@@ -1836,10 +1865,15 @@ async function main(): Promise<void> {
         outputTokens ||= Math.ceil(outputChars / 4);
         if (!response.destroyed) response.end();
       } else {
-        const value = (await upstreamResponse.json()) as Record<
-          string,
-          unknown
-        >;
+        const value = (await Promise.race([
+          upstreamResponse.json(),
+          new Promise<never>((_, reject) =>
+            setTimeout(() => {
+              controller.abort();
+              reject(new Error("Seltra model gateway: the model response never finished."));
+            }, MODEL_JSON_TIMEOUT_MS).unref(),
+          ),
+        ])) as Record<string, unknown>;
         upstreamUsage(value);
         if (estimated)
           outputTokens = tokenCount(
