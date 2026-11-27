@@ -5739,7 +5739,7 @@ const handleAgentAttach = async (f: File) => {
                 Preview
               </button>
               {!previewPaneOpen && (
-                <button type="button" onClick={() => setPreviewOpen(true)} className="hidden h-8 w-8 place-items-center rounded-lg border border-white/10 text-white/80 hover:text-white lg:grid" aria-label="Open app preview" title="Open app preview">
+                <button type="button" onClick={() => setPreviewOpen(true)} className="hidden h-8 w-8 place-items-center rounded-lg border border-white/10 text-white/80 hover:text-white lg:ml-auto lg:grid" aria-label="Open app preview" title="Open app preview">
                   <Expand className="h-4 w-4" />
                 </button>
               )}
@@ -5937,7 +5937,7 @@ const handleAgentAttach = async (f: File) => {
                     }
                   }} /></div>}
                   {finishedChips.length > 0 && <div className="mb-2 flex gap-2 overflow-x-auto px-1 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" aria-label="Suggestions" data-testid="suggestion-chips">
-                    {finishedChips.map((chip, chipIndex) => <button key={chip.label} type="button" onClick={() => { if (chip.kind === 'publish') { setPublishPanelOpen(true); return } const last = coreLastPromptRef.current; const store = last?.store ?? activeStore; if (store && chip.prompt) void runCorePrompt(chip.prompt, 'build', store, [], false, false) }} className={cn('shrink-0 whitespace-nowrap rounded-full px-3.5 py-2 text-[14px] font-medium', chipIndex === 0 ? 'bg-sky-500 text-white hover:bg-sky-400' : 'border border-white/[0.14] text-white/85 hover:bg-white/[0.06]')}>{chip.label}</button>)}
+                    {finishedChips.map((chip, chipIndex) => <button key={chip.label} type="button" onClick={() => { if (chip.kind === 'publish') { setPublishPanelOpen(true); return } const last = coreLastPromptRef.current; const store = last?.store ?? activeStore; if (store && chip.prompt) void runCorePrompt(chip.prompt, 'build', store, [], false, false) }} className={cn('shrink-0 whitespace-nowrap rounded-full px-3 py-1.5 text-[13px] font-medium', chipIndex === 0 ? 'bg-[#22c55e] text-[#07210f] hover:bg-[#4ade80]' : 'border border-white/[0.14] text-white/80 hover:bg-white/[0.06]')}>{chip.label}</button>)}
                   </div>}
                   <ChatInput
                     input={input}

@@ -124,11 +124,11 @@ function ActionRow({ text, meta, rating, onRate, onUndo, messageHref }: { text: 
 }
 
 function VersionCard({ title, detailsOpen, onDetails, previewing, onPreview }: { title: string; detailsOpen: boolean; onDetails: () => void; previewing: boolean; onPreview?: () => void }) {
-  return <section className="my-3 w-full max-w-[420px] rounded-xl border border-white/[0.12] bg-white/[0.02] p-2.5" aria-label="Version">
-    <div className="flex items-center justify-between gap-3 px-1.5 pb-2 pt-1"><span className="min-w-0 truncate text-[16px] font-medium text-white">{title}</span><Bookmark className="h-4 w-4 shrink-0 text-white/45" /></div>
-    <div className="grid grid-cols-2 gap-2">
-      <button type="button" onClick={onDetails} aria-expanded={detailsOpen} className="rounded-lg border border-white/[0.14] px-3 py-2 text-[14px] font-medium text-white hover:bg-white/[0.06]">Details</button>
-      <button type="button" disabled={previewing || !onPreview} onClick={onPreview} className={cn('rounded-lg px-3 py-2 text-[14px] font-medium', previewing ? 'bg-sky-500/15 text-sky-300/70' : 'bg-sky-500/20 text-sky-200 hover:bg-sky-500/30')}>{previewing ? 'Previewing' : 'Preview'}</button>
+  return <section className="my-3 w-full max-w-[340px] rounded-xl border border-white/[0.12] bg-white/[0.02] p-2" aria-label="Version">
+    <div className="flex items-center justify-between gap-3 px-1.5 pb-1.5 pt-0.5"><span className="min-w-0 truncate text-[15px] font-medium text-white">{title}</span><Bookmark className="h-3.5 w-3.5 shrink-0 text-white/45" /></div>
+    <div className="grid grid-cols-2 gap-1.5">
+      <button type="button" onClick={onDetails} aria-expanded={detailsOpen} className="rounded-lg border border-white/[0.14] px-2.5 py-1.5 text-[13px] font-medium text-white hover:bg-white/[0.06]">Details</button>
+      <button type="button" disabled={previewing || !onPreview} onClick={onPreview} className={cn('rounded-lg px-2.5 py-1.5 text-[13px] font-medium', previewing ? 'bg-emerald-500/15 text-emerald-300/70' : 'bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30')}>{previewing ? 'Previewing' : 'Preview'}</button>
     </div>
   </section>
 }
