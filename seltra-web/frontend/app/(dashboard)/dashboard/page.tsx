@@ -1087,6 +1087,7 @@ export default function DashboardPage() {
   const prePlanRef = useRef<{ promise: Promise<Record<string, string> | null>; resolve: (answers: Record<string, string> | null) => void } | null>(null)
   const preAnswersRef = useRef<Record<string, string> | null>(null)
   const preAnsweredRef = useRef(false)
+  const preShownRef = useRef(false)
   const preQuestionTextRef = useRef<Record<string, string>>({})
   const coreAppSourceWrittenRef = useRef(false)
   const coreSourceEditsRef = useRef(0)
@@ -1342,6 +1343,7 @@ export default function DashboardPage() {
       coreQuestionnaireRef.current = null
       setCoreQuestionnaire(null)
       setAgentStreamPhase('narrating')
+      logCorePhase(prePlanRef.current ? 'pre-plan answered' : 'pre-plan answered (no waiter)')
       prePlanRef.current?.resolve(preAnswersRef.current)
       return
     }
@@ -4544,6 +4546,7 @@ export default function DashboardPage() {
     // A brand-new project: generate the real questions from THIS prompt right now, in the Backend, so the
     // merchant answers while the sandbox boots instead of waiting for the agent to produce its own.
     preAnsweredRef.current = false
+    preShownRef.current = false
     preAnswersRef.current = null
     prePlanRef.current = null
     const isNewProjectBuild = requestedMode === 'build' && !resumeExistingChat && !coreAppRef.current && !store.dashboardApp && localStorage.getItem(`seltra:core:blueprint-approved:${tenantId}`) !== '1' && text.trim().length > 0
@@ -4571,6 +4574,7 @@ export default function DashboardPage() {
         }))
         const questionnaire = { requestId: 'pre-plan', chatId: coreChatRef.current ?? -1, questions }
         coreQuestionnaireRef.current = questionnaire
+        preShownRef.current = true
         setCoreQuestionnaire(questionnaire)
         setAgentStreamPhase('asking')
         setSidebarOpen(false)
@@ -4808,7 +4812,21 @@ export default function DashboardPage() {
       const intentId = crypto.randomUUID()
       const userPrompt = text || 'Use the attached files as context for this app.'
       // The questions were generated and shown while the workspace booted; their answers go in the first prompt.
-      const preAnswers = prePlanRef.current ? await prePlanRef.current.promise : null
+      // Wait for the answers, but never on one promise alone: a run was seen to hang here although the card had been answered
+      // and closed. It also finishes as soon as the card was shown and is gone (answered or skipped).
+      logCorePhase(prePlanRef.current ? 'waiting for pre-plan answers' : 'no pre-plan answers to wait for')
+      const preAnswers = prePlanRef.current
+        ? await new Promise<Record<string, string> | null>((resolve) => {
+          let finished = false
+          let poll: number | undefined
+          const finish = (value: Record<string, string> | null) => { if (finished) return; finished = true; window.clearInterval(poll); resolve(value) }
+          void prePlanRef.current?.promise.then(finish)
+          poll = window.setInterval(() => {
+            if (preAnsweredRef.current || (preShownRef.current && coreQuestionnaireRef.current?.requestId !== 'pre-plan')) finish(preAnswersRef.current)
+          }, 250)
+        })
+        : null
+      logCorePhase('pre-plan answers ready')
       prePlanRef.current = null
       const promptWithAnswers = preAnswers
         ? `${userPrompt}\n\nThe merchant answered these planning questions:\n${Object.entries(preAnswers).map(([id, answer]) => `- ${preQuestionTextRef.current[id] ?? id}: ${answer}`).join('\n')}`
