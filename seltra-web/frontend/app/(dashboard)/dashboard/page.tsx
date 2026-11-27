@@ -772,7 +772,7 @@ function ConnectionPill({ state, onDismiss }: { state: Exclude<LinkState, 'onlin
 function WorkbenchSkeleton({ showPreview, snapshotUrl }: { showPreview: boolean; snapshotUrl?: string }) {
   const pill = 'animate-pulse rounded-full bg-white/[0.07]'
   return (
-    <div className="absolute inset-0 z-[15] grid bg-[oklch(0.2474_0.002_107)] lg:grid-cols-[clamp(340px,31%,420px)_minmax(0,1fr)]" role="status" aria-label="Opening your project">
+    <div className="absolute inset-0 z-[15] grid bg-[oklch(0.2474_0.002_107)] lg:grid-cols-[clamp(300px,25%,380px)_minmax(0,1fr)]" role="status" aria-label="Opening your project">
       <div className="flex min-h-0 flex-col justify-end px-2 pb-2 pt-12">
         <div className="flex flex-1 items-center justify-center"><span className="h-4 w-4 animate-spin rounded-full border-2 border-white/15 border-t-white/55 motion-reduce:animate-none" aria-hidden /></div>
         <div className="flex h-[96px] flex-col justify-between rounded-[24px] bg-[oklch(0.272_0.002_107)] p-3 shadow-[0_0_0_1px_rgba(255,255,255,0.1)]">
@@ -5745,7 +5745,7 @@ const handleAgentAttach = async (f: File) => {
               )}
             </div>
 
-            <div data-workbench-layout={workbench.layout} className={cn('grid min-h-0 min-w-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)] overflow-x-clip transition-[grid-template-columns,gap] duration-300 ease-in-out motion-reduce:transition-none', previewPaneOpen && mobileView === 'chat' ? 'gap-0 lg:-mt-12 lg:grid-cols-[clamp(340px,31%,420px)_minmax(0,1fr)]' : mobileView === 'store' ? 'gap-0 lg:grid-cols-[minmax(0,1fr)_minmax(0,0fr)] lg:px-3 lg:pb-4' : 'gap-0 px-3 pb-4 sm:px-5 sm:pb-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,0fr)]')}>
+            <div data-workbench-layout={workbench.layout} className={cn('grid min-h-0 min-w-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)] overflow-x-clip transition-[grid-template-columns,gap] duration-300 ease-in-out motion-reduce:transition-none', previewPaneOpen && mobileView === 'chat' ? 'gap-0 lg:-mt-12 lg:grid-cols-[clamp(300px,25%,380px)_minmax(0,1fr)]' : mobileView === 'store' ? 'gap-0 lg:grid-cols-[minmax(0,1fr)_minmax(0,0fr)] lg:px-3 lg:pb-4' : 'gap-0 px-3 pb-4 sm:px-5 sm:pb-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,0fr)]')}>
               {buildId && (
                 <AgentBuildStream
                   headless
