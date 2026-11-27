@@ -53,6 +53,8 @@ import { notifyBuildFinished } from '@/lib/builder/finish-notify'
 import { FinishNotifyCard } from '@/components/dashboard/FinishNotifyCard'
 import { useRunEventStream } from '@/lib/run-activity/use-run-event-stream'
 import { fetchSeltraAuthMe, fetchWithSeltraAuth } from '@/lib/auth-session'
+import { Dock, DockItem } from '@/components/ui/dock'
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { PreviewDock } from '@/components/dashboard/PreviewDock'
 import { AnnotationLayer, drawStrokes, type AnnotationStroke } from '@/components/dashboard/AnnotationLayer'
 import { PublishPanel } from '@/components/dashboard/PublishPanel'
@@ -6638,8 +6640,8 @@ function SidebarDesktop({
             <ChevronDown className={cn('h-3.5 w-3.5 transition-transform', workspaceOpen ? '' : '-rotate-90')} />
           </button>
         )}
-        {workspaceOpen && (
-          <div className={cn('mt-1 space-y-1', !open && 'mt-0')}>
+        {workspaceOpen && (open ? (
+          <div className="mt-1 space-y-1">
             {NAV_TABS.map((item) => (
               <button
                 key={item.id}
@@ -6655,7 +6657,24 @@ function SidebarDesktop({
               </button>
             ))}
           </div>
-        )}
+        ) : (
+          <TooltipProvider delayDuration={150}><Dock axis="y" size={38} magnification={46} className="gap-1" aria-label="Navigation">
+            {NAV_TABS.map((item) => (
+              <DockItem key={item.id}>
+                <Tooltip><TooltipTrigger asChild><button
+                  type="button"
+                  onClick={() => setTab(item.id)}
+                  aria-label={tx(item.label)}
+                  data-nav={item.id}
+                  className={cn('dash-nav-item flex h-full w-full items-center justify-center rounded-[10px] px-0 text-[13px] font-medium transition-colors', tab === item.id && 'is-active')}
+                >
+                  <LottieIcon name={item.id} fallback={item.icon} className="h-[19px] w-[19px] flex-shrink-0" />
+                  {open && tx(item.label)}
+                </button></TooltipTrigger><TooltipContent side="right" sideOffset={10}>{tx(item.label)}</TooltipContent></Tooltip>
+              </DockItem>
+            ))}
+          </Dock></TooltipProvider>
+        ))}
 
         {open && (
           <>
