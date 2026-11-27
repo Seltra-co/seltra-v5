@@ -148,3 +148,32 @@ Still wrong: generated jar labels carry garbled pseudo-text ("Whipjeda Butter", 
 - Agent-side browser tool (item 3): not built.
 - Seltra still takes about 17 min against Lovable's 11.
 - A fresh build on the new image is needed to confirm items 1, 2, 4 and 6 end to end.
+
+
+---
+
+# Parity spec implementation status (2026-11-27)
+
+Spec: `seltra-v5-agent-activity-ui.md`. Visual check against the Lovable evidence screenshots was done on a dev story page (`/dev/agent-stream`, dev only) with a realistic message, running and finished. **A real build on the redeployed image has not been run yet**, so nothing below is claimed as verified end to end.
+
+## Implemented
+- Chat column: centred 788px alone, about 400px beside the preview; the preview pane stays closed until the first runnable version is written (first completed write of a page or the router), then opens by itself, with no "Applying changes" overlay.
+- One agent stream (`AgentStream.tsx`, `stream-model.ts`): muted past-tense phase lines that appear once a phase has finished, one short narration per phase, a bare image grid (3 columns, square, max 6 tiles, "+N more" overlay, no header or captions), the version card (title, Details, Previewing), the final message shown in full, the action row (thumbs up, thumbs down, copy, "...", undo on follow-ups), suggestion chips (publish first, then what the closing message says is still open), and a questionnaire that folds into "Answered N questions".
+- Live status line pinned above the composer: one line, shimmer, soft swap, always plain language, clicking it scrolls to the latest message.
+- Composer: "Tell Seltra what to do instead..." before the first token, "Send follow-up..." while running, "Ask Seltra..." when idle; Stop becomes Send at the end; on the dashboard the send button becomes a spinner and the input greys out. Round scroll-to-bottom arrow.
+- "..." menu: Copy message link, Working for / Worked for, Credits used, Image generation (new `GET /runs/:id/usage`; image generation shows "Included" because image calls are not metered). Reactions persist (local and `POST /runs/:id/feedback`, stored as a run event).
+- Removed from the chat: "Technical activity" and event counts, agent lanes, the plan checklist and to-do list, the "Done" card, "What Seltra did", "Approved plan" card, "Generated visuals N assets", the "Finished building" card, the notify card, "Additional agent events", step ticker. Failure, "Tap to continue" and stalled notices stay (`RunNotices`). The tab title still changes to "<app> is ready" when the tab is in the background.
+- Reopen: the stored conversation was being corrupted by a line filter that dropped lines inside tool tags (a file body containing "node_modules" or "preview ready" broke the tag and swallowed the rest, including the final message). The filter now touches plain text only, at save and at reload. The existing skeleton, blurred last-preview and one-go reveal were already in place.
+- Agent: new narrow `check_in_browser` tool (production build plus the browser check, fixed commands, no arguments, no shell). Prompt: exact closing-message shape, one narration per phase, use of the tool, plain unlabelled packaging in image briefs. Image briefs are also stripped of label and lettering words, with a stronger blank-packaging suffix.
+
+## Deviations from the spec
+- Phase and tool summaries come from the existing rule-based classifier, not a fast model (no model call was added; it never blocks).
+- "Thought for Ns" shows "Thought": Core does not report thinking durations.
+- Details is an inline dropdown (per phase line, and on the version card), as agreed, not a separate pane. No Changes tab.
+- Undo asks the agent to reverse its last change; it is not a snapshot revert (the revert path runs through the desktop version-preview actor).
+- Older version cards show no Preview button (no per-version preview exists).
+- The integration card (for example connect Paystack) is not built; the "Connect payments" chip asks the agent instead.
+- The persisted L1/L2 event list (spec section 6) is not implemented; reopen renders from the stored message.
+
+## Still to verify in the next real build
+done state (version card, final message, chips, Send button), real browser-check result, the agent using `check_in_browser`, unlabelled jars, the reopened thread, reactions and the usage menu.
