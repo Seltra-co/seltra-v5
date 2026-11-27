@@ -2973,7 +2973,10 @@ export default function DashboardPage() {
         } else {
           const telemetry = frame.payload as { eventName?: string; properties?: { filePath?: string; error?: string } }
           const eventName = telemetry.eventName ?? ''
-          if (/_retry$|:retry$/.test(eventName)) persistRunEvent('edit.retry', 'build', 'running', { path: telemetry.properties?.filePath, eventName })
+          // `local_agent:file_edit_retry` is not a retry: core sends it at the end of a turn for every file that was touched by two
+          // or more edit tools (written, then edited). Recording it made a normal build show "8 issues resolved".
+          if (eventName === 'local_agent:file_edit_retry') { /* normal multi-tool edit, nothing failed */ }
+          else if (/_retry$|:retry$/.test(eventName)) persistRunEvent('edit.retry', 'build', 'running', { path: telemetry.properties?.filePath, eventName })
           else if (/_failure$|:failure$/.test(eventName)) persistRunEvent('edit.failed', 'build', 'running', { path: telemetry.properties?.filePath, error: telemetry.properties?.error ?? eventName })
         }
       }
@@ -4138,7 +4141,9 @@ export default function DashboardPage() {
     const plain = msgs
       .filter((message): message is typeof message & { role: 'user' | 'assistant' } => (message.role === 'user' || message.role === 'assistant') && Boolean(message.content?.trim()))
       .slice(-40)
-      .map((message) => ({ role: message.role, content: message.content.slice(0, 8000), createdAt: message.createdAt }))
+      // Each photo tag carries its whole ~800 character brief, so ten photos are about 9.6k characters and a plain cut at 8000
+      // dropped the last two tiles when a chat was reopened. Keep the first part of each brief (enough for the caption) so every tile fits.
+      .map((message) => ({ role: message.role, content: message.content.replace(/(<dyad-image-generation prompt=")([^"]*)(")/g, (_all, open: string, prompt: string, close: string) => open + prompt.slice(0, 140).replace(/&[a-z]*$/, '') + close).slice(0, 8000), createdAt: message.createdAt }))
     if (plain.length) writeCache(cacheKey(`thread:${projectId}`, user?.id), plain)
   }, [msgs, sending, workbenchRestoring, activeStore?.id, user?.id])
   const userIdRef = useRef<string | undefined>(undefined)
