@@ -158,7 +158,7 @@ For the initial blueprint, use this tool only after planning_questionnaire succe
 - theme_id: Omit by default — the user's settings choice is used. ONLY set when the user explicitly names a built-in theme. Don't infer from the design direction.
 - design_direction: Analyze the industry, target users, and purpose to determine the right visual approach. Be specific but concise (1-2 sentences).
 - primary_color: Pick a color that fits the industry and design direction. Use hex format.
-- visuals: 3-6 is typical for apps. Commerce stores are the exception: plan ONE distinct "photo" visual for EACH catalog product (up to 12), plus the hero and one or two lifestyle shots. Each product prompt must name that exact product (its form, material or scent, container, colours and styling) so that no two photos can be the same, and no photo is ever reused for a different product. Common types: "logo", "photo" (hero images, products), "illustration" (empty states, onboarding), "icon" (custom icons), "background" (decorative), "other". Write detailed prompts that specify subject, style, colors, composition, and mood. Packaging and signage must be plain and UNLABELLED: say \"a plain amber glass jar with a blank matte label, no writing, no logo\" (image models draw garbled pseudo-text on any label); never ask for visible words, brand names, price tags or lettering in any image.
+- visuals: the minimum is 3 for a basic app and 4 for a full app (accounts, data, payments or many screens); 3-6 is typical. Commerce stores are the exception: plan ONE distinct "photo" visual for EACH catalog product (up to 12), plus the hero and one or two lifestyle shots. Each product prompt must name that exact product (its form, material or scent, container, colours and styling) so that no two photos can be the same, and no photo is ever reused for a different product. Common types: "logo", "photo" (hero images, products), "illustration" (empty states, onboarding), "icon" (custom icons), "background" (decorative), "other". Write detailed prompts that specify subject, style, colors, composition, and mood. Packaging and signage must be plain and UNLABELLED: say \"a plain amber glass jar with a blank matte label, no writing, no logo\" (image models draw garbled pseudo-text on any label); never ask for visible words, brand names, price tags or lettering in any image.
 </guidelines>
 
 <example>
@@ -232,6 +232,16 @@ export const writeAppBlueprintTool: ToolDefinition<
     ) {
       throw new DyadError(
         "The initial app blueprint requires a successfully completed planning_questionnaire. Call planning_questionnaire, wait for the user's answers, then retry write_app_blueprint.",
+        DyadErrorKind.Precondition,
+      );
+    }
+
+    // Floor on visuals so a store never ships with placeholder plates: 3+ for a basic app, 4+ for a full one.
+    const minVisuals =
+      args.complexity === "full" ? 4 : args.complexity === "trivial" ? 1 : 3;
+    if (args.visuals.length < minVisuals) {
+      throw new DyadError(
+        `This blueprint plans ${args.visuals.length} visual(s) but a ${args.complexity ?? "standard"} app needs at least ${minVisuals} (basic apps 3+, full apps 4+; commerce stores one distinct photo per catalog product plus a hero). Add the missing visuals and call write_app_blueprint again.`,
         DyadErrorKind.Precondition,
       );
     }

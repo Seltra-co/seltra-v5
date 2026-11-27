@@ -745,13 +745,15 @@ export class RunService implements OnModuleInit, OnModuleDestroy {
     const failures: string[] = []
     if (build?.executed !== true || build.exitCode !== 0) failures.push('build.result must record an executed build with exitCode 0')
     const qaPassed = qa?.status === 'passed' && Array.isArray(qa.consoleErrors) && qa.consoleErrors.length === 0 && Array.isArray(qa.failedRequests) && qa.failedRequests.length === 0 && typeof qa.screenshotPath === 'string' && typeof qa.screenshotBytes === 'number' && Number.isSafeInteger(qa.screenshotBytes) && qa.screenshotBytes > 0 && typeof qa.screenshotSha256 === 'string' && /^[a-f0-9]{64}$/i.test(qa.screenshotSha256)
+    // The gateway ran the browser itself and saved the screenshot in the sandbox, so its own passed result stands without a client-side hash.
+    const qaPassedFromGateway = qa?.status === 'passed' && qa?.source === 'gateway' && Array.isArray(qa.consoleErrors) && qa.consoleErrors.length === 0 && Array.isArray(qa.failedRequests) && qa.failedRequests.length === 0 && typeof qa.screenshotPath === 'string' && typeof qa.screenshotBytes === 'number' && qa.screenshotBytes > 0
     const qaUnavailable = qa?.status === 'unavailable'
     // The gateway records "unavailable" itself when the sandbox has no browser. That is a platform limit, not an
     // app defect, so it does not need a degraded completion; any other unavailable claim still does.
     const qaUnavailableFromGateway = qaUnavailable && qa?.source === 'gateway'
     // Issues found by the gateway's real browser run are reported to the merchant and the agent; they do not block completion.
     const qaIssuesFromGateway = qa?.status === 'issues' && qa?.source === 'gateway'
-    if (!qaPassed && !qaUnavailableFromGateway && !qaIssuesFromGateway && !(allowDegraded && qaUnavailable)) failures.push('browser.qa must record a clean browser result and a saved screenshot')
+    if (!qaPassed && !qaPassedFromGateway && !qaUnavailableFromGateway && !qaIssuesFromGateway && !(allowDegraded && qaUnavailable)) failures.push('browser.qa must record a clean browser result and a saved screenshot')
     if (manifest?.verified !== true || manifest.pagesRouted !== true || manifest.assetsVerified !== true || manifest.packageScriptsValid !== true || !Array.isArray(manifest.mismatches) || manifest.mismatches.length !== 0) failures.push('manifest.verified must confirm routes, referenced assets, package scripts, and a clean workspace diff')
     if (fileCount === 0) failures.push('the run has no persisted file manifest rows')
     if (assets.some((asset) => asset.status === 'generated' && (typeof asset.sourceUrl !== 'string' || !asset.sourceUrl))) failures.push('a generated asset is missing its URL')

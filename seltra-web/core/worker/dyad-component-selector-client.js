@@ -24,7 +24,7 @@
     overlay.className = OVERLAY_CLASS;
     css(overlay, {
       position: "absolute",
-      border: "2px solid #7f22fe",
+      border: "2px solid #22c55e",
       background: "rgba(0,170,255,.05)",
       pointerEvents: "none",
       zIndex: "2147483647", // max
@@ -38,7 +38,7 @@
       left: "0",
       top: "100%",
       transform: "translateY(4px)",
-      background: "#7f22fe",
+      background: "#22c55e",
       color: "#fff",
       fontFamily: "monospace",
       fontSize: "12px",
@@ -70,10 +70,10 @@
       overlays.push({ overlay, label, el });
 
       const rect = el.getBoundingClientRect();
-      const borderColor = isHighlighted ? "#00ff00" : "#7f22fe";
+      const borderColor = isHighlighted ? "#4ade80" : "#22c55e";
       const backgroundColor = isHighlighted
-        ? "rgba(0, 255, 0, 0.05)"
-        : "rgba(127, 34, 254, 0.05)";
+        ? "rgba(74, 222, 128, 0.08)"
+        : "rgba(34, 197, 94, 0.06)";
 
       css(overlay, {
         top: `${rect.top + window.scrollY}px`,
@@ -104,10 +104,10 @@
       width: `${rect.width}px`,
       height: `${rect.height}px`,
       display: "block",
-      border: "2px solid #7f22fe",
+      border: "2px solid #22c55e",
       background: "rgba(0,170,255,.05)",
     });
-    css(hoverLabel, { background: "#7f22fe" });
+    css(hoverLabel, { background: "#22c55e" });
     while (hoverLabel.firstChild) hoverLabel.removeChild(hoverLabel.firstChild);
     const name = el.dataset.dyadName || "<unknown>";
     const file = (el.dataset.dyadId || "").split(":")[0];
@@ -316,7 +316,7 @@
     }
 
     // Clear and populate label
-    css(label, { display: "block", background: "#7f22fe" });
+    css(label, { display: "block", background: "#22c55e" });
     while (label.firstChild) label.removeChild(label.firstChild);
 
     // Add "Edit with AI" line
@@ -479,8 +479,8 @@
       );
       if (previousItem) {
         css(previousItem.overlay, {
-          border: `3px solid #7f22fe`,
-          background: "rgba(127, 34, 254, 0.05)",
+          border: `3px solid #22c55e`,
+          background: "rgba(34, 197, 94, 0.06)",
         });
       }
     }
@@ -489,8 +489,8 @@
 
     if (selectedItem && isProMode) {
       css(selectedItem.overlay, {
-        border: `3px solid #00ff00`,
-        background: "rgba(0, 255, 0, 0.05)",
+        border: `3px solid #4ade80`,
+        background: "rgba(74, 222, 128, 0.08)",
       });
     }
 
@@ -512,6 +512,8 @@
           id: clickedComponentId,
           name: state.element.dataset.dyadName,
           runtimeId: state.element.dataset.dyadRuntimeId,
+          tag: state.element.tagName.toLowerCase(),
+          text: (state.element.innerText || "").replace(/s+/g, " ").trim().slice(0, 160),
         },
         coordinates: {
           top: rect.top,
@@ -596,6 +598,131 @@
     state = { type: "inactive" };
   }
 
+  /* ---------- inline text editing + element lookup ----------------------- */
+  let textEditActive = false;
+  let textEditHover = null;
+  let textEditing = null;
+  const TEXT_EDIT_OUTLINE = "2px dashed #22c55e";
+
+  function isTextLeaf(el) {
+    if (!el || !el.dataset || !el.dataset.dyadId) return false;
+    if (el.children.length > 0) return false;
+    return (el.textContent || "").trim().length > 0;
+  }
+
+  function nearestTextLeaf(target) {
+    let el = target instanceof Element ? target : null;
+    while (el && el !== document.body) {
+      if (isTextLeaf(el)) return el;
+      el = el.parentElement;
+    }
+    return null;
+  }
+
+  function clearTextEditHover() {
+    if (textEditHover && textEditHover !== textEditing) {
+      textEditHover.style.outline = textEditHover.__seltraOutline || "";
+    }
+    textEditHover = null;
+  }
+
+  function onTextEditMove(e) {
+    if (!textEditActive || textEditing) return;
+    const el = nearestTextLeaf(e.target);
+    if (el === textEditHover) return;
+    clearTextEditHover();
+    if (el) {
+      el.__seltraOutline = el.style.outline;
+      el.style.outline = TEXT_EDIT_OUTLINE;
+      el.style.outlineOffset = "2px";
+      el.style.cursor = "text";
+      textEditHover = el;
+    }
+  }
+
+  function finishTextEdit(commit) {
+    const el = textEditing;
+    if (!el) return;
+    textEditing = null;
+    const before = el.__seltraBefore || "";
+    const after = (el.innerText || "").replace(/s+$/g, "");
+    el.contentEditable = "false";
+    el.style.outline = el.__seltraOutline || "";
+    el.style.cursor = "";
+    if (!commit) {
+      el.textContent = before;
+      return;
+    }
+    if (after.trim() && after !== before) {
+      window.parent.postMessage(
+        {
+          type: "seltra-text-edited",
+          component: { id: el.dataset.dyadId, name: el.dataset.dyadName, tag: el.tagName.toLowerCase() },
+          before,
+          after,
+        },
+        "*",
+      );
+    } else if (!after.trim()) {
+      el.textContent = before;
+    }
+  }
+
+  function onTextEditClick(e) {
+    if (!textEditActive) return;
+    if (textEditing && textEditing.contains(e.target)) return;
+    const el = nearestTextLeaf(e.target);
+    if (!el) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (textEditing) finishTextEdit(true);
+    clearTextEditHover();
+    el.__seltraBefore = (el.innerText || "").replace(/s+$/g, "");
+    el.__seltraOutline = el.style.outline;
+    el.contentEditable = "plaintext-only";
+    el.style.outline = "2px solid #22c55e";
+    el.style.outlineOffset = "2px";
+    el.style.cursor = "text";
+    textEditing = el;
+    el.focus();
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    el.addEventListener("blur", () => finishTextEdit(true), { once: true });
+    el.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); el.blur(); }
+      if (event.key === "Escape") { event.preventDefault(); finishTextEdit(false); }
+    });
+  }
+
+  function setTextEditMode(on) {
+    if (on === textEditActive) return;
+    textEditActive = on;
+    if (on) {
+      window.addEventListener("mousemove", onTextEditMove, true);
+      window.addEventListener("click", onTextEditClick, true);
+    } else {
+      window.removeEventListener("mousemove", onTextEditMove, true);
+      window.removeEventListener("click", onTextEditClick, true);
+      if (textEditing) finishTextEdit(true);
+      clearTextEditHover();
+    }
+  }
+
+  function describeElementAt(x, y) {
+    let el = document.elementFromPoint(x, y);
+    while (el && el !== document.body && !(el.dataset && el.dataset.dyadId)) el = el.parentElement;
+    if (!el || el === document.body) return null;
+    return {
+      id: el.dataset.dyadId,
+      name: el.dataset.dyadName,
+      tag: el.tagName.toLowerCase(),
+      text: (el.innerText || "").replace(/s+/g, " ").trim().slice(0, 160),
+    };
+  }
+
   /* ---------- message bridge -------------------------------------------- */
   window.addEventListener("message", (e) => {
     // The shim can also run inside iframes nested in the app preview. Bubble a
@@ -621,6 +748,14 @@
     if (e.data.type === "deactivate-dyad-visual-editing") {
       deactivate();
       clearOverlays();
+    }
+    if (e.data.type === "seltra-text-edit-activate") setTextEditMode(true);
+    if (e.data.type === "seltra-text-edit-deactivate") setTextEditMode(false);
+    if (e.data.type === "seltra-element-at") {
+      window.parent.postMessage(
+        { type: "seltra-element-at-result", requestId: e.data.requestId, component: describeElementAt(e.data.x, e.data.y) },
+        "*",
+      );
     }
     if (e.data.type === "clear-dyad-component-overlays") clearOverlays();
     if (e.data.type === "update-dyad-overlay-positions") {

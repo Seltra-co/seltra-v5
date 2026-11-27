@@ -1820,6 +1820,73 @@ html.light .dash-canvas.is-chat {
     #f8faf8;
 }
 
+/* ── Workbench in light mode ─────────────────────────────────────────────────
+   The chat, top bar, composer and preview chrome are written with dark-surface utility classes (white text, white
+   tints, near-black fills). In light mode they are remapped here, in one place, so nothing renders white-on-white. */
+html.light .dash-canvas.is-chat { color: #1b201d; }
+html.light .dash-canvas.is-chat [class~="text-white"] { color: rgba(20, 26, 22, 0.92); }
+html.light .dash-canvas.is-chat [class*="text-white/9"],
+html.light .dash-canvas.is-chat [class*="text-white/8"] { color: rgba(20, 26, 22, 0.82); }
+html.light .dash-canvas.is-chat [class*="text-white/7"],
+html.light .dash-canvas.is-chat [class*="text-white/6"] { color: rgba(20, 26, 22, 0.68); }
+html.light .dash-canvas.is-chat [class*="text-white/5"],
+html.light .dash-canvas.is-chat [class*="text-white/4"],
+html.light .dash-canvas.is-chat [class*="text-white/3"],
+html.light .dash-canvas.is-chat [class*="text-white/2"] { color: rgba(20, 26, 22, 0.52); }
+html.light .dash-canvas.is-chat [class*="text-emerald-200"],
+html.light .dash-canvas.is-chat [class*="text-emerald-300"],
+html.light .dash-canvas.is-chat [class*="text-[#86efac]"],
+html.light .dash-canvas.is-chat [class*="text-[#4ade80]"] { color: #15803d; }
+html.light .dash-canvas.is-chat [class*="text-rose-100"],
+html.light .dash-canvas.is-chat [class*="text-red-100"] { color: #9f1239; }
+html.light .dash-canvas.is-chat [class*="text-amber-100"] { color: #92400e; }
+html.light .dash-canvas.is-chat [class*="bg-white/"] { background-color: rgba(20, 26, 22, 0.05); }
+html.light .dash-canvas.is-chat [class*="hover:bg-white/"]:hover { background-color: rgba(20, 26, 22, 0.08); }
+html.light .dash-canvas.is-chat [class*="border-white/"] { border-color: rgba(20, 26, 22, 0.12); }
+html.light .dash-canvas.is-chat [class*="divide-white/"] > :not([hidden]) ~ :not([hidden]) { border-color: rgba(20, 26, 22, 0.1); }
+html.light .dash-canvas.is-chat [class*="bg-[#141615]"],
+html.light .dash-canvas.is-chat [class*="bg-[#141414]"],
+html.light .dash-canvas.is-chat [class*="bg-[#101211]"],
+html.light .dash-canvas.is-chat [class*="bg-[#111312]"],
+html.light .dash-canvas.is-chat [class*="bg-[#161817]"],
+html.light .dash-canvas.is-chat [class*="bg-[oklch(0.2474"] { background-color: #f8faf8; }
+html.light .dash-canvas.is-chat [class*="bg-[#171b19]"],
+html.light .dash-canvas.is-chat [class*="bg-[#1a1c1b]"],
+html.light .dash-canvas.is-chat [class*="bg-[#1c1c1c]"],
+html.light .dash-canvas.is-chat [class*="bg-[#1c1e1d]"],
+html.light .dash-canvas.is-chat [class*="bg-[#1a1a1a]"],
+html.light .dash-canvas.is-chat [class*="bg-[#202120]"],
+html.light .dash-canvas.is-chat [class*="bg-[#202220]"],
+html.light .dash-canvas.is-chat [class*="bg-[#21211f]"],
+html.light .dash-canvas.is-chat [class*="bg-[#242624]"],
+html.light .dash-canvas.is-chat [class*="bg-[#262826]"],
+html.light .dash-canvas.is-chat [class*="bg-[#2c2c2a]"],
+html.light .dash-canvas.is-chat [class*="bg-[#2c2e2c]"],
+html.light .dash-canvas.is-chat [class*="bg-[#181918]"],
+html.light .dash-canvas.is-chat [class*="bg-[#1b1c1b]"],
+html.light .dash-canvas.is-chat [class*="bg-[oklch(0.272"] { background-color: #ffffff; }
+html.light .dash-canvas.is-chat [class*="bg-[#202422]"] { background-color: rgba(255, 255, 255, 0.92); }
+/* the composer card, the preview pane and the in-flight status fade */
+html.light .dash-canvas.is-chat .workbench-composer > div > div { background-color: #ffffff; border: 1px solid rgba(20, 26, 22, 0.12); box-shadow: 0 6px 24px rgba(20, 26, 22, 0.08); }
+html.light .dash-canvas.is-chat [class*="lg:rounded-2xl"][class*="bg-[oklch(0.2474"] { background-color: #e9eeea; box-shadow: inset 0 0 0 1px rgba(20, 26, 22, 0.08); }
+html.light .dash-canvas.is-chat [data-testid="live-status"] { background: linear-gradient(to top, #f8faf8 62%, transparent) !important; }
+html.light .dash-canvas.is-chat textarea::placeholder,
+html.light .dash-canvas.is-chat input::placeholder { color: rgba(20, 26, 22, 0.45); }
+/* brand-green fills keep their white label */
+html.light .dash-canvas.is-chat [class*="bg-[#16a34a]"],
+html.light .dash-canvas.is-chat [class*="bg-[#1f9d55]"],
+html.light .dash-canvas.is-chat [class*="bg-[#1f8f4a]"],
+html.light .dash-canvas.is-chat [class*="bg-[#15803d]"] { color: #ffffff; }
+/* glass tool pill over the preview: light frosted glass with dark icons */
+html.light .dash-canvas.is-chat [role="toolbar"][aria-label="Preview tools"] { background-color: rgba(255, 255, 255, 0.72); border-color: rgba(20, 26, 22, 0.12); box-shadow: 0 8px 28px rgba(20, 26, 22, 0.18); }
+html.light .dash-canvas.is-chat [role="toolbar"][aria-label="Preview tools"] [aria-pressed="true"] { color: #ffffff; }
+html.light .dash-canvas.is-chat [role="tooltip"] { background-color: rgba(20, 26, 22, 0.86); color: #ffffff; border-color: transparent; }
+html.light .dash-canvas.is-chat [role="dialog"] [class*="text-white"],
+html.light .dash-canvas.is-chat [aria-label="Draw on the preview"] [class*="text-white"] { color: #ffffff; }
+html.light .dash-canvas.is-chat [aria-label="Draw on the preview"] { background-color: rgba(20, 26, 22, 0.7); }
+html.light .dash-canvas.is-chat [aria-label="Draw on the preview"] [class*="bg-white/"] { background-color: rgba(255, 255, 255, 0.14); }
+html.light .dash-canvas.is-chat [aria-label="Draw on the preview"] [class*="border-white/"] { border-color: rgba(255, 255, 255, 0.22); }
+
 html.light .dash-page-header h1,
 html.light .dash-metric-card [class*="text-[#3ddc84]"],
 html.light .dash-panel [class*="text-[#3ddc84]"] {

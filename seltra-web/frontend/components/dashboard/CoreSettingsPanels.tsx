@@ -42,6 +42,13 @@ export type CoreSettingsApi = {
   ) => Promise<WebAdvancedSettings>
 }
 
+/** A tool description is a prompt for the model, often paragraphs long; the settings row only needs the first sentence. */
+function oneLineToolDescription(description: string) {
+  const flat = description.replace(/\s+/g, ' ').trim()
+  const sentence = flat.match(/^.*?[.!?](?=\s|$)/)?.[0] ?? flat
+  return sentence.length > 140 ? `${sentence.slice(0, 137).trimEnd()}…` : sentence
+}
+
 function messageOf(error: unknown) {
   return error instanceof Error ? error.message : 'Core settings could not be loaded.'
 }
@@ -293,7 +300,7 @@ export function BuildAgentPermissionsPanel({ api }: { api: CoreSettingsApi }) {
             <label key={tool.name} className="flex items-center justify-between gap-5 py-3.5">
               <span className="min-w-0">
                 <span className="block font-mono text-[12px] text-white">{tool.name}</span>
-                <span className="mt-1 block max-w-xl text-[12px] leading-relaxed text-white/40">{tool.description}</span>
+                <span className="mt-1 block max-w-xl truncate text-[12px] leading-relaxed text-white/40" title={tool.description}>{oneLineToolDescription(tool.description)}</span>
                 <span className="mt-1 block text-[10px] text-white/30">
                   {tool.isAllowedByDefault ? tx('Allowed by default') : tx('Requires permission')}
                 </span>

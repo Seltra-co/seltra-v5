@@ -92,6 +92,7 @@ describe("app blueprint tools", () => {
           attachments: [],
           design_direction: "Clean and minimal.",
           primary_color: "#2563EB",
+          complexity: "trivial",
           visuals: [
             {
               type: "logo",
@@ -123,6 +124,7 @@ describe("app blueprint tools", () => {
           attachments: [],
           design_direction: "Clean and minimal.",
           primary_color: "#2563EB",
+          complexity: "trivial",
           visuals: [
             {
               type: "logo",
@@ -150,6 +152,7 @@ describe("app blueprint tools", () => {
       attachments: [],
       design_direction: "Clean and minimal.",
       primary_color: "#2563EB",
+      complexity: "trivial",
       visuals: [
         {
           type: "logo" as const,
@@ -190,6 +193,7 @@ describe("app blueprint tools", () => {
         design_direction:
           "Clean and polished productivity interface with warm accents.",
         primary_color: "#F59E0B",
+        complexity: "trivial",
         visuals: [
           {
             type: "logo",
@@ -248,6 +252,7 @@ describe("app blueprint tools", () => {
         attachments: [],
         design_direction: "Simple and professional with strong readability.",
         primary_color: "#2563EB",
+        complexity: "trivial",
         visuals: [
           {
             type: "logo",
@@ -265,6 +270,15 @@ describe("app blueprint tools", () => {
     });
   });
 
+  it("requires at least 3 visuals for a basic app and 4 for a full app", async () => {
+    const base = { app_name: "Few Pictures", user_prompt: "Build me an app", attachments: [], design_direction: "Clean.", primary_color: "#10B981" };
+    const visual = (n: number) => Array.from({ length: n }, (_, i) => ({ type: "photo" as const, description: `Photo ${i}`, prompt: `Photo number ${i}` }));
+    await expect(writeAppBlueprintTool.execute({ ...base, complexity: "standard", visuals: visual(2) }, createAgentContext(1010))).rejects.toThrow("at least 3");
+    await expect(writeAppBlueprintTool.execute({ ...base, complexity: "full", visuals: visual(3) }, createAgentContext(1011))).rejects.toThrow("at least 4");
+    await expect(writeAppBlueprintTool.execute({ ...base, complexity: "standard", visuals: visual(3) }, createAgentContext(1012))).resolves.toBeDefined();
+    await expect(writeAppBlueprintTool.execute({ ...base, complexity: "full", visuals: visual(4) }, createAgentContext(1013))).resolves.toBeDefined();
+  });
+
   it("falls back to settings when template_id or theme_id are not in the known catalog", async () => {
     const chatId = 1003;
     const ctx = createAgentContext(chatId);
@@ -278,6 +292,7 @@ describe("app blueprint tools", () => {
         theme_id: "modern",
         design_direction: "Clean and minimal.",
         primary_color: "#10B981",
+        complexity: "trivial",
         visuals: [
           {
             type: "logo",

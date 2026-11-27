@@ -189,6 +189,27 @@ describe('workspace file keys and verification evidence', () => {
     expect(failures).not.toContain('browser.qa must record a clean browser result and a saved screenshot')
   })
 
+  it('accepts a passed browser result recorded by the gateway even without a screenshot hash', async () => {
+    const run = new RunService({} as never)
+    const events = [
+      { type: 'build.result', payload: { executed: true, exitCode: 0 } },
+      { type: 'browser.qa', payload: { source: 'gateway', status: 'passed', findings: [], consoleErrors: [], failedRequests: [], screenshotPath: '/workspace/tmp/qa/mobile-home.png', screenshotBytes: 63614 } },
+      { type: 'manifest.verified', payload: { verified: true, pagesRouted: true, assetsVerified: true, packageScriptsValid: true, mismatches: [] } },
+      { type: 'preview.ready', payload: { status: 200, previewUrl: 'https://preview.example.test/' } },
+    ]
+    const tx = {
+      runEvent: { findMany: jest.fn().mockResolvedValue(events) },
+      tenantApp: { findMany: jest.fn().mockResolvedValue([{ status: 'preview_ready', previewUrl: 'https://preview.example.test/' }]) },
+      projectFile: { count: jest.fn().mockResolvedValue(1) },
+      projectAsset: { findMany: jest.fn().mockResolvedValue([]) },
+    }
+    const failures = await (run as any).completionFailures(tx, 'run-1', 'tenant-1') as string[]
+    expect(failures).not.toContain('browser.qa must record a clean browser result and a saved screenshot')
+    const clientClaim = { ...events[1], payload: { ...events[1].payload, source: undefined } }
+    tx.runEvent.findMany.mockResolvedValue([events[0], clientClaim, events[2], events[3]])
+    expect(await (run as any).completionFailures(tx, 'run-1', 'tenant-1') as string[]).toContain('browser.qa must record a clean browser result and a saved screenshot')
+  })
+
   it('allows degraded completion only with preview/build proof and a documented image fallback', async () => {
     const run = new RunService({} as never)
     const events = [

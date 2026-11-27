@@ -15,7 +15,7 @@ import {
   Bell, CreditCard, ShieldCheck, CheckCheck, Settings, Workflow, Shield, AlertTriangle, Sun, Moon, Laptop,
   FileText, UserCircle, HelpCircle, Globe, Globe2, Download,
   Eye, Pencil, Mic, ChevronDown, PanelLeft, Search, UserRound, RefreshCw, Tablet, LayoutGrid,
-  MoreHorizontal, Expand, MessageSquare, Monitor, Smartphone, Asterisk, Circle, Loader2, CheckCircle2, MousePointer2, ExternalLink, Type,
+  MoreHorizontal, Expand, MessageSquare, Monitor, Smartphone, Asterisk, Circle, Loader2, CheckCircle2, MousePointer2, ExternalLink, Type, Terminal,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { motion, AnimatePresence } from 'framer-motion'
@@ -58,6 +58,7 @@ import { PublishPanel } from '@/components/dashboard/PublishPanel'
 import { CoreAgentMessage, CoreQuestionnaireCard, CoreTodoProgress, FinishedBuildingCard, type CoreBlueprint, type CoreQuestion, type CoreQuestionnaire, type CoreTodo } from '@/components/dashboard/CoreAgentMessage'
 import { AdvancedBuildSettingsPanel, BuildAgentPermissionsPanel, CORE_ADVANCED_SETTINGS_KEY, CORE_AGENT_CONSENTS_KEY, type CoreAgentTool, type CoreSettingsApi, type AgentToolConsent, type WebAdvancedSettings } from '@/components/dashboard/CoreSettingsPanels'
 import { AgentStream, LiveStatusLine, type StreamMeta } from '@/components/dashboard/AgentStream'
+import { PreviewBlurLoader } from '@/components/dashboard/PreviewBlurLoader'
 import { RunNotices, useRunMeta } from '@/components/dashboard/RunNotices'
 import { parseMessage } from '@/components/dashboard/CoreAgentMessage'
 import { planStream, suggestionChips, type RawBlock } from '@/lib/run-activity/stream-model'
@@ -1140,7 +1141,14 @@ export default function DashboardPage() {
   const startDevServerRef = useRef<(runtimeId: string, appId: number) => void>(() => undefined)
   const [corePreviewScreenshot, setCorePreviewScreenshot] = useState('')
   const [coreElementPickerActive, setCoreElementPickerActive] = useState(false)
-  const [coreSelectedComponents, setCoreSelectedComponents] = useState<Array<{ id: string; name: string; runtimeId?: string; relativePath: string; lineNumber: number; columnNumber: number }>>([])
+  const [coreSelectedComponents, setCoreSelectedComponents] = useState<Array<{ id: string; name: string; runtimeId?: string; relativePath: string; lineNumber: number; columnNumber: number; tag?: string; text?: string }>>([])
+  const coreSelectedRef = useRef<typeof coreSelectedComponents>([])
+  coreSelectedRef.current = coreSelectedComponents
+  type PreviewComment = { id: string; px: number; py: number; text: string; name?: string; sent: boolean }
+  const [previewTool, setPreviewTool] = useState<'text' | 'comment' | null>(null)
+  const [commentDraft, setCommentDraft] = useState<{ px: number; py: number; name?: string; id?: string; tag?: string; text?: string; note: string } | null>(null)
+  const [previewComments, setPreviewComments] = useState<PreviewComment[]>([])
+  const elementAtRequestRef = useRef<{ id: string; resolve: (component: { id: string; name: string; tag?: string; text?: string } | null) => void } | null>(null)
   const [publishPanelOpen, setPublishPanelOpen] = useState(false)
   const [corePreviewConsole, setCorePreviewConsole] = useState<Array<{ level: string; message: string; timestamp: string }>>([])
   const [corePreviewConsoleOpen, setCorePreviewConsoleOpen] = useState(false)
@@ -1794,6 +1802,19 @@ export default function DashboardPage() {
       if (event.source !== corePreviewFrameRef.current?.contentWindow || event.origin !== expectedOrigin) return
       if (!event.data || typeof event.data !== 'object') return
       const data = event.data as { type?: string; requestId?: string; success?: boolean; dataUrl?: string; error?: string; level?: string; args?: unknown[]; timestamp?: string; component?: { id?: string; name?: string }; payload?: { message?: string; reason?: string; file?: string } }
+      if (data.type === 'seltra-element-at-result') {
+        const pending = elementAtRequestRef.current
+        if (pending && pending.id === data.requestId) { elementAtRequestRef.current = null; pending.resolve((data as { component?: { id: string; name: string; tag?: string; text?: string } | null }).component ?? null) }
+        return
+      }
+      if (data.type === 'seltra-text-edited') {
+        const edit = data as unknown as { component?: { id?: string; name?: string; tag?: string }; before?: string; after?: string }
+        if (!edit.component?.id || typeof edit.before !== 'string' || typeof edit.after !== 'string') return
+        const parts = edit.component.id.split(':'); const col = Number(parts.pop()); const line = Number(parts.pop())
+        selectedForEditRef.current = [{ id: edit.component.id, name: edit.component.name ?? 'text', relativePath: parts.join(':').replace(/\\/g, '/'), lineNumber: line, columnNumber: col, tag: edit.component.tag, text: edit.before }]
+        previewTextEditRef.current(edit.before, edit.after, edit.component.name ?? edit.component.tag ?? 'text')
+        return
+      }
       if (data.type === 'dyad-component-selector-initialized') {
         corePreviewFrameRef.current?.contentWindow?.postMessage({ type: 'dyad-pro-mode', enabled: true }, expectedOrigin)
         return
@@ -1805,10 +1826,10 @@ export default function DashboardPage() {
         const lineNumber = Number(location.pop())
         const relativePath = location.join(':')
         if (!relativePath || !Number.isFinite(lineNumber) || !Number.isFinite(columnNumber)) return
-        setCoreSelectedComponents([{ id: data.component.id, name: data.component.name, relativePath: relativePath.replace(/\\/g, '/'), lineNumber, columnNumber }])
-        const componentContext = `Please edit the selected element: ${data.component.name}.`
-        setInput((current) => `${current.trim()}${current.trim() ? '\n\n' : ''}${componentContext}`)
-        toast.success(`${data.component.name} selected. Describe the change you want.`)
+        const picked = [{ id: data.component.id, name: data.component.name, relativePath: relativePath.replace(/\\/g, '/'), lineNumber, columnNumber, tag: (data.component as { tag?: string }).tag, text: (data.component as { text?: string }).text }]
+        coreSelectedRef.current = picked
+        setCoreSelectedComponents(picked)
+        window.setTimeout(() => document.querySelector<HTMLTextAreaElement>('textarea')?.focus(), 50)
         return
       }
       if ((data.type === 'pushState' || data.type === 'replaceState' || data.type === 'dyad-document-loaded') && data.payload && typeof (data.payload as { newUrl?: string }).newUrl === 'string') {
@@ -1886,6 +1907,73 @@ export default function DashboardPage() {
     setCoreElementPickerActive((active) => !active)
   }
 
+  const selectedForEditRef = useRef<typeof coreSelectedComponents>([])
+  const previewTextEditRef = useRef<(before: string, after: string, name: string) => void>(() => undefined)
+  previewTextEditRef.current = (before, after, name) => {
+    if (!activeStore || sending) { toast.error('Wait for the current run to finish, then edit the text again.'); return }
+    coreSelectedRef.current = selectedForEditRef.current
+    setCoreSelectedComponents(selectedForEditRef.current)
+    setPreviewTool(null)
+    postToPreview({ type: 'seltra-text-edit-deactivate' })
+    void runCorePrompt(`Change the text of the selected ${name} from "${before}" to "${after}". Change only that wording, keep the layout, styling and everything else exactly as it is.`, 'build', activeStore, [], false, false)
+  }
+  const postToPreview = (message: Record<string, unknown>) => {
+    if (!corePreviewFrameRef.current?.contentWindow || !corePreviewUrl) return
+    try { corePreviewFrameRef.current.contentWindow.postMessage(message, new URL(corePreviewUrl).origin) } catch { /* preview not ready */ }
+  }
+  const stopPreviewTools = () => {
+    if (coreElementPickerActive) { postToPreview({ type: 'deactivate-dyad-component-selector' }); setCoreElementPickerActive(false) }
+    if (previewTool === 'text') postToPreview({ type: 'seltra-text-edit-deactivate' })
+    setPreviewTool(null)
+    setCommentDraft(null)
+  }
+  const selectPreviewTool = (tool: 'select' | 'text' | 'comment' | 'annotate') => {
+    const wasActive = tool === 'select' ? coreElementPickerActive : tool === previewTool
+    stopPreviewTools()
+    if (wasActive) return
+    if (tool === 'select') { postToPreview({ type: 'activate-dyad-component-selector' }); setCoreElementPickerActive(true) }
+    else if (tool === 'text') { postToPreview({ type: 'seltra-text-edit-activate' }); setPreviewTool('text') }
+    else if (tool === 'comment') setPreviewTool('comment')
+    else captureCorePreview()
+  }
+  const lookupElementAt = (x: number, y: number) => new Promise<{ id: string; name: string; tag?: string; text?: string } | null>((resolve) => {
+    const id = crypto.randomUUID()
+    elementAtRequestRef.current = { id, resolve }
+    postToPreview({ type: 'seltra-element-at', requestId: id, x, y })
+    window.setTimeout(() => { if (elementAtRequestRef.current?.id === id) { elementAtRequestRef.current = null; resolve(null) } }, 1500)
+  })
+  const placeComment = async (event: React.MouseEvent<HTMLDivElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect()
+    const px = (event.clientX - rect.left) / rect.width
+    const py = (event.clientY - rect.top) / rect.height
+    setCommentDraft({ px, py, note: '' })
+    const found = await lookupElementAt(event.clientX - rect.left, event.clientY - rect.top)
+    if (found) setCommentDraft((draft) => draft ? { ...draft, name: found.name, id: found.id, tag: found.tag, text: found.text } : draft)
+  }
+  const sendComment = () => {
+    if (!commentDraft || !commentDraft.note.trim() || !activeStore) return
+    if (sending) { toast.error('Wait for the current run to finish, then send your comment.'); return }
+    const draft = commentDraft
+    if (draft.id) {
+      const parts = draft.id.split(':'); const col = Number(parts.pop()); const line = Number(parts.pop())
+      const picked = [{ id: draft.id, name: draft.name ?? 'element', relativePath: parts.join(':').replace(/\\/g, '/'), lineNumber: line, columnNumber: col, tag: draft.tag, text: draft.text }]
+      coreSelectedRef.current = picked
+      setCoreSelectedComponents(picked)
+    }
+    setPreviewComments((current) => [...current, { id: crypto.randomUUID(), px: draft.px, py: draft.py, text: draft.note.trim(), name: draft.name, sent: true }])
+    setCommentDraft(null)
+    const where = draft.name ? `on the ${draft.tag ?? 'element'} "${draft.name}"${draft.text ? ` that reads "${draft.text.slice(0, 80)}"` : ''}` : `about ${Math.round(draft.px * 100)}% across and ${Math.round(draft.py * 100)}% down the page`
+    void runCorePrompt(`The merchant left a comment on the live preview ${where}: "${draft.note.trim()}". Make the change they are asking for and leave everything else as it is.`, 'build', activeStore, [], false, false)
+  }
+
+  // Settings → Domain asks to publish an unpublished store: open the project and the same publish panel as the preview pane.
+  const requestPublishRef = useRef<() => void>(() => undefined)
+  requestPublishRef.current = () => { if (!activeStore) return; openStoreProject(activeStore); window.setTimeout(() => setPublishPanelOpen(true), 400) }
+  useEffect(() => {
+    const handler = () => requestPublishRef.current()
+    window.addEventListener('seltra:request-publish', handler)
+    return () => window.removeEventListener('seltra:request-publish', handler)
+  }, [])
   const publishedProjectUrl = activeStore?.dashboardApp?.publishedUrl
   const projectIsPublished = Boolean(publishedProjectUrl || ['published', 'deployed'].includes(activeStore?.dashboardApp?.status?.toLowerCase() ?? ''))
   const getPublishCoreSession = useCallback(async (): Promise<CoreSession> => {
@@ -4662,7 +4750,7 @@ export default function DashboardPage() {
           : coreMode === 'build' && !blueprintApproved
             ? `This app still needs its initial blueprint. Make planning_questionnaire your first tool call. Seltra's fast model will generate 3-5 distinct questions grounded in the request. Do not call update_todos, write files, or use implementation tools until the user answers and approves the blueprint.\n\n${userPrompt}`
           : userPrompt
-      const intent = { schemaVersion: 1, intentId, chatId, appId, invocationRef: { kind: 'chat-stream', entityKey: chatId, operationId }, prompt, redo: false, attachments: serializedAttachments, selectedComponents: coreSelectedComponents, requestedChatMode: coreMode }
+      const intent = { schemaVersion: 1, intentId, chatId, appId, invocationRef: { kind: 'chat-stream', entityKey: chatId, operationId }, prompt, redo: false, attachments: serializedAttachments, selectedComponents: coreSelectedRef.current, requestedChatMode: coreMode }
       const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(intent))))
       const payloadHash = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
       coreIntentRef.current = intentId
@@ -5818,7 +5906,7 @@ const handleAgentAttach = async (f: File) => {
                           messageKey={messageKey}
                           blueprint={isLatestAssistant && activeBlueprint && activeBlueprint.chatId === coreChatRef.current ? activeBlueprint : undefined}
                           approvalError={isLatestAssistant ? coreBlueprintApprovalError : undefined}
-                          onBlueprintApprove={coreBlueprint ? approveCoreBlueprint : undefined}
+                          onBlueprintApprove={coreBlueprint && (builderMode === 'plan' || Boolean(coreBlueprintApprovalError)) ? approveCoreBlueprint : undefined}
                           onBlueprintNameChange={setCoreBlueprintName}
                           loadAsset={loadCoreGeneratedAsset}
                           blueprintApproved={Boolean(workflowBlueprint && !coreBlueprint)}
@@ -5937,7 +6025,10 @@ const handleAgentAttach = async (f: File) => {
                     }
                   }} /></div>}
                   {finishedChips.length > 0 && <div className="mb-2 flex gap-2 overflow-x-auto px-1 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" aria-label="Suggestions" data-testid="suggestion-chips">
-                    {finishedChips.map((chip, chipIndex) => <button key={chip.label} type="button" onClick={() => { if (chip.kind === 'publish') { setPublishPanelOpen(true); return } const last = coreLastPromptRef.current; const store = last?.store ?? activeStore; if (store && chip.prompt) void runCorePrompt(chip.prompt, 'build', store, [], false, false) }} className={cn('shrink-0 whitespace-nowrap rounded-full px-3 py-1.5 text-[13px] font-medium', chipIndex === 0 ? 'bg-[#22c55e] text-[#07210f] hover:bg-[#4ade80]' : 'border border-white/[0.14] text-white/80 hover:bg-white/[0.06]')}>{chip.label}</button>)}
+                    {finishedChips.map((chip, chipIndex) => <button key={chip.label} type="button" onClick={() => { if (chip.kind === 'publish') { setPublishPanelOpen(true); return } const last = coreLastPromptRef.current; const store = last?.store ?? activeStore; if (store && chip.prompt) void runCorePrompt(chip.prompt, 'build', store, [], false, false) }} className={cn('shrink-0 whitespace-nowrap rounded-full px-3 py-1.5 text-[13px] font-medium', chipIndex === 0 ? 'bg-[#16a34a] text-white hover:bg-[#15803d]' : 'border border-white/[0.14] text-white/80 hover:bg-white/[0.06]')}>{chip.label}</button>)}
+                  </div>}
+                  {coreSelectedComponents.length > 0 && <div className="mb-2 flex max-w-full items-center gap-2 px-1" data-testid="selected-element-chip">
+                    {coreSelectedComponents.map((component) => <span key={component.id} className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-[#22c55e]/35 bg-[#16a34a]/15 py-1 pl-2.5 pr-1 text-[12px] text-white/85"><MousePointer2 className="h-3 w-3 shrink-0 text-[#4ade80]" /><span className="truncate">{component.tag ?? 'element'}{component.text ? ` · “${component.text.slice(0, 36)}”` : ` · ${component.name}`}</span><button type="button" aria-label="Stop editing this element" onClick={() => { coreSelectedRef.current = []; setCoreSelectedComponents([]) }} className="grid h-5 w-5 place-items-center rounded-full text-white/60 hover:bg-white/10 hover:text-white"><X className="h-3 w-3" /></button></span>)}
                   </div>}
                   <ChatInput
                     input={input}
@@ -6027,21 +6118,37 @@ const handleAgentAttach = async (f: File) => {
                       </div>
                     </div>
                     <div className="relative min-h-0 flex-1 overflow-hidden bg-[oklch(0.2474_0.002_107)] lg:mb-2 lg:mr-2 lg:rounded-2xl">
-                      {corePreviewUrl && previewRevealed && corePreviewUrl !== 'about:blank#seltra-replay' && <div className="absolute bottom-4 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1 rounded-full border border-white/10 bg-[#202422]/95 p-1 shadow-xl backdrop-blur" role="toolbar" aria-label="Preview tools">
-                        <button type="button" onClick={toggleCoreElementPicker} className={cn('grid h-9 w-9 place-items-center rounded-full text-white/70 hover:bg-white/10 hover:text-white', coreElementPickerActive && 'bg-emerald-400/15 text-emerald-300')} aria-label="Select an element to edit" title="Select an element to edit"><MousePointer2 className="h-4 w-4" /></button>
-                        <button type="button" onClick={() => setCorePreviewConsoleOpen((open) => !open)} className={cn('grid h-9 w-9 place-items-center rounded-full text-white/70 hover:bg-white/10 hover:text-white', corePreviewConsoleOpen && 'bg-white/10 text-white')} aria-label="Toggle preview console" title="Preview console"><Type className="h-4 w-4" /></button>
-                        <button type="button" onClick={captureCorePreview} className="grid h-9 w-9 place-items-center rounded-full text-white/70 hover:bg-white/10 hover:text-white" aria-label="Annotate preview" title="Annotate preview"><Pencil className="h-4 w-4" /></button>
-                        <button type="button" onClick={() => setCorePreviewConsoleOpen((open) => !open)} className="grid h-9 w-9 place-items-center rounded-full text-white/70 hover:bg-white/10 hover:text-white" aria-label="Comment" title="Comments"><MessageSquare className="h-4 w-4" /></button>
+                      {corePreviewUrl && previewRevealed && corePreviewUrl !== 'about:blank#seltra-replay' && <div className="absolute bottom-4 left-1/2 z-30 flex -translate-x-1/2 items-center gap-0.5 rounded-full border border-white/25 bg-white/10 p-1 shadow-[0_8px_32px_rgba(0,0,0,0.35)] ring-1 ring-black/10 backdrop-blur-xl backdrop-saturate-150" role="toolbar" aria-label="Preview tools">
+                        {([
+                          { id: 'select', label: 'Select an element to edit', icon: MousePointer2, active: coreElementPickerActive, onClick: () => selectPreviewTool('select') },
+                          { id: 'text', label: 'Edit text on the page', icon: Type, active: previewTool === 'text', onClick: () => selectPreviewTool('text') },
+                          { id: 'annotate', label: 'Draw on the preview', icon: Pencil, active: Boolean(corePreviewScreenshot), onClick: () => selectPreviewTool('annotate') },
+                          { id: 'comment', label: 'Comment on the page', icon: MessageSquare, active: previewTool === 'comment', onClick: () => selectPreviewTool('comment') },
+                          { id: 'console', label: 'Preview console', icon: Terminal, active: corePreviewConsoleOpen, onClick: () => setCorePreviewConsoleOpen((open) => !open) },
+                        ] as const).map((tool) => <div key={tool.id} className="group relative">
+                          <button type="button" onClick={tool.onClick} aria-pressed={tool.active} className={cn('grid h-8 w-8 place-items-center rounded-full text-white/80 transition-colors hover:bg-white/15 hover:text-white', tool.active && 'bg-[#16a34a] text-white shadow-sm hover:bg-[#16a34a]')} aria-label={tool.label}><tool.icon className="h-4 w-4" /></button>
+                          <span role="tooltip" className="pointer-events-none absolute bottom-full left-1/2 mb-2 -translate-x-1/2 whitespace-nowrap rounded-md border border-white/15 bg-black/70 px-2 py-1 text-[11px] text-white opacity-0 shadow-lg backdrop-blur transition-opacity group-hover:opacity-100">{tool.label}</span>
+                        </div>)}
                       </div>}
                       {corePreviewUrl && corePreviewUrl !== 'about:blank#seltra-replay' ? (
                         <div className="relative h-full min-w-0 overflow-hidden">
                           <div className="absolute inset-y-0 left-1/2 -translate-x-1/2 overflow-hidden rounded-2xl shadow-[0_0_0_1px_rgba(119,119,113,0.32)] transition-[width] duration-150 ease-out motion-reduce:transition-none bg-[oklch(0.2474_0.002_107)]" style={{ width: previewDevice === 'mobile' ? 'min(393px, 100%)' : previewDevice === 'tablet' ? 'min(834px, 100%)' : '100%' }}>
                           {/* Behind the frame: shown only where the app is blank (rebuilding, or a render that just crashed), never white. */}
-                          <div aria-hidden="true" className="absolute inset-0 grid place-items-center"><span className="flex items-center gap-2 text-[13px] text-white/35"><span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white/15 border-t-white/45 motion-reduce:animate-none" />Updating your preview…</span></div>
+                          <PreviewBlurLoader snapshotUrl={activeStore?.dashboardApp?.heroSnapshotUrl || activeStore?.heroSnapshotUrl || undefined} accent={(workflowBlueprint ?? coreBlueprint)?.primaryColor} />
+
                           <iframe ref={corePreviewFrameRef} key={previewReloadKey} title="Seltra app preview" src={corePreviewDisplayUrl} onLoad={() => { setCorePreviewLoaded(true); setPreviewShownFor(activeStore?.id ?? ''); setCorePreviewError(''); setCoreConnectionError('') }} sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-modals allow-orientation-lock allow-pointer-lock allow-presentation allow-downloads" className="relative h-full w-full border-0 bg-transparent" style={{ colorScheme: 'normal' }} allow="clipboard-read; clipboard-write; fullscreen; microphone; camera; display-capture; geolocation; autoplay; picture-in-picture" />
+                          {(previewTool === 'comment' || previewComments.length > 0) && <div className={cn('absolute inset-0 z-10', previewTool === 'comment' ? 'cursor-crosshair' : 'pointer-events-none')} onClick={previewTool === 'comment' && !commentDraft ? (event) => { void placeComment(event) } : undefined}>
+                            {previewComments.map((comment, index) => <span key={comment.id} title={comment.text} className="pointer-events-auto absolute grid h-6 w-6 -translate-x-1/2 -translate-y-full place-items-center rounded-full rounded-bl-none bg-[#16a34a] text-[11px] font-semibold text-white shadow-lg ring-2 ring-white/70" style={{ left: `${comment.px * 100}%`, top: `${comment.py * 100}%` }}>{index + 1}</span>)}
+                            {commentDraft && <div className="absolute z-20 w-[260px] rounded-2xl border border-white/20 bg-[#1b1c1b]/90 p-2.5 shadow-2xl backdrop-blur-xl" style={{ left: `clamp(8px, calc(${commentDraft.px * 100}% - 20px), calc(100% - 268px))`, top: `clamp(8px, calc(${commentDraft.py * 100}% + 12px), calc(100% - 150px))` }} onClick={(event) => event.stopPropagation()}>
+                              <p className="mb-1.5 truncate text-[11px] text-white/55">{commentDraft.name ? `On ${commentDraft.tag ?? 'element'} · ${commentDraft.text ? commentDraft.text.slice(0, 40) : commentDraft.name}` : 'On the page'}</p>
+                              <textarea autoFocus value={commentDraft.note} onChange={(event) => setCommentDraft((draft) => draft ? { ...draft, note: event.target.value } : draft)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); sendComment() } if (event.key === 'Escape') setCommentDraft(null) }} rows={3} placeholder="What should change here?" className="w-full resize-none rounded-lg border border-white/10 bg-black/30 px-2.5 py-2 text-[13px] text-white outline-none placeholder:text-white/35 focus:border-[#22c55e]/60" />
+                              <div className="mt-2 flex justify-end gap-1.5"><button type="button" onClick={() => setCommentDraft(null)} className="h-7 rounded-md px-2.5 text-xs text-white/65 hover:bg-white/10">Cancel</button><button type="button" onClick={sendComment} disabled={!commentDraft.note.trim()} className="h-7 rounded-md bg-[#16a34a] px-3 text-xs font-medium text-white hover:bg-[#15803d] disabled:opacity-40">Send to Seltra</button></div>
+                            </div>}
+                          </div>}
                           </div>
                           {(((!previewRevealed || !previewSettled) && !(activeStore?.id && previewShownFor === activeStore.id)) || previewActivityState === 'failed') && <div className="absolute inset-0 z-10"><WorkbenchPreviewSurface snapshotUrl={previewSnapshotUrl} questionnaire={Boolean(coreQuestionnaire)} planReady={Boolean(coreBlueprint)} replay={!coreQuestionnaire && !coreBlueprint} tip={previewTipIndex} paused={previewTipPaused} dismissed={previewTipsDismissed} onPause={() => setPreviewTipPaused((value) => !value)} onDismiss={() => setPreviewTipsDismissed(true)} onTip={setPreviewTipIndex} previewState={previewActivityState} previewMessage={typeof previewActivityPayload.error === 'string' ? previewActivityPayload.error : undefined} previewAttempt={typeof previewActivityPayload.attempt === 'number' ? previewActivityPayload.attempt : typeof previewActivityPayload.attempts === 'number' ? previewActivityPayload.attempts : undefined} onRetryPreview={() => setPreviewReloadKey((key) => key + 1)} onOpenLogs={() => setCorePreviewConsoleOpen(true)} /></div>}
-                          {(previewRecovering || previewRecoveryError) && <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-[#141615]/95 px-6 text-center text-white backdrop-blur-sm" role={previewRecoveryError && !previewRecovering ? 'alert' : 'status'}>
+                          {previewRecovering && <div className="absolute inset-0 z-20"><PreviewBlurLoader snapshotUrl={activeStore?.dashboardApp?.heroSnapshotUrl || activeStore?.heroSnapshotUrl || undefined} accent={(workflowBlueprint ?? coreBlueprint)?.primaryColor} label="Restoring your preview…" /></div>}
+                          {!previewRecovering && previewRecoveryError && <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-[#141615]/95 px-6 text-center text-white backdrop-blur-sm" role={previewRecoveryError && !previewRecovering ? 'alert' : 'status'}>
                             <div className="grid h-12 w-12 place-items-center rounded-2xl bg-emerald-400/10 text-emerald-300">{previewRecovering ? <Loader2 className="h-5 w-5 animate-spin" /> : <RefreshCw className="h-5 w-5" />}</div>
                             <p className="text-sm font-medium">{previewRecovering ? 'Restoring preview' : 'Preview needs to reconnect'}</p>
                             <p className="max-w-sm text-xs leading-5 text-white/55">{previewRecovering ? 'Checking the connection to your running app.' : 'We couldn’t reconnect to the running app. Try again in a moment.'}</p>
@@ -6050,7 +6157,7 @@ const handleAgentAttach = async (f: File) => {
                           </div>}
                           {(corePreviewError || coreConnectionError) && <div role="alert" className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-[#141615]/95 px-6 text-center"><img src="/assets/brand/mark.png" alt="" className="h-12 w-12 object-contain"/><p className="max-w-sm text-sm text-white/80">Seltra couldn’t start the app preview.</p><button type="button" className="rounded-xl bg-emerald-400 px-4 py-2 text-sm font-semibold text-[#082012] hover:bg-emerald-300" onClick={() => { setCorePreviewError(''); setCoreConnectionError(''); setCorePreviewLoaded(false); if (corePreviewUrl) { setPreviewReloadKey((key) => key + 1); void recoverCorePreview() } else void retryCoreConnection() }}>Retry preview</button></div>}
                           {corePreviewConsoleOpen && <section aria-label="Core preview console" className="absolute inset-x-0 bottom-0 z-10 flex h-[38%] min-h-28 flex-col border-t border-white/15 bg-[#111312]/95 text-[11px] text-white backdrop-blur"><div className="flex items-center justify-between border-b border-white/10 px-3 py-2"><span>Core preview console</span><button type="button" onClick={() => setCorePreviewConsole([])} className="text-white/55 hover:text-white">Clear</button></div><div className="min-h-0 flex-1 overflow-y-auto p-2 font-mono">{corePreviewConsole.length ? corePreviewConsole.map((entry, index) => <p key={`${entry.timestamp}-${index}`} className={cn('whitespace-pre-wrap break-words py-0.5', entry.level === 'error' ? 'text-red-300' : entry.level === 'warn' ? 'text-amber-200' : 'text-white/70')}><span className="mr-2 text-white/35">{new Date(entry.timestamp).toLocaleTimeString()}</span>{entry.message || `[${entry.level}]`}</p>) : <p className="p-2 text-white/40">No console messages yet.</p>}</div></section>}
-                          {corePreviewScreenshot && <CorePreviewAnnotator screenshot={corePreviewScreenshot} onCancel={() => setCorePreviewScreenshot('')} onAttach={(file) => { setCoreFiles((current) => [...current, file]); setCorePreviewScreenshot(''); toast.success('Annotated Core preview attached to your next message.') }} />}
+                          {corePreviewScreenshot && <CorePreviewAnnotator screenshot={corePreviewScreenshot} onCancel={() => setCorePreviewScreenshot('')} onAttach={(file, note) => { setCoreFiles((current) => [...current, file]); setCorePreviewScreenshot(''); if (note) setInput((current) => `${current.trim()}${current.trim() ? String.fromCharCode(10, 10) : ''}${note}`); toast.success('Your drawing is attached. Send it when you are ready.') }} />}
                           {publishPanelOpen && FF_PUBLISH && activeStore && <div className="absolute inset-0 z-30 flex items-start justify-end p-3 sm:p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) setPublishPanelOpen(false) }}>
                             <PublishPanel open store={activeStore} isAgentBusy={sending} getCoreSession={getPublishCoreSession} beforePublish={async () => { await coreRunEventQueueRef.current.catch(() => undefined); await coreRunFinalizationRef.current?.promise.catch(() => undefined) }} onClose={() => setPublishPanelOpen(false)} onRenameSubdomain={renameStoreSubdomain} onSlugChanged={applyRenamedSubdomain} getVisits={getSiteVisits} onOpenAnalytics={() => { setPublishPanelOpen(false); setTab('site-analytics') }} onAskSeltra={(prompt) => { void runCorePrompt(prompt, 'build', activeStore) }} onFixWithSeltra={(logTail) => {
                               void runCorePrompt(`Fix the failed production deployment. Build log tail:\n${logTail}`, 'build', activeStore)
@@ -10427,6 +10534,17 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
   const planCaps = plan === 'premium'
     ? { maxStores: 3, maxProductsPerStore: 100 }
     : { maxStores: 1, maxProductsPerStore: 50 }
+  // The same total the Products tab shows for this store, not the plan cap.
+  const [productCount, setProductCount] = useState<number | null>(null)
+  useEffect(() => {
+    if (mode !== 'billing' || !activeStore?.id) { setProductCount(null); return }
+    let cancelled = false
+    setProductCount(null)
+    void apiFetch<Paginated<ProductRecord>>(`/api/v5/seltra/store/${encodeURIComponent(activeStore.id)}/products?page=1&perPage=1`).then(({ data }) => { if (!cancelled) setProductCount(typeof data?.total === 'number' ? data.total : 0) })
+    return () => { cancelled = true }
+  }, [mode, activeStore?.id])
+  const [publishPromptOpen, setPublishPromptOpen] = useState(false)
+  const domainPublished = Boolean(activeStore?.dashboardApp?.publishedUrl || ['published', 'deployed'].includes(activeStore?.dashboardApp?.status?.toLowerCase() ?? ''))
   const payoutOptions = payout.method === 'bank' ? GHANA_BANKS : GHANA_TELCOS
   useEffect(() => {
     setSettingsSection(sectionForMode(mode))
@@ -11143,7 +11261,7 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
               <div className="mt-3 grid grid-cols-2 gap-2.5">
                 {([
                   ['Stores used', `${stores.length}/${planCaps.maxStores}`],
-                  ['Products per store', String(planCaps.maxProductsPerStore)],
+                  ['Products in this store', productCount === null ? '…' : `${productCount} of ${planCaps.maxProductsPerStore}`],
                 ] as const).map(([label, value]) => (
                   <div key={label} className="settings-billing-card rounded-lg border border-white/10 bg-[#202120] px-3.5 py-3">
                     <div className="text-[10px] font-medium uppercase tracking-[0.06em] text-white/40">{tx(label)}</div>
@@ -11165,14 +11283,16 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
                 <div className="settings-domain-empty mt-4 flex min-h-[88px] items-center justify-between gap-3 rounded-lg border border-dashed border-border bg-[#101111] px-4 py-3">
                   <div className="flex min-w-0 items-center gap-3">
                     <img src={DASH_ICONS.store} alt="" className="h-12 w-12 flex-shrink-0 object-contain" />
-                    <a
+                    {domainPublished ? <a
                       href={storefrontUrl(activeStore)}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="truncate font-mono text-sm text-primary hover:underline"
                     >
                       {activeStore.slug}.{ROOT_DOMAIN}
-                    </a>
+                    </a> : <button type="button" onClick={() => setPublishPromptOpen(true)} className="truncate text-left font-mono text-sm text-primary hover:underline" title={tx('Not published yet')}>
+                      {activeStore.slug}.{ROOT_DOMAIN}
+                    </button>}
                   </div>
                   <div className="flex flex-shrink-0 items-center gap-1.5">
                     <Button
@@ -11241,6 +11361,18 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
                 </div>
               </div>
             </section>
+            {publishPromptOpen && activeStore && (
+              <div className="fixed inset-0 z-[80] grid place-items-center bg-black/60 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label={tx('Publish your store')} onMouseDown={(event) => { if (event.target === event.currentTarget) setPublishPromptOpen(false) }}>
+                <div className="w-full max-w-[380px] rounded-2xl border border-white/10 bg-[#1b1c1b] p-5 shadow-2xl">
+                  <h3 className="text-[16px] font-semibold text-white">{tx('Publish your store first')}</h3>
+                  <p className="mt-2 text-[13px] leading-relaxed text-white/60"><span className="font-mono text-white/80">{activeStore.slug}.{ROOT_DOMAIN}</span> {tx('goes live as soon as you publish. Ready to publish now?')}</p>
+                  <div className="mt-5 flex justify-end gap-2">
+                    <Button variant="ghost" className="h-9 rounded-lg text-white/70 hover:bg-white/10 hover:text-white" onClick={() => setPublishPromptOpen(false)}>{tx('Not yet')}</Button>
+                    <Button className="h-9 rounded-lg bg-[#16a34a] text-white hover:bg-[#15803d]" onClick={() => { setPublishPromptOpen(false); window.dispatchEvent(new CustomEvent('seltra:request-publish', { detail: { storeId: activeStore.id } })) }}>{tx('Publish')}</Button>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
