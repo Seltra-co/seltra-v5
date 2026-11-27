@@ -69,7 +69,7 @@ export function PreviewDock({ mode, selectionCount, commentsCount, clickToAdd, a
   }
 
   // Idle: the macOS-style dock. Icons rise towards the pointer and settle back; the pill keeps its height.
-  return <Dock axis="x" size={32} magnification={52} distance={100} className="preview-dock absolute bottom-4 left-1/2 z-30 h-[42px] -translate-x-1/2 gap-1 rounded-full p-1" role="toolbar" aria-label="Preview tools">
+  return <Dock axis="x" size={30} magnification={38} distance={90} className="preview-dock absolute bottom-4 left-1/2 z-30 h-[46px] items-center -translate-x-1/2 gap-1 rounded-full p-1" role="toolbar" aria-label="Preview tools">
     {TOOLS.map((tool) => <DockItem key={tool.id} className="group relative">
       <motion.button type="button" whileTap={{ scale: 0.86 }} onClick={() => onTool(tool.id)} aria-pressed={mode === tool.id} aria-label={tool.label} className="grid h-full w-full place-items-center rounded-full transition-colors"><tool.icon className="h-4 w-4" /></motion.button>
       <span role="tooltip" className="preview-dock-tip pointer-events-none absolute bottom-full left-1/2 mb-3 -translate-x-1/2 whitespace-nowrap rounded-md px-2 py-1 text-[11px] opacity-0 shadow-lg transition-opacity group-hover:opacity-100">{tool.label}</span>
