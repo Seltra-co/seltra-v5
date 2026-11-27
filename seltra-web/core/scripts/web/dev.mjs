@@ -53,6 +53,26 @@ function systemEnv() {
   );
 }
 
+// Newest modification time under a file or directory (node_modules and build output excluded).
+function newestMtime(target) {
+  const full = path.join(root, target);
+  let stat;
+  try { stat = fs.statSync(full); } catch { return 0; }
+  if (!stat.isDirectory()) return stat.mtimeMs;
+  let newest = stat.mtimeMs;
+  for (const entry of fs.readdirSync(full, { withFileTypes: true })) {
+    if (entry.name === "node_modules" || entry.name === "dist" || entry.name === "dist-web" || entry.name === ".git") continue;
+    newest = Math.max(newest, newestMtime(path.join(target, entry.name)));
+  }
+  return newest;
+}
+// True when the output is missing or any input is newer than it.
+function isStale(output, inputs) {
+  let built;
+  try { built = fs.statSync(path.join(root, output)).mtimeMs; } catch { return true; }
+  return inputs.some((input) => newestMtime(input) > built);
+}
+
 function runNode(args, options = {}) {
   const result = spawnSync(process.execPath, args, {
     cwd: root,
@@ -353,20 +373,30 @@ try {
     for (const output of [
       "dist/runtime/runtime_main.js",
       "server/dist/main.mjs",
-      "dist-web/index.html",
     ]) {
       if (!fs.existsSync(path.join(root, output)))
         throw new Error("Cannot skip web build; missing " + output + ".");
     }
   } else {
-    runNode(["scripts/build-runtime.mjs"]);
+    // The vite UI build is the slow step (4 to 9 minutes). Rebuild a step only when something it reads is newer than
+    // what it produced; the gateway bundle is quick, so it always runs. DYAD_WEB_FORCE_BUILD=1 rebuilds everything.
+    const force = process.env.DYAD_WEB_FORCE_BUILD === "1";
+    if (force || isStale("dist/runtime/runtime_main.js", ["src", "scripts/build-runtime.mjs", "package.json", "tsconfig.json"])) {
+      runNode(["scripts/build-runtime.mjs"]);
+    } else console.log("[web:dev] runtime is up to date; skipping its build");
     runNode(["scripts/web/build-gateway.mjs"]);
-    runNode([
-      "node_modules/vite/bin/vite.js",
-      "build",
-      "--config",
-      "vite.web.config.mts",
-    ]);
+    // The core web UI (dist-web, the old desktop renderer served at the gateway root) is not part of the Seltra product:
+    // the Seltra frontend is its own app and the gateway only serves dist-web to a signed-in browser on its root path.
+    // Building it is opt-in (DYAD_WEB_BUILD_UI=1); without it that one page answers 503 and everything else is unaffected.
+    const buildUi = process.env.DYAD_WEB_BUILD_UI === "1";
+    if (buildUi && (force || isStale("dist-web/index.html", ["src", "index.html", "vite.web.config.mts", "package.json", "tsconfig.json", "public"]))) {
+      runNode([
+        "node_modules/vite/bin/vite.js",
+        "build",
+        "--config",
+        "vite.web.config.mts",
+      ]);
+    } else console.log(buildUi ? "[web:dev] web UI is up to date; skipping the vite build" : "[web:dev] core web UI build skipped (not used by Seltra; set DYAD_WEB_BUILD_UI=1 to build it)");
   }
 
   const sharedEnv = systemEnv();
