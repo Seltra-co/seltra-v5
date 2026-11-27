@@ -53,7 +53,8 @@ import { notifyBuildFinished } from '@/lib/builder/finish-notify'
 import { FinishNotifyCard } from '@/components/dashboard/FinishNotifyCard'
 import { useRunEventStream } from '@/lib/run-activity/use-run-event-stream'
 import { fetchSeltraAuthMe, fetchWithSeltraAuth } from '@/lib/auth-session'
-import { CorePreviewAnnotator } from '@/components/dashboard/CorePreviewAnnotator'
+import { PreviewDock } from '@/components/dashboard/PreviewDock'
+import { AnnotationLayer, drawStrokes, type AnnotationStroke } from '@/components/dashboard/AnnotationLayer'
 import { PublishPanel } from '@/components/dashboard/PublishPanel'
 import { CoreAgentMessage, CoreQuestionnaireCard, CoreTodoProgress, FinishedBuildingCard, type CoreBlueprint, type CoreQuestion, type CoreQuestionnaire, type CoreTodo } from '@/components/dashboard/CoreAgentMessage'
 import { AdvancedBuildSettingsPanel, BuildAgentPermissionsPanel, CORE_ADVANCED_SETTINGS_KEY, CORE_AGENT_CONSENTS_KEY, type CoreAgentTool, type CoreSettingsApi, type AgentToolConsent, type WebAdvancedSettings } from '@/components/dashboard/CoreSettingsPanels'
@@ -1145,8 +1146,13 @@ export default function DashboardPage() {
   const coreSelectedRef = useRef<typeof coreSelectedComponents>([])
   coreSelectedRef.current = coreSelectedComponents
   type PreviewComment = { id: string; px: number; py: number; text: string; name?: string; sent: boolean }
-  const [previewTool, setPreviewTool] = useState<'text' | 'comment' | null>(null)
-  const [commentDraft, setCommentDraft] = useState<{ px: number; py: number; name?: string; id?: string; tag?: string; text?: string; note: string } | null>(null)
+  const [previewTool, setPreviewTool] = useState<'text' | 'comment' | 'annotate' | null>(null)
+  const [commentDraft, setCommentDraft] = useState<{ px: number; py: number; name?: string; id?: string; tag?: string; text?: string; note: string; send: boolean } | null>(null)
+  const [commentClickToAdd, setCommentClickToAdd] = useState(true)
+  const [annotStrokes, setAnnotStrokes] = useState<AnnotationStroke[]>([])
+  const [annotRedo, setAnnotRedo] = useState<AnnotationStroke[]>([])
+  const annotateCaptureRef = useRef<AnnotationStroke[] | null>(null)
+  const annotationAttachRef = useRef<(dataUrl: string, strokes: AnnotationStroke[]) => void>(() => undefined)
   const [previewComments, setPreviewComments] = useState<PreviewComment[]>([])
   const elementAtRequestRef = useRef<{ id: string; resolve: (component: { id: string; name: string; tag?: string; text?: string } | null) => void } | null>(null)
   const [publishPanelOpen, setPublishPanelOpen] = useState(false)
@@ -1855,8 +1861,11 @@ export default function DashboardPage() {
       }
       if (data.type === 'dyad-screenshot-response' && data.requestId === corePreviewScreenshotRequestRef.current) {
         corePreviewScreenshotRequestRef.current = undefined
-        if (data.success && typeof data.dataUrl === 'string' && data.dataUrl.startsWith('data:image/')) setCorePreviewScreenshot(data.dataUrl)
-        else console.warn('[dashboard] Core did not return a preview screenshot.')
+        if (data.success && typeof data.dataUrl === 'string' && data.dataUrl.startsWith('data:image/')) {
+          const pending = annotateCaptureRef.current
+          annotateCaptureRef.current = null
+          if (pending) annotationAttachRef.current(data.dataUrl, pending)
+        } else { annotateCaptureRef.current = null; toast.error('Seltra could not capture the preview. Try again in a moment.') }
         return
       }
       if (data.type === 'console-log') {
@@ -1926,6 +1935,8 @@ export default function DashboardPage() {
     if (previewTool === 'text') postToPreview({ type: 'seltra-text-edit-deactivate' })
     setPreviewTool(null)
     setCommentDraft(null)
+    setAnnotStrokes([])
+    setAnnotRedo([])
   }
   const selectPreviewTool = (tool: 'select' | 'text' | 'comment' | 'annotate') => {
     const wasActive = tool === 'select' ? coreElementPickerActive : tool === previewTool
@@ -1934,7 +1945,7 @@ export default function DashboardPage() {
     if (tool === 'select') { postToPreview({ type: 'activate-dyad-component-selector' }); setCoreElementPickerActive(true) }
     else if (tool === 'text') { postToPreview({ type: 'seltra-text-edit-activate' }); setPreviewTool('text') }
     else if (tool === 'comment') setPreviewTool('comment')
-    else captureCorePreview()
+    else setPreviewTool('annotate')
   }
   const lookupElementAt = (x: number, y: number) => new Promise<{ id: string; name: string; tag?: string; text?: string } | null>((resolve) => {
     const id = crypto.randomUUID()
@@ -1946,24 +1957,54 @@ export default function DashboardPage() {
     const rect = event.currentTarget.getBoundingClientRect()
     const px = (event.clientX - rect.left) / rect.width
     const py = (event.clientY - rect.top) / rect.height
-    setCommentDraft({ px, py, note: '' })
+    setCommentDraft({ px, py, note: '', send: true })
     const found = await lookupElementAt(event.clientX - rect.left, event.clientY - rect.top)
     if (found) setCommentDraft((draft) => draft ? { ...draft, name: found.name, id: found.id, tag: found.tag, text: found.text } : draft)
   }
   const sendComment = () => {
     if (!commentDraft || !commentDraft.note.trim() || !activeStore) return
-    if (sending) { toast.error('Wait for the current run to finish, then send your comment.'); return }
+    if (commentDraft.send && sending) { toast.error('Wait for the current run to finish, then send your comment.'); return }
     const draft = commentDraft
-    if (draft.id) {
+    if (draft.id && draft.send) {
       const parts = draft.id.split(':'); const col = Number(parts.pop()); const line = Number(parts.pop())
       const picked = [{ id: draft.id, name: draft.name ?? 'element', relativePath: parts.join(':').replace(/\\/g, '/'), lineNumber: line, columnNumber: col, tag: draft.tag, text: draft.text }]
       coreSelectedRef.current = picked
       setCoreSelectedComponents(picked)
     }
-    setPreviewComments((current) => [...current, { id: crypto.randomUUID(), px: draft.px, py: draft.py, text: draft.note.trim(), name: draft.name, sent: true }])
+    setPreviewComments((current) => [...current, { id: crypto.randomUUID(), px: draft.px, py: draft.py, text: draft.note.trim(), name: draft.name, sent: draft.send }])
     setCommentDraft(null)
+    if (!draft.send) return
     const where = draft.name ? `on the ${draft.tag ?? 'element'} "${draft.name}"${draft.text ? ` that reads "${draft.text.slice(0, 80)}"` : ''}` : `about ${Math.round(draft.px * 100)}% across and ${Math.round(draft.py * 100)}% down the page`
     void runCorePrompt(`The merchant left a comment on the live preview ${where}: "${draft.note.trim()}". Make the change they are asking for and leave everything else as it is.`, 'build', activeStore, [], false, false)
+  }
+
+  const commitAnnotation = (stroke: AnnotationStroke) => { setAnnotStrokes((current) => [...current, stroke]); setAnnotRedo([]) }
+  const undoAnnotation = () => setAnnotStrokes((current) => { if (!current.length) return current; setAnnotRedo((redo) => [...redo, current[current.length - 1]]); return current.slice(0, -1) })
+  const redoAnnotation = () => setAnnotRedo((redo) => { if (!redo.length) return redo; setAnnotStrokes((current) => [...current, redo[redo.length - 1]]); return redo.slice(0, -1) })
+  const finishAnnotation = () => {
+    if (!annotStrokes.length) return
+    annotateCaptureRef.current = annotStrokes
+    captureCorePreview()
+    window.setTimeout(() => { if (annotateCaptureRef.current) { annotateCaptureRef.current = null; toast.error('Seltra could not capture the preview. Try again in a moment.') } }, 11_000)
+  }
+  annotationAttachRef.current = (dataUrl, strokes) => {
+    const image = new window.Image()
+    image.onload = () => {
+      const canvas = document.createElement('canvas')
+      canvas.width = image.naturalWidth; canvas.height = image.naturalHeight
+      const context = canvas.getContext('2d')
+      if (!context) return
+      context.drawImage(image, 0, 0)
+      drawStrokes(context, strokes, canvas.width, canvas.height)
+      canvas.toBlob((blob) => {
+        if (!blob) return
+        setCoreFiles((current) => [...current, new File([blob], `annotated-preview-${Date.now()}.png`, { type: 'image/png' })])
+        stopPreviewTools()
+        window.setTimeout(() => document.querySelector<HTMLTextAreaElement>('textarea')?.focus(), 50)
+        toast.success('Your drawing is attached. Say what to change and send.')
+      }, 'image/png')
+    }
+    image.src = dataUrl
   }
 
   // Settings → Domain asks to publish an unpublished store: open the project and the same publish panel as the preview pane.
@@ -6027,9 +6068,6 @@ const handleAgentAttach = async (f: File) => {
                   {finishedChips.length > 0 && <div className="mb-2 flex gap-2 overflow-x-auto px-1 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" aria-label="Suggestions" data-testid="suggestion-chips">
                     {finishedChips.map((chip, chipIndex) => <button key={chip.label} type="button" onClick={() => { if (chip.kind === 'publish') { setPublishPanelOpen(true); return } const last = coreLastPromptRef.current; const store = last?.store ?? activeStore; if (store && chip.prompt) void runCorePrompt(chip.prompt, 'build', store, [], false, false) }} className={cn('shrink-0 whitespace-nowrap rounded-full px-3 py-1.5 text-[13px] font-medium', chipIndex === 0 ? 'bg-[#16a34a] text-white hover:bg-[#15803d]' : 'border border-white/[0.14] text-white/80 hover:bg-white/[0.06]')}>{chip.label}</button>)}
                   </div>}
-                  {coreSelectedComponents.length > 0 && <div className="mb-2 flex max-w-full items-center gap-2 px-1" data-testid="selected-element-chip">
-                    {coreSelectedComponents.map((component) => <span key={component.id} className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-[#22c55e]/35 bg-[#16a34a]/15 py-1 pl-2.5 pr-1 text-[12px] text-white/85"><MousePointer2 className="h-3 w-3 shrink-0 text-[#4ade80]" /><span className="truncate">{component.tag ?? 'element'}{component.text ? ` · “${component.text.slice(0, 36)}”` : ` · ${component.name}`}</span><button type="button" aria-label="Stop editing this element" onClick={() => { coreSelectedRef.current = []; setCoreSelectedComponents([]) }} className="grid h-5 w-5 place-items-center rounded-full text-white/60 hover:bg-white/10 hover:text-white"><X className="h-3 w-3" /></button></span>)}
-                  </div>}
                   <ChatInput
                     input={input}
                     setInput={setInput}
@@ -6038,7 +6076,9 @@ const handleAgentAttach = async (f: File) => {
                     busy={sending || Boolean(buildId)}
                     onStop={stopGeneration}
                     variant="chat"
-                    placeholder={sending || buildId ? (latestAssistantContent.trim() ? 'Send follow-up…' : 'Tell Seltra what to do instead…') : 'Ask Seltra…'}
+                    selectionChips={coreSelectedComponents.map((component) => ({ key: component.id, label: component.tag ?? component.name }))}
+                    onClearSelection={() => { coreSelectedRef.current = []; setCoreSelectedComponents([]) }}
+                    placeholder={coreSelectedComponents.length > 0 ? 'Ask Seltra to modify the selected element…' : sending || buildId ? (latestAssistantContent.trim() ? 'Send follow-up…' : 'Tell Seltra what to do instead…') : 'Ask Seltra…'}
                     onAttach={handleAgentAttach}
                     pendingAttachment={pendingAttachment}
                     coreFiles={coreFiles}
@@ -6118,18 +6158,7 @@ const handleAgentAttach = async (f: File) => {
                       </div>
                     </div>
                     <div className="relative min-h-0 flex-1 overflow-hidden bg-[oklch(0.2474_0.002_107)] lg:mb-2 lg:mr-2 lg:rounded-2xl">
-                      {corePreviewUrl && previewRevealed && corePreviewUrl !== 'about:blank#seltra-replay' && <div className="absolute bottom-4 left-1/2 z-30 flex -translate-x-1/2 items-center gap-0.5 rounded-full border border-white/25 bg-white/10 p-1 shadow-[0_8px_32px_rgba(0,0,0,0.35)] ring-1 ring-black/10 backdrop-blur-xl backdrop-saturate-150" role="toolbar" aria-label="Preview tools">
-                        {([
-                          { id: 'select', label: 'Select an element to edit', icon: MousePointer2, active: coreElementPickerActive, onClick: () => selectPreviewTool('select') },
-                          { id: 'text', label: 'Edit text on the page', icon: Type, active: previewTool === 'text', onClick: () => selectPreviewTool('text') },
-                          { id: 'annotate', label: 'Draw on the preview', icon: Pencil, active: Boolean(corePreviewScreenshot), onClick: () => selectPreviewTool('annotate') },
-                          { id: 'comment', label: 'Comment on the page', icon: MessageSquare, active: previewTool === 'comment', onClick: () => selectPreviewTool('comment') },
-                          { id: 'console', label: 'Preview console', icon: Terminal, active: corePreviewConsoleOpen, onClick: () => setCorePreviewConsoleOpen((open) => !open) },
-                        ] as const).map((tool) => <div key={tool.id} className="group relative">
-                          <button type="button" onClick={tool.onClick} aria-pressed={tool.active} className={cn('grid h-8 w-8 place-items-center rounded-full text-white/80 transition-colors hover:bg-white/15 hover:text-white', tool.active && 'bg-[#16a34a] text-white shadow-sm hover:bg-[#16a34a]')} aria-label={tool.label}><tool.icon className="h-4 w-4" /></button>
-                          <span role="tooltip" className="pointer-events-none absolute bottom-full left-1/2 mb-2 -translate-x-1/2 whitespace-nowrap rounded-md border border-white/15 bg-black/70 px-2 py-1 text-[11px] text-white opacity-0 shadow-lg backdrop-blur transition-opacity group-hover:opacity-100">{tool.label}</span>
-                        </div>)}
-                      </div>}
+                      {corePreviewUrl && previewRevealed && corePreviewUrl !== 'about:blank#seltra-replay' && <PreviewDock mode={coreElementPickerActive ? 'select' : previewTool ?? 'idle'} selectionCount={coreSelectedComponents.length} commentsCount={previewComments.length} clickToAdd={commentClickToAdd} annotation={{ canUndo: annotStrokes.length > 0, canRedo: annotRedo.length > 0, hasStrokes: annotStrokes.length > 0 }} busy={Boolean(annotateCaptureRef.current)} onTool={selectPreviewTool} onClearSelection={() => { coreSelectedRef.current = []; setCoreSelectedComponents([]) }} onUndo={undoAnnotation} onRedo={redoAnnotation} onClearAnnotation={() => { setAnnotStrokes([]); setAnnotRedo([]) }} onDoneAnnotation={finishAnnotation} onToggleClickToAdd={() => setCommentClickToAdd((value) => !value)} />}
                       {corePreviewUrl && corePreviewUrl !== 'about:blank#seltra-replay' ? (
                         <div className="relative h-full min-w-0 overflow-hidden">
                           <div className="absolute inset-y-0 left-1/2 -translate-x-1/2 overflow-hidden rounded-2xl shadow-[0_0_0_1px_rgba(119,119,113,0.32)] transition-[width] duration-150 ease-out motion-reduce:transition-none bg-[oklch(0.2474_0.002_107)]" style={{ width: previewDevice === 'mobile' ? 'min(393px, 100%)' : previewDevice === 'tablet' ? 'min(834px, 100%)' : '100%' }}>
@@ -6137,12 +6166,14 @@ const handleAgentAttach = async (f: File) => {
                           <PreviewBlurLoader snapshotUrl={activeStore?.dashboardApp?.heroSnapshotUrl || activeStore?.heroSnapshotUrl || undefined} accent={(workflowBlueprint ?? coreBlueprint)?.primaryColor} />
 
                           <iframe ref={corePreviewFrameRef} key={previewReloadKey} title="Seltra app preview" src={corePreviewDisplayUrl} onLoad={() => { setCorePreviewLoaded(true); setPreviewShownFor(activeStore?.id ?? ''); setCorePreviewError(''); setCoreConnectionError('') }} sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-modals allow-orientation-lock allow-pointer-lock allow-presentation allow-downloads" className="relative h-full w-full border-0 bg-transparent" style={{ colorScheme: 'normal' }} allow="clipboard-read; clipboard-write; fullscreen; microphone; camera; display-capture; geolocation; autoplay; picture-in-picture" />
-                          {(previewTool === 'comment' || previewComments.length > 0) && <div className={cn('absolute inset-0 z-10', previewTool === 'comment' ? 'cursor-crosshair' : 'pointer-events-none')} onClick={previewTool === 'comment' && !commentDraft ? (event) => { void placeComment(event) } : undefined}>
+                          {previewTool === 'annotate' && <AnnotationLayer strokes={annotStrokes} onCommit={commitAnnotation} />}
+                          {(previewTool === 'comment' || previewComments.length > 0) && <div className={cn('absolute inset-0 z-10', previewTool === 'comment' ? 'cursor-crosshair' : 'pointer-events-none')} onClick={previewTool === 'comment' && commentClickToAdd && !commentDraft ? (event) => { void placeComment(event) } : undefined}>
                             {previewComments.map((comment, index) => <span key={comment.id} title={comment.text} className="pointer-events-auto absolute grid h-6 w-6 -translate-x-1/2 -translate-y-full place-items-center rounded-full rounded-bl-none bg-[#16a34a] text-[11px] font-semibold text-white shadow-lg ring-2 ring-white/70" style={{ left: `${comment.px * 100}%`, top: `${comment.py * 100}%` }}>{index + 1}</span>)}
                             {commentDraft && <div className="absolute z-20 w-[260px] rounded-2xl border border-white/20 bg-[#1b1c1b]/90 p-2.5 shadow-2xl backdrop-blur-xl" style={{ left: `clamp(8px, calc(${commentDraft.px * 100}% - 20px), calc(100% - 268px))`, top: `clamp(8px, calc(${commentDraft.py * 100}% + 12px), calc(100% - 150px))` }} onClick={(event) => event.stopPropagation()}>
                               <p className="mb-1.5 truncate text-[11px] text-white/55">{commentDraft.name ? `On ${commentDraft.tag ?? 'element'} · ${commentDraft.text ? commentDraft.text.slice(0, 40) : commentDraft.name}` : 'On the page'}</p>
                               <textarea autoFocus value={commentDraft.note} onChange={(event) => setCommentDraft((draft) => draft ? { ...draft, note: event.target.value } : draft)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); sendComment() } if (event.key === 'Escape') setCommentDraft(null) }} rows={3} placeholder="What should change here?" className="w-full resize-none rounded-lg border border-white/10 bg-black/30 px-2.5 py-2 text-[13px] text-white outline-none placeholder:text-white/35 focus:border-[#22c55e]/60" />
-                              <div className="mt-2 flex justify-end gap-1.5"><button type="button" onClick={() => setCommentDraft(null)} className="h-7 rounded-md px-2.5 text-xs text-white/65 hover:bg-white/10">Cancel</button><button type="button" onClick={sendComment} disabled={!commentDraft.note.trim()} className="h-7 rounded-md bg-[#16a34a] px-3 text-xs font-medium text-white hover:bg-[#15803d] disabled:opacity-40">Send to Seltra</button></div>
+                              <label className="mt-2 flex cursor-pointer items-center gap-2 text-[12px] text-white/75"><input type="checkbox" checked={commentDraft.send} onChange={(event) => setCommentDraft((draft) => draft ? { ...draft, send: event.target.checked } : draft)} className="h-3.5 w-3.5 accent-[#16a34a]" />Send to Seltra to make this change</label>
+                              <div className="mt-2 flex justify-end gap-1.5"><button type="button" onClick={() => setCommentDraft(null)} className="h-7 rounded-md px-2.5 text-xs text-white/65 hover:bg-white/10">Cancel</button><button type="button" onClick={sendComment} disabled={!commentDraft.note.trim()} className="h-7 rounded-md bg-[#16a34a] px-3 text-xs font-medium text-white hover:bg-[#15803d] disabled:opacity-40">{commentDraft.send ? 'Send' : 'Save'}</button></div>
                             </div>}
                           </div>}
                           </div>
@@ -6157,7 +6188,7 @@ const handleAgentAttach = async (f: File) => {
                           </div>}
                           {(corePreviewError || coreConnectionError) && <div role="alert" className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-[#141615]/95 px-6 text-center"><img src="/assets/brand/mark.png" alt="" className="h-12 w-12 object-contain"/><p className="max-w-sm text-sm text-white/80">Seltra couldn’t start the app preview.</p><button type="button" className="rounded-xl bg-emerald-400 px-4 py-2 text-sm font-semibold text-[#082012] hover:bg-emerald-300" onClick={() => { setCorePreviewError(''); setCoreConnectionError(''); setCorePreviewLoaded(false); if (corePreviewUrl) { setPreviewReloadKey((key) => key + 1); void recoverCorePreview() } else void retryCoreConnection() }}>Retry preview</button></div>}
                           {corePreviewConsoleOpen && <section aria-label="Core preview console" className="absolute inset-x-0 bottom-0 z-10 flex h-[38%] min-h-28 flex-col border-t border-white/15 bg-[#111312]/95 text-[11px] text-white backdrop-blur"><div className="flex items-center justify-between border-b border-white/10 px-3 py-2"><span>Core preview console</span><button type="button" onClick={() => setCorePreviewConsole([])} className="text-white/55 hover:text-white">Clear</button></div><div className="min-h-0 flex-1 overflow-y-auto p-2 font-mono">{corePreviewConsole.length ? corePreviewConsole.map((entry, index) => <p key={`${entry.timestamp}-${index}`} className={cn('whitespace-pre-wrap break-words py-0.5', entry.level === 'error' ? 'text-red-300' : entry.level === 'warn' ? 'text-amber-200' : 'text-white/70')}><span className="mr-2 text-white/35">{new Date(entry.timestamp).toLocaleTimeString()}</span>{entry.message || `[${entry.level}]`}</p>) : <p className="p-2 text-white/40">No console messages yet.</p>}</div></section>}
-                          {corePreviewScreenshot && <CorePreviewAnnotator screenshot={corePreviewScreenshot} onCancel={() => setCorePreviewScreenshot('')} onAttach={(file, note) => { setCoreFiles((current) => [...current, file]); setCorePreviewScreenshot(''); if (note) setInput((current) => `${current.trim()}${current.trim() ? String.fromCharCode(10, 10) : ''}${note}`); toast.success('Your drawing is attached. Send it when you are ready.') }} />}
+                          
                           {publishPanelOpen && FF_PUBLISH && activeStore && <div className="absolute inset-0 z-30 flex items-start justify-end p-3 sm:p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) setPublishPanelOpen(false) }}>
                             <PublishPanel open store={activeStore} isAgentBusy={sending} getCoreSession={getPublishCoreSession} beforePublish={async () => { await coreRunEventQueueRef.current.catch(() => undefined); await coreRunFinalizationRef.current?.promise.catch(() => undefined) }} onClose={() => setPublishPanelOpen(false)} onRenameSubdomain={renameStoreSubdomain} onSlugChanged={applyRenamedSubdomain} getVisits={getSiteVisits} onOpenAnalytics={() => { setPublishPanelOpen(false); setTab('site-analytics') }} onAskSeltra={(prompt) => { void runCorePrompt(prompt, 'build', activeStore) }} onFixWithSeltra={(logTail) => {
                               void runCorePrompt(`Fix the failed production deployment. Build log tail:\n${logTail}`, 'build', activeStore)
@@ -7669,13 +7700,15 @@ function EmptyState({
 }
 
 // ── Chat input ─────────────────────────────────────────────────────────────────
-function ChatInput({ input, setInput, send, sending, onAttach, compact = false, pendingAttachment, onClearAttachment, coreFiles = [], onRemoveCoreFile, variant = 'default', placeholder, busy = false, onStop, builderMode = 'build', onBuilderModeChange, onOpenCoreComposer }: {
+function ChatInput({ input, setInput, send, sending, onAttach, compact = false, pendingAttachment, onClearAttachment, coreFiles = [], onRemoveCoreFile, selectionChips = [], onClearSelection, variant = 'default', placeholder, busy = false, onStop, builderMode = 'build', onBuilderModeChange, onOpenCoreComposer }: {
   input: string; setInput: (v: string) => void; send: () => void
   sending: boolean; onAttach: (f: File) => void; compact?: boolean
   pendingAttachment?: PendingAttachment | null
   onClearAttachment?: () => void
   coreFiles?: File[]
   onRemoveCoreFile?: (name: string) => void
+  selectionChips?: Array<{ key: string; label: string }>
+  onClearSelection?: () => void
   variant?: 'default' | 'chat'
   placeholder?: string
   busy?: boolean
@@ -7856,6 +7889,7 @@ function ChatInput({ input, setInput, send, sending, onAttach, compact = false, 
         <button type="button" onClick={() => finishVoice(true)} aria-label="Use voice transcription" className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-white text-[#141615]"><Check className="h-5 w-5" /></button>
       </div>}
       {pendingAttachment && <div className="mb-3 flex px-1"><PendingImageChip attachment={pendingAttachment} onRemove={onClearAttachment} tone="dark" /></div>}
+      {selectionChips.length > 0 && <div className="mb-2 flex flex-wrap gap-1.5 px-1" data-testid="selected-element-chip">{selectionChips.map((chip) => <span key={chip.key} className="inline-flex items-center gap-1 rounded-md border border-[#22c55e]/40 bg-[#16a34a]/15 py-0.5 pl-1.5 pr-0.5 text-[12px] font-medium text-[#4ade80]"><MousePointer2 className="h-3 w-3" />{chip.label}<button type="button" aria-label="Remove selection" onClick={onClearSelection} className="grid h-4 w-4 place-items-center rounded hover:bg-white/10"><X className="h-3 w-3" /></button></span>)}</div>}
       {coreFiles.length > 0 && <div className="mb-3 flex flex-wrap gap-2 px-1">{coreFiles.map((file, index) => <CoreAttachmentChip key={`${file.name}-${index}`} file={file} tone="dark" onRemove={() => onRemoveCoreFile?.(file.name)} />)}</div>}
       <div className={cn(
         'px-3 py-2',

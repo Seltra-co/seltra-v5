@@ -1814,10 +1814,7 @@ html.light .dash-canvas:not(.is-wash):not(.is-chat) {
 }
 
 html.light .dash-canvas.is-chat {
-  background:
-    radial-gradient(ellipse 55% 42% at 100% 0%, rgba(34, 197, 94, 0.1), transparent 58%),
-    radial-gradient(ellipse 40% 36% at 0% 100%, rgba(22, 163, 74, 0.06), transparent 60%),
-    #f8faf8;
+  background: #f5f5f4;
 }
 
 /* ── Workbench in light mode ─────────────────────────────────────────────────
@@ -1849,7 +1846,7 @@ html.light .dash-canvas.is-chat [class*="bg-[#141414]"],
 html.light .dash-canvas.is-chat [class*="bg-[#101211]"],
 html.light .dash-canvas.is-chat [class*="bg-[#111312]"],
 html.light .dash-canvas.is-chat [class*="bg-[#161817]"],
-html.light .dash-canvas.is-chat [class*="bg-[oklch(0.2474"] { background-color: #f8faf8; }
+html.light .dash-canvas.is-chat [class*="bg-[oklch(0.2474"] { background-color: #f5f5f4; }
 html.light .dash-canvas.is-chat [class*="bg-[#171b19]"],
 html.light .dash-canvas.is-chat [class*="bg-[#1a1c1b]"],
 html.light .dash-canvas.is-chat [class*="bg-[#1c1c1c]"],
@@ -1867,9 +1864,9 @@ html.light .dash-canvas.is-chat [class*="bg-[#1b1c1b]"],
 html.light .dash-canvas.is-chat [class*="bg-[oklch(0.272"] { background-color: #ffffff; }
 html.light .dash-canvas.is-chat [class*="bg-[#202422]"] { background-color: rgba(255, 255, 255, 0.92); }
 /* the composer card, the preview pane and the in-flight status fade */
-html.light .dash-canvas.is-chat .workbench-composer > div > div { background-color: #ffffff; border: 1px solid rgba(20, 26, 22, 0.12); box-shadow: 0 6px 24px rgba(20, 26, 22, 0.08); }
-html.light .dash-canvas.is-chat [class*="lg:rounded-2xl"][class*="bg-[oklch(0.2474"] { background-color: #e9eeea; box-shadow: inset 0 0 0 1px rgba(20, 26, 22, 0.08); }
-html.light .dash-canvas.is-chat [data-testid="live-status"] { background: linear-gradient(to top, #f8faf8 62%, transparent) !important; }
+html.light .dash-canvas.is-chat .workbench-composer > div > div { background-color: #ffffff; border: 1px solid rgba(20, 26, 22, 0.12); box-shadow: 0 8px 28px rgba(20, 26, 22, 0.08), 0 1px 2px rgba(20, 26, 22, 0.06); }
+html.light .dash-canvas.is-chat [class*="lg:rounded-2xl"][class*="bg-[oklch(0.2474"] { background-color: #f5f5f4; box-shadow: none; }
+html.light .dash-canvas.is-chat [data-testid="live-status"] { background: linear-gradient(to top, #f5f5f4 62%, transparent) !important; }
 html.light .dash-canvas.is-chat textarea::placeholder,
 html.light .dash-canvas.is-chat input::placeholder { color: rgba(20, 26, 22, 0.45); }
 /* brand-green fills keep their white label */
@@ -1877,15 +1874,6 @@ html.light .dash-canvas.is-chat [class*="bg-[#16a34a]"],
 html.light .dash-canvas.is-chat [class*="bg-[#1f9d55]"],
 html.light .dash-canvas.is-chat [class*="bg-[#1f8f4a]"],
 html.light .dash-canvas.is-chat [class*="bg-[#15803d]"] { color: #ffffff; }
-/* glass tool pill over the preview: light frosted glass with dark icons */
-html.light .dash-canvas.is-chat [role="toolbar"][aria-label="Preview tools"] { background-color: rgba(255, 255, 255, 0.72); border-color: rgba(20, 26, 22, 0.12); box-shadow: 0 8px 28px rgba(20, 26, 22, 0.18); }
-html.light .dash-canvas.is-chat [role="toolbar"][aria-label="Preview tools"] [aria-pressed="true"] { color: #ffffff; }
-html.light .dash-canvas.is-chat [role="tooltip"] { background-color: rgba(20, 26, 22, 0.86); color: #ffffff; border-color: transparent; }
-html.light .dash-canvas.is-chat [role="dialog"] [class*="text-white"],
-html.light .dash-canvas.is-chat [aria-label="Draw on the preview"] [class*="text-white"] { color: #ffffff; }
-html.light .dash-canvas.is-chat [aria-label="Draw on the preview"] { background-color: rgba(20, 26, 22, 0.7); }
-html.light .dash-canvas.is-chat [aria-label="Draw on the preview"] [class*="bg-white/"] { background-color: rgba(255, 255, 255, 0.14); }
-html.light .dash-canvas.is-chat [aria-label="Draw on the preview"] [class*="border-white/"] { border-color: rgba(255, 255, 255, 0.22); }
 
 html.light .dash-page-header h1,
 html.light .dash-metric-card [class*="text-[#3ddc84]"],
@@ -2382,3 +2370,29 @@ html.light .settings-dialog .settings-privacy-consent {
   .status-shimmer { animation: none; background: none; color: rgb(255 255 255 / 0.55); }
   .status-swap-in { animation: none; }
 }
+
+/* ── Preview dock (select / edit text / draw / comment) ─────────────────────────
+   Dark glass in dark mode, light glass in light mode. Opaque enough that the icons stay readable over any page. */
+.preview-dock {
+  background: rgba(24, 26, 25, 0.86);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.4);
+  -webkit-backdrop-filter: blur(14px) saturate(1.4);
+  backdrop-filter: blur(14px) saturate(1.4);
+}
+html.light .preview-dock {
+  background: rgba(255, 255, 255, 0.92);
+  color: #1b201d;
+  border-color: rgba(20, 26, 22, 0.12);
+  box-shadow: 0 10px 30px rgba(20, 26, 22, 0.18);
+}
+.preview-dock button { color: inherit; }
+.preview-dock button:hover:not(:disabled) { background: color-mix(in srgb, currentColor 12%, transparent); }
+.preview-dock button[aria-pressed="true"] { background: #16a34a; color: #ffffff; }
+.preview-dock button:disabled { opacity: 0.4; }
+.preview-dock-tip {
+  background: rgba(24, 26, 25, 0.92);
+  color: #ffffff;
+}
+html.light .preview-dock-tip { background: rgba(255, 255, 255, 0.96); color: #1b201d; box-shadow: 0 4px 14px rgba(20, 26, 22, 0.16); }
