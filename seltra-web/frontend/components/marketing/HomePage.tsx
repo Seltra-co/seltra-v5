@@ -115,6 +115,12 @@ const showcaseStores = [
     image: '/seltra/showcase-act-as-world.webp',
     url: 'https://act-as-world-project.seltra.co/',
   },
+  {
+    name: 'Adwoa’s Shea',
+    category: 'Beauty',
+    image: '/seltra/showcase-adwoas-shea.webp',
+    url: 'https://adwoa-s-shea.seltra.co/',
+  },
 ]
 
 const features = [
