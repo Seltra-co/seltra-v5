@@ -31,7 +31,7 @@ export function Dock({ axis = 'x', size = 40, magnification = 60, distance = 140
 }
 
 /** One magnifying slot. Its box grows (so neighbours make room, as in macOS) and its content scales with it. */
-export function DockItem({ className, innerClassName, children }: { className?: string; innerClassName?: string; children: ReactNode }) {
+export function DockItem({ className, innerClassName, children, fixed = false }: { className?: string; innerClassName?: string; children: ReactNode; fixed?: boolean }) {
   const dock = useContext(DockContext)
   if (!dock) throw new Error('DockItem must be used inside <Dock>')
   const ref = useRef<HTMLDivElement>(null)
@@ -43,7 +43,18 @@ export function DockItem({ className, innerClassName, children }: { className?: 
   })
   const target = useTransform(offset, [-distance, 0, distance], [size, enabled ? magnification : size, size])
   const length = useSpring(target, { mass: 0.1, stiffness: 150, damping: 12 })
-  const scale = useTransform(length, [size, Math.max(magnification, size + 1)], [1, Math.max(magnification, size + 1) / size])
+  const top = Math.max(magnification, size + 1)
+  const scale = useTransform(length, [size, top], [1, top / size])
+  const zIndex = useTransform(scale, (value) => (value > 1.02 ? 2 : 1))
+  // fixed: the slot never changes size, so neighbours stay put and the pointer never chases a moving target;
+  // only the icon scales (a compositor-only transform). Free: the slot grows and pushes its neighbours (macOS).
+  if (fixed) {
+    return <div ref={ref} style={{ width: size, height: size }} className={cn('relative flex shrink-0 items-center justify-center', className)}>
+      <motion.div style={{ width: size, height: size, scale, zIndex, willChange: 'transform' }} className={cn('relative flex shrink-0 items-center justify-center', innerClassName)}>
+        {children}
+      </motion.div>
+    </div>
+  }
   return <motion.div ref={ref} style={{ width: length, height: length, willChange: 'width, height' }} className={cn('flex aspect-square shrink-0 items-center justify-center', className)}>
     <motion.div style={{ width: size, height: size, scale, transformOrigin: '50% 50%' }} className={cn('flex shrink-0 items-center justify-center', innerClassName)}>
       {children}

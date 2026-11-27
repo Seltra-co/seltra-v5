@@ -15,7 +15,7 @@ const Lottie = dynamic(() => import('lottie-react').then((module) => module.Lott
  * frame. Animation data lives in lib/lottie (regenerate with scripts/generate-nav-lottie.mjs); any licensed
  * Lottie JSON can be dropped in with the same key.
  */
-export function LottieIcon({ name, fallback: Fallback, className }: { name: string; fallback: ComponentType<{ className?: string }>; className?: string }) {
+export function LottieIcon({ name, fallback: Fallback, className, playOnHover = true }: { name: string; fallback: ComponentType<{ className?: string }>; className?: string; playOnHover?: boolean }) {
   const hostRef = useRef<HTMLSpanElement>(null)
   const lottieRef = useRef<LottieHandle>(null)
   const [ready, setReady] = useState(false)

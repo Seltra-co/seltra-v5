@@ -6660,7 +6660,7 @@ function SidebarDesktop({
         ) : (
           <TooltipProvider delayDuration={150}><Dock axis="y" size={38} magnification={46} className="gap-1" aria-label="Navigation">
             {NAV_TABS.map((item) => (
-              <DockItem key={item.id}>
+              <DockItem key={item.id} fixed>
                 <Tooltip><TooltipTrigger asChild><button
                   type="button"
                   onClick={() => setTab(item.id)}
@@ -6668,7 +6668,7 @@ function SidebarDesktop({
                   data-nav={item.id}
                   className={cn('dash-nav-item flex h-full w-full items-center justify-center rounded-[10px] px-0 text-[13px] font-medium transition-colors', tab === item.id && 'is-active')}
                 >
-                  <LottieIcon name={item.id} fallback={item.icon} className="h-[19px] w-[19px] flex-shrink-0" />
+                  <item.icon className="h-[19px] w-[19px] flex-shrink-0" />
                   {open && tx(item.label)}
                 </button></TooltipTrigger><TooltipContent side="right" sideOffset={10}>{tx(item.label)}</TooltipContent></Tooltip>
               </DockItem>
