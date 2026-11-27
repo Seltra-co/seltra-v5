@@ -4820,7 +4820,7 @@ export default function DashboardPage() {
           : coreMode === 'build' && !blueprintApproved
             ? `This app still needs its initial blueprint. Make planning_questionnaire your first tool call. Seltra's fast model will generate 3-5 distinct questions grounded in the request. Do not call update_todos, write files, or use implementation tools until the user answers and approves the blueprint.\n\n${userPrompt}`
           : userPrompt
-      const intent = { schemaVersion: 1, intentId, chatId, appId, invocationRef: { kind: 'chat-stream', entityKey: chatId, operationId }, prompt, redo: false, attachments: serializedAttachments, selectedComponents: coreSelectedRef.current, requestedChatMode: coreMode }
+      const intent = { schemaVersion: 1, intentId, chatId, appId, invocationRef: { kind: 'chat-stream', entityKey: chatId, operationId }, prompt, redo: false, attachments: serializedAttachments, selectedComponents: coreSelectedRef.current.map(({ id, name, runtimeId, relativePath, lineNumber, columnNumber }) => ({ id, name, ...(runtimeId ? { runtimeId } : {}), relativePath, lineNumber, columnNumber })), requestedChatMode: coreMode }
       const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(intent))))
       const payloadHash = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
       coreIntentRef.current = intentId

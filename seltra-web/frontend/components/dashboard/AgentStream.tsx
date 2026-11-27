@@ -58,7 +58,7 @@ function ImageGrid({ assets, loadAsset, onAddImageToChat }: { assets: StreamAsse
           if (at >= 0) setViewing(at)
         }
         return <button key={`${asset.path}:${index}`} type="button" disabled={!url && !collapsedLast} onClick={open} aria-label={collapsedLast ? `Show ${more} more images` : `Open image ${index + 1} of ${assets.length}`} className="group relative block aspect-square min-w-0 overflow-hidden rounded-lg bg-white/[0.04] outline-none ring-offset-2 transition-transform focus-visible:ring-2 focus-visible:ring-[#22c55e] enabled:hover:scale-[1.015]">
-          {didFail ? <span className="absolute inset-0 grid place-items-center px-2 text-center text-[12px] text-white/40">Couldn't generate this image</span> : url ? <img src={url} alt="" loading="lazy" className="h-full w-full object-cover transition-transform duration-300 group-enabled:group-hover:scale-105" /> : pending ? <span className="tile-shimmer" /> : null}
+          {didFail ? <span className="absolute inset-0 grid place-items-center px-2 text-center text-[12px] text-white/40">{asset.state === 'failed' ? "Couldn't generate this image" : "Couldn't load this image"}</span> : url ? <img src={url} alt="" loading="lazy" className="h-full w-full object-cover transition-transform duration-300 group-enabled:group-hover:scale-105" /> : pending ? <span className="tile-shimmer" /> : null}
           {collapsedLast && <span className="absolute inset-0 grid place-items-center bg-black/55 text-[15px] font-semibold text-white transition-colors group-hover:bg-black/45">+{more} more</span>}
         </button>
       })}
