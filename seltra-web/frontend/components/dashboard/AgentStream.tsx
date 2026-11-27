@@ -151,7 +151,8 @@ function answeredPairs(blocks: RawBlock[]): Pair[] {
 }
 
 export function LiveStatusLine({ text, onClick }: { text: string; onClick?: () => void }) {
-  return <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 mx-auto w-full max-w-[788px] px-5 pb-1" data-testid="live-status">
+  // An opaque fade behind the line: text scrolling underneath disappears into it instead of colliding with it.
+  return <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 mx-auto w-full max-w-[788px] px-5 pb-1 pt-6" style={{ background: 'linear-gradient(to top, oklch(0.2474 0.002 107) 62%, transparent)' }} data-testid="live-status">
     <button type="button" onClick={onClick} className="pointer-events-auto block w-full min-w-0 text-left" aria-label={`Status: ${text}`}>
       <span key={text} className="status-swap-in block truncate text-[16px] leading-[22px]"><span className="status-shimmer">{text}</span></span>
     </button>

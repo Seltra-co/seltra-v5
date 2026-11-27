@@ -81,7 +81,7 @@ function Failure({ title, payload, code, onRetry, onOpenLogs }: { title: string;
 
 /** The only run furniture left in the chat: honest failure, interruption and stall notices. */
 export function RunNotices({ meta, active, onRetry, onOpenLogs, onContinue }: { meta: RunMeta; active: boolean; onRetry?: () => void; onOpenLogs?: () => void; onContinue?: () => void }) {
-  const stalled = active && meta.silentSeconds >= 120
+  const stalled = active && meta.silentSeconds >= 360
   if (!meta.failure && !meta.previewFailure && !meta.interrupted && !stalled) return null
   return <div className="w-full max-w-[788px] space-y-2" aria-live="polite">
     {meta.failure && <Failure title="The build stopped" payload={meta.failure} code={asText(meta.failure.code)} onRetry={onRetry} onOpenLogs={onOpenLogs} />}

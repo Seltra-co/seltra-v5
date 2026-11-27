@@ -41,7 +41,6 @@ import { isSilentCoreChannel } from '@/lib/core/core-silent-channels.mjs'
 import { isSourceTelemetryEvent } from '@/lib/core/core-source-evidence.mjs'
 import { clampRunPayload, clampUtf8Text } from '@/lib/core/run-payload.mjs'
 import { projectBlueprintAssetManifest } from '@/lib/workbench/blueprint-asset-manifest.mjs'
-import { AgentOrbit } from '@/components/dashboard/AgentOrbit'
 import { CORE_NO_RESPONSE_DEFAULT_HARD_CAP_MS, CORE_NO_RESPONSE_IDLE_MS, getCoreWatchdogDecision, shouldArmCoreWatchdog } from '@/lib/core/core-watchdog.mjs'
 import { enqueueBrowserQaEvent, previewOverlayTransition, takePendingBrowserQaEvents } from '@/lib/core/preview-qa'
 import { hasUnfinishedRunTodos, latestRunTodoSnapshot, projectTodoStatuses, runTodoOutcome, type CoreTodoRunOutcome, type CoreTodoStatus, type PersistedRunEvent } from '@/lib/builder/core-todos'
@@ -5912,7 +5911,6 @@ const handleAgentAttach = async (f: File) => {
                       </details>
                     </section>
                   )}
-                  {sending && !structuredWorkflow && <div className="w-full max-w-[680px]"><AgentOrbit state={pendingUserInputVisible ? 'waiting' : coreWatchdog?.status === 'stalled' ? 'stalled' : 'working'} secondsSinceFrame={Math.max(0, Math.floor((nowTick - (coreLastFrameAtRef.current ?? nowTick)) / 1000))} elapsedSeconds={Math.max(0, Math.floor((nowTick - (coreRunRef.current?.startedAt ?? nowTick)) / 1000))} /></div>}
                   <RunNotices meta={runMeta} active={sending} onRetry={retryCoreTodoRun} onOpenLogs={() => { setPreviewOpen(true); setCorePreviewConsoleOpen(true) }} onContinue={() => { const last = coreLastPromptRef.current; if (last?.store) void runCorePrompt(last.text, last.mode, last.store, [], true, true) }} />
                   {coreQuestionnaire && coreQuestionnaire.questions.length > 0 && <button type="button" onClick={() => document.querySelector("[aria-label='Build questionnaire']")?.scrollIntoView({ block: "nearest", behavior: "smooth" })} className="flex w-fit items-center gap-1 rounded-md px-1 py-0.5 text-[13px] text-white/55 hover:text-white/85" aria-label="Waiting for answers">Waiting for answers<ChevronRight className="h-3.5 w-3.5" /></button>}
                   {coreQuestionnaireSummary?.length && !structuredWorkflow ? <section className="w-full max-w-[680px] rounded-xl border border-white/[0.08] bg-[#171b19] p-3" aria-label="Answered questions"><p className="mb-2 text-xs font-medium text-white/55">Your answers</p>{coreQuestionnaireSummary.map((item) => <p key={item.question} className="py-1 text-sm text-white/75"><span className="text-white/45">{item.question} </span>{item.answer}</p>)}</section> : null}
