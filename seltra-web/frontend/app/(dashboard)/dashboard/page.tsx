@@ -6658,9 +6658,9 @@ function SidebarDesktop({
             ))}
           </div>
         ) : (
-          <TooltipProvider delayDuration={150}><Dock axis="y" size={38} magnification={46} className="gap-1" aria-label="Navigation">
+          <TooltipProvider delayDuration={150}><Dock axis="y" size={38} magnification={46} distance={140} className="gap-1" aria-label="Navigation">
             {NAV_TABS.map((item) => (
-              <DockItem key={item.id} fixed>
+              <DockItem key={item.id}>
                 <Tooltip><TooltipTrigger asChild><button
                   type="button"
                   onClick={() => setTab(item.id)}
