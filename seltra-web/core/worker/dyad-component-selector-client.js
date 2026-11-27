@@ -604,9 +604,15 @@
   let textEditing = null;
   const TEXT_EDIT_OUTLINE = "2px dashed #22c55e";
 
+  const INLINE_TAGS = new Set(["SPAN", "EM", "STRONG", "B", "I", "U", "A", "BR", "SMALL", "MARK", "SUB", "SUP", "CODE"]);
+
+  // An element whose content is only text and inline markup (a heading with an <em>, a link, a paragraph).
   function isTextLeaf(el) {
     if (!el || !el.dataset || !el.dataset.dyadId) return false;
-    if (el.children.length > 0) return false;
+    if (["INPUT", "TEXTAREA", "SELECT", "SCRIPT", "STYLE", "SVG", "IMG", "VIDEO", "CANVAS"].includes(el.tagName)) return false;
+    for (const child of el.children) {
+      if (!INLINE_TAGS.has(child.tagName)) return false;
+    }
     return (el.textContent || "").trim().length > 0;
   }
 
@@ -650,7 +656,7 @@
     el.style.outline = el.__seltraOutline || "";
     el.style.cursor = "";
     if (!commit) {
-      el.textContent = before;
+      el.innerHTML = el.__seltraHtml;
       return;
     }
     if (after.trim() && after !== before) {
@@ -663,8 +669,8 @@
         },
         "*",
       );
-    } else if (!after.trim()) {
-      el.textContent = before;
+    } else {
+      el.innerHTML = el.__seltraHtml;
     }
   }
 
@@ -678,6 +684,7 @@
     if (textEditing) finishTextEdit(true);
     clearTextEditHover();
     el.__seltraBefore = (el.innerText || "").replace(/s+$/g, "");
+    el.__seltraHtml = el.innerHTML;
     el.__seltraOutline = el.style.outline;
     el.contentEditable = "plaintext-only";
     el.style.outline = "2px solid #22c55e";
