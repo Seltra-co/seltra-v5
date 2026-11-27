@@ -90,6 +90,23 @@ for (const service of services) {
   tee(service.name, child.stderr, output)
 }
 
+// Next compiles each route the first time it is requested. A browser that opens the dashboard right after a restart
+// pays for that compile (the page freezes, then reloads and loses the first message). Request the routes once here,
+// as soon as Next answers, so the compile happens before anyone opens the page.
+async function warmFrontend() {
+  const base = process.env.WEB_DEV_FRONTEND_URL || 'http://localhost:3000'
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+  const deadline = Date.now() + 180_000
+  while (Date.now() < deadline && !stopping) {
+    try { await fetch(base + '/', { redirect: 'manual', signal: AbortSignal.timeout(5000) }); break } catch { await wait(1000) }
+  }
+  for (const route of ['/dashboard', '/login', '/']) {
+    if (stopping) return
+    try { await fetch(base + route, { redirect: 'manual', signal: AbortSignal.timeout(120_000) }) } catch { /* the route will compile on first visit instead */ }
+  }
+  if (!stopping) process.stdout.write('[web:dev] frontend routes warmed\n')
+}
+
 let stopping = false
 function stopAll() {
   if (stopping) return
@@ -104,5 +121,6 @@ function stopAll() {
 
 process.once('SIGINT', stopAll)
 process.once('SIGTERM', stopAll)
+void warmFrontend()
 await Promise.race(children.map(({ child }) => new Promise((resolve) => child.once('exit', (code) => resolve(code ?? 1)))))
 stopAll()

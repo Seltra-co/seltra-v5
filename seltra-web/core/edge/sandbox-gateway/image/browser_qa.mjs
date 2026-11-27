@@ -19,7 +19,7 @@ import { createRequire } from "node:module";
 
 const appDir = process.argv[2];
 const outDir = process.argv[3] || "/workspace/tmp/qa";
-const PORT = Number(process.env.QA_PORT || 4399);
+let PORT = Number(process.env.QA_PORT || 0);
 const MAX_FINDINGS = 25;
 
 function emit(result) {
@@ -49,10 +49,30 @@ for (const base of ["/usr/local/lib/node_modules/index.js", import.meta.url]) {
 }
 if (!chromium) unavailable("playwright-core is not installed in this image.");
 
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const probe = net.createServer();
+    probe.once("error", reject);
+    probe.listen(0, "127.0.0.1", () => {
+      const { port } = probe.address();
+      probe.close(() => resolve(port));
+    });
+  });
+}
+
+// What the preview server printed, so an unavailable result says why instead of only "did not start".
+let serverOutput = "";
+const serverTail = () => serverOutput.replace(/\x1b\[[0-9;]*m/g, "").trim().split("\n").slice(-4).join(" | ").slice(-240);
+let serverExit;
+
 function waitForPort(port, timeoutMs) {
   const deadline = Date.now() + timeoutMs;
   return new Promise((resolve, reject) => {
     const attempt = () => {
+      if (serverExit !== undefined) {
+        reject(new Error(`Preview server exited (${serverExit}): ${serverTail() || "no output"}`));
+        return;
+      }
       const socket = net.connect(port, "127.0.0.1");
       socket.once("connect", () => {
         socket.destroy();
@@ -60,7 +80,7 @@ function waitForPort(port, timeoutMs) {
       });
       socket.once("error", () => {
         socket.destroy();
-        if (Date.now() > deadline) reject(new Error("Preview server did not start."));
+        if (Date.now() > deadline) reject(new Error(`Preview server did not start in ${Math.round(timeoutMs / 1000)}s: ${serverTail() || "no output"}`));
         else setTimeout(attempt, 300);
       });
     };
@@ -73,12 +93,17 @@ const add = (severity, code, message, viewport) => {
   if (findings.length < MAX_FINDINGS) findings.push({ severity, code, message: String(message).slice(0, 240), ...(viewport ? { viewport } : {}) });
 };
 
-const server = spawn("npx", ["--no-install", "vite", "preview", "--host", "127.0.0.1", "--port", String(PORT), "--strictPort"], {
+if (!PORT) PORT = await freePort();
+const localVite = path.join(appDir, "node_modules", ".bin", "vite");
+const [serverCommand, serverArgs] = fs.existsSync(localVite) ? [localVite, []] : ["npx", ["--no-install", "vite"]];
+const server = spawn(serverCommand, [...serverArgs, "preview", "--host", "127.0.0.1", "--port", String(PORT), "--strictPort"], {
   cwd: appDir,
-  stdio: "ignore",
-  detached: process.platform !== "win32", // own process group so the whole npx/vite tree can be stopped
+  stdio: ["ignore", "pipe", "pipe"],
+  detached: process.platform !== "win32", // own process group so the whole vite tree can be stopped
   shell: process.platform === "win32",
 });
+for (const stream of [server.stdout, server.stderr]) stream?.on("data", (chunk) => { serverOutput = (serverOutput + chunk).slice(-2000); });
+server.on("exit", (code, signal) => { serverExit = code ?? signal ?? "unknown"; });
 server.on("error", (error) => unavailable(`Preview server could not start: ${error.message}`));
 const stopServer = () => {
   try {
@@ -144,7 +169,7 @@ let screenshotPath;
 let screenshotBytes = 0;
 let browser;
 try {
-  await waitForPort(PORT, 30_000);
+  await waitForPort(PORT, 60_000);
   fs.mkdirSync(outDir, { recursive: true });
   browser = await chromium.launch({ headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage"] });
 

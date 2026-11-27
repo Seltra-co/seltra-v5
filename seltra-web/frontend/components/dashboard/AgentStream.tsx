@@ -29,6 +29,8 @@ function ImageGrid({ assets, loadAsset, onAddImageToChat }: { assets: StreamAsse
   const [viewing, setViewing] = useState<number | null>(null)
   const [expanded, setExpanded] = useState(false)
   const requested = useRef(new Set<string>())
+  const mounted = useRef(true)
+  const retryTimers = useRef<number[]>([])
   useEffect(() => {
     assets.forEach((asset) => {
       const key = asset.path
@@ -36,9 +38,24 @@ function ImageGrid({ assets, loadAsset, onAddImageToChat }: { assets: StreamAsse
       if (key.startsWith('data:')) { setImages((current) => ({ ...current, [key]: key })); requested.current.add(key); return }
       if (!loadAsset) return
       requested.current.add(key)
-      void loadAsset(key).then((url) => setImages((current) => ({ ...current, [key]: url }))).catch(() => setFailed((current) => current.includes(key) ? current : [...current, key]))
+      // When a chat is reopened the workspace connection is still coming up, so the first loads fail for a moment.
+      // Keep the tile shimmering and retry with a growing delay (about a minute in all) before calling it failed.
+      const attempt = (n: number) => {
+        if (!mounted.current) return
+        void loadAsset(key).then((url) => { if (mounted.current) setImages((current) => ({ ...current, [key]: url })) }).catch(() => {
+          if (!mounted.current) return
+          if (n >= 14) { setFailed((current) => current.includes(key) ? current : [...current, key]); return }
+          retryTimers.current.push(window.setTimeout(() => attempt(n + 1), Math.min(800 + n * 700, 5000)))
+        })
+      }
+      attempt(0)
     })
   }, [assets, loadAsset])
+  useEffect(() => {
+    mounted.current = true
+    const timers = retryTimers.current
+    return () => { mounted.current = false; timers.forEach((timer) => window.clearTimeout(timer)) }
+  }, [])
 
   // The viewer pages through the images that have loaded, in grid order.
   const ready = assets.map((asset, index) => ({ asset, index })).filter(({ asset }) => images[asset.path])

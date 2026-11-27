@@ -191,6 +191,31 @@ export async function generateBlueprintPhotoAssets<TGenerated, TFallback>(
   return results
 }
 
+/**
+ * Starts the build at once and generates the photos alongside it. The agent only needs each photo's file path, and the
+ * path is known up front (public/assets/<slot>.jpg), so it no longer waits about a minute for every image to be made
+ * and saved before it writes its first file. Photos finish long before the build reaches its browser check.
+ * `mismatched` lists any slot that failed, or that was saved under a different name than the one the agent was given.
+ */
+export async function generateBlueprintPhotoAssetsParallel<TGenerated, TFallback, TResult>(
+  visuals: BlueprintVisualInput[],
+  options: Parameters<typeof generateBlueprintPhotoAssets<TGenerated, TFallback>>[1],
+  startBuild: (expectedAssets: GeneratedBlueprintAsset[]) => Promise<TResult>,
+  expectedPath: (slot: BlueprintPhotoSlot) => string = (slot) => `public/assets/${slot.slot}.jpg`,
+): Promise<{ assets: GeneratedBlueprintAsset[]; result: TResult; mismatched: Array<{ slot: string; expectedPath: string; path?: string; status: GeneratedBlueprintAsset['status'] }> }> {
+  const slots = blueprintPhotoSlots(visuals, options.context)
+  const expectedAssets: GeneratedBlueprintAsset[] = slots.map((slot) => ({ ...slot, path: expectedPath(slot), existsOnDisk: true, status: 'generated' }))
+  const generation = generateBlueprintPhotoAssets<TGenerated, TFallback>(visuals, options)
+  generation.catch(() => undefined) // reported below; this only stops an unhandled rejection if the build start throws first
+  const result = await startBuild(expectedAssets)
+  const assets = await generation
+  const mismatched = assets.flatMap((asset) => {
+    const expected = expectedAssets.find((item) => item.slot === asset.slot)?.path ?? expectedPath(asset)
+    return asset.status === 'failed' || asset.path !== expected ? [{ slot: asset.slot, expectedPath: expected, path: asset.path, status: asset.status }] : []
+  })
+  return { assets, result, mismatched }
+}
+
 export async function generateBlueprintPhotoAssetsThen<TGenerated, TFallback, TResult>(
   visuals: BlueprintVisualInput[],
   options: Parameters<typeof generateBlueprintPhotoAssets<TGenerated, TFallback>>[1],

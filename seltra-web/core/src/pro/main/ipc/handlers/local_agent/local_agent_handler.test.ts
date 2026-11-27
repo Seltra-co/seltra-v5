@@ -423,6 +423,7 @@ import {
   buildImplementerOutcomeNotices,
   handleLocalAgentStream as handleLocalAgentStreamImpl,
   hasCompletedAppBlueprintQuestionnaire,
+  hasMerchantPreAnsweredPlanning,
   shouldStopAfterAppBlueprintWrite,
 } from "@/pro/main/ipc/handlers/local_agent/local_agent_handler";
 import { DyadError, DyadErrorKind } from "@/errors/dyad_error";
@@ -5469,5 +5470,31 @@ describe("handleLocalAgentStream", () => {
       expect(approvalUpdates).toHaveLength(1);
       expect(approvalUpdates[0].data.approvalState).toBe("approved");
     });
+  });
+});
+
+describe("hasMerchantPreAnsweredPlanning", () => {
+  it("treats answers the dashboard appended to the prompt as a completed questionnaire", () => {
+    expect(
+      hasMerchantPreAnsweredPlanning([
+        {
+          role: "user",
+          content:
+            "Build a store.\n\nThe merchant answered these planning questions:\n- Delivery: Standard",
+        },
+      ]),
+    ).toBe(true);
+  });
+
+  it("is false without the marker, for assistant text, and for no messages", () => {
+    expect(hasMerchantPreAnsweredPlanning([])).toBe(false);
+    expect(
+      hasMerchantPreAnsweredPlanning([{ role: "user", content: "Build a store." }]),
+    ).toBe(false);
+    expect(
+      hasMerchantPreAnsweredPlanning([
+        { role: "assistant", content: "The merchant answered these planning questions:" },
+      ]),
+    ).toBe(false);
   });
 });

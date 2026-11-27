@@ -75,7 +75,7 @@ import { safeDate, safeISOString } from '@/lib/safe-date'
 import { playCompletionTone, unlockCompletionTone } from '@/lib/completion-tone'
 import { DEV_STREAM_REPLAY, beginWorkbenchCapture, captureWorkbenchEvent, dispatchWorkbench, getWorkbenchReplayFrames, queueWorkbenchTokenText, replayWorkbench, useWorkbenchState } from '@/lib/workbench/stream-store'
 import { projectAssistantOpeningText, projectAssistantStreamText, projectCoreConversationMessage } from '@/lib/workbench/assistant-stream'
-import { blueprintPhotoSlots, generateBlueprintPhotoAssetsThen, generatedAssetMarkup } from '@/lib/workbench/blueprint-assets'
+import { blueprintPhotoSlots, generateBlueprintPhotoAssetsParallel, generatedAssetMarkup } from '@/lib/workbench/blueprint-assets'
 
 const CORE_NO_RESPONSE_HARD_CAP_MS = (() => {
   const configured = process.env.NEXT_PUBLIC_CORE_NO_RESPONSE_HARD_CAP_MS
@@ -1638,7 +1638,7 @@ export default function DashboardPage() {
           throw new Error(detail)
         }
       }
-      await generateBlueprintPhotoAssetsThen(blueprint.visuals ?? [], {
+      const parallelBuild = await generateBlueprintPhotoAssetsParallel(blueprint.visuals ?? [], {
         context: {
           appName: finalAppName,
           userPrompt: blueprint.userPrompt,
@@ -1673,7 +1673,7 @@ export default function DashboardPage() {
       const missingManifest = missingSlots.map((slot) => `- ${slot.slot}: ${slot.prompt}`).join('\n')
       const photoPolicy = missingSlots.length
         ? 'Photo slots listed under "Photo slots not pre-generated" have no image yet. Use manifest paths exactly for the ones that exist. For missing slots, if generate_image is available, generate and copy each result into public/assets; otherwise use a neutral on-brand gradient block with no text. Never use data: URIs or remote hotlinks. State which slots remain missing.'
-        : 'Core generated and saved the planned photo rasters. Use only the exact public paths in the manifest. Do not call generate_image again, use remote hotlinks, or substitute SVGs or gradients for photography. Keep SVG for logos, icons, and vector decoration. Verification fails if any manifest path is missing or unreferenced.'
+        : 'Core is generating and saving the planned photo rasters right now, in parallel with your work; each file appears at its manifest path within about a minute. Use only the exact public paths in the manifest. Do not call generate_image, use remote hotlinks, or substitute SVGs or gradients for photography. Keep SVG for logos, icons, and vector decoration. Do not run the final build or the browser check until list_files shows every manifest path under public/assets. Verification fails if any manifest path is missing or unreferenced.'
       const prompt = ['The app blueprint has been approved. Please build the app based on the following approved blueprint.', 'This is a multi-step build: immediately use Core’s update_todos tool to create one stable 6-9 item implementation checklist derived from the approved blueprint before editing files. Update the same list as work proceeds. Mark an item in progress when you start it; only mark implementation items complete after their files have been written, and mark the final build/QA item complete only after the build succeeds and browser QA passes. Do not add preview, workspace-sync, or save phases as todos; Seltra reports those as separate run phases. The first todo and first edits must create a runnable storefront shell in App.tsx and pages/Index.tsx, with a real navigation bar, hero and section placeholders, and footer; start the preview and verify that shell before doing data-heavy product/catalog work. Continue implementation in this same turn; do not stop after writing the plan.', 'Before declaring completion, inspect the actual project files, resolve every planned page in the app router, and verify navigation destinations. Implement every page promised by the blueprint; a page file that is not imported and routed does not count as complete. Run the project build and fix import, compile, and browser-visible runtime errors before marking the build complete.', photoPolicy, '', `App Name: ${finalAppName}`, `Template: ${blueprint.templateId}`, `Theme: ${blueprint.themeId}`, `Primary Color: ${blueprint.primaryColor}`, `Design Direction: ${blueprint.designDirection}`, '', 'Visual Assets:', visuals, '', 'Generated photo asset manifest:', assetManifest, '', 'Photo slots not pre-generated:', missingManifest || 'none', '', `Original Prompt: ${blueprint.userPrompt}`].join('\n')
       coreAppSourceWrittenRef.current = false
       coreSourceEditsRef.current = 0
@@ -1713,6 +1713,12 @@ export default function DashboardPage() {
       blueprintApprovalInFlightRef.current = false
       toast.success('Blueprint approved. Seltra is building your app.')
       })
+      if (parallelBuild.mismatched.length) {
+        // Failures are already recorded one by one (asset.failed). A photo saved under another name, or one that could not be made,
+        // means the agent's reference may point at a missing file; the build's own verification will flag it.
+        console.warn('[builder] Some planned photos were not saved at their expected paths', parallelBuild.mismatched)
+        toast.message(`${parallelBuild.mismatched.length} planned photo${parallelBuild.mismatched.length === 1 ? '' : 's'} could not be saved as planned. Seltra will check this before finishing.`)
+      }
     } catch (error) {
       corePromptInFlightRef.current = false
       blueprintApprovalInFlightRef.current = false

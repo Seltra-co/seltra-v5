@@ -463,6 +463,26 @@ export function buildChatMessageHistory(
   return history;
 }
 
+/**
+ * The Seltra dashboard asks the planning questions itself, before the run, and appends the merchant's answers to the
+ * prompt. Those answers count as the completed questionnaire. Without this the first write_app_blueprint was rejected
+ * ("requires a successfully completed planning_questionnaire"), costing a whole wasted model call plus a second
+ * questionnaire round before the plan could be shown.
+ */
+export const MERCHANT_PRE_ANSWERED_PLANNING_MARKER =
+  "The merchant answered these planning questions:";
+
+export function hasMerchantPreAnsweredPlanning(
+  chatMessages: ReadonlyArray<{ role?: string; content?: unknown }>,
+): boolean {
+  return chatMessages.some(
+    (message) =>
+      message.role === "user" &&
+      typeof message.content === "string" &&
+      message.content.includes(MERCHANT_PRE_ANSWERED_PLANNING_MARKER),
+  );
+}
+
 export function hasCompletedAppBlueprintQuestionnaire(
   chatMessages: ReadonlyArray<{
     aiMessagesJson?: AiMessagesJsonV6 | ModelMessage[] | null;
@@ -1105,9 +1125,9 @@ export async function handleLocalAgentStream(
       preCommitHookAvailable,
       testingEnabled: Boolean(chat.app.testingEnabled),
       testRunAttempts: new Map(),
-      appBlueprintQuestionnaireCompleted: hasCompletedAppBlueprintQuestionnaire(
-        chat.messages,
-      ),
+      appBlueprintQuestionnaireCompleted:
+        hasCompletedAppBlueprintQuestionnaire(chat.messages) ||
+        hasMerchantPreAnsweredPlanning(chat.messages),
       isDyadPro: isDyadProEnabled(settings),
       canUseExplorerSubagent:
         !buildMode &&
