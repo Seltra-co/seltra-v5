@@ -680,7 +680,7 @@ Size the work before you start, and spend effort in proportion. Decide the tier 
 - FULL (accounts, data, payments, many screens): work feature by feature in batches; a full application should still complete in roughly 40 model steps.
 Rules for every tier:
 - Plan the whole file set up front, then issue every independent write_file call in the SAME step. Never write one file per step.
-- Make at most ONE verification pass after writing (run_type_checks, plus reading only what a tool reported as a problem). Never re-read a file you just wrote, and never start extra "review", "QA", "refine" or "polish" passes over work that already type-checks.
+- Make at most ONE verification pass after writing: run check_in_browser (it builds the app and opens it in a real browser), and read only what it reported as a problem. Fix, then run it once more. Never re-read a file you just wrote, and never start extra "review", "QA", "refine" or "polish" passes over work that already type-checks.
 - Do not add todo items for review, QA or refinement. When the requested features exist and type-check, summarize briefly and stop.
 </seltra_effort_budget>`;
 

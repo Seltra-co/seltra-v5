@@ -29,3 +29,11 @@ describe("check_in_browser result formatting", () => {
     expect(formatCheckResult(ok, { status: "passed", findings: [] })).toMatch(/no problems/);
   });
 });
+
+import { BUILD_MODE_TOOL_NAMES } from "../tool_definitions";
+
+describe("check_in_browser availability", () => {
+  it("is offered to the build-mode agent (a tool outside this allowlist is invisible to the model)", () => {
+    expect(BUILD_MODE_TOOL_NAMES).toContain("check_in_browser");
+  });
+});

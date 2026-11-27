@@ -35,6 +35,7 @@ describe("Build mode tool profile", () => {
       "read_guide",
       "planning_questionnaire",
       "write_app_blueprint",
+      "check_in_browser",
       "read_experiment_artifacts",
       "write_experiment_artifacts",
     ]);

@@ -252,6 +252,7 @@ export type AgentToolName = (typeof TOOL_DEFINITIONS)[number]["name"];
 const CORE_OWNED_UI_TOOLS = new Set<AgentToolName>([
   "planning_questionnaire",
   "write_app_blueprint",
+  "check_in_browser",
   "update_todos",
   "write_plan",
   "set_chat_summary",
@@ -259,6 +260,7 @@ const CORE_OWNED_UI_TOOLS = new Set<AgentToolName>([
 const REQUIRED_PLANNING_TOOLS = new Set<AgentToolName>([
   "planning_questionnaire",
   "write_app_blueprint",
+  "check_in_browser",
 ]);
 
 export function resolveAgentToolConsent(
@@ -567,6 +569,7 @@ export const BUILD_MODE_TOOL_NAMES = [
   "read_guide",
   "planning_questionnaire",
   "write_app_blueprint",
+  "check_in_browser",
   "read_experiment_artifacts",
   "write_experiment_artifacts",
 ] as const satisfies readonly AgentToolName[];
