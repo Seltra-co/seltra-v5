@@ -110,3 +110,41 @@ Observed on the Adwoa's Shea project (about 11 min) and a tiny "habit tracker" p
 - "Agent lanes" and per-agent event counts moved behind the debug flag; retried edits are neutral (not red) once the run completes.
 - The agent's own closing message is now specified in the prompt: shop-owner language, what is live, a "Still open" list of assumed values and missing inputs.
 - Not yet built: reaction buttons, a time and credits popover, suggestion chips above the composer when idle, collapsing question cards, inline image grids in step rows (the image grid exists but needs the media fix deployed).
+
+
+---
+
+# Retest 3 on the redeployed image (2026-11-27)
+
+Same prompt, one sample, run 003a9346 (workspace 15e36818be7b). Images chosen as "Use generated images". **Measured on desktop (1280 px) only. Mobile 390 px was not measured**: the in-sandbox browser check failed to launch (below). Nothing here supports a "99.9% match" claim.
+
+## What improved (measured in the generated store)
+| Check | Before (retest 2) | Now |
+|---|---|---|
+| Distinct product photos | 6 images for 8 products | 12 products, 12 distinct photos, 0 duplicates on `/shop`; 6 distinct large images, 0 duplicates on `/` |
+| Broken images / missing alt / sideways scroll | not measured | 0 / 0 / 0 px |
+| Page title | not measured | brand-specific ("Adwoa's Shea — Whipped Shea Butter & Black Soap, Kumasi") |
+| Chat thumbnails | "Preview unavailable" | real images inline (media fallback deployed) |
+| Blueprint imagery | 1 hero + category shots | 14 briefs: 2 lifestyle + one per product, each naming the exact product |
+| Checkout phone validation | not checked | rejects 5 digits, the 11-digit autofill case and letters ("Use a Ghanaian number: 10 digits starting with 0, or +233 and 9 digits"); accepts `0241234567` and `+233241234567` |
+| Prompt bubble | shown twice | shown once |
+| Time | about 12 min | about 17 min (Lovable: about 11 min) |
+
+Still wrong: generated jar labels carry garbled pseudo-text ("Whipjeda Butter", "Onligo Life") even though the brief says no text.
+
+## What failed, and the fix
+1. **The "is it done?" signal did not show.** The run was verified complete by the backend (`run.completed`, outcome completed), but the agent never ticked its own checklist ("0 of 9 done"), and the dashboard treated unticked steps as "finished with issues", so the done banner never rendered. Fixed: a backend-verified completion is complete, and the plan shows as done (`deriveRunStatus`, `buildMerchantView`, two regression tests).
+2. **The closing message was folded behind "More details"**, so the merchant saw one sentence and had to click to read what was assumed or unverified. Fixed: the final message is shown in full.
+3. **The agent has no shell or browser tool**, so it could not run the build or the browser script as the prompt told it to. It said so honestly ("so npm run build and the browser QA script were not executed"). The prompt no longer asks for the impossible. Giving the agent a browser means a narrow tool (build plus browser check only), not arbitrary shell; `run_shell` is deliberately gated off for tenant agents. **Not built yet.**
+4. **The gateway browser check failed to launch** in the real sandbox: playwright looked for Chromium under `/workspace/.cache/ms-playwright` (the exec does not inherit the image ENV) instead of the baked `/ms-playwright`. Fixed in `browser_qa.mjs`; the image is being redeployed. The same run exposed that its summary said "browser QA ... verified" while the check was unavailable. Fixed: the summary now states passed, issues, or could not run.
+5. Chat showed raw reasoning with a stray `</think>` (twice). Fixed: any number of orphan closing tags are treated as reasoning.
+6. Leftover boilerplate in the closing message ("look for the action button above the chat input to refresh the preview without restarting the dev server") came from the base prompt. The prompt now forbids dev-server, refresh-button and command talk.
+
+## Still open
+- **Reopening a finished project** shows only two collapsed steps: no closing message, no done state, no preview. A merchant who comes back later does not see that the build finished.
+- The step list repeats "Creating image · 0 pending" rows (noise Lovable does not show).
+- A first save to GitHub failed once and retried (durability); not a blocker, noted.
+- Reaction buttons, a time and credits popover, idle suggestion chips, collapsing question cards: not built.
+- Agent-side browser tool (item 3): not built.
+- Seltra still takes about 17 min against Lovable's 11.
+- A fresh build on the new image is needed to confirm items 1, 2, 4 and 6 end to end.
