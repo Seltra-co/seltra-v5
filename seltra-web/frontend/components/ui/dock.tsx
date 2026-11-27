@@ -31,7 +31,7 @@ export function Dock({ axis = 'x', size = 40, magnification = 60, distance = 140
 }
 
 /** One magnifying slot. Its box grows (so neighbours make room, as in macOS) and its content scales with it. */
-export function DockItem({ className, innerClassName, children, fixed = false }: { className?: string; innerClassName?: string; children: ReactNode; fixed?: boolean }) {
+export function DockItem({ className, innerClassName, children, fixed = false, scaleContent = true }: { className?: string; innerClassName?: string; children: ReactNode; fixed?: boolean; scaleContent?: boolean }) {
   const dock = useContext(DockContext)
   if (!dock) throw new Error('DockItem must be used inside <Dock>')
   const ref = useRef<HTMLDivElement>(null)
@@ -54,6 +54,11 @@ export function DockItem({ className, innerClassName, children, fixed = false }:
         {children}
       </motion.div>
     </div>
+  }
+  // scaleContent=false is Magic UI's own behaviour: only the slot grows (neighbours spread apart); the icon and its
+  // button keep their size, so nothing is resampled and nothing shimmers.
+  if (!scaleContent) {
+    return <motion.div ref={ref} style={{ width: length, height: length }} className={cn('flex shrink-0 items-center justify-center', className)}>{children}</motion.div>
   }
   return <motion.div ref={ref} style={{ width: length, height: length, willChange: 'width, height' }} className={cn('flex aspect-square shrink-0 items-center justify-center', className)}>
     <motion.div style={{ width: size, height: size, scale, transformOrigin: '50% 50%' }} className={cn('flex shrink-0 items-center justify-center', innerClassName)}>

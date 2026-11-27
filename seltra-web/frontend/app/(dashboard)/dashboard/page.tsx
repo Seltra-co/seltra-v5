@@ -6658,17 +6658,17 @@ function SidebarDesktop({
             ))}
           </div>
         ) : (
-          <TooltipProvider delayDuration={150}><Dock axis="y" size={38} magnification={46} distance={140} className="gap-1" aria-label="Navigation">
+          <TooltipProvider delayDuration={150}><Dock axis="y" size={32} magnification={42} distance={140} className="gap-1" aria-label="Navigation">
             {NAV_TABS.map((item) => (
-              <DockItem key={item.id}>
+              <DockItem key={item.id} scaleContent={false}>
                 <Tooltip><TooltipTrigger asChild><button
                   type="button"
                   onClick={() => setTab(item.id)}
                   aria-label={tx(item.label)}
                   data-nav={item.id}
-                  className={cn('dash-nav-item flex h-full w-full items-center justify-center rounded-[10px] px-0 text-[13px] font-medium transition-colors', tab === item.id && 'is-active')}
+                  className={cn('dash-nav-item flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] px-0 text-[13px] font-medium transition-colors', tab === item.id && 'is-active')}
                 >
-                  <item.icon className="h-[19px] w-[19px] flex-shrink-0" />
+                  <item.icon className="h-4 w-4 flex-shrink-0" />
                   {open && tx(item.label)}
                 </button></TooltipTrigger><TooltipContent side="right" sideOffset={10}>{tx(item.label)}</TooltipContent></Tooltip>
               </DockItem>
