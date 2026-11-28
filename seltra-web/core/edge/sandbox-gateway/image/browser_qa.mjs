@@ -11,7 +11,7 @@
  * Nothing here is invented: every finding comes from the page that was loaded. If the browser or the preview
  * server cannot start the result is `unavailable` with the reason, never a pass.
  */
-import { spawn } from "node:child_process";
+import http from "node:http";
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
@@ -94,23 +94,27 @@ const add = (severity, code, message, viewport) => {
 };
 
 if (!PORT) PORT = await freePort();
-const localVite = path.join(appDir, "node_modules", ".bin", "vite");
-const [serverCommand, serverArgs] = fs.existsSync(localVite) ? [localVite, []] : ["npx", ["--no-install", "vite"]];
-const server = spawn(serverCommand, [...serverArgs, "preview", "--host", "127.0.0.1", "--port", String(PORT), "--strictPort"], {
-  cwd: appDir,
-  stdio: ["ignore", "pipe", "pipe"],
-  detached: process.platform !== "win32", // own process group so the whole vite tree can be stopped
-  shell: process.platform === "win32",
-});
-for (const stream of [server.stdout, server.stderr]) stream?.on("data", (chunk) => { serverOutput = (serverOutput + chunk).slice(-2000); });
-server.on("exit", (code, signal) => { serverExit = code ?? signal ?? "unknown"; });
-server.on("error", (error) => unavailable(`Preview server could not start: ${error.message}`));
-const stopServer = () => {
+// Serve the production build with a small in-process static server (single-page fallback to index.html). `vite preview`
+// is not used: Vite refuses to start a second command while the sandbox's own dev server holds the project, which made
+// QA report "unavailable" on a healthy build.
+const distDir = path.join(appDir, "dist");
+const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif", ".ico": "image/x-icon", ".woff": "font/woff", ".woff2": "font/woff2", ".ttf": "font/ttf", ".txt": "text/plain", ".map": "application/json", ".mp4": "video/mp4", ".webm": "video/webm" };
+const server = http.createServer((request, response) => {
   try {
-    if (process.platform !== "win32" && server.pid) process.kill(-server.pid, "SIGTERM");
-    else server.kill("SIGTERM");
-  } catch {}
-};
+    const pathname = decodeURIComponent(new URL(request.url || "/", "http://127.0.0.1").pathname);
+    let file = path.join(distDir, pathname);
+    if (!file.startsWith(distDir)) { response.writeHead(403).end(); return; }
+    if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.extname(pathname) ? "" : path.join(distDir, "index.html");
+    if (!file || !fs.existsSync(file)) { response.writeHead(404).end("Not found"); return; }
+    response.writeHead(200, { "content-type": MIME[path.extname(file).toLowerCase()] || "application/octet-stream" });
+    fs.createReadStream(file).pipe(response);
+  } catch (error) {
+    response.writeHead(500).end(String(error?.message || error));
+  }
+});
+server.on("error", (error) => unavailable(`Preview server could not start: ${error.message}`));
+server.listen(PORT, "127.0.0.1");
+const stopServer = () => { try { server.close(); } catch {} };
 process.on("exit", stopServer);
 
 const origin = `http://127.0.0.1:${PORT}`;
