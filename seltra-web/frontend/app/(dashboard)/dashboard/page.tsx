@@ -4145,7 +4145,7 @@ export default function DashboardPage() {
       .slice(-40)
       // Each photo tag carries its whole ~800 character brief, so ten photos are about 9.6k characters and a plain cut at 8000
       // dropped the last two tiles when a chat was reopened. Keep the first part of each brief (enough for the caption) so every tile fits.
-      .map((message) => ({ role: message.role, content: message.content.replace(/(<dyad-image-generation prompt=")([^"]*)(")/g, (_all, open: string, prompt: string, close: string) => open + prompt.slice(0, 140).replace(/&[a-z]*$/, '') + close).slice(0, 8000), createdAt: message.createdAt }))
+      .map((message) => ({ role: message.role, content: message.content.replace(/(<dyad-image-generation prompt=")([^"]*)(")/g, (_all, open: string, prompt: string, close: string) => open + prompt.slice(0, 140).replace(/&[a-z]*$/, '') + close).slice(0, 48000), createdAt: message.createdAt }))
     if (plain.length) writeCache(cacheKey(`thread:${projectId}`, user?.id), plain)
   }, [msgs, sending, workbenchRestoring, activeStore?.id, user?.id])
   const userIdRef = useRef<string | undefined>(undefined)
