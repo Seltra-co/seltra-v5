@@ -121,6 +121,12 @@ const showcaseStores = [
     image: '/seltra/showcase-adwoas-shea.webp',
     url: 'https://adwoa-s-shea.seltra.co/',
   },
+  {
+    name: 'Bloom & Brew',
+    category: 'Food & Drink',
+    image: '/seltra/showcase-bloom-and-brew.webp',
+    url: 'https://bloomnbrew.seltra.co/',
+  },
 ]
 
 const features = [
