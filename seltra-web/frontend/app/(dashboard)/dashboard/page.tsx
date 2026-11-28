@@ -4145,7 +4145,8 @@ export default function DashboardPage() {
       .slice(-40)
       // Each photo tag carries its whole ~800 character brief, so ten photos are about 9.6k characters and a plain cut at 8000
       // dropped the last two tiles when a chat was reopened. Keep the first part of each brief (enough for the caption) so every tile fits.
-      .map((message) => ({ role: message.role, content: message.content.replace(/(<dyad-image-generation prompt=")([^"]*)(")/g, (_all, open: string, prompt: string, close: string) => open + prompt.slice(0, 140).replace(/&[a-z]*$/, '') + close).slice(0, 48000), createdAt: message.createdAt }))
+      // File bodies and raw model reasoning are what make a long build message huge; the reopened thread only needs the tags and the prose.
+      .map((message) => ({ role: message.role, content: message.content.replace(/(<dyad-write\b[^>]*>)[\s\S]*?(<\/dyad-write>)/g, '$1$2').replace(/<think>[\s\S]*?(<\/think>|$)/g, '').replace(/(<dyad-image-generation prompt=")([^"]*)(")/g, (_all, open: string, prompt: string, close: string) => open + prompt.slice(0, 140).replace(/&[a-z]*$/, '') + close).slice(0, 48000), createdAt: message.createdAt }))
     if (plain.length) writeCache(cacheKey(`thread:${projectId}`, user?.id), plain)
   }, [msgs, sending, workbenchRestoring, activeStore?.id, user?.id])
   const userIdRef = useRef<string | undefined>(undefined)
@@ -4832,7 +4833,7 @@ export default function DashboardPage() {
           }, 250)
         })
         : null
-      logCorePhase('pre-plan answers ready')
+      logCorePhase(`pre-plan answers ready (${preAnswers ? Object.keys(preAnswers).length : 0} answers go to the agent)`)
       prePlanRef.current = null
       const promptWithAnswers = preAnswers
         ? `${userPrompt}\n\nThe merchant answered these planning questions:\n${Object.entries(preAnswers).map(([id, answer]) => `- ${preQuestionTextRef.current[id] ?? id}: ${answer}`).join('\n')}`
@@ -5415,6 +5416,8 @@ const send = async () => {
   const finishedChips = useMemo(() => (!sending && !awaitingUser && latestAssistantContent.trim() ? suggestionChips(latestAssistantContent) : []), [sending, awaitingUser, latestAssistantContent])
   // Projects whose first runnable version has already appeared (or that were reopened): the preview never waits again.
   const firstVersionSeenRef = useRef(new Set<string>())
+  // Where the run's event list stood when the first page was written; a preview.ready after that means the app has reloaded with it.
+  const firstVersionWriteBaselineRef = useRef(new Map<string, number>())
   const [scrolledUp, setScrolledUp] = useState(false)
   // The project whose app has already been on screen in the preview. After that the app itself is always shown (a
   // reload mid-build never brings the tips back over a blank frame).
@@ -5814,7 +5817,16 @@ const handleAgentAttach = async (f: File) => {
   const structuredWorkflow = Boolean(activeStore && coreLastPromptRef.current?.mode === 'build' && (sending || workflowRunId))
   // The first build of a project renders its preview in the background and reveals it only when the run is
   // finished. Later edits keep the finished app on screen with the "Applying changes" pill.
-  const firstBuildHold = false
+  // The starter ("Welcome to Your New App") must never be shown to the merchant: while the first build runs, the tips surface
+  // stays on screen and the app is revealed only after the preview has reloaded with the first written version
+  // (a preview.ready event after that write), or when the run ends.
+  const firstBuildProjectKey = activeStore?.id ?? ''
+  const firstWriteBaseline = firstBuildProjectKey ? firstVersionWriteBaselineRef.current.get(firstBuildProjectKey) : undefined
+  const firstBuildHold = Boolean(
+    sending && coreLastPromptRef.current?.mode === 'build' && firstBuildProjectKey && !workbenchRestoring
+    && (activeStore?.dashboardApp?.version ?? 0) === 0
+    && (firstWriteBaseline === undefined || !workflowEvents.slice(firstWriteBaseline).some((event) => event.sourceType === 'preview.ready')),
+  )
   // The pane itself stays open (it shows the tips and suggestions while the app is built); only the app inside
   // it is held back until the run is finished, so the merchant never sees a half-written scaffold.
   // The pane stays closed (the chat is the whole screen) until the first runnable version of the app is written:
@@ -5822,6 +5834,8 @@ const handleAgentAttach = async (f: File) => {
   const latestAssistantText = latestAssistantContent
   const firstVersionWritten = /<dyad-write\s[^>]*path="src\/(?:pages\/|App\.tsx)[^"]*"[\s\S]*?<\/dyad-write>/.test(latestAssistantText)
   const projectKey = activeStore?.id ?? ''
+  if (projectKey && firstVersionWritten && sending && !firstVersionWriteBaselineRef.current.has(projectKey)) firstVersionWriteBaselineRef.current.set(projectKey, workflowEvents.length)
+  if (projectKey && !sending) firstVersionWriteBaselineRef.current.delete(projectKey)
   if (projectKey && (firstVersionWritten || runMeta.complete || workbenchRestoring || (activeStore?.dashboardApp?.version ?? 0) > 0)) firstVersionSeenRef.current.add(projectKey)
   const holdForFirstVersion = Boolean(sending && coreLastPromptRef.current?.mode === 'build' && projectKey && !firstVersionSeenRef.current.has(projectKey))
   const previewPaneOpen = previewOpen && !holdForFirstVersion
@@ -6237,7 +6251,7 @@ const handleAgentAttach = async (f: File) => {
                             </div>}
                           </div>}
                           </div>
-                          {(((!previewRevealed || !previewSettled) && !(activeStore?.id && previewShownFor === activeStore.id)) || previewActivityState === 'failed') && <div className="absolute inset-0 z-10"><WorkbenchPreviewSurface snapshotUrl={previewSnapshotUrl} questionnaire={Boolean(coreQuestionnaire)} planReady={Boolean(coreBlueprint)} replay={!coreQuestionnaire && !coreBlueprint} tip={previewTipIndex} paused={previewTipPaused} dismissed={previewTipsDismissed} onPause={() => setPreviewTipPaused((value) => !value)} onDismiss={() => setPreviewTipsDismissed(true)} onTip={setPreviewTipIndex} previewState={previewActivityState} previewMessage={typeof previewActivityPayload.error === 'string' ? previewActivityPayload.error : undefined} previewAttempt={typeof previewActivityPayload.attempt === 'number' ? previewActivityPayload.attempt : typeof previewActivityPayload.attempts === 'number' ? previewActivityPayload.attempts : undefined} onRetryPreview={() => setPreviewReloadKey((key) => key + 1)} onOpenLogs={() => setCorePreviewConsoleOpen(true)} /></div>}
+                          {(firstBuildHold || ((!previewRevealed || !previewSettled) && !(activeStore?.id && previewShownFor === activeStore.id)) || previewActivityState === 'failed') &&<div className="absolute inset-0 z-10"><WorkbenchPreviewSurface snapshotUrl={previewSnapshotUrl} questionnaire={Boolean(coreQuestionnaire)} planReady={Boolean(coreBlueprint)} replay={!coreQuestionnaire && !coreBlueprint} tip={previewTipIndex} paused={previewTipPaused} dismissed={previewTipsDismissed} onPause={() => setPreviewTipPaused((value) => !value)} onDismiss={() => setPreviewTipsDismissed(true)} onTip={setPreviewTipIndex} previewState={previewActivityState} previewMessage={typeof previewActivityPayload.error === 'string' ? previewActivityPayload.error : undefined} previewAttempt={typeof previewActivityPayload.attempt === 'number' ? previewActivityPayload.attempt : typeof previewActivityPayload.attempts === 'number' ? previewActivityPayload.attempts : undefined} onRetryPreview={() => setPreviewReloadKey((key) => key + 1)} onOpenLogs={() => setCorePreviewConsoleOpen(true)} /></div>}
                           {previewRecovering && <div className="absolute inset-0 z-20"><PreviewBlurLoader snapshotUrl={activeStore?.dashboardApp?.heroSnapshotUrl || activeStore?.heroSnapshotUrl || undefined} accent={(workflowBlueprint ?? coreBlueprint)?.primaryColor} label="Restoring your preview…" /></div>}
                           {!previewRecovering && previewRecoveryError && <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-[#141615]/95 px-6 text-center text-white backdrop-blur-sm" role={previewRecoveryError && !previewRecovering ? 'alert' : 'status'}>
                             <div className="grid h-12 w-12 place-items-center rounded-2xl bg-emerald-400/10 text-emerald-300">{previewRecovering ? <Loader2 className="h-5 w-5 animate-spin" /> : <RefreshCw className="h-5 w-5" />}</div>

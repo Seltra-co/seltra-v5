@@ -20,7 +20,7 @@ Only implement what the approved blueprint's `capabilities` declare:
 - File categories: private by default (owner only). A category whose name starts with `public_` (e.g. `public_avatars`) can be shown to anyone.
 
 ### Client: create `src/lib/seltra.ts` exactly like this
-`VITE_SELTRA_SERVICES_URL` (and, once published, `VITE_SELTRA_APP_KEY`) are injected by Seltra. They are public identifiers, not secrets. In the editor preview the app key is fetched automatically from the services `bootstrap` endpoint; if the service is unreachable or still being set up, every screen that needs it must show a clear, friendly "setting up" state instead of failing silently or faking data (use `servicesStatus()`).
+`VITE_SELTRA_SERVICES_URL` (and, once published, `VITE_SELTRA_APP_KEY`) are injected by Seltra. They are public identifiers, not secrets. In the editor preview the app key is fetched automatically from the services `bootstrap` endpoint; if the service is unreachable or still being set up in the preview, the client below switches to a clearly labelled browser-only test store so the merchant can still use and test every screen (see rule 8). A published app never uses the test store.
 
 ```ts
 const BASE = import.meta.env.VITE_SELTRA_SERVICES_URL as string | undefined;
@@ -76,19 +76,92 @@ async function ensureKey(): Promise<void> {
   await bootPromise;
 }
 
-/** "ready" | "setting_up" | "unavailable": use it to render the right empty state. */
+/** Only the editor preview (no build-time key) may fall back to the browser-only test store; a published app never does. */
+const previewFallbackAllowed = (e: unknown) =>
+  !import.meta.env.VITE_SELTRA_APP_KEY && e instanceof SeltraError && (e.code === "SETTING_UP" || e.code === "NOT_CONFIGURED");
+
+/** "ready" | "setting_up" | "unavailable": use it to render the right empty state. In the editor preview it is "ready" even when the live services are not reachable, because the test store below takes over. */
 export async function servicesStatus(): Promise<"ready" | "setting_up" | "unavailable"> {
-  if (!BASE) return "unavailable";
   try {
     await ensureKey();
     return "ready";
   } catch (e) {
+    if (previewFallbackAllowed(e)) return "ready";
     return e instanceof SeltraError && e.code === "SETTING_UP" ? "setting_up" : "unavailable";
   }
 }
 
+/** True while the editor preview runs on its browser-only test store (never in a published app). Show the one-line notice when it is true. */
+let usingPreviewStore = false;
+export const isPreviewStore = () => usingPreviewStore;
+
+const PV = "seltra.preview.";
+const pvRead = <V,>(k: string, d: V): V => { try { return JSON.parse(localStorage.getItem(PV + k) ?? "") as V; } catch { return d; } };
+const pvWrite = (k: string, v: unknown) => { try { localStorage.setItem(PV + k, JSON.stringify(v)); } catch { /* storage unavailable */ } };
+const pvHash = async (s: string) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s))), (x) => x.toString(16).padStart(2, "0")).join("");
+
+/** Browser-only test store with the same shape as the live service, so every screen can be used and tested before publishing. Nothing leaves this browser. The first account created is the admin. */
+async function previewCall<T>(path: string, init: RequestInit = {}): Promise<T> {
+  usingPreviewStore = true;
+  const method = (init.method ?? "GET").toUpperCase();
+  const body = (typeof init.body === "string" && init.body ? JSON.parse(init.body) : {}) as Record<string, unknown>;
+  const now = () => new Date().toISOString();
+  type Stored = AppUser & { hash: string };
+  const users = pvRead<Stored[]>("users", []);
+  const publicUser = ({ hash: _hash, ...u }: Stored): AppUser => u;
+  const sessionFor = (u: Stored): Session => ({ token: u.id, expiresAt: new Date(Date.now() + 864e5).toISOString() });
+  if (path === "/auth/register") {
+    const email = String(body.email ?? "").trim();
+    if (users.some((u) => u.email.toLowerCase() === email.toLowerCase())) throw new SeltraError("EMAIL_IN_USE", "That email already has an account.", 409);
+    const u: Stored = { id: crypto.randomUUID(), email, name: (body.name as string) ?? null, role: users.length === 0 ? "admin" : "user", emailVerified: true, createdAt: now(), hash: await pvHash(email.toLowerCase() + String(body.password ?? "")) };
+    pvWrite("users", [...users, u]);
+    return { user: publicUser(u), session: sessionFor(u) } as T;
+  }
+  if (path === "/auth/login") {
+    const email = String(body.email ?? "").trim().toLowerCase();
+    const hash = await pvHash(email + String(body.password ?? ""));
+    const u = users.find((x) => x.email.toLowerCase() === email && x.hash === hash);
+    if (!u) throw new SeltraError("INVALID_CREDENTIALS", "That email and password do not match.", 401);
+    return { user: publicUser(u), session: sessionFor(u) } as T;
+  }
+  if (path === "/auth/me") {
+    const s = readSession();
+    const u = s ? users.find((x) => x.id === s.token) : undefined;
+    if (!u) throw new SeltraError("SESSION_EXPIRED", "Please sign in again.", 401);
+    return { user: publicUser(u) } as T;
+  }
+  if (path.startsWith("/auth/")) return { ok: true } as T;
+  const m = path.match(/^\/collections\/([^/?]+)\/records(?:\/([^/?]+))?/);
+  if (m) {
+    const key = "rec." + decodeURIComponent(m[1]);
+    const rows = pvRead<RecordView[]>(key, []);
+    const id = m[2];
+    if (!id && method === "GET") {
+      const where = Object.fromEntries(new URL(path, "http://preview.local").searchParams);
+      delete where.limit; delete where.cursor;
+      return { data: rows.filter((r) => Object.entries(where).every(([k, v]) => String((r.data as Record<string, unknown>)[k]) === v)), nextCursor: null } as T;
+    }
+    if (!id && method === "POST") {
+      const r: RecordView = { id: crypto.randomUUID(), data: body, version: 1, createdAt: now(), updatedAt: now() };
+      pvWrite(key, [r, ...rows]);
+      return r as T;
+    }
+    const i = rows.findIndex((r) => r.id === id);
+    if (i < 0) throw new SeltraError("NOT_FOUND", "That record no longer exists.", 404);
+    if (method === "GET") return rows[i] as T;
+    if (method === "PATCH") { rows[i] = { ...rows[i], data: body, version: rows[i].version + 1, updatedAt: now() }; pvWrite(key, rows); return rows[i] as T; }
+    if (method === "DELETE") { pvWrite(key, rows.filter((r) => r.id !== id)); return { deleted: true } as T; }
+  }
+  throw new SeltraError("NOT_AVAILABLE_IN_PREVIEW", "File uploads work once the app is published.", 0);
+}
+
 async function call<T>(path: string, init: (RequestInit & { auth?: boolean; raw?: boolean }) = {}): Promise<T> {
-  await ensureKey();
+  try {
+    await ensureKey();
+  } catch (e) {
+    if (previewFallbackAllowed(e)) return previewCall<T>(path, init);
+    throw e;
+  }
   const headers: Record<string, string> = { "X-Seltra-App-Key": KEY!, ...(init.body && !init.raw ? { "Content-Type": "application/json" } : {}) };
   const session = readSession();
   if (init.auth !== false && session) headers.Authorization = `Bearer ${session.token}`;
@@ -219,6 +292,7 @@ export const files = {
 5. Uploads: show a progress/pending state, a preview, and the allowed types and size. Never build your own storage or put a storage key in the app.
 6. Never store passwords, never put anything secret in `VITE_*` variables, never log tokens.
 7. Do not invent data to make an empty state look full. Seed content must be clearly labelled sample content.
+8. **The merchant must be able to use and test the whole app in the editor preview, before publishing.** Never block a screen, a form or a sign-in behind "connected after you publish". When the live services are not reachable in the preview, the client above switches to its browser-only test store, so sign-up, sign-in, creating, editing and deleting records all work. While `isPreviewStore()` is true, show one small, calm line in the app shell: "Preview mode: data is saved in this browser only and moves to your live database when you publish." Never present preview data as live data, and never leave that notice out. File uploads are the one thing that needs the published app: show a clear message for those only.
 
 ### Commerce (when `commerce.required`)
 Seltra serves the merchant's real catalog. Fetch it at runtime so merchant edits appear without a rebuild, and keep your seed array only as a loading/offline fallback:
