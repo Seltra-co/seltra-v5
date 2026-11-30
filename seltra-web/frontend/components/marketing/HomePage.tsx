@@ -127,6 +127,12 @@ const showcaseStores = [
     image: '/seltra/showcase-bloom-and-brew.webp',
     url: 'https://bloomnbrew.seltra.co/',
   },
+  {
+    name: 'Nexus Rig',
+    category: 'Gaming & Electronics',
+    image: '/seltra/showcase-gaming-store.webp',
+    url: 'https://storefront-selling-gaming-project.seltra.co/',
+  },
 ]
 
 const features = [

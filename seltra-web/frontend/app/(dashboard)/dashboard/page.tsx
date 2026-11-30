@@ -25,6 +25,7 @@ import { cn } from '@/lib/utils'
 import { setDashboardLanguage, translateDashboardText, useDashboardLanguage } from '@/lib/dashboard-locale'
 import { ThinkingOrb } from 'thinking-orbs'
 import { Button } from '@/components/ui/button'
+import { CommunityCard, CommunityModal } from '@/components/dashboard/CommunityCard'
 import { BillingStatusCard, CustomDomainsPanel, ProCheckoutReview, useCheckoutReturn } from '@/components/dashboard/BillingFlows'
 import type { StoreData } from '@/components/storefront/StorefrontPreview'
 import { AgentBuildStream, type BuildProgress } from '@/components/storefront/AgentBuildStream'
@@ -6732,12 +6733,13 @@ function SidebarDesktop({
   const [profileOpen, setProfileOpen] = useState(false)
   const [workspaceOpen, setWorkspaceOpen] = useState(true)
   const [historyOpen, setHistoryOpen] = useState(true)
+  const [communityOpen, setCommunityOpen] = useState(false)
   const creditBalance = credits?.balance ?? Math.max(0, (credits?.limit ?? 0) - (credits?.used ?? 0))
   const creditsLow = Boolean(credits && creditBalance <= credits.limit * 0.2)
+  const isPro = user?.plan === 'premium'
+  // Account, Billing and Domains live inside Settings; Get Help keeps its own page.
   const profileItems = [
-    { id: 'account', label: 'Account', icon: UserCircle },
-    { id: 'billing', label: 'Billing', icon: CreditCard },
-    { id: 'domains', label: 'Domains', icon: Globe2 },
+    { id: 'account', label: 'Settings', icon: Settings },
     { id: 'help', label: 'Get Help', icon: HelpCircle },
   ]
 
@@ -6873,36 +6875,53 @@ function SidebarDesktop({
           </div>
         </div>
       )}
+      {open && (
+        <div className="flex-shrink-0 px-2.5 pb-2.5">
+          <CommunityCard onOpen={() => setCommunityOpen(true)} title={tx('Join the community')} subtitle={tx('The whatsapp community')} />
+        </div>
+      )}
+      <CommunityModal open={communityOpen} onClose={() => setCommunityOpen(false)} />
       {profileOpen && user && (
-        <div className={cn('fixed bottom-[64px] z-50 w-[200px] overflow-hidden rounded-2xl border border-white/10 bg-[#262826] shadow-2xl', open ? 'left-2' : 'left-[76px]')}>
-          <div className="border-b border-white/10 px-4 py-3">
-            <div className="truncate text-sm font-medium text-white">{user.name || 'Merchant'}</div>
-            <div className="truncate text-[11px] text-white/45">{user.email}</div>
-          </div>
-          <div className="space-y-1.5 p-2.5">
-            {profileItems.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => { setTab(item.id); setProfileOpen(false) }}
-                className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm text-white/70 transition-colors hover:bg-white/5 hover:text-white"
-              >
-                <item.icon className="h-4 w-4" />
-                <span>{tx(item.label)}</span>
-              </button>
-            ))}
-          </div>
-          <div className="space-y-1.5 border-t border-white/10 p-2.5">
+        <>
+          <div className="fixed inset-0 z-40" onMouseDown={() => setProfileOpen(false)} aria-hidden="true" />
+          <div className={cn('profile-pop fixed bottom-[64px] z-50 w-[232px] overflow-hidden rounded-2xl border border-white/10 bg-[#262826] p-2 shadow-[0_24px_60px_rgba(0,0,0,0.55)]', open ? 'left-2' : 'left-[76px]')}>
+            <div className="px-2.5 pb-2.5 pt-2">
+              <div className="truncate text-sm font-medium text-white">{user.name || 'Merchant'}</div>
+              <div className="truncate text-[11px] text-white/45">{user.email}</div>
+            </div>
             <button
               type="button"
-              onClick={onSignOut}
-              className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm text-white/70 transition-colors hover:bg-red-500/10 hover:text-red-300"
+              onClick={() => { setProfileOpen(false); if (isPro) setTab('billing'); else onUpgrade() }}
+              className="agent-pill group/pill mb-1.5 flex w-full items-center justify-between gap-2 rounded-full py-1.5 pl-3.5 pr-1.5 text-left text-[13px] font-medium text-white"
             >
-              <LogOut className="h-4 w-4" />
-              <span>{tx('Sign Out')}</span>
+              <span>{isPro ? 'Seltra Pro' : tx('Upgrade to Pro')}</span>
+              <span className="grid h-6 w-10 place-items-center rounded-full bg-[#22c55e] text-white transition-transform duration-300 group-hover/pill:translate-x-0.5">
+                {isPro ? <Check className="h-3.5 w-3.5" /> : <ArrowRight className="h-3.5 w-3.5" />}
+              </span>
             </button>
+            <div className="space-y-0.5">
+              {profileItems.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => { setTab(item.id); setProfileOpen(false) }}
+                  className="flex w-full items-center gap-3 rounded-xl px-2.5 py-2.5 text-left text-sm text-white/75 transition-colors hover:bg-white/[0.06] hover:text-white"
+                >
+                  <item.icon className="h-4 w-4" />
+                  <span>{tx(item.label)}</span>
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={onSignOut}
+                className="flex w-full items-center gap-3 rounded-xl px-2.5 py-2.5 text-left text-sm text-red-400 transition-colors hover:bg-red-500/10 hover:text-red-300"
+              >
+                <LogOut className="h-4 w-4" />
+                <span>{tx('Log out')}</span>
+              </button>
+            </div>
           </div>
-        </div>
+        </>
       )}
 
       {user && (

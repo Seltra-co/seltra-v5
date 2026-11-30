@@ -2524,3 +2524,48 @@ html.light .tile-shimmer {
 }
 .otp-shake { animation: otp-shake 0.45s cubic-bezier(0.36, 0.07, 0.19, 0.97) both; }
 @media (prefers-reduced-motion: reduce) { .otp-shake { animation: none; } }
+
+/* Sidebar "Join the community" card (Lovable "Share" card feel: glass, side glow, lift, fanned avatars). */
+.community-card {
+  background-color: rgba(255, 255, 255, 0.035);
+  background-image: radial-gradient(130px 64px at 100% 50%, rgba(34, 197, 94, 0.14), rgba(0, 0, 0, 0) 70%);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.09), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.35s ease, background-image 0.35s ease, background-color 0.35s ease;
+  will-change: transform;
+}
+.community-card:hover {
+  transform: translateY(-2px);
+  background-color: rgba(255, 255, 255, 0.055);
+  background-image: radial-gradient(150px 76px at 100% 50%, rgba(34, 197, 94, 0.3), rgba(0, 0, 0, 0) 72%);
+  box-shadow: inset 0 0 0 1px rgba(74, 222, 128, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 14px 28px -14px rgba(0, 0, 0, 0.7), 0 0 24px -6px rgba(34, 197, 94, 0.3);
+}
+.community-card:active { transform: translateY(0) scale(0.985); }
+.community-card:focus-visible { outline: 2px solid rgba(34, 197, 94, 0.7); outline-offset: 2px; }
+.community-avatar { transition: transform 0.55s cubic-bezier(0.215, 0.61, 0.355, 1), margin 0.55s cubic-bezier(0.215, 0.61, 0.355, 1); }
+.community-card:hover .community-avatar { transform: translateX(-3px) scale(1.06); }
+.community-card:hover .community-avatar:last-child { transform: translateX(0) scale(1.1); }
+
+/* Community modal */
+@keyframes community-backdrop-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes community-panel-in {
+  0% { opacity: 0; transform: translateY(26px) scale(0.93); }
+  60% { opacity: 1; }
+  100% { opacity: 1; transform: none; }
+}
+@keyframes community-rise { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+@keyframes community-float { 0%, 100% { transform: translateY(0) rotate(var(--r, 0deg)); } 50% { transform: translateY(-12px) rotate(calc(var(--r, 0deg) + 6deg)); } }
+@keyframes community-spark { 0%, 100% { opacity: 0.15; transform: scale(0.7); } 50% { opacity: 1; transform: scale(1.5); } }
+.community-backdrop { animation: community-backdrop-in 0.25s ease-out both; }
+.community-panel { animation: community-panel-in 0.5s cubic-bezier(0.16, 1, 0.3, 1) both; }
+.community-stagger { animation: community-rise 0.55s cubic-bezier(0.16, 1, 0.3, 1) both; animation-delay: calc(140ms + var(--i, 0) * 70ms); }
+.community-float { animation: community-float 7s ease-in-out infinite; }
+.community-spark { animation: community-spark 3.2s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .community-card, .community-card:hover, .community-avatar, .community-card:hover .community-avatar { transition: none; transform: none; }
+  .community-backdrop, .community-panel, .community-stagger, .community-float, .community-spark { animation: none; }
+}
+
+/* Profile popup eases up from the avatar. */
+@keyframes profile-pop-in { from { opacity: 0; transform: translateY(8px) scale(0.97); } to { opacity: 1; transform: none; } }
+.profile-pop { animation: profile-pop-in 0.22s cubic-bezier(0.16, 1, 0.3, 1) both; transform-origin: bottom left; }
+@media (prefers-reduced-motion: reduce) { .profile-pop { animation: none; } }
