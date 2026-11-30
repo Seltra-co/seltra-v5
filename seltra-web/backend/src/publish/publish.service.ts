@@ -2,6 +2,7 @@ import { ConflictException, ForbiddenException, HttpException, HttpStatus, Injec
 import { randomUUID } from 'node:crypto'
 import { DeploymentKind, DeploymentStatus, Prisma, PublishDeployMode, PublishPersistenceStatus, PublishPublicationStatus, PublishRepoVisibility, PublishSourceState, PublishWorkspaceStatus, WorkspacePersistenceOperationStatus } from '@prisma/client'
 import { prisma } from '../db'
+import { resyncHostRecords } from '../billing/domain-connector'
 import { LegacyStoreGuard } from './legacy-store.guard'
 import { ProjectServicesService } from '../project-services/project-services.service'
 
@@ -480,6 +481,8 @@ export class PublishService implements OnModuleInit {
       throw error
     }
     this.logger.log(JSON.stringify({ event: 'publish_slug_renamed', tenantId: app.tenant.id, appId: app.id }))
+    // Point any connected custom domain at the new slug right away (the 5-minute cron stays as the safety net).
+    void resyncHostRecords(app.tenant.id).catch(() => undefined)
     return { slug: newSlug }
   }
 

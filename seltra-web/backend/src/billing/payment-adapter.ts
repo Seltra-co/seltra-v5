@@ -25,7 +25,7 @@ export interface NormalizedPaymentEvent {
     | 'checkout.paid' | 'checkout.expired' | 'payment.failed'
     | 'subscription.created' | 'subscription.updated' | 'subscription.canceled'
     | 'invoice.paid' | 'invoice.payment_failed'
-    | 'refund.completed' | 'ignored'
+    | 'refund.completed' | 'payment.succeeded' | 'payment_method.saved' | 'ignored'
   providerCheckoutId?: string
   providerPaymentId?: string
   providerSubscriptionId?: string
@@ -33,6 +33,8 @@ export interface NormalizedPaymentEvent {
   /** Authoritative subscription state when the provider sends it (Bachs: status, current_period_end). */
   subscriptionStatus?: string
   currentPeriodEnd?: Date
+  providerMethodId?: string
+  card?: { brand?: string; last4?: string; expMonth?: number; expYear?: number }
   amountMinor?: number
   currency?: string
   raw: unknown
@@ -47,6 +49,10 @@ export interface PaymentAdapter {
   cancelRecurringAgreement?(providerSubscriptionId: string): Promise<void>
   /** Full refund of a settled payment. Asynchronous at the provider. */
   createRefund?(input: { providerPaymentId: string; reference: string; reason: string }): Promise<{ providerRefundId?: string; status: string }>
+  /** Saved-card support (off-session charges). The card itself is only ever entered on the provider's hosted page. */
+  createCustomer?(input: { email: string; name?: string }): Promise<{ providerCustomerId: string }>
+  createSetupCheckout?(input: { providerCustomerId: string; successUrl: string; cancelUrl: string; reference: string; idempotencyKey: string }): Promise<CheckoutSession>
+  chargeSavedMethod?(input: { providerCustomerId: string; providerMethodId: string; amountMinor: number; currency: string; description: string; reference: string; idempotencyKey: string }): Promise<{ providerPaymentId: string; status: 'succeeded' | 'processing' | 'failed'; failureMessage?: string }>
   /** Throws if the signature is invalid or stale. Must use the raw request body. */
   verifyWebhook(rawBody: Buffer, headers: Record<string, string | string[] | undefined>): { eventId: string; payload: unknown }
   normalizeEvent(payload: unknown): NormalizedPaymentEvent

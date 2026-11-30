@@ -172,9 +172,10 @@ export function BillingStatusCard({ api, onUpgrade, refreshKey }: { api: Billing
 }
 
 interface DomainResult { domain: string; status: 'available' | 'unavailable' | 'premium' | 'unsupported' | 'unknown'; currency: string; basePrice: string | null; seltraFee: string | null; total: string | null; renewalPrice: string | null }
-interface OwnedDomain { id: string; hostname: string; tenantId: string | null; connection: 'not_connected' | 'setting_up' | 'connected' | 'action_required'; connectionDetail: string | null; expiresAt: string | null; autoRenew: boolean; renewalPaid: boolean; canRenew: boolean; renewalPrice: string | null; currency: string | null }
+interface OwnedDomain { id: string; hostname: string; tenantId: string | null; connection: 'not_connected' | 'setting_up' | 'connected' | 'action_required'; connectionDetail: string | null; expiresAt: string | null; autoRenew: boolean; cardRenew: boolean; renewalPaid: boolean; canRenew: boolean; renewalPrice: string | null; currency: string | null }
 interface PendingOrder { id: string; domain: string; status: string; message: string }
 interface DomainList { available: boolean; canTransfer: boolean; domains: OwnedDomain[]; pendingOrders: PendingOrder[] }
+interface SavedCard { id: string; brand: string | null; last4: string | null; expMonth: number | null; expYear: number | null; isDefault: boolean }
 type StoreRef = { id: string; name?: string; slug: string }
 const emptyContact = { firstName: '', lastName: '', email: '', phone: '', address1: '', city: '', state: '', country: '', postalCode: '' }
 const CONTACT_FIELDS = [['firstName', 'First name'], ['lastName', 'Last name'], ['email', 'Email'], ['phone', 'Phone (+233...)'], ['address1', 'Address'], ['city', 'City'], ['state', 'State / region'], ['country', 'Country (2 letters)'], ['postalCode', 'Postal code']] as const
@@ -265,7 +266,11 @@ export function CustomDomainsPanel({ api, isPro, stores, activeStoreId, userEmai
   const [buying, setBuying] = useState(false)
   const [buyError, setBuyError] = useState('')
 
-  const load = useCallback(async () => { const r = await api<DomainList>('/api/v5/billing/domains'); setList(r.data) }, [api])
+  const [cards, setCards] = useState<{ available: boolean; methods: SavedCard[] } | null>(null)
+  const load = useCallback(async () => {
+    const [r, c] = await Promise.all([api<DomainList>('/api/v5/billing/domains'), api<{ available: boolean; methods: SavedCard[] }>('/api/v5/billing/payment-methods')])
+    setList(r.data); setCards(c.data)
+  }, [api])
   useEffect(() => { void load() }, [load])
   useEffect(() => { const h = () => { void load() }; window.addEventListener('seltra:domains-changed', h); return () => window.removeEventListener('seltra:domains-changed', h) }, [load])
   useEffect(() => { if (!tenantId && activeStoreId) setTenantId(activeStoreId) }, [activeStoreId, tenantId])
@@ -309,6 +314,22 @@ export function CustomDomainsPanel({ api, isPro, stores, activeStoreId, userEmai
   const disconnect = async (domain: OwnedDomain) => {
     const r = await api(`/api/v5/billing/domains/${domain.id}/connection`, { method: 'DELETE' })
     if (r.error) toast.error(r.error); else toast.success('Domain disconnected. You still own it.')
+    await load()
+  }
+
+  const saveCard = async () => {
+    const r = await api<{ checkoutUrl: string }>('/api/v5/billing/payment-methods/setup', { method: 'POST' })
+    if (r.error || !r.data?.checkoutUrl) { toast.error(r.error ?? 'We could not start saving your card.'); return }
+    window.location.assign(r.data.checkoutUrl)
+  }
+  const removeCard = async (id: string) => {
+    const r = await api(`/api/v5/billing/payment-methods/${id}`, { method: 'DELETE' })
+    if (r.error) toast.error(r.error); else toast.success('Card removed. We will not charge it again.')
+    await load()
+  }
+  const toggleCardRenew = async (domain: OwnedDomain) => {
+    const r = await api(`/api/v5/billing/domains/${domain.id}/card-renew`, { method: 'POST', body: JSON.stringify({ enabled: !domain.cardRenew }) })
+    if (r.error) toast.error(r.error); else toast.success(domain.cardRenew ? 'Card auto-renew is off.' : 'We will renew this domain with your saved card before it expires.')
     await load()
   }
 
@@ -370,12 +391,18 @@ export function CustomDomainsPanel({ api, isPro, stores, activeStoreId, userEmai
             <li key={d.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-3 text-sm">
               <div>
                 <p className="font-mono">{d.hostname}</p>
-                <p className="text-[11px] text-white/45">{CONNECTION_LABEL[d.connection]}{d.expiresAt ? ` · expires ${formatDate(d.expiresAt)}` : ''}{d.renewalPrice && d.currency ? ` · renews ${money(d.currency, d.renewalPrice)}/yr` : ''}{d.renewalPaid ? '' : ' · will not renew unless you renew'}</p>
+                <p className="text-[11px] text-white/45">{CONNECTION_LABEL[d.connection]}{d.expiresAt ? ` · expires ${formatDate(d.expiresAt)}` : ''}{d.renewalPrice && d.currency ? ` · renews ${money(d.currency, d.renewalPrice)}/yr` : ''}{d.renewalPaid ? '' : d.cardRenew ? ' · renews automatically with your saved card' : ' · will not renew unless you renew'}</p>
                 {d.connectionDetail && d.connection !== 'connected' && <p className="mt-0.5 text-[11px] text-white/55">{d.connectionDetail}</p>}
               </div>
               <div className="flex flex-wrap items-center gap-2">
               {d.canRenew && <Button className="h-8 rounded-lg bg-[#1f8f4a] px-3 text-white hover:bg-[#187a3e]" onClick={() => void renew(d)}>Renew{d.renewalPrice && d.currency ? ` · ${money(d.currency, d.renewalPrice)}` : ''}</Button>}
               {d.renewalPaid && <span className="text-[11px] text-emerald-300">Renewal paid</span>}
+              {cards?.available && d.currency && !d.renewalPaid && (
+                <label className="flex items-center gap-1.5 text-[11px] text-white/70">
+                  <input type="checkbox" checked={d.cardRenew} disabled={!d.cardRenew && !cards.methods.length} onChange={() => void toggleCardRenew(d)} className="h-3.5 w-3.5 accent-[#1f8f4a]" />
+                  Auto-renew with saved card
+                </label>
+              )}
               {d.tenantId && d.connection === 'action_required' && /already points a website/.test(d.connectionDetail ?? '') && <Button className="h-8 rounded-lg bg-amber-600 px-3 text-white hover:bg-amber-700" onClick={() => void connect(d, d.tenantId as string, true)}>Replace and connect</Button>}
               {d.tenantId ? (
                 <Button variant="outline" className="h-8 rounded-lg border-white/15 bg-transparent text-white hover:bg-white/5" onClick={() => void disconnect(d)}>Disconnect</Button>
@@ -389,6 +416,24 @@ export function CustomDomainsPanel({ api, isPro, stores, activeStoreId, userEmai
             </li>
           ))}
         </ul>
+      )}
+
+      {isPro && cards?.available && (
+        <div className="mt-4 rounded-lg border border-white/10 bg-[#101111] px-3 py-3 text-sm" aria-label="Saved card for domain renewals">
+          <p className="font-medium">Saved card for renewals</p>
+          {cards.methods.length ? (
+            <ul className="mt-2 space-y-1.5">
+              {cards.methods.map((m) => (
+                <li key={m.id} className="flex items-center justify-between gap-2">
+                  <span><span className="capitalize">{m.brand ?? 'Card'}</span> ending {m.last4 ?? '••••'}{m.expMonth && m.expYear ? <span className="text-white/45"> · expires {String(m.expMonth).padStart(2, '0')}/{m.expYear}</span> : null}</span>
+                  <Button variant="outline" className="h-8 rounded-lg border-white/15 bg-transparent text-white hover:bg-white/5" onClick={() => void removeCard(m.id)}>Remove</Button>
+                </li>
+              ))}
+            </ul>
+          ) : <p className="mt-1 text-xs text-white/55">Save a card and switch on auto-renew for a domain. We charge it about two weeks before expiry and email you if it fails.</p>}
+          <p className="mt-2 text-[11px] leading-4 text-white/40">Your card number is entered on our payment provider's secure page. Seltra never sees or stores it.</p>
+          <Button className="mt-2 h-8 rounded-lg bg-[#1f8f4a] px-3 text-white hover:bg-[#187a3e]" onClick={() => void saveCard()}>{cards.methods.length ? 'Replace card' : 'Save a card'}</Button>
+        </div>
       )}
 
       {transferOpen && <TransferDialog api={api} stores={stores} activeStoreId={activeStoreId} userEmail={userEmail} onClose={() => setTransferOpen(false)} />}

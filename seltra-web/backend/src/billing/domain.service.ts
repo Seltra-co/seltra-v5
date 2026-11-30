@@ -1,14 +1,15 @@
 import { BadRequestException, ConflictException, ForbiddenException, HttpException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common'
 import { Cron } from '@nestjs/schedule'
 import { Prisma } from '@prisma/client'
-import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { prisma } from '../db'
 import { ResendService } from '../resend/resend.service'
 import { billingAudit, logBilling } from './audit'
 import { BillingService } from './billing.service'
-import { advanceConnection, disconnectHostnames, ensureZone, resyncHostRecords } from './domain-connector'
+import { advanceConnection, disconnectHostnames, ensureZone, importExistingDns, resyncHostRecords } from './domain-connector'
 import { activeRegistrar, encodeAuthCode, normalizeFqdn, RegistrationPendingError, type RegistrantContact, type RegistrarQuote } from './domain-registrar'
 import { EntitlementService } from './entitlement.service'
+import { openSecret, sealSecret } from './secret-box'
 import { commissionMinor, decimalToMinor, minorToDecimal, priceDomain } from './money'
 
 const QUOTE_TTL_MS = 15 * 60_000
@@ -26,26 +27,9 @@ function timelineEntry(event: string, detail?: string) {
   return { at: new Date().toISOString(), event, ...(detail ? { detail } : {}) }
 }
 
-// Transfer auth codes: encrypted at rest (AES-256-GCM), never logged, deleted once submitted.
-function codeKey() {
-  const secret = process.env.DOMAIN_SECRET_KEY || process.env.ENGINE_KEY_ENCRYPTION_SECRET || process.env.JWT_SECRET
-  if (!secret) throw new ServiceUnavailableException('Domain transfers are not available right now.')
-  return createHash('sha256').update(`domain-auth-code:${secret}`).digest()
-}
-
-export function sealAuthCode(code: string) {
-  const iv = randomBytes(12)
-  const cipher = createCipheriv('aes-256-gcm', codeKey(), iv)
-  const body = Buffer.concat([cipher.update(code, 'utf8'), cipher.final()])
-  return [iv, cipher.getAuthTag(), body].map((b) => b.toString('base64')).join('.')
-}
-
-export function openAuthCode(sealed: string) {
-  const [iv, tag, body] = sealed.split('.').map((p) => Buffer.from(p, 'base64'))
-  const decipher = createDecipheriv('aes-256-gcm', codeKey(), iv)
-  decipher.setAuthTag(tag)
-  return Buffer.concat([decipher.update(body), decipher.final()]).toString('utf8')
-}
+// Transfer auth codes: encrypted at rest (AES-256-GCM, see secret-box), never logged, deleted once submitted.
+export const sealAuthCode = sealSecret
+export const openAuthCode = openSecret
 
 const TRANSFER_REASONS: Record<string, string> = {
   invalid_auth_code: 'The transfer code was not accepted. Request a new one from your current provider.',
@@ -303,10 +287,11 @@ export class DomainService {
     try {
       if (!this.registrar.transferIn || !order.authCodeEnc) throw new Error('Transfer is not available')
       // The zone must exist in our account before a transfer-in is accepted.
-      if (this.registrar.managesDns && !this.registrar.isSimulated) await ensureZone(order.domain)
+      let imported = 0
+      if (this.registrar.managesDns && !this.registrar.isSimulated) { const zone = await ensureZone(order.domain); imported = await importExistingDns(zone.id) }
       await this.registrar.transferIn({ fqdn: order.domain, authCodeBase64: encodeAuthCode(openAuthCode(order.authCodeEnc)), contact: order.contact as unknown as RegistrantContact })
       // The code has done its job: delete it.
-      await this.setStatus(orderId, 'transfer_pending', 'transfer_submitted', { authCodeEnc: null })
+      await this.setStatus(orderId, 'transfer_pending', 'transfer_submitted', { authCodeEnc: null }, imported ? `${imported} existing DNS records copied` : undefined)
     } catch (error) {
       await this.paidButFailed(orderId, order.userId, error instanceof Error ? error.message : String(error), true)
     }
@@ -385,6 +370,63 @@ export class DomainService {
     }
   }
 
+  // Card auto-renew: the merchant opted in and saved a card. We charge it ~14 days before expiry (off-session, with an
+  // idempotency key so a rerun never double-charges), then the normal paid-renewal path arms the registrar. A failed
+  // charge is retried on the next two daily runs and the merchant is emailed each time.
+  @Cron('0 8 * * *')
+  async chargeCardRenewals() {
+    if (!this.available()) return
+    const horizon = new Date(Date.now() + 14 * 86_400_000)
+    const due = await prisma.domain.findMany({
+      where: { cardRenew: true, status: 'active', renewalPaidUntil: null, renewalMinor: { not: null }, cardRenewFailures: { lt: 3 }, expiresAt: { lt: horizon, not: null } },
+      take: 50,
+    })
+    for (const d of due) await this.cardRenewOne(d.id).catch((error) => logBilling('card_renewal_error', { domainId: d.id, message: error instanceof Error ? error.message : String(error) }))
+  }
+
+  async cardRenewOne(domainId: string) {
+    const d = await prisma.domain.findUnique({ where: { id: domainId } })
+    if (!d || !d.cardRenew || !d.renewalMinor || !d.currency || !d.expiresAt || d.renewalPaidUntil) return
+    if ((await this.entitlements.resolve(d.userId)).plan !== 'pro') return
+    const registration = await this.registrar.getRegistration(d.hostname).catch(() => null)
+    if (registration && registration.status !== 'active') return
+    const order = await this.newOrder(d.userId, { kind: 'renew', domain: d.hostname, domainId: d.id, tenantId: d.tenantId ?? undefined, currency: d.currency, baseMinor: d.renewalMinor, commissionMinor: commissionMinor(d.renewalMinor, commissionBps()), renewalMinor: d.renewalMinor })
+    const result = await this.billing.chargeSavedCard({
+      userId: d.userId, purpose: 'domain_order', referenceId: order.id, amountMinor: order.totalMinor, currency: order.currency,
+      description: `Renew ${d.hostname} (1 year)`, idempotencyKey: `card-renew:${d.id}:${d.expiresAt.getUTCFullYear()}:${d.cardRenewFailures}`,
+    })
+    if (result.ok) {
+      await prisma.domainOrder.updateMany({ where: { id: order.id, status: 'quoted' }, data: { status: 'payment_pending', paymentAttemptId: result.attemptId } })
+      return
+    }
+    await prisma.domainOrder.updateMany({ where: { id: order.id, status: { in: ['quoted', 'payment_failed'] } }, data: { status: 'canceled' } })
+    if (result.reason === 'Already attempted.') return
+    const failures = d.cardRenewFailures + 1
+    await prisma.domain.update({ where: { id: d.id }, data: { cardRenewFailures: failures, ...(failures >= 3 ? { cardRenew: false } : {}) } })
+    await billingAudit({ targetId: d.userId, action: 'domain_card_renewal_failed', after: { hostname: d.hostname, failures }, reason: result.reason })
+    const user = await prisma.user.findUnique({ where: { id: d.userId }, select: { email: true } })
+    if (user) {
+      await this.resend.sendAppAuthEmail({
+        to: user.email, subject: `We could not renew ${d.hostname}`, heading: 'Your domain renewal payment failed',
+        intro: `We tried to charge your saved card to renew ${d.hostname} (expires ${d.expiresAt.toDateString()}) and it did not go through. Update your card, or renew it yourself in Settings > Domain.`,
+        ctaLabel: 'Open Settings', ctaUrl: `${(process.env.SELTRA_FRONTEND_URL || 'https://commerce.seltra.co').replace(/\/+$/, '')}/dashboard`, appName: 'Seltra',
+      }).catch(() => undefined)
+    }
+  }
+
+  async setCardRenew(userId: string, domainId: string, enabled: boolean) {
+    await this.requirePro(userId)
+    const d = await prisma.domain.findFirst({ where: { id: domainId, userId } })
+    if (!d) throw new NotFoundException('Domain not found')
+    if (enabled) {
+      const methods = await this.billing.listPaymentMethods(userId)
+      if (!methods.methods.length) throw new ConflictException('Save a card first.')
+    }
+    await prisma.domain.update({ where: { id: d.id }, data: { cardRenew: enabled, cardRenewFailures: 0 } })
+    await billingAudit({ targetId: userId, action: enabled ? 'domain_card_renew_enabled' : 'domain_card_renew_disabled', after: { hostname: d.hostname } })
+    return { ok: true, cardRenew: enabled }
+  }
+
   @Cron('0 9 * * *')
   async sendExpiryReminders() {
     const horizon = new Date(Date.now() + 61 * 86_400_000)
@@ -393,6 +435,7 @@ export class DomainService {
       const daysLeft = Math.ceil(((d.expiresAt as Date).getTime() - Date.now()) / 86_400_000)
       const stage = REMINDER_DAYS.filter((s) => daysLeft <= s).pop()
       if (stage === undefined || (d.reminderStage !== null && d.reminderStage <= stage)) continue
+      if (d.cardRenew && d.cardRenewFailures === 0) continue // the saved card will be charged; no need to nag
       const user = await prisma.user.findUnique({ where: { id: d.userId }, select: { email: true } })
       if (!user) continue
       const url = `${(process.env.SELTRA_FRONTEND_URL || 'https://commerce.seltra.co').replace(/\/+$/, '')}/dashboard`
@@ -417,7 +460,7 @@ export class DomainService {
       canTransfer: Boolean(this.registrar.transferCheck),
       domains: domains.map((d) => ({
         id: d.id, hostname: d.hostname, tenantId: d.tenantId, connection: d.connection, connectionDetail: d.connectionDetail, expiresAt: d.expiresAt,
-        autoRenew: d.autoRenew, renewalPaid: Boolean(d.renewalPaidUntil),
+        autoRenew: d.autoRenew, cardRenew: d.cardRenew, renewalPaid: Boolean(d.renewalPaidUntil),
         renewalPrice: d.renewalMinor && d.currency ? minorToDecimal(commissionMinor(d.renewalMinor, commissionBps()) + d.renewalMinor, d.currency) : null,
         canRenew: Boolean(d.renewalMinor && d.expiresAt && !d.renewalPaidUntil && d.expiresAt.getTime() - Date.now() < 90 * 86_400_000),
         currency: d.currency,

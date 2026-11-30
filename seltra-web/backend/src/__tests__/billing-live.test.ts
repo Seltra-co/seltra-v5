@@ -30,6 +30,7 @@ d('billing against the Bachs sandbox', () => {
   }
   afterAll(async () => {
     for (const id of userIds) {
+      await prisma.savedPaymentMethod.deleteMany({ where: { userId: id } })
       await prisma.paymentAttempt.deleteMany({ where: { userId: id } })
       await prisma.subscription.deleteMany({ where: { userId: id } })
       await prisma.billingPolicy.deleteMany({ where: { userId: id } })
@@ -105,6 +106,36 @@ d('billing against the Bachs sandbox', () => {
     // Email change: the policy follows the account id.
     await prisma.user.update({ where: { id: user.id }, data: { email: `renamed-${randomUUID()}@example.com` } })
     expect((await entitlements.resolve(user.id)).billingExempt).toBe(true)
+  })
+
+  it('saved card: hosted setup checkout, signed payment_method.saved webhook stores only an encrypted token, and a charge on an unknown card fails safely', async () => {
+    process.env.DOMAIN_SECRET_KEY = process.env.DOMAIN_SECRET_KEY || 'test-secret-key'
+    const user = await mkUser(`seltra-live-${randomUUID()}@mailinator.com`) // the customers API checks the mail domain accepts mail
+    const { checkoutUrl } = await billing.startCardSetup(user.id)
+    expect(checkoutUrl).toMatch(/sandbox-checkout\.bachs\.io/)
+    const attempt = await prisma.paymentAttempt.findFirstOrThrow({ where: { userId: user.id, purpose: 'card_setup' } })
+    const customerId = (attempt.metadata as { customerId: string }).customerId
+    expect(customerId).toMatch(/^cust_/)
+
+    // A webhook for a customer we never asked to save a card for attaches nothing.
+    const stranger = signed({ id: `evt_live_${randomUUID()}`, type: 'payment_method.saved', data: { payment_method_id: 'pm_stranger', customer: { customer_id: 'cust_unknown' }, card_brand: 'visa', card_last4: '4242' } })
+    await billing.handleWebhook('bachs', stranger.raw, stranger.headers)
+    expect(await prisma.savedPaymentMethod.count({ where: { userId: user.id } })).toBe(0)
+
+    const ev = signed({ id: `evt_live_${randomUUID()}`, type: 'payment_method.saved', data: { payment_method_id: 'pm_live_fake_0001', customer: { customer_id: customerId }, type: 'card', card_brand: 'visa', card_last4: '4242', card_exp_month: 12, card_exp_year: 2040 } })
+    await billing.handleWebhook('bachs', ev.raw, ev.headers)
+    const methods = await billing.listPaymentMethods(user.id)
+    expect(methods.methods).toEqual([expect.objectContaining({ brand: 'visa', last4: '4242', isDefault: true })])
+    const row = await prisma.savedPaymentMethod.findFirstOrThrow({ where: { userId: user.id } })
+    expect(row.methodEnc).not.toContain('pm_live_fake_0001') // encrypted at rest
+    expect(JSON.stringify(methods)).not.toContain('pm_live_fake_0001') // never sent to the browser
+
+    const charge = await billing.chargeSavedCard({ userId: user.id, purpose: 'domain_order', referenceId: randomUUID(), amountMinor: 1212, currency: 'USD', description: 'test', idempotencyKey: `live-charge-${randomUUID()}` })
+    expect(charge.ok).toBe(false) // pm_live_fake_0001 does not exist at the provider
+
+    await billing.removePaymentMethod(user.id, row.id)
+    expect((await billing.listPaymentMethods(user.id)).methods).toHaveLength(0)
+    expect((await billing.chargeSavedCard({ userId: user.id, purpose: 'domain_order', referenceId: randomUUID(), amountMinor: 1212, currency: 'USD', description: 'x', idempotencyKey: `live-charge-${randomUUID()}` })).reason).toBe('No saved card.')
   })
 
   it('domains: real Cloudflare quote, 1% fee, Pro gate, sandbox payment, then a simulated registration exactly once', async () => {

@@ -43,6 +43,29 @@ export async function ensureZone(domain: string): Promise<Zone> {
   return (await cf<Zone>('POST', '/zones', { account: { id: accountId() }, name: domain, type: 'full' })).result
 }
 
+/**
+ * Transfer-in: copies the DNS records the domain has at its current provider into our zone, using Cloudflare's own
+ * zone scan, so mail and other services keep working after the nameservers change. Best effort: a failure here must
+ * never block the transfer. Returns how many records were imported. Web records (apex / www A, AAAA, CNAME) are
+ * imported like any other; connecting the domain later asks the merchant before replacing one.
+ */
+export async function importExistingDns(zoneId: string): Promise<number> {
+  try {
+    await cf('POST', `/zones/${zoneId}/dns_records/scan/trigger`, {})
+    let found: Array<{ id: string }> = []
+    for (let i = 0; i < 6; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 3000))
+      found = (await cf<Array<{ id: string }>>('GET', `/zones/${zoneId}/dns_records/scan/review`)).result ?? []
+      if (found.length) break
+    }
+    if (!found.length) return 0
+    await cf('POST', `/zones/${zoneId}/dns_records/scan/review`, { accepts: found.map((r) => ({ id: r.id })), rejects: [] })
+    return found.length
+  } catch {
+    return 0
+  }
+}
+
 async function webRecords(zoneId: string, names: string[]) {
   const out: DnsRecord[] = []
   for (const name of names) {
@@ -152,10 +175,10 @@ export async function advanceConnection(domainId: string, opts: { confirmReplace
 }
 
 /** Keeps hosts/<hostname>.json pointing at the tenant's current slug (the slug can change on rename). */
-export async function resyncHostRecords() {
+export async function resyncHostRecords(tenantId?: string) {
   const store = routesStore()
   if (!store) return
-  const domains = await prisma.domain.findMany({ where: { connection: 'connected', tenantId: { not: null } }, select: { hostname: true, tenantId: true } })
+  const domains = await prisma.domain.findMany({ where: { connection: 'connected', tenantId: tenantId ?? { not: null } }, select: { hostname: true, tenantId: true } })
   for (const d of domains) {
     const tenant = await prisma.tenant.findUnique({ where: { id: d.tenantId as string }, select: { id: true, slug: true } })
     if (tenant) await writeHostRecords(store, apexOf(d.hostname), tenant.slug, tenant.id).catch(() => undefined)

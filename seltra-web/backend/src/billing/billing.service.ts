@@ -7,6 +7,7 @@ import { EntitlementService } from './entitlement.service'
 import { minorToDecimal } from './money'
 import { BachsAdapter } from './bachs.adapter'
 import { PaymentAdapterRegistry, type NormalizedPaymentEvent } from './payment-adapter'
+import { fingerprint, openSecret, sealSecret } from './secret-box'
 import { type BillingPeriod, getPlan, getPlans, periodEnd, priceFor } from './plans'
 
 export type FulfillmentHandler = (attempt: { id: string; userId: string; referenceId: string | null; paidAt: Date }) => Promise<void>
@@ -229,15 +230,19 @@ export class BillingService {
 
   async applyEvent(event: NormalizedPaymentEvent) {
     switch (event.type) {
-      case 'checkout.paid': {
-        const attempt = event.providerCheckoutId ? await prisma.paymentAttempt.findFirst({ where: { provider: event.provider, providerCheckoutId: event.providerCheckoutId } }) : null
+      case 'checkout.paid':
+      case 'payment.succeeded': {
+        const attempt = await this.attemptFor(event, event.type === 'payment.succeeded')
         if (!attempt) return
         await this.markPaid(attempt.id, event)
         return
       }
+      case 'payment_method.saved':
+        await this.onMethodSaved(event)
+        return
       case 'checkout.expired':
       case 'payment.failed': {
-        const attempt = event.providerCheckoutId ? await prisma.paymentAttempt.findFirst({ where: { provider: event.provider, providerCheckoutId: event.providerCheckoutId } }) : null
+        const attempt = await this.attemptFor(event, event.type === 'payment.failed')
         if (attempt) await this.markFailed(attempt.id, event.type === 'checkout.expired' ? 'expired' : 'failed', event.type)
         return
       }
@@ -290,6 +295,116 @@ export class BillingService {
       }
       default:
         return
+    }
+  }
+
+  private async attemptFor(event: NormalizedPaymentEvent, allowByPaymentId: boolean) {
+    if (event.providerCheckoutId) return prisma.paymentAttempt.findFirst({ where: { provider: event.provider, providerCheckoutId: event.providerCheckoutId } })
+    if (allowByPaymentId && event.providerPaymentId) return prisma.paymentAttempt.findFirst({ where: { provider: event.provider, providerPaymentId: event.providerPaymentId } })
+    return null
+  }
+
+  // ── Saved cards (for domain auto-renew) ───────────────────────────────────────────────────────────
+  // Card numbers are typed on the provider's hosted page only. We keep the provider's opaque method id, encrypted,
+  // plus display details (brand, last 4, expiry). Removing a card stops us charging it; the provider has no delete API.
+
+  async listPaymentMethods(userId: string) {
+    const rows = await prisma.savedPaymentMethod.findMany({ where: { userId, revokedAt: null }, orderBy: { createdAt: 'desc' } })
+    return {
+      available: Boolean(this.registry.active().chargeSavedMethod) && this.providerReady(),
+      methods: rows.map((m) => ({ id: m.id, brand: m.brand, last4: m.last4, expMonth: m.expMonth, expYear: m.expYear, isDefault: m.isDefault })),
+    }
+  }
+
+  async startCardSetup(userId: string) {
+    const adapter = this.registry.active()
+    if (!this.providerReady() || !adapter.createSetupCheckout || !adapter.createCustomer) throw new ServiceUnavailableException('Saving a card is not available yet.')
+    const user = await prisma.user.findUnique({ where: { id: userId }, select: { email: true, name: true } })
+    if (!user) throw new BadRequestException('Account not found')
+    const known = (await prisma.savedPaymentMethod.findFirst({ where: { userId, provider: adapter.name }, select: { providerCustomerId: true } }))
+      ?? (await prisma.subscription.findFirst({ where: { userId, provider: adapter.name, providerCustomerId: { not: null } }, select: { providerCustomerId: true } }))
+    const customerId = known?.providerCustomerId ?? (await adapter.createCustomer({ email: user.email, name: user.name ?? undefined })).providerCustomerId
+    const attempt = await prisma.paymentAttempt.create({
+      data: { userId, purpose: 'card_setup', referenceId: userId, provider: adapter.name, amountMinor: 0, currency: 'USD', idempotencyKey: `card_setup:${randomUUID()}`, metadata: { customerId } },
+    })
+    try {
+      const session = await adapter.createSetupCheckout({
+        providerCustomerId: customerId, reference: attempt.id, idempotencyKey: attempt.id,
+        successUrl: `${frontendUrl()}/dashboard?card=saved&attempt=${attempt.id}`, cancelUrl: `${frontendUrl()}/dashboard?card=canceled&attempt=${attempt.id}`,
+      })
+      await prisma.paymentAttempt.update({ where: { id: attempt.id }, data: { providerCheckoutId: session.providerCheckoutId, checkoutUrl: session.checkoutUrl, expiresAt: session.expiresAt } })
+      return { checkoutUrl: session.checkoutUrl }
+    } catch (error) {
+      await prisma.paymentAttempt.update({ where: { id: attempt.id }, data: { status: 'failed' } })
+      logBilling('card_setup_failed', { attemptId: attempt.id, message: error instanceof Error ? error.message : String(error) })
+      throw new ServiceUnavailableException('We could not start saving your card. Nothing was charged.')
+    }
+  }
+
+  private async onMethodSaved(event: NormalizedPaymentEvent) {
+    if (!event.providerCustomerId || !event.providerMethodId) return
+    // Only a card we asked to be saved, for a customer we created, is attached to an account.
+    const attempts = await prisma.paymentAttempt.findMany({ where: { provider: event.provider, purpose: 'card_setup' }, orderBy: { createdAt: 'desc' }, take: 50 })
+    const attempt = attempts.find((a) => (a.metadata as { customerId?: string } | null)?.customerId === event.providerCustomerId)
+    if (!attempt) return
+    const fp = fingerprint(`${event.provider}:${event.providerMethodId}`)
+    if (await prisma.savedPaymentMethod.findUnique({ where: { fingerprint: fp } })) return
+    await prisma.savedPaymentMethod.updateMany({ where: { userId: attempt.userId, revokedAt: null }, data: { isDefault: false } })
+    await prisma.savedPaymentMethod.create({
+      data: {
+        userId: attempt.userId, provider: event.provider, providerCustomerId: event.providerCustomerId, methodEnc: sealSecret(event.providerMethodId), fingerprint: fp,
+        brand: event.card?.brand ?? null, last4: event.card?.last4 ?? null, expMonth: event.card?.expMonth ?? null, expYear: event.card?.expYear ?? null, isDefault: true,
+      },
+    })
+    await prisma.paymentAttempt.update({ where: { id: attempt.id }, data: { status: 'succeeded', paidAt: new Date() } })
+    await billingAudit({ targetId: attempt.userId, action: 'payment_method_saved', after: { last4: event.card?.last4 ?? null } })
+  }
+
+  async removePaymentMethod(userId: string, methodId: string) {
+    const method = await prisma.savedPaymentMethod.findFirst({ where: { id: methodId, userId, revokedAt: null } })
+    if (!method) throw new BadRequestException('Card not found')
+    await prisma.savedPaymentMethod.update({ where: { id: method.id }, data: { revokedAt: new Date(), isDefault: false, methodEnc: '' } })
+    // No card left to charge: switch card renewal off everywhere for this account.
+    const left = await prisma.savedPaymentMethod.count({ where: { userId, revokedAt: null } })
+    if (!left) await prisma.domain.updateMany({ where: { userId, cardRenew: true }, data: { cardRenew: false } })
+    await billingAudit({ targetId: userId, action: 'payment_method_removed', after: { last4: method.last4 } })
+    return { ok: true }
+  }
+
+  /**
+   * Charges the default saved card with no customer present. One attempt per idempotency key, so a retry (cron rerun,
+   * timeout) never charges twice. Settlement normally arrives by webhook; a synchronous result is applied immediately.
+   */
+  async chargeSavedCard(input: { userId: string; purpose: string; referenceId: string; amountMinor: number; currency: string; description: string; idempotencyKey: string }): Promise<{ ok: boolean; attemptId?: string; reason?: string }> {
+    const adapter = this.registry.active()
+    if (!this.providerReady() || !adapter.chargeSavedMethod) return { ok: false, reason: 'Saved-card charging is not available.' }
+    const method = await prisma.savedPaymentMethod.findFirst({ where: { userId: input.userId, revokedAt: null, provider: adapter.name }, orderBy: [{ isDefault: 'desc' }, { createdAt: 'desc' }] })
+    if (!method) return { ok: false, reason: 'No saved card.' }
+    if (method.expYear && method.expMonth && new Date(Date.UTC(method.expYear, method.expMonth, 1)) < new Date()) return { ok: false, reason: 'The saved card has expired.' }
+    let attempt
+    try {
+      attempt = await prisma.paymentAttempt.create({ data: { userId: input.userId, purpose: input.purpose, referenceId: input.referenceId, provider: adapter.name, amountMinor: input.amountMinor, currency: input.currency, idempotencyKey: input.idempotencyKey, metadata: { savedCard: true } } })
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') return { ok: false, reason: 'Already attempted.' }
+      throw error
+    }
+    try {
+      const result = await adapter.chargeSavedMethod({
+        providerCustomerId: method.providerCustomerId, providerMethodId: openSecret(method.methodEnc), amountMinor: input.amountMinor, currency: input.currency,
+        description: input.description, reference: attempt.id, idempotencyKey: attempt.id,
+      })
+      await prisma.paymentAttempt.update({ where: { id: attempt.id }, data: { providerPaymentId: result.providerPaymentId } })
+      if (result.status === 'succeeded') await this.markPaid(attempt.id, { providerPaymentId: result.providerPaymentId })
+      else if (result.status === 'failed') {
+        await this.markFailed(attempt.id, 'failed', result.failureMessage ?? 'card declined')
+        return { ok: false, attemptId: attempt.id, reason: result.failureMessage ?? 'The card was declined.' }
+      }
+      logBilling('saved_card_charge', { attemptId: attempt.id, status: result.status })
+      return { ok: true, attemptId: attempt.id }
+    } catch (error) {
+      // Outcome unknown (timeout): leave the attempt open. The webhook settles it.
+      logBilling('saved_card_charge_error', { attemptId: attempt.id, message: error instanceof Error ? error.message : String(error) })
+      return { ok: false, attemptId: attempt.id, reason: 'The charge could not be completed.' }
     }
   }
 

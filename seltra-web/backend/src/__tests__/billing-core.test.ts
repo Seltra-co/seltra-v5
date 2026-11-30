@@ -71,3 +71,15 @@ describe('Bachs checkout.completed without payment', () => {
     expect(a.normalizeEvent({ id: 'e', type: 'checkout.completed', data: { checkout_id: 'c', payment_status: 'no_payment_required' } }).type).toBe('ignored')
   })
 })
+
+describe('Bachs saved-card events', () => {
+  const a = new BachsAdapter()
+  it('normalizes payment_method.saved without exposing more than the card summary', () => {
+    const e = a.normalizeEvent({ id: 'e1', type: 'payment_method.saved', data: { payment_method_id: 'pm_1', customer: { customer_id: 'cust_1' }, card_brand: 'visa', card_last4: '4242', card_exp_month: 12, card_exp_year: 2030 } })
+    expect(e).toMatchObject({ type: 'payment_method.saved', providerMethodId: 'pm_1', providerCustomerId: 'cust_1', card: { brand: 'visa', last4: '4242', expMonth: 12, expYear: 2030 } })
+  })
+  it('settles an off-session charge by charge id and ignores checkout-bound collections', () => {
+    expect(a.normalizeEvent({ id: 'e2', type: 'collection.succeeded', data: { charge_id: 'ch_1', amount: '12.12', currency: 'USD' } })).toMatchObject({ type: 'payment.succeeded', providerPaymentId: 'ch_1', amountMinor: undefined })
+    expect(a.normalizeEvent({ id: 'e3', type: 'collection.succeeded', data: { charge_id: 'ch_1', checkout_id: 'chk_1' } }).type).toBe('ignored')
+  })
+})

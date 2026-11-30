@@ -73,8 +73,8 @@ enum PublishPublicationStatus {
 }
 
 model User {
-  id           String  @id @default(uuid())
-  email        String  @unique
+  id           String    @id @default(uuid())
+  email        String    @unique
   passwordHash String
   name         String?
   deletedAt    DateTime?
@@ -111,11 +111,11 @@ model RefreshToken {
 }
 
 model CoreWsTicket {
-  jti       String   @id
+  jti       String    @id
   tenantId  String
   expiresAt DateTime
   usedAt    DateTime?
-  createdAt DateTime @default(now())
+  createdAt DateTime  @default(now())
 
   @@index([expiresAt])
   @@map("core_ws_tickets")
@@ -281,14 +281,14 @@ model WorkspacePersistenceOperation {
 }
 
 model WorkspaceCleanup {
-  id             String   @id @default(cuid())
-  projectId      String
-  workspaceKey   String   @unique
-  attempts       Int      @default(0)
-  nextAttemptAt  DateTime @default(now())
-  lastErrorCode  String?
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  id            String   @id @default(cuid())
+  projectId     String
+  workspaceKey  String   @unique
+  attempts      Int      @default(0)
+  nextAttemptAt DateTime @default(now())
+  lastErrorCode String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
 
   @@index([nextAttemptAt])
 }
@@ -480,34 +480,34 @@ model Category {
 }
 
 model Product {
-  id          String           @id @default(uuid())
-  tenantId    String
-  name        String
-  description String?
-  price       Decimal          @db.Decimal(10, 2)
-  currency    String           @default("GHS")
-  category    String?
-  sku         String?
-  tags        Json?
-  status      String           @default("active")
-  createdAt   DateTime         @default(now())
-  updatedAt   DateTime         @updatedAt
+  id             String           @id @default(uuid())
+  tenantId       String
+  name           String
+  description    String?
+  price          Decimal          @db.Decimal(10, 2)
+  currency       String           @default("GHS")
+  category       String?
+  sku            String?
+  tags           Json?
+  status         String           @default("active")
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
   // Canonical catalog fields (additive; v4 rows keep working with nulls/defaults).
-  slug             String?
-  compareAtPrice   Decimal?         @db.Decimal(10, 2)
-  quantity         Int?
-  trackInventory   Boolean          @default(false)
-  weightGrams      Int?
-  seoTitle         String?
-  seoDescription   String?
+  slug           String?
+  compareAtPrice Decimal?         @db.Decimal(10, 2)
+  quantity       Int?
+  trackInventory Boolean          @default(false)
+  weightGrams    Int?
+  seoTitle       String?
+  seoDescription String?
   // ai_generated | merchant | imported | synced
-  source           String           @default("merchant")
+  source         String           @default("merchant")
   // Fields the merchant edited by hand; AI regeneration must never overwrite these.
-  manualFields     Json?
-  version          Int              @default(1)
-  tenant      Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  images      ProductImage[]
-  variants    ProductVariant[]
+  manualFields   Json?
+  version        Int              @default(1)
+  tenant         Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  images         ProductImage[]
+  variants       ProductVariant[]
 
   @@unique([tenantId, slug])
   @@index([tenantId, status])
@@ -524,7 +524,7 @@ model ProductImage {
 }
 
 model ProductVariant {
-  id        String  @id @default(uuid())
+  id        String   @id @default(uuid())
   productId String
   name      String
   value     String
@@ -1228,30 +1228,52 @@ model DomainOrder {
 }
 
 model Domain {
-  id               String    @id @default(uuid())
-  userId           String
-  tenantId         String?
-  hostname         String    @unique
-  status           String    @default("active") // active | expired | transferring
-  connection       String    @default("not_connected") // not_connected | setting_up | connected | action_required
-  connectionDetail String?
-  registrar        String
-  registrarRef     String?
-  orderId          String?
-  expiresAt        DateTime?
-  autoRenew        Boolean   @default(false)
-  renewalMinor     Int?
-  currency         String?
-  zoneId           String?
-  hostBindings     Json?
-  connectAttempts  Int       @default(0)
-  connectedAt      DateTime?
-  reminderStage    Int?
-  renewalPaidUntil DateTime?
-  createdAt        DateTime  @default(now())
-  updatedAt        DateTime  @updatedAt
+  id                String    @id @default(uuid())
+  userId            String
+  tenantId          String?
+  hostname          String    @unique
+  status            String    @default("active") // active | expired | transferring
+  connection        String    @default("not_connected") // not_connected | setting_up | connected | action_required
+  connectionDetail  String?
+  registrar         String
+  registrarRef      String?
+  orderId           String?
+  expiresAt         DateTime?
+  autoRenew         Boolean   @default(false)
+  renewalMinor      Int?
+  currency          String?
+  zoneId            String?
+  hostBindings      Json?
+  connectAttempts   Int       @default(0)
+  connectedAt       DateTime?
+  reminderStage     Int?
+  renewalPaidUntil  DateTime?
+  cardRenew         Boolean   @default(false) // charge the saved card shortly before expiry
+  cardRenewFailures Int       @default(0)
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
 
   @@index([userId])
   @@index([tenantId])
   @@index([connection])
+}
+
+// A card the merchant saved with the payment provider for off-session charges (domain renewals). We never see or
+// store card numbers: only the provider's opaque method id (encrypted), a keyed fingerprint, and display details.
+model SavedPaymentMethod {
+  id                 String    @id @default(uuid())
+  userId             String
+  provider           String
+  providerCustomerId String
+  methodEnc          String
+  fingerprint        String    @unique
+  brand              String?
+  last4              String?
+  expMonth           Int?
+  expYear            Int?
+  isDefault          Boolean   @default(true)
+  revokedAt          DateTime?
+  createdAt          DateTime  @default(now())
+
+  @@index([userId, revokedAt])
 }

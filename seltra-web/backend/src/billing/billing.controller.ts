@@ -38,6 +38,10 @@ class ConnectDto {
   @IsOptional() @IsBoolean() confirmReplace?: boolean
 }
 
+class CardRenewDto {
+  @IsBoolean() enabled!: boolean
+}
+
 class TransferQuoteDto {
   @IsString() @MaxLength(253) domain!: string
   @IsString() @Length(1, 200) authCode!: string
@@ -126,6 +130,28 @@ export class BillingController {
   @HttpCode(200)
   async renew(@Headers('authorization') auth: string | undefined, @Param('id') id: string) {
     return this.domains.createRenewalOrder(await this.uid(auth), id)
+  }
+
+  @Get('payment-methods')
+  async paymentMethods(@Headers('authorization') auth?: string) {
+    return this.billing.listPaymentMethods(await this.uid(auth))
+  }
+
+  @Post('payment-methods/setup')
+  @HttpCode(200)
+  async setupCard(@Headers('authorization') auth?: string) {
+    return this.billing.startCardSetup(await this.uid(auth))
+  }
+
+  @Delete('payment-methods/:id')
+  async removeCard(@Headers('authorization') auth: string | undefined, @Param('id') id: string) {
+    return this.billing.removePaymentMethod(await this.uid(auth), id)
+  }
+
+  @Post('domains/:id/card-renew')
+  @HttpCode(200)
+  async cardRenew(@Headers('authorization') auth: string | undefined, @Param('id') id: string, @Body() body: CardRenewDto) {
+    return this.domains.setCardRenew(await this.uid(auth), id, body.enabled)
   }
 
   @Delete('domains/:id/connection')

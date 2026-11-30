@@ -74,6 +74,39 @@ export class BachsAdapter implements PaymentAdapter {
     return { state, ...ids }
   }
 
+  async createCustomer(input: { email: string; name?: string }) {
+    const result = await this.request<{ customer_id?: string; id?: string }>('POST', '/v1/customers', { email: input.email, ...(input.name ? { name: input.name } : {}) })
+    const id = result.customer_id ?? result.id
+    if (!id) throw new Error('Bachs returned no customer id')
+    return { providerCustomerId: id }
+  }
+
+  /** Saves a card without charging (USD card). The card number is typed on Bachs' hosted page, never on ours. */
+  async createSetupCheckout(input: { providerCustomerId: string; successUrl: string; cancelUrl: string; reference: string; idempotencyKey: string }): Promise<CheckoutSession> {
+    const result = await this.request<{ checkout_id?: string; checkout_url?: string; expires_at?: string }>('POST', '/v1/checkout-sessions', {
+      customer: { customer_id: input.providerCustomerId }, save_payment_method: true, payment_method_types: ['USD_CARD'],
+      success_url: input.successUrl, cancel_url: input.cancelUrl, reference: input.reference, expires_in_minutes: 60,
+    }, input.idempotencyKey)
+    if (!result.checkout_id || !result.checkout_url) throw new Error('Bachs returned an incomplete checkout session')
+    return { providerCheckoutId: result.checkout_id, checkoutUrl: result.checkout_url, expiresAt: result.expires_at ? new Date(result.expires_at) : undefined }
+  }
+
+  /** Merchant-initiated charge on a saved card. The Idempotency-Key makes a retry safe (never a double charge). */
+  async chargeSavedMethod(input: { providerCustomerId: string; providerMethodId: string; amountMinor: number; currency: string; description: string; reference: string; idempotencyKey: string }) {
+    const result = await this.request<{ payment_id?: string; status?: string; failure_message?: string }>('POST', '/v1/charges', {
+      customer: input.providerCustomerId, payment_method: input.providerMethodId,
+      amount: minorToDecimal(input.amountMinor, input.currency), currency: input.currency,
+      description: input.description.slice(0, 255), reference: input.reference.slice(0, 128),
+    }, input.idempotencyKey)
+    if (!result.payment_id) throw new Error('Bachs returned no payment id')
+    const status = String(result.status ?? '').toLowerCase()
+    return {
+      providerPaymentId: result.payment_id,
+      status: (status === 'succeeded' ? 'succeeded' : ['failed', 'expired', 'cancelled'].includes(status) ? 'failed' : 'processing') as 'succeeded' | 'processing' | 'failed',
+      failureMessage: result.failure_message ? String(result.failure_message).slice(0, 200) : undefined,
+    }
+  }
+
   async createRefund(input: { providerPaymentId: string; reference: string; reason: string }) {
     const result = await this.request<{ refund_id?: string; status?: string }>('POST', '/v1/refunds', { charge_id: input.providerPaymentId, reference: input.reference, reason: input.reason.slice(0, 200) }, input.reference)
     return { providerRefundId: result.refund_id, status: result.status ?? 'processing' }
@@ -131,6 +164,7 @@ export class BachsAdapter implements PaymentAdapter {
     // Subscription events carry the subscription itself (id / subscription_id, customer {customer_id}).
     const isSubscriptionEvent = event.type.startsWith('customer.subscription')
     const periodEndRaw = str(data.current_period_end)
+    const num = (v: unknown) => (typeof v === 'number' ? v : typeof v === 'string' && /^\d+$/.test(v) ? Number(v) : undefined)
     const base = {
       provider: this.name,
       eventId: event.id,
@@ -140,6 +174,8 @@ export class BachsAdapter implements PaymentAdapter {
       providerCustomerId: str(obj(data.customer).customer_id) ?? str(data.customer_id),
       subscriptionStatus: isSubscriptionEvent ? str(data.status) : undefined,
       currentPeriodEnd: periodEndRaw && !Number.isNaN(Date.parse(periodEndRaw)) ? new Date(periodEndRaw) : undefined,
+      providerMethodId: str(data.payment_method_id),
+      card: event.type === 'payment_method.saved' ? { brand: str(data.card_brand), last4: str(data.card_last4), expMonth: num(data.card_exp_month), expYear: num(data.card_exp_year) } : undefined,
       amountMinor,
       currency,
       raw: payload,
@@ -155,6 +191,10 @@ export class BachsAdapter implements PaymentAdapter {
       'refund.paid': 'refund.completed',
     }
     // A completed checkout only counts as money received when Bachs says payment_status is "paid".
+    if (event.type === 'payment_method.saved') return { ...base, type: 'payment_method.saved' }
+    // An off-session charge settles by its own event. The amount is not compared: the attempt is bound by charge id,
+    // which only our authenticated API call could have created, and the figure may include a passed-on fee.
+    if (event.type === 'collection.succeeded') return { ...base, amountMinor: undefined, type: base.providerCheckoutId ? 'ignored' : 'payment.succeeded' }
     if (event.type === 'checkout.completed') return { ...base, type: data.payment_status === 'paid' ? 'checkout.paid' : 'ignored' }
     return { ...base, type: map[event.type] ?? 'ignored' }
   }
