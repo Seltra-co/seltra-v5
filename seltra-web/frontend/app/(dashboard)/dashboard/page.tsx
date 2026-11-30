@@ -1580,10 +1580,18 @@ export default function DashboardPage() {
         return generated.publicAssetPath
       }
       const generateStockImage = async (slot: { slot: string; prompt: string }) => {
-        const response = await apiFetch<{ base64: string; mimeType: 'image/jpeg' | 'image/png' | 'image/webp'; provider: 'pexels' | 'pixabay' | 'unsplash'; attribution: string }>(
+        // A dropped connection (dev proxy reset, backend restart) or a 5xx/429 is transient: retry twice before giving up.
+        let response = await apiFetch<{ base64: string; mimeType: 'image/jpeg' | 'image/png' | 'image/webp'; provider: 'pexels' | 'pixabay' | 'unsplash'; attribution: string }>(
           `/api/v5/builder/apps/${appId}/assets/${encodeURIComponent(slot.slot)}/stock`,
           { method: 'POST', body: JSON.stringify({ tenantId: activeStore?.id ?? '', prompt: slot.prompt }) },
         )
+        for (let attempt = 1; attempt <= 2 && response.error && (!response.status || response.status >= 500 || response.status === 429); attempt += 1) {
+          await new Promise((resolve) => window.setTimeout(resolve, 800 * attempt))
+          response = await apiFetch<typeof response.data & object>(
+            `/api/v5/builder/apps/${appId}/assets/${encodeURIComponent(slot.slot)}/stock`,
+            { method: 'POST', body: JSON.stringify({ tenantId: activeStore?.id ?? '', prompt: slot.prompt }) },
+          ) as typeof response
+        }
         if (response.error || !response.data) throw new Error(response.error || 'Stock image sourcing returned no image.')
         const saved = await client.invoke<{ publicAssetPath: string }>('image-generation:save-blueprint-image', [{
           targetAppId: appId, assetSlot: slot.slot, prompt: slot.prompt,
