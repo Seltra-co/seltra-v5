@@ -6739,7 +6739,7 @@ function SidebarDesktop({
   const isPro = user?.plan === 'premium'
   // Account, Billing and Domains live inside Settings; Get Help keeps its own page.
   const profileItems = [
-    { id: 'account', label: 'Settings', icon: Settings },
+    { id: 'settings', label: 'Settings', icon: Settings },
     { id: 'help', label: 'Get Help', icon: HelpCircle },
   ]
 
@@ -6877,14 +6877,14 @@ function SidebarDesktop({
       )}
       {open && (
         <div className="flex-shrink-0 px-2.5 pb-2.5">
-          <CommunityCard onOpen={() => setCommunityOpen(true)} title={tx('Join the community')} subtitle={tx('The whatsapp community')} />
+          <CommunityCard onOpen={() => setCommunityOpen(true)} title={tx('Join the community')} subtitle={tx('The merchant community')} />
         </div>
       )}
       <CommunityModal open={communityOpen} onClose={() => setCommunityOpen(false)} />
       {profileOpen && user && (
         <>
           <div className="fixed inset-0 z-40" onMouseDown={() => setProfileOpen(false)} aria-hidden="true" />
-          <div className={cn('profile-pop fixed bottom-[64px] z-50 w-[232px] overflow-hidden rounded-2xl border border-white/10 bg-[#262826] p-2 shadow-[0_24px_60px_rgba(0,0,0,0.55)]', open ? 'left-2' : 'left-[76px]')}>
+          <div className={cn('profile-pop fixed bottom-[64px] z-50 w-[200px] overflow-hidden rounded-2xl border border-white/10 bg-[#262826] p-1.5 shadow-[0_24px_60px_rgba(0,0,0,0.55)]', open ? 'left-2' : 'left-[76px]')}>
             <div className="px-2.5 pb-2.5 pt-2">
               <div className="truncate text-sm font-medium text-white">{user.name || 'Merchant'}</div>
               <div className="truncate text-[11px] text-white/45">{user.email}</div>

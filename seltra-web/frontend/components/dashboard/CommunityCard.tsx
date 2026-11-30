@@ -9,17 +9,12 @@ import { cn } from '@/lib/utils'
 /** Invite link of the Seltra WhatsApp community. Set NEXT_PUBLIC_WHATSAPP_COMMUNITY_URL in the frontend env. */
 export const COMMUNITY_URL = process.env.NEXT_PUBLIC_WHATSAPP_COMMUNITY_URL?.trim() ?? ''
 
-const AVATARS = [
-  { imageUrl: 'https://avatars.githubusercontent.com/u/16860528', profileUrl: 'https://github.com/dillionverma' },
-  { imageUrl: 'https://avatars.githubusercontent.com/u/20110627', profileUrl: 'https://github.com/tomonarifeehan' },
-  { imageUrl: 'https://avatars.githubusercontent.com/u/106103625', profileUrl: 'https://github.com/BankkRoll' },
-  { imageUrl: 'https://avatars.githubusercontent.com/u/59228569', profileUrl: 'https://github.com/safethecode' },
-  { imageUrl: 'https://avatars.githubusercontent.com/u/59442788', profileUrl: 'https://github.com/sanjay-mali' },
-  { imageUrl: 'https://avatars.githubusercontent.com/u/89768406', profileUrl: 'https://github.com/itsarghyadas' },
-]
+// AI-generated portraits (no real people), so there is no profile to link to.
+const AVATARS = [1, 2, 3, 4, 5].map((n) => ({ imageUrl: `/seltra/community-${n}.webp`, profileUrl: '' }))
 
 /** Overlapping avatar stack (same API shape as Magic UI's AvatarCircles) with a "+N" bubble. */
-export function AvatarCircles({ numPeople = 99, avatarUrls = AVATARS, size = 28, faces = 3, linked = true, className }: {
+export function AvatarCircles({ numPeople = 99, avatarUrls = AVATARS, size = 28, faces = 3, overlap = '-space-x-2', linked = false, className }: {
+  overlap?: string
   numPeople?: number
   faces?: number
   avatarUrls?: Array<{ imageUrl: string; profileUrl: string }>
@@ -29,7 +24,7 @@ export function AvatarCircles({ numPeople = 99, avatarUrls = AVATARS, size = 28,
 }) {
   const shown = avatarUrls.slice(0, faces)
   return (
-    <div className={cn('flex -space-x-2 rtl:space-x-reverse', className)}>
+    <div className={cn('flex rtl:space-x-reverse', overlap, className)}>
       {shown.map((avatar, index) => {
         const image = (
           // eslint-disable-next-line @next/next/no-img-element
@@ -39,7 +34,6 @@ export function AvatarCircles({ numPeople = 99, avatarUrls = AVATARS, size = 28,
             width={size}
             height={size}
             loading="lazy"
-            referrerPolicy="no-referrer"
             style={{ width: size, height: size, transitionDelay: `${index * 40}ms` }}
             className="community-avatar rounded-full border-2 border-[#1d1f1d] bg-[#2a2c2a] object-cover"
           />
@@ -61,19 +55,19 @@ export function AvatarCircles({ numPeople = 99, avatarUrls = AVATARS, size = 28,
 }
 
 /** Sidebar card. Lifts, glows and fans its avatars out on hover; opens the QR modal. */
-export function CommunityCard({ onOpen, title = 'Join the community', subtitle = 'The whatsapp community' }: { onOpen: () => void; title?: string; subtitle?: string }) {
+export function CommunityCard({ onOpen, title = 'Join the community', subtitle = 'The merchant community' }: { onOpen: () => void; title?: string; subtitle?: string }) {
   return (
     <button
       type="button"
       onClick={onOpen}
       aria-haspopup="dialog"
-      className="community-card group relative flex min-h-14 w-full items-center justify-between gap-3 overflow-hidden rounded-xl px-3 py-2 text-left"
+      className="community-card group relative flex min-h-14 w-full items-center justify-between gap-2 overflow-hidden rounded-xl py-2 pl-2.5 pr-2 text-left"
     >
       <span className="relative z-10 flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-[13px] font-medium leading-5 text-white">{title}</span>
-        <span className="truncate text-[11px] leading-4 text-white/45 transition-colors duration-300 group-hover:text-white/65">{subtitle}</span>
+        <span className="whitespace-nowrap text-[12.5px] font-medium leading-5 text-white">{title}</span>
+        <span className="whitespace-nowrap text-[10.5px] leading-4 text-white/45 transition-colors duration-300 group-hover:text-white/65">{subtitle}</span>
       </span>
-      <AvatarCircles size={22} faces={2} numPeople={99} linked={false} className="relative z-10 shrink-0" />
+      <AvatarCircles size={20} faces={2} numPeople={99} overlap="-space-x-2.5" linked={false} className="relative z-10 shrink-0" />
     </button>
   )
 }
