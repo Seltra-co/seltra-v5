@@ -7622,6 +7622,7 @@ function EmptyState({
                   </span>
                 </button>
               )}
+              {!showUpgrade && <ProPlanBadge />}
             </div>
             <div className="flex justify-end">
               <NotificationBell activeStore={activeStore} tone="wash" runActive={runActive} />
@@ -7649,6 +7650,7 @@ function EmptyState({
                 </span>
               </button>
             )}
+            {!showUpgrade && <ProPlanBadge className="mb-6 lg:hidden" />}
             <div className="flex max-w-full flex-col items-center justify-center gap-3 text-center lg:flex-row">
               <img src="/assets/brand/mark.png" alt="" className="h-9 w-9 flex-none object-contain lg:h-8 lg:w-8" />
               <h1 className="dashboard-greeting flex min-w-0 items-center justify-center text-balance text-center text-[1.65rem] font-semibold leading-tight tracking-[-0.03em] whitespace-normal lg:text-[clamp(1.25rem,2.1vw,1.75rem)] lg:tracking-[-0.02em] lg:whitespace-nowrap">
@@ -7794,6 +7796,21 @@ function EmptyState({
       </div>
       {onMobileNav && <MobileDock tab="home" onChange={onMobileNav} />}
     </div>
+  )
+}
+
+/** Same pill as "Upgrade to Pro", shown once the account has Pro (paid, granted or exempt). */
+function ProPlanBadge({ className }: { className?: string }) {
+  return (
+    <span
+      className={cn('inline-flex items-center gap-2.5 rounded-full bg-[#141615] py-1.5 pl-4 pr-1.5 text-[13px] font-medium text-white shadow-[0_12px_30px_-16px_rgba(0,0,0,0.55)]', className)}
+      title="Your workspace is on the Pro plan"
+    >
+      Seltra Pro
+      <span className="grid h-7 w-7 place-items-center rounded-full bg-[#22c55e]">
+        <Check className="h-3.5 w-3.5" />
+      </span>
+    </span>
   )
 }
 
@@ -11460,7 +11477,7 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
               )}
             </section>
 
-            <CustomDomainsPanel api={apiFetch} isPro={plan === 'premium'} stores={stores} activeStoreId={activeStore?.id} userEmail={user?.email} onUpgradePro={onUpgradePro} />
+            <CustomDomainsPanel api={apiFetch} isPro={plan === 'premium'} stores={stores.filter((s): s is typeof s & { id: string } => Boolean(s.id))} activeStoreId={activeStore?.id} userEmail={user?.email} onUpgradePro={onUpgradePro} />
             {publishPromptOpen && activeStore && (
               <div className="fixed inset-0 z-[80] grid place-items-center bg-black/60 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label={tx('Publish your store')} onMouseDown={(event) => { if (event.target === event.currentTarget) setPublishPromptOpen(false) }}>
                 <div className="w-full max-w-[380px] rounded-2xl border border-white/10 bg-[#1b1c1b] p-5 shadow-2xl">
