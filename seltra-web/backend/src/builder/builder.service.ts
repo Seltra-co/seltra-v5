@@ -267,6 +267,29 @@ export class BuilderService {
     await prisma.coreWsTicket.deleteMany({ where: { expiresAt: { lt: new Date() } } })
   }
 
+  /**
+   * A project starts with a neutral address (never the prompt). When the agent names the brand, and the project has never
+   * been published, the address becomes that brand name (once). A published address is never changed here.
+   */
+  private async adoptBrandAddress(tenantId: string, brandName: string) {
+    const tenant = await prisma.tenant.findUnique({ where: { id: tenantId }, select: { id: true, slug: true, canonical: true, apps: { select: { publishedUrl: true } } } })
+    const canonical = (tenant?.canonical ?? {}) as Record<string, unknown>
+    if (!tenant || canonical.slugAuto !== true || tenant.apps.some((app) => app.publishedUrl)) return
+    if (await prisma.deployment.findFirst({ where: { tenantId }, select: { id: true } })) return
+    const base = brandName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40)
+    const reserved = new Set(['www', 'api', 'app', 'admin', 'dashboard', 'commerce', 'mail', 'static', 'assets', 'cdn', 'status', 'help', 'support', 'blog', 'docs', 'new-project', 'new-store'])
+    if (base.length < 3 || reserved.has(base)) return
+    let slug = base
+    for (let suffix = 2; suffix < 50; suffix += 1) {
+      const taken = await prisma.tenant.findUnique({ where: { slug }, select: { id: true } }) ?? await prisma.deployment.findFirst({ where: { slug }, select: { id: true } })
+      if (!taken || ('id' in taken && taken.id === tenantId)) break
+      slug = `${base}-${suffix}`
+    }
+    if (slug === tenant.slug) return
+    await prisma.tenant.update({ where: { id: tenantId }, data: { slug, storeUrl: `${slug}.seltra.co`, canonical: { ...canonical, slugAuto: false } as Prisma.InputJsonObject } })
+    this.logger.log(JSON.stringify({ event: 'project_address_adopted_brand', tenantId }))
+  }
+
   async syncApp(input: { tenantId: string; coreAppId: number; name: string; corePath?: string; status: string; previewUrl?: string; publishedUrl?: string; lastCommitSha?: string; version?: number }) {
     return prisma.tenantApp.upsert({
       where: { tenantId_coreAppId: { tenantId: input.tenantId, coreAppId: input.coreAppId } },
@@ -364,6 +387,7 @@ export class BuilderService {
       }
       return savedApp
     }, { maxWait: 10_000, timeout: 20_000 })
+    if (typeof input.blueprint?.appName === 'string') await this.adoptBrandAddress(input.tenantId, input.blueprint.appName).catch((error) => this.logger.warn(`brand address skipped: ${error instanceof Error ? error.message : error}`))
     if (input.blueprint && this.projectServices) this.syncProjectCapabilities(app.id, input.blueprint, Boolean(input.approved))
     else if (canonicalPreviewUrl && this.projectServices) void this.projectServices.addOriginsForApp(app.id).catch(() => undefined)
     if (input.blueprint && this.products && input.approved) this.syncBlueprintCatalog(input.tenantId, input.blueprint)

@@ -262,6 +262,22 @@ function normalizeAndValidateSlug(rawSlug: string): string {
   return slug
 }
 
+const HANDLE_ADJECTIVES = ['bright', 'swift', 'calm', 'bold', 'lucky', 'sunny', 'noble', 'crisp', 'vivid', 'smart', 'fresh', 'prime', 'keen', 'warm']
+const HANDLE_NOUNS = ['market', 'harbor', 'studio', 'corner', 'street', 'shop', 'trail', 'garden', 'house', 'square', 'bridge', 'lane', 'works', 'plaza']
+
+/** A neutral, readable address such as "swift-harbor-4821". Never derived from what the merchant typed. */
+function friendlyHandle() {
+  const pick = (list: string[]) => list[crypto.randomInt(0, list.length)]
+  return `${pick(HANDLE_ADJECTIVES)}-${pick(HANDLE_NOUNS)}-${crypto.randomInt(1000, 10000)}`
+}
+
+/** The merchant's own brand name when the prompt states one ("Store Name: X"), otherwise empty. */
+function labeledMerchantName(prompt: string) {
+  return prompt.match(
+    /(?:Store\s+Name|Business\s+Name)\s*:\s*(.*?)(?=\s+(?:Store\s+Name|Business\s+Name|Industry|Location|Business\s+Type|Target\s+Audience|Website|Products?)\s*:|[\n#]|$)/i,
+  )?.[1]?.trim().replace(/[\s.,;]+$/, '') ?? ''
+}
+
 function coreWorkspaceTenantName(name: string | undefined, prompt: string) {
   // Build prompts often include structured merchant details after the initial
   // instruction. Prefer the actual merchant/store name over a slug such as
@@ -301,7 +317,12 @@ export class StoreService {
     const ownerId = await this.getUserIdFromAuth(authorization, true)
     const prompt = input.prompt?.trim().slice(0, 4000) || ''
     const name = coreWorkspaceTenantName(input.name, prompt)
-    const baseSlug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50) || 'new-store'
+    // The address is never built from the prompt. A brand name the merchant explicitly gave is fine; otherwise a neutral
+    // handle is used and replaced by the real brand name once the blueprint has one (see BuilderService.adoptBrandAddress).
+    const brand = labeledMerchantName(prompt)
+    const brandSlug = brand.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50)
+    const baseSlug = brandSlug.length >= 3 ? brandSlug : friendlyHandle()
+    const slugAuto = brandSlug.length < 3
     const [user, storeCount, slug] = await Promise.all([
       prisma.user.findUnique({ where: { id: ownerId }, select: { plan: true } }),
       prisma.tenant.count({ where: { ownerId } }),
@@ -323,7 +344,7 @@ export class StoreService {
         slug,
         storeUrl: `${slug}.seltra.co`,
         status: 'active',
-        canonical: { businessName: name, initialPrompt: prompt, generatedBy: 'seltra-core' },
+        canonical: { businessName: name, initialPrompt: prompt, generatedBy: 'seltra-core', slugAuto },
       },
     })
     this.logger.log(JSON.stringify({ event: 'core_project_phase', projectId: tenant.id, phase: 'project create response', at: new Date().toISOString(), durationMs: Date.now() - createStartedAt }))
