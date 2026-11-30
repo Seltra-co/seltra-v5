@@ -3529,13 +3529,17 @@ export default function DashboardPage() {
           coreCompletedIntentRef.current = completion.intentId
           const completedRun = coreRunRef.current
           const awaitingUser = completion.outcome === 'completed' && Boolean(coreQuestionnaireRef.current || coreBlueprintRef.current)
+          // The agent's own reply carries every file it wrote (<dyad-write path="src/...">). When the live file-written frames
+          // were missed (a reconnect, or a page reload mid-build) that is still proof the code exists: a run that wrote files and
+          // then paused at its step limit is resumable, not "nothing was built".
+          const replyWroteSource = /<dyad-write\s[^>]*path="[^"]+\.(?:tsx?|jsx?|vue|svelte|html)"/i.test(coreReplyRef.current)
           const terminalFailure = terminalCoreFailure({
             outcome: completionOutcome,
             hasBlueprint: Boolean(coreBlueprintRef.current),
-            hasSource: coreAppSourceWrittenRef.current || coreSourceEditsRef.current > 0 || Boolean(corePreviewUrlRef.current),
+            hasSource: coreAppSourceWrittenRef.current || coreSourceEditsRef.current > 0 || replyWroteSource || Boolean(corePreviewUrlRef.current),
             awaitingUser,
             expectedBuild: coreBuildActiveRef.current,
-            appSourceWritten: coreAppSourceWrittenRef.current || coreSourceEditsRef.current > 0,
+            appSourceWritten: coreAppSourceWrittenRef.current || coreSourceEditsRef.current > 0 || replyWroteSource,
             error: completion.error ? String(completion.error).slice(0, 500) : [...coreToolFailuresRef.current.values()].at(-1),
           })
           if (terminalFailure) previewProbeGenerationRef.current += 1
