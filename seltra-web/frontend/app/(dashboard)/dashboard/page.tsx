@@ -5438,7 +5438,8 @@ const send = async () => {
   useEffect(() => {
     if (!homeSendPendingRef.current || activeStore) return
     homeSendPendingRef.current = false
-    void sendRef.current()
+    // send() uses flushSync, which React forbids inside an effect: hand it to the next task.
+    window.setTimeout(() => { void sendRef.current() }, 0)
   }, [activeStore])
 
   const signOut = () => { clearAuth(); clearDashboardCache(); setCoreWorkspaceOpened(false); setProjectSessionActive(false); storeContext.setActiveStore(null); router.push('/auth') }
