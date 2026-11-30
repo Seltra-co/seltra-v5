@@ -5886,6 +5886,7 @@ const handleAgentAttach = async (f: File) => {
             onToggleSidebar={() => setSidebarOpen((p) => !p)}
             onMenu={() => setMobileSidebar(true)}
             onUpgrade={() => setBillingPlansOpen(true)}
+            onOpenBilling={() => setTab('billing')}
             showUpgrade={user?.plan !== 'premium'}
             onOpenSettings={() => setTab('settings')}
             onOpenHelp={() => setTab('help')}
@@ -7359,7 +7360,7 @@ function ProjectCardPreview({ store, cover }: {
 function EmptyState({
   input, setInput, send, sending, name, email = '', userId, merchantProfile, onAttach, pendingAttachment, onClearAttachment, coreFiles = [], onRemoveCoreFile, onMobileNav,
   builderMode = 'build', onBuilderModeChange, onOpenCoreComposer,
-  stores, storesLoading = false, sidebarOpen, onToggleSidebar, onMenu, onUpgrade, showUpgrade, onOpenSettings, onOpenHelp, onSignOut, activeStore, onOpenStore, onWarmStore, onSeeAllStores,
+  stores, storesLoading = false, sidebarOpen, onToggleSidebar, onMenu, onUpgrade, onOpenBilling, showUpgrade, onOpenSettings, onOpenHelp, onSignOut, activeStore, onOpenStore, onWarmStore, onSeeAllStores,
   announcementVisible, onDismissAnnouncement, runActive = false,
 }: {
   input: string; setInput: (v: string) => void; send: () => void
@@ -7378,6 +7379,7 @@ function EmptyState({
   onToggleSidebar: () => void
   onMenu: () => void
   onUpgrade: () => void
+  onOpenBilling: () => void
   showUpgrade: boolean
   onOpenSettings: () => void
   onOpenHelp: () => void
@@ -7614,15 +7616,15 @@ function EmptyState({
                 <button
                   type="button"
                   onClick={onUpgrade}
-                  className="inline-flex items-center gap-2.5 group rounded-full py-1.5 pl-4 pr-1.5 text-[13px] font-medium text-neutral-900 ring-1 ring-black/[0.08] backdrop-blur-xl backdrop-saturate-150 bg-[linear-gradient(180deg,rgba(255,255,255,0.74),rgba(255,255,255,0.46))] hover:bg-[linear-gradient(180deg,rgba(255,255,255,0.86),rgba(255,255,255,0.6))] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.55),inset_0_1px_0_rgba(255,255,255,0.9),inset_0_-1px_0_rgba(0,0,0,0.04),0_1px_2px_rgba(0,0,0,0.05),0_8px_24px_-8px_rgba(0,0,0,0.10)] hover:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.65),inset_0_1px_0_rgba(255,255,255,0.95),inset_0_-1px_0_rgba(0,0,0,0.04),0_2px_4px_rgba(0,0,0,0.05),0_12px_28px_-8px_rgba(0,0,0,0.14)] transition-[box-shadow,background-image,transform] duration-300 ease-out hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98]"
+                  className="inline-flex items-center gap-2.5 group rounded-full py-1.5 pl-4 pr-1.5 text-[13px] font-medium agent-pill text-white"
                 >
                   Upgrade to Pro
-                  <span className="grid h-7 w-7 place-items-center rounded-full bg-[#22c55e] text-white">
+                  <span className="grid h-7 w-10 place-items-center rounded-full bg-[#22c55e] text-white">
                     <ArrowRight className="h-3.5 w-3.5 transition-transform duration-300 group-hover:translate-x-0.5" />
                   </span>
                 </button>
               )}
-              {!showUpgrade && <ProPlanBadge />}
+              {!showUpgrade && <ProPlanBadge onClick={onOpenBilling} />}
             </div>
             <div className="flex justify-end">
               <NotificationBell activeStore={activeStore} tone="wash" runActive={runActive} />
@@ -7642,15 +7644,15 @@ function EmptyState({
               <button
                 type="button"
                 onClick={onUpgrade}
-                className="mb-6 inline-flex items-center gap-2 group rounded-full py-1.5 pl-3.5 pr-1.5 text-[13px] font-medium text-neutral-900 ring-1 ring-black/[0.08] backdrop-blur-xl backdrop-saturate-150 bg-[linear-gradient(180deg,rgba(255,255,255,0.74),rgba(255,255,255,0.46))] hover:bg-[linear-gradient(180deg,rgba(255,255,255,0.86),rgba(255,255,255,0.6))] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.55),inset_0_1px_0_rgba(255,255,255,0.9),inset_0_-1px_0_rgba(0,0,0,0.04),0_1px_2px_rgba(0,0,0,0.05),0_8px_24px_-8px_rgba(0,0,0,0.10)] hover:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.65),inset_0_1px_0_rgba(255,255,255,0.95),inset_0_-1px_0_rgba(0,0,0,0.04),0_2px_4px_rgba(0,0,0,0.05),0_12px_28px_-8px_rgba(0,0,0,0.14)] transition-[box-shadow,background-image,transform] duration-300 ease-out hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] lg:hidden"
+                className="mb-6 inline-flex items-center gap-2 group rounded-full py-1.5 pl-3.5 pr-1.5 text-[13px] font-medium agent-pill text-white lg:hidden"
               >
                 Upgrade to Pro
-                <span className="grid h-7 w-7 place-items-center rounded-full bg-[#22c55e] text-white">
+                <span className="grid h-7 w-10 place-items-center rounded-full bg-[#22c55e] text-white">
                   <ArrowRight className="h-3.5 w-3.5 transition-transform duration-300 group-hover:translate-x-0.5" />
                 </span>
               </button>
             )}
-            {!showUpgrade && <ProPlanBadge className="mb-6 lg:hidden" />}
+            {!showUpgrade && <ProPlanBadge className="mb-6 lg:hidden" onClick={onOpenBilling} />}
             <div className="flex max-w-full flex-col items-center justify-center gap-3 text-center lg:flex-row">
               <img src="/assets/brand/mark.png" alt="" className="h-9 w-9 flex-none object-contain lg:h-8 lg:w-8" />
               <h1 className="dashboard-greeting flex min-w-0 items-center justify-center text-balance text-center text-[1.65rem] font-semibold leading-tight tracking-[-0.03em] whitespace-normal lg:text-[clamp(1.25rem,2.1vw,1.75rem)] lg:tracking-[-0.02em] lg:whitespace-nowrap">
@@ -7800,17 +7802,19 @@ function EmptyState({
 }
 
 /** Same pill as "Upgrade to Pro", shown once the account has Pro (paid, granted or exempt). */
-function ProPlanBadge({ className }: { className?: string }) {
+function ProPlanBadge({ className, onClick }: { className?: string; onClick?: () => void }) {
   return (
-    <span
-      className={cn('inline-flex items-center gap-2.5 rounded-full py-1.5 pl-4 pr-1.5 text-[13px] font-medium text-neutral-900 ring-1 ring-black/[0.08] backdrop-blur-xl backdrop-saturate-150 bg-[linear-gradient(180deg,rgba(255,255,255,0.74),rgba(255,255,255,0.46))] hover:bg-[linear-gradient(180deg,rgba(255,255,255,0.86),rgba(255,255,255,0.6))] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.55),inset_0_1px_0_rgba(255,255,255,0.9),inset_0_-1px_0_rgba(0,0,0,0.04),0_1px_2px_rgba(0,0,0,0.05),0_8px_24px_-8px_rgba(0,0,0,0.10)] hover:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.65),inset_0_1px_0_rgba(255,255,255,0.95),inset_0_-1px_0_rgba(0,0,0,0.04),0_2px_4px_rgba(0,0,0,0.05),0_12px_28px_-8px_rgba(0,0,0,0.14)] transition-[box-shadow,background-image,transform] duration-300 ease-out', className)}
-      title="Your workspace is on the Pro plan"
+    <button
+      type="button"
+      onClick={onClick}
+      className={cn('inline-flex items-center gap-2.5 rounded-full py-1.5 pl-4 pr-1.5 text-[13px] font-medium agent-pill text-white', className)}
+      title="You are on the Pro plan. Open billing"
     >
       Seltra Pro
-      <span className="grid h-7 w-7 place-items-center rounded-full bg-[#22c55e] text-white">
+      <span className="grid h-7 w-10 place-items-center rounded-full bg-[#22c55e] text-white">
         <Check className="h-3.5 w-3.5" />
       </span>
-    </span>
+    </button>
   )
 }
 
@@ -10973,7 +10977,7 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
   }
 
   return (
-    <div className="fixed inset-0 z-[80] flex bg-black/70 lg:items-center lg:justify-center lg:bg-black/55 lg:p-6" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose?.() }} onKeyDown={(event) => { if (event.key === 'Escape') onClose?.() }} role="presentation">
+    <div className="settings-backdrop fixed inset-0 z-[80] flex bg-black/70 lg:items-center lg:justify-center lg:bg-black/55 lg:p-6" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose?.() }} onKeyDown={(event) => { if (event.key === 'Escape') onClose?.() }} role="presentation">
       <div role="dialog" aria-modal="true" aria-label="Settings" className="settings-dialog flex h-dvh w-full flex-col overflow-hidden bg-[#1c1c1c] shadow-[0_24px_80px_rgba(0,0,0,0.45)] lg:h-[min(720px,calc(100dvh-2rem))] lg:max-w-[980px] lg:flex-row lg:rounded-2xl">
       <aside className={cn('flex min-h-0 w-full flex-1 flex-col bg-[#1c1c1c] px-5 pb-8 pt-5 text-white lg:w-[228px] lg:flex-none lg:bg-black lg:px-3 lg:pb-3 lg:pt-3', !mobileMenu && 'hidden lg:flex')}>
         <div className="mb-5 flex min-w-0 items-center gap-2 lg:hidden">
