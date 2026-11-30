@@ -2,7 +2,7 @@
 
 import { useMemo, useState, type ReactNode } from 'react'
 import Link from 'next/link'
-import { ArrowLeft, ArrowRight, Check, ChevronDown, Eye, EyeOff, Globe, Send, Sparkles } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, ChevronDown, Eye, EyeOff, Globe, Send, Sparkles, X } from 'lucide-react'
 import { z } from 'zod'
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
@@ -105,6 +105,7 @@ export function SignupFlow({ formPhoto, donePhoto }: { formPhoto: string | null;
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [awaitingEmailCode, setAwaitingEmailCode] = useState(false)
+  const [codeModalOpen, setCodeModalOpen] = useState(false)
   const [emailCode, setEmailCode] = useState('')
   const [welcomeEmailSent, setWelcomeEmailSent] = useState(true)
   const [data, setData] = useState<Omit<FormData, 'region' | 'country'>>({
@@ -127,6 +128,7 @@ export function SignupFlow({ formPhoto, donePhoto }: { formPhoto: string | null;
   const set = <K extends keyof typeof data>(key: K, value: (typeof data)[K]) => {
     if (key === 'email') {
       setAwaitingEmailCode(false)
+      setCodeModalOpen(false)
       setEmailCode('')
     }
     setData((current) => ({ ...current, [key]: value }))
@@ -253,6 +255,7 @@ export function SignupFlow({ formPhoto, donePhoto }: { formPhoto: string | null;
 
       if (needsEmailCode) {
         setAwaitingEmailCode(true)
+        setCodeModalOpen(true)
         if (options?.resend) setEmailCode('')
         toast.success('We sent a 6-digit code to that inbox. Enter it to confirm the address.')
         return { ok: true }
@@ -260,6 +263,7 @@ export function SignupFlow({ formPhoto, donePhoto }: { formPhoto: string | null;
 
       if (didSendWelcomeEmail) toast.success('Your Seltra account is ready. Check your email for your merchant ID.')
       else toast('Your account is ready', { description: 'Email delivery is delayed. Please check your inbox shortly for your merchant ID.' })
+      setCodeModalOpen(false)
       setDone(true)
       window.scrollTo({ top: 0, behavior: 'smooth' })
       return { ok: true }
@@ -456,27 +460,6 @@ export function SignupFlow({ formPhoto, donePhoto }: { formPhoto: string | null;
                           <TextField type="password" autoComplete="new-password" value={confirmPassword} onChange={setConfirmPassword} placeholder="Enter the same password again" />
                         </Field>
                         <p className="text-xs leading-relaxed text-white/55">Use uppercase and lowercase letters plus a number. We hash and protect your password.</p>
-                        {awaitingEmailCode && (
-                          <Field label="Email code *">
-                            <OtpInput
-                              tone="dark"
-                              value={emailCode}
-                              onChange={setEmailCode}
-                              onComplete={() => submit()}
-                              disabled={loading && emailCode.length < 6}
-                              label="6-digit email code"
-                            />
-                            <p className="text-xs leading-relaxed text-white/55">We sent this to {data.email.trim()}. If that inbox is not real, no code will arrive and the account will not be created.</p>
-                            <button
-                              type="button"
-                              disabled={loading}
-                              onClick={() => void submit({ resend: true })}
-                              className="text-left text-[13px] font-medium text-[#4ade80] hover:underline disabled:opacity-60"
-                            >
-                              Resend code
-                            </button>
-                          </Field>
-                        )}
                       </div>
                     )}
                   </div>
@@ -502,10 +485,10 @@ export function SignupFlow({ formPhoto, donePhoto }: { formPhoto: string | null;
                       <button
                         type="button"
                         disabled={loading}
-                        onClick={() => void submit()}
+                        onClick={() => { if (awaitingEmailCode) setCodeModalOpen(true); else void submit() }}
                         className="btn btn-primary"
                       >
-                        {loading ? 'Creating account...' : (<>Create account <ArrowRight className="h-3.5 w-3.5" /></>)}
+                        {loading ? 'Creating account...' : awaitingEmailCode ? (<>Enter email code <ArrowRight className="h-3.5 w-3.5" /></>) : (<>Create account <ArrowRight className="h-3.5 w-3.5" /></>)}
                       </button>
                     )}
                   </div>
@@ -515,6 +498,36 @@ export function SignupFlow({ formPhoto, donePhoto }: { formPhoto: string | null;
           </div>
         </div>
       </div>
+      {awaitingEmailCode && codeModalOpen && !done && (
+        <div
+          className="fixed inset-0 z-[60] grid place-items-center bg-black/65 p-4 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="signup-code-title"
+          onMouseDown={(event) => { if (event.target === event.currentTarget && !loading) setCodeModalOpen(false) }}
+          onKeyDown={(event) => { if (event.key === 'Escape' && !loading) setCodeModalOpen(false) }}
+        >
+          <div className="w-full max-w-[440px] rounded-2xl border border-white/10 bg-[#1b1c1b] p-5 text-white shadow-2xl sm:p-6">
+            <div className="flex items-start justify-between gap-3">
+              <h2 id="signup-code-title" className="text-lg font-semibold">Confirm your email</h2>
+              <button type="button" aria-label="Close" disabled={loading} onClick={() => setCodeModalOpen(false)} className="grid h-8 w-8 place-items-center rounded-full text-white/60 hover:bg-white/10 disabled:opacity-40">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="mt-2 text-sm leading-relaxed text-white/65">Enter the 6-digit code we sent to <span className="font-medium text-white">{data.email.trim()}</span>. It verifies as soon as you finish typing.</p>
+            <OtpInput className="mt-5" tone="dark" value={emailCode} onChange={setEmailCode} onComplete={() => submit()} label="6-digit email code" />
+            <p className="mt-3 text-xs leading-relaxed text-white/45">If that inbox is not real, no code will arrive and the account will not be created.</p>
+            <div className="mt-4 flex items-center justify-between gap-3">
+              <button type="button" disabled={loading} onClick={() => void submit({ resend: true })} className="text-[13px] font-medium text-[#4ade80] hover:underline disabled:opacity-60">
+                Resend code
+              </button>
+              <button type="button" disabled={loading} onClick={() => { setCodeModalOpen(false); setAwaitingEmailCode(false); setEmailCode('') }} className="text-[13px] text-white/55 hover:text-white disabled:opacity-60">
+                Use a different email
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

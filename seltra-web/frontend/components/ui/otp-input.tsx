@@ -13,7 +13,7 @@ const ERROR_RESET_MS = 900
 const TONES = {
   light: {
     box: 'border-neutral-300 bg-white text-neutral-900 focus:border-[#16a34a] focus:ring-4 focus:ring-[#16a34a]/15',
-    verifying: 'border-[#16a34a]/60 bg-white',
+    verifying: 'border-[#16a34a] bg-white text-neutral-900',
     success: 'border-[#16a34a] bg-[#f0fdf4] text-[#15803d]',
     error: 'border-red-500 bg-red-50 text-red-700',
     hint: 'text-neutral-500',
@@ -22,7 +22,7 @@ const TONES = {
   },
   dark: {
     box: 'border-white/15 bg-[#101111] text-white focus:border-[#22c55e] focus:ring-4 focus:ring-[#22c55e]/20',
-    verifying: 'border-[#22c55e]/60 bg-[#101111]',
+    verifying: 'border-[#22c55e] bg-[#101111] text-white',
     success: 'border-[#22c55e] bg-[#22c55e]/10 text-[#86efac]',
     error: 'border-red-400 bg-red-500/10 text-red-200',
     hint: 'text-white/55',
@@ -106,7 +106,7 @@ export function OtpInput({
     focusBox(Math.min(index + clean.length, length - 1))
   }
 
-  const busy = disabled || status === 'verifying' || status === 'success'
+  const locked = status === 'verifying' || status === 'success'
   const boxState = status === 'error' ? t.error : status === 'success' ? t.success : status === 'verifying' ? t.verifying : t.box
 
   return (
@@ -123,7 +123,8 @@ export function OtpInput({
             maxLength={index === 0 ? length : 1}
             aria-label={`${label}, digit ${index + 1} of ${length}`}
             aria-invalid={status === 'error'}
-            disabled={busy}
+            disabled={disabled}
+            readOnly={locked}
             onFocus={(event) => event.currentTarget.select()}
             onChange={(event) => setAt(index, event.target.value)}
             onPaste={(event) => { event.preventDefault(); setAt(index, event.clipboardData.getData('text')) }}
@@ -138,9 +139,9 @@ export function OtpInput({
             className={cn(
               'h-12 min-w-0 flex-1 rounded-xl border text-center text-xl font-semibold tabular-nums outline-none transition-[border-color,background-color,box-shadow,transform] duration-200 sm:h-14 sm:text-2xl',
               boxState,
-              status === 'verifying' && 'animate-pulse',
               digits[index] && status === 'idle' && 'scale-[1.03]',
-              'disabled:cursor-default',
+              locked && 'cursor-default',
+              'disabled:opacity-60',
             )}
           />
         ))}
