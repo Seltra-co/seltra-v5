@@ -7599,9 +7599,9 @@ function EmptyState({
       <Aurora tone="hero" />
 
       {/* Block 1 — hero: fills the viewport on desktop and keeps the white composer clear of the dark panel */}
-      <section className="relative z-20 flex w-full min-h-0 flex-col items-center pb-2 lg:min-h-[max(30rem,calc(100dvh_-_1rem_-_77px_-_9dvh))] lg:pb-0">
+      <section className="relative z-20 flex w-full min-h-0 flex-col items-center pb-2 lg:min-h-[max(34rem,calc(100dvh_-_1rem_-_77px_-_5dvh))] lg:pb-0">
         <div className="absolute inset-x-0 top-0 z-40 hidden w-full px-8 pt-6 lg:block">
-          <div className="grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3">
+          <div className="grid w-full grid-cols-[1fr_auto_1fr] items-center gap-3">
             <div className="flex items-center gap-2">
               {!sidebarOpen && (
                 <button type="button" onClick={onToggleSidebar} className="grid h-10 w-10 place-items-center rounded-xl bg-[#1c1e1d] text-white" aria-label="Open sidebar">
@@ -7614,7 +7614,7 @@ function EmptyState({
                 <button
                   type="button"
                   onClick={onUpgrade}
-                  className="inline-flex items-center gap-2.5 rounded-full bg-[#141615] py-1.5 pl-4 pr-1.5 text-[13px] font-medium text-white shadow-[0_12px_30px_-16px_rgba(0,0,0,0.55)]"
+                  className="inline-flex items-center gap-2.5 rounded-full border border-white/15 bg-[#141615]/90 backdrop-blur-xl ring-1 ring-inset ring-white/5 py-1.5 pl-4 pr-1.5 text-[13px] font-medium text-white shadow-[0_12px_30px_-16px_rgba(0,0,0,0.55)]"
                 >
                   Upgrade to Pro
                   <span className="grid h-7 w-7 place-items-center rounded-full bg-[#22c55e]">
@@ -7636,13 +7636,13 @@ function EmptyState({
           </div>
         )}
 
-        <div className="relative z-20 flex w-full flex-col items-center px-4 pt-5 sm:px-6 lg:pt-[12dvh]">
+        <div className="relative z-20 flex w-full flex-col items-center px-4 pt-8 sm:px-6 lg:pt-[21dvh]">
           <div className="flex w-full max-w-[640px] flex-col items-center">
             {showUpgrade && (
               <button
                 type="button"
                 onClick={onUpgrade}
-                className="mb-6 inline-flex items-center gap-2 rounded-full bg-[#141615] py-1.5 pl-3.5 pr-1.5 text-[13px] font-medium text-white shadow-[0_12px_30px_-16px_rgba(0,0,0,0.55)] lg:hidden"
+                className="mb-6 inline-flex items-center gap-2 rounded-full border border-white/15 bg-[#141615]/90 backdrop-blur-xl ring-1 ring-inset ring-white/5 py-1.5 pl-3.5 pr-1.5 text-[13px] font-medium text-white shadow-[0_12px_30px_-16px_rgba(0,0,0,0.55)] lg:hidden"
               >
                 Upgrade to Pro
                 <span className="grid h-7 w-7 place-items-center rounded-full bg-[#22c55e]">
@@ -7660,7 +7660,7 @@ function EmptyState({
               </h1>
             </div>
 
-            <div className="landing-composer-halo landing-composer-halo--crisp mt-8 w-full" data-tour="main-composer">
+            <div className="landing-composer-halo landing-composer-halo--crisp mt-8 w-full lg:mt-12" data-tour="main-composer">
               <div className="landing-prompt group relative flex min-h-[96px] w-full flex-col overflow-visible px-4 pb-3 pt-4 text-left">
                 {pendingAttachment && <div className="relative z-10 mb-3"><PendingImageChip attachment={pendingAttachment} onRemove={onClearAttachment} /></div>}
                 {coreFiles.length > 0 && <div className="relative z-10 mb-3 flex w-full flex-wrap gap-2">{coreFiles.map((file, index) => <CoreAttachmentChip key={`${file.name}-${index}`} file={file} onRemove={() => onRemoveCoreFile?.(file.name)} />)}</div>}
@@ -7803,7 +7803,7 @@ function EmptyState({
 function ProPlanBadge({ className }: { className?: string }) {
   return (
     <span
-      className={cn('inline-flex items-center gap-2.5 rounded-full bg-[#141615] py-1.5 pl-4 pr-1.5 text-[13px] font-medium text-white shadow-[0_12px_30px_-16px_rgba(0,0,0,0.55)]', className)}
+      className={cn('inline-flex items-center gap-2.5 rounded-full border border-white/15 bg-[#141615]/90 backdrop-blur-xl ring-1 ring-inset ring-white/5 py-1.5 pl-4 pr-1.5 text-[13px] font-medium text-white shadow-[0_12px_30px_-16px_rgba(0,0,0,0.55)]', className)}
       title="Your workspace is on the Pro plan"
     >
       Seltra Pro
