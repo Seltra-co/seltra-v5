@@ -85,13 +85,24 @@ export function notificationPermission(): NotificationPermission | 'unsupported'
 }
 
 /**
- * Show a desktop notification. `tag` replaces an earlier notification with the same tag instead of stacking, and clicking it
- * brings the dashboard tab back to the front. Returns false when nothing could be shown (no permission, unsupported, blocked).
+ * Show a desktop notification through the service worker (the most dependable path: it keeps working when the tab is in the
+ * background, and survives Chrome dropping plain page notifications), falling back to a page notification. `tag` replaces an
+ * earlier notification with the same tag instead of stacking; clicking one brings the dashboard forward. Resolves false when
+ * nothing could be shown (no permission, unsupported, blocked).
  */
-export function showDesktopNotification(title: string, body: string, tag: string): boolean {
+export async function showDesktopNotification(title: string, body: string, tag: string): Promise<boolean> {
+  if (notificationPermission() !== 'granted') return false
+  const options: NotificationOptions & { renotify?: boolean } = { body, tag, renotify: true, icon: '/assets/brand/favicon.png', badge: '/assets/brand/favicon.png' }
   try {
-    if (notificationPermission() !== 'granted') return false
-    const notification = new Notification(title, { body, tag, icon: '/assets/brand/favicon.png', badge: '/assets/brand/favicon.png' })
+    if ('serviceWorker' in navigator) {
+      const registration = await navigator.serviceWorker.register('/seltra-sw.js')
+      await navigator.serviceWorker.ready
+      await registration.showNotification(title, options)
+      return true
+    }
+  } catch { /* fall through to a page notification */ }
+  try {
+    const notification = new Notification(title, options)
     notification.onclick = () => { try { window.focus(); notification.close() } catch { /* ignore */ } }
     return true
   } catch {
@@ -100,7 +111,7 @@ export function showDesktopNotification(title: string, body: string, tag: string
 }
 
 /** Sent when the merchant turns the switch on, so they can see it works before a build ever runs. */
-export function sendTestNotification(): boolean {
+export function sendTestNotification(): Promise<boolean> {
   return showDesktopNotification('Notifications are on', 'Seltra will tell you here when a build finishes while this tab is in the background.', 'seltra-notify-test')
 }
 
@@ -112,11 +123,11 @@ export function notifyBuildFinished(store: Store, userId: string | undefined, ap
   if (Date.now() - lastFinishAt < 30_000) return
   lastFinishAt = Date.now()
   playFinishChime()
-  if (document.hidden) showDesktopNotification('Your build is ready', `${appName || 'Your app'} is ready to preview.`, 'seltra-build-finished')
+  if (document.hidden) void showDesktopNotification('Your build is ready', `${appName || 'Your app'} is ready to preview.`, 'seltra-build-finished')
 }
 
 /** A run that paused, stopped or failed also needs the merchant, so it is announced the same way (no chime). */
 export function notifyBuildNeedsAttention(store: Store, userId: string | undefined, appName: string, reason: string): void {
   if (!isFinishNotifyEnabled(store, userId) || !document.hidden) return
-  showDesktopNotification('Your build needs you', `${appName || 'Your app'}: ${reason}`, 'seltra-build-attention')
+  void showDesktopNotification('Your build needs you', `${appName || 'Your app'}: ${reason}`, 'seltra-build-attention')
 }

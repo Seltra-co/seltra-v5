@@ -11297,8 +11297,9 @@ function ProfileCenterTab({ mode, activeStore: activeStoreProp, user, stores, cr
                   const saved = await persistDashboardPreferences({ notifyChat: turningOn })
                   if (turningOn && saved !== false) {
                     // Prove it works now, not on the next build.
-                    if (sendTestNotification()) toast.success('Notifications are on. We just sent you a test.')
-                    else toast.success('Notifications are on.')
+                    const shown = await sendTestNotification()
+                    if (shown) toast.success('Test notification sent. If you do not see it on your desktop, check that Windows or macOS notifications are allowed for your browser and that Do Not Disturb is off.', { duration: 9000 })
+                    else toast.error('Notifications are on, but the browser could not show one. Check your browser and system notification settings.')
                   }
                 })()
               }} />
