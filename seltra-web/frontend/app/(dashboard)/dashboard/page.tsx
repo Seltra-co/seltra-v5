@@ -10618,12 +10618,19 @@ function ProfileCenterTab({ mode, activeStore: activeStoreProp, user, stores, cr
   onClose?: () => void
 }) {
   // Settings always act on a project: the open one, else the most recently edited. No "select a store first" step.
+  // Raw tenants only carry `apps`; the project cards attach `dashboardApp` (published URL, status). Do the same for
+  // every store used here, including the open one, so Domain and Analytics see the real published state.
   const activeStore = useMemo<StoreData | null>(() => {
-    if (activeStoreProp) return activeStoreProp
-    // Raw tenants only carry `apps`; the project card rows attach `dashboardApp` (published URL, status). Do the same here.
-    const rows = stores.flatMap((store) => store.apps?.length ? store.apps.map((app) => ({ ...store, updatedAt: app.updatedAt || store.updatedAt, dashboardApp: app })) : [store])
-    if (!rows.length) return null
-    return rows.sort((x, y) => new Date(y.updatedAt ?? 0).getTime() - new Date(x.updatedAt ?? 0).getTime())[0]
+    const withApp = (store: StoreData): StoreData => {
+      if (store.dashboardApp) return store
+      const apps = store.apps?.length ? store.apps : stores.find((candidate) => candidate.id === store.id)?.apps
+      if (!apps?.length) return store
+      const app = apps.find((item) => item.publishedUrl) ?? [...apps].sort((x, y) => new Date(y.updatedAt ?? 0).getTime() - new Date(x.updatedAt ?? 0).getTime())[0]
+      return { ...store, updatedAt: app.updatedAt || store.updatedAt, dashboardApp: app }
+    }
+    if (activeStoreProp) return withApp(activeStoreProp)
+    if (!stores.length) return null
+    return stores.map(withApp).sort((x, y) => new Date(y.updatedAt ?? 0).getTime() - new Date(x.updatedAt ?? 0).getTime())[0]
   }, [activeStoreProp, stores])
   const storeContext = (activeStore as (StoreData & { merchantContext?: { storeName?: string; industry?: string } | null }) | null)?.merchantContext
   const [name, setName] = useState(filledText(activeStore?.name, activeStore?.canonical?.businessName, activeStore?.canonical?.brandName, storeContext?.storeName, merchantProfile?.storeName, merchantProfile?.businessName))
