@@ -5412,10 +5412,20 @@ const send = async () => {
   const sendRef = useRef<() => Promise<void>>(async () => undefined)
   sendRef.current = send
   const sendFromHome = async () => {
-    if (!activeStore || sending) { await send(); return }
+    if (sending) { await send(); return }
     const limitCheck = await apiFetch<{ allowed: boolean; reason?: string; currentStoreCount?: number; maxStores?: number; plan?: 'free' | 'premium' }>('/api/v5/seltra/store/check-limit')
     if (limitCheck.error || !limitCheck.data) { toast.error(limitCheck.error || 'Could not check your project limit. Please try again.'); return }
-    if (!limitCheck.data.allowed) { setProjectLimitInfo(limitCheck.data ?? {}); setProjectLimitOpen(true); return }
+    if (!limitCheck.data.allowed) {
+      // Free plan: a prompt never starts another project. Take the user to the project they already have and say why.
+      const existing = (activeStore && stores.find((s) => s.id === activeStore.id)) || activeStore || stores[0]
+      if (limitCheck.data.plan !== 'premium' && existing) {
+        toast.error('Your Free plan includes 1 project, so you are not eligible to start another. Upgrade to Pro for up to 3. Opening your existing project.')
+        openStoreProject(existing as StoreData)
+        return
+      }
+      setProjectLimitInfo(limitCheck.data ?? {}); setProjectLimitOpen(true); return
+    }
+    if (!activeStore) { await send(); return }
     coreAppRef.current = undefined
     coreChatRef.current = undefined
     coreIntentRef.current = undefined
