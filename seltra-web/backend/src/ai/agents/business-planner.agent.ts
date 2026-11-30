@@ -89,7 +89,7 @@ function fallbackPlan(prompt: string): PlannerResult {
 }
 
 /** Models tried in order. A model that is deprecated or slow must never turn into a canned questionnaire. */
-const PLANNER_MODELS = [CF_MODELS.PLANNER_FAST, CF_MODELS.CODEGEN_REASONING, CF_MODELS.CODEGEN_QWEN3, CF_MODELS.PLANNER_FALLBACK]
+const PLANNER_MODELS = [CF_MODELS.PLANNER_FAST, CF_MODELS.CODEGEN_REASONING, CF_MODELS.CODEGEN_DEEPSEEK, CF_MODELS.PLANNER_FALLBACK]
 
 function parsePlan(content: string, prompt: string): PlannerResult | null {
   try {

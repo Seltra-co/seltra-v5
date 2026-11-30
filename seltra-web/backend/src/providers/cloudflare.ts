@@ -89,7 +89,7 @@ export function isModelAvailable(model: string): boolean {
 // that combination 400s with "Please configure AI Gateway" on this account.
 export const CF_MODELS = {
   CODEGEN_PRIMARY:       '@cf/qwen/qwen2.5-coder-32b-instruct',
-  CODEGEN_QWEN3:         '@cf/qwen/qwen3-30b-a3b-fp8',
+  CODEGEN_DEEPSEEK:      '@cf/deepseek-ai/deepseek-v4.1-flash-1017',
   CODEGEN_NEMOTRON:      '@cf/nvidia/nemotron-3-120b-a12b',
   CODEGEN_REASONING:     '@cf/openai/gpt-oss-120b',
   CODEGEN_SECONDARY:     '@cf/openai/gpt-oss-20b',
@@ -190,7 +190,7 @@ function extractTokens(data: unknown): number | undefined {
 // and too short for nemotron-120b.
 const MODEL_TIMEOUT_MS: Record<string, number> = {
   '@cf/qwen/qwen2.5-coder-32b-instruct':          75_000,
-  '@cf/qwen/qwen3-30b-a3b-fp8':                   75_000,
+  '@cf/deepseek-ai/deepseek-v4.1-flash-1017':     75_000,
   '@cf/openai/gpt-oss-120b':                      90_000,
   '@cf/openai/gpt-oss-20b':                       45_000,
   '@cf/meta/llama-3.2-3b-instruct':               20_000,
@@ -369,7 +369,7 @@ export interface CFCodegenOptions {
 
 const ROLE_CANDIDATES: Record<NonNullable<CFCodegenOptions['role']>, string[]> = {
   hero: [
-    CF_MODELS.CODEGEN_QWEN3,
+    CF_MODELS.CODEGEN_DEEPSEEK,
     CF_MODELS.CODEGEN_NEMOTRON,
     CF_MODELS.CODEGEN_SECONDARY,
     CF_MODELS.CODEGEN_REASONING,
