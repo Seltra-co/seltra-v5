@@ -25,6 +25,7 @@ import { SeltraEngineModule } from './engine/engine.module'
 import { PublishModule } from './publish/publish.module'
 import { CareersModule } from './careers/careers.module'
 import { ProjectServicesModule } from './project-services/project-services.module'
+import { BillingModule } from './billing/billing.module'
 
 @Module({
   imports: [
@@ -53,6 +54,7 @@ import { ProjectServicesModule } from './project-services/project-services.modul
     PublishModule,
     CareersModule,
     ProjectServicesModule,
+    BillingModule,
   ],
   controllers: [AppController],
   providers: [AppService, ResendService],

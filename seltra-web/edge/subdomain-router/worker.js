@@ -44,6 +44,66 @@ async function getRoute(env, slug) {
   return value
 }
 
+// Custom domains: hosts/<hostname>.json is written by the Backend only after a domain is attached to a project.
+// An unknown hostname is never served (no tenant is ever guessed from a Host header).
+const HOST_RE = /^(?=.{3,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/
+const hostCache = new Map()
+
+function validateHostRecord(value, host) {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || value.hostname !== host) return null
+  if (value.mode === 'serve') return typeof value.slug === 'string' && SLUG_RE.test(value.slug) ? value : null
+  if (value.mode === 'redirect') {
+    try {
+      const target = new URL(value.redirectTo)
+      // Only www -> apex of the same domain: a record can never redirect somewhere else (no open redirect).
+      if (target.protocol !== 'https:' || target.hostname !== host.replace(/^www\./, '') || target.hostname === host) return null
+      return { ...value, redirectTo: target.origin }
+    } catch { return null }
+  }
+  return null
+}
+
+async function getHostRecord(env, host) {
+  const now = Date.now()
+  const cached = hostCache.get(host)
+  if (cached && now - cached.at < ROUTE_TTL_MS) return cached.value
+  let value = null
+  try {
+    const object = await env.ROUTES.get(`hosts/${host}.json`)
+    if (object) value = validateHostRecord(await object.json(), host)
+  } catch { value = null }
+  if (hostCache.size >= ROUTE_CACHE_MAX) hostCache.clear()
+  hostCache.set(host, { value, at: now })
+  return value
+}
+
+function withHostMarker(response) {
+  const headers = new Headers(response.headers)
+  headers.set('x-seltra-host', '1')
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers })
+}
+
+function plainPage(status, title, text) {
+  return new Response(`<!doctype html><meta charset="utf-8"><title>${title}</title><body style="font-family:system-ui;text-align:center;padding:4rem"><h1>${title}</h1><p>${text}</p></body>`, {
+    status,
+    headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-seltra-host': '1' },
+  })
+}
+
+async function customHostRequest(request, env, ctx, url, host) {
+  if (!env.ROUTES || !HOST_RE.test(host)) return new Response('Not found', { status: 404 })
+  const record = await getHostRecord(env, host)
+  if (!record) return new Response('Not found', { status: 404, headers: { 'cache-control': 'no-store' } })
+  if (record.mode === 'redirect') {
+    return new Response(null, { status: 301, headers: { location: `${record.redirectTo}${url.pathname}${url.search}`, 'cache-control': 'public, max-age=300', 'x-seltra-host': '1' } })
+  }
+  const route = await getRoute(env, record.slug)
+  if (!route) return plainPage(503, 'Coming soon', 'This site has not been published yet.')
+  const response = await proxyToApp(request, url, host, route)
+  trackVisit(env, ctx, request, response, record.slug, url)
+  return withHostMarker(response)
+}
+
 function unavailable() {
   return new Response('<!doctype html><meta charset="utf-8"><title>Temporarily unavailable</title><body style="font-family:system-ui;text-align:center;padding:4rem"><h1>This store is temporarily unavailable</h1><p>Please try again in a moment.</p></body>', {
     status: 503,
@@ -194,7 +254,7 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url)
     const host = url.hostname.toLowerCase()
-    if (host !== ROOT_DOMAIN && !host.endsWith(`.${ROOT_DOMAIN}`)) return fetch(request)
+    if (host !== ROOT_DOMAIN && !host.endsWith(`.${ROOT_DOMAIN}`)) return customHostRequest(request, env, ctx, url, host)
     if (host === ROOT_DOMAIN) return fetch(request)
     const subdomain = host.slice(0, -(ROOT_DOMAIN.length + 1))
     const reserved = RESERVED.has(subdomain) || subdomain.includes('.')
@@ -213,4 +273,4 @@ export default {
   },
 }
 
-export { classifyDevice, classifySource, getRoute, proxyToApp, routeCache, trackVisit, validateRoute }
+export { classifyDevice, classifySource, getHostRecord, getRoute, hostCache, proxyToApp, routeCache, trackVisit, validateHostRecord, validateRoute }

@@ -94,7 +94,11 @@ async function bootstrap() {
   //Raise JSON + raw body limits to handle base64 image uploads
   // File uploads arrive as raw bytes (validated server-side by magic number); scoped to that one route.
   app.use('/api/v5/app-services/v1/files', bodyParser.raw({ type: () => true, limit: `${(Number(process.env.APP_UPLOAD_MAX_MB) || 10) + 1}mb` }))
-  app.use(bodyParser.json({ limit: `${process.env.SELTRA_ENGINE_MAX_BODY_MB || 20}mb` }))
+  app.use(bodyParser.json({
+    limit: `${process.env.SELTRA_ENGINE_MAX_BODY_MB || 20}mb`,
+    // Payment webhooks are signed over the exact raw bytes.
+    verify: (req, _res, buf) => { if ((req as Request).url.includes('/webhooks/payments/')) (req as Request & { rawBody?: Buffer }).rawBody = Buffer.from(buf) },
+  }))
   app.use(bodyParser.urlencoded({ limit: '15mb', extended: true }))
 
   // Static allowlist for known non-tenant origins (marketing site, admin dashboard, local dev)

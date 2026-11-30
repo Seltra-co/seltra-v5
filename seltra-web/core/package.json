@@ -1,16 +1,16 @@
 {
-  "name": "seltra.co",
-  "version": "1.19.0",
-  "description": "Core Infrastructure for seltra v5.",
+  "name": "seltra-core",
+  "version": "5.0.0",
+  "description": "Core Artificial Intelligence Infrastructure and Engine Mechanism for seltra v5.",
   "keywords": [],
   "license": "MIT",
   "author": {
-    "name": "William Ofosu Parwar",
-    "email": "williamofosu677@gmail.com"
+    "name": "Seltra",
+    "email": "seltra.commerce@gmail.com"
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/1253William/cosgrave-builder.git"
+    "url": "https://github.com/Seltra-co/seltra-v5/"
   },
   "main": ".vite/build/main_bootstrap.js",
   "scripts": {

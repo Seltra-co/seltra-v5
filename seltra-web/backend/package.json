@@ -47,6 +47,7 @@
     "class-validator": "^0.14.1",
     "cloudinary": "^2.10.0",
     "dotenv": "^16",
+    "libphonenumber-js": "^1.13.17",
     "passport": "^0.7",
     "passport-jwt": "^4",
     "reflect-metadata": "^0.2",

@@ -25,6 +25,7 @@ import { cn } from '@/lib/utils'
 import { setDashboardLanguage, translateDashboardText, useDashboardLanguage } from '@/lib/dashboard-locale'
 import { ThinkingOrb } from 'thinking-orbs'
 import { Button } from '@/components/ui/button'
+import { BillingStatusCard, CustomDomainsPanel, ProCheckoutReview, useCheckoutReturn } from '@/components/dashboard/BillingFlows'
 import type { StoreData } from '@/components/storefront/StorefrontPreview'
 import { AgentBuildStream, type BuildProgress } from '@/components/storefront/AgentBuildStream'
 import { useStore } from '@/context/StoreContext'
@@ -2423,6 +2424,11 @@ export default function DashboardPage() {
         : 'streaming'
   const activityStage = activityPhase === 'idle' ? null : deriveActivityStage(activityPhase, activityTick, buildLaunchStarted)
   const [tab, setTab] = useState('home')
+  // Back from hosted checkout (Pro or a domain): the Backend confirms with the payment provider before anything is granted.
+  useCheckoutReturn(apiFetch, {
+    onPlanChanged: () => { void fetchSeltraAuthMe<{ user?: { plan?: string } }>().then((r) => { const next = r.data.user?.plan === 'premium' ? 'premium' : 'free'; setUser((u) => (u ? { ...u, plan: next } : u)) }) },
+    onOpenDomains: () => setTab('domains'),
+  })
   const [rev, setRev] = useState(0)
   const [convId, setConvId] = useState<string | undefined>()
   coreDashboardConversationRef.current = convId
@@ -3828,7 +3834,7 @@ export default function DashboardPage() {
           email: profileUser.email || resolvedUser?.email || '',
           name: metadata.full_name || metadata.name || profileUser.name || resolvedUser?.name || profileUser.email?.split('@')[0] || '',
           joinedAt: profileUser.created_at || profileUser.createdAt || resolvedUser?.joinedAt,
-          plan: profileUser.plan === 'premium' ? 'premium' : resolvedUser?.plan || 'free',
+          plan: profileUser.plan ? (profileUser.plan === 'premium' ? 'premium' : 'free') : resolvedUser?.plan || 'free',
           preferences: profileUser.preferences,
         })
       }
@@ -5809,7 +5815,7 @@ const handleAgentAttach = async (f: File) => {
         </main>
         <FigmaImportDialog open={figmaDialogOpen} value={figmaUrl} onChange={setFigmaUrl} busy={figmaImporting} onClose={() => setFigmaDialogOpen(false)} onSubmit={submitFigmaImport} />
         <ProjectLimitDialog open={projectLimitOpen} info={projectLimitInfo} onClose={() => setProjectLimitOpen(false)} onUpgrade={() => { setProjectLimitOpen(false); setTab('billing') }} />
-        <AnimatePresence>{billingPlansOpen && <BillingPlansModal plan={user?.plan ?? 'free'} credits={credits} onClose={() => setBillingPlansOpen(false)} onUpgrade={() => { setBillingPlansOpen(false); toast.message('Seltra Pro checkout will be available here soon.') }} />}</AnimatePresence>
+        <AnimatePresence>{billingPlansOpen && <BillingPlansModal plan={user?.plan ?? 'free'} credits={credits} onClose={() => setBillingPlansOpen(false)} />}</AnimatePresence>
       </DashboardFrame>
     )
   }
@@ -6297,18 +6303,18 @@ const handleAgentAttach = async (f: File) => {
       </main>
       <FigmaImportDialog open={figmaDialogOpen} value={figmaUrl} onChange={setFigmaUrl} busy={figmaImporting} onClose={() => setFigmaDialogOpen(false)} onSubmit={submitFigmaImport} />
       <ProjectLimitDialog open={projectLimitOpen} info={projectLimitInfo} onClose={() => setProjectLimitOpen(false)} onUpgrade={() => { setProjectLimitOpen(false); setTab('billing') }} />
-      <AnimatePresence>{billingPlansOpen && <BillingPlansModal plan={user?.plan ?? 'free'} credits={credits} onClose={() => setBillingPlansOpen(false)} onUpgrade={() => { setBillingPlansOpen(false); toast.message('Seltra Pro checkout will be available here soon.') }} />}</AnimatePresence>
+      <AnimatePresence>{billingPlansOpen && <BillingPlansModal plan={user?.plan ?? 'free'} credits={credits} onClose={() => setBillingPlansOpen(false)} />}</AnimatePresence>
     </DashboardFrame>
   )
 }
 
-function BillingPlansModal({ plan, credits, onClose, onUpgrade }: {
+function BillingPlansModal({ plan, credits, onClose }: {
   plan: 'free' | 'premium'
   credits: { used: number; limit: number; resetsAt: string } | null
   onClose: () => void
-  onUpgrade: () => void
 }) {
   const [period, setPeriod] = useState<'monthly' | 'yearly'>('monthly')
+  const [review, setReview] = useState<'monthly' | 'yearly' | null>(null)
   const freeFeatures = ['1 store or project', '5 AI credits daily, resetting at 12am UTC', 'Conversation agent with commerce tools', 'Edit your store through chat', 'Seltra subdomain (shop.seltra.co)', '“Powered by Seltra” badge', 'Customer and store data opted in to internal model training', '2% per transaction']
   const proFeatures = ['3 stores or projects', 'Capped shared AI credits sized for all your projects', 'Pro Design Intelligence: chat, component edits, and annotator', 'Custom domain search with managed purchase and store setup', 'Conversation agents with commerce tools', 'Advanced SEO and AEO for search and AI recommendations', 'Tier 2 support with priority', 'Remove the Seltra badge', 'Opt out of internal model training at any time']
   const creditUsage = credits ? Math.min(100, Math.round((credits.used / Math.max(credits.limit, 1)) * 100)) : 0
@@ -6316,6 +6322,7 @@ function BillingPlansModal({ plan, credits, onClose, onUpgrade }: {
   const mobileUnlocks = ['3 stores', '100 product upgrades for each store', 'User roles and permissions', 'Custom domains', 'Remove the Seltra badge', 'ChatBot on stores', 'Instant and priority support', 'Unused credits rollover', 'On-demand credit top-ups']
   return (
     <>
+    {review && <ProCheckoutReview api={apiFetch} period={review} onBack={() => setReview(null)} />}
     <div className="fixed inset-0 z-[100] grid place-items-center bg-black/60 p-4 lg:hidden" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
       <section role="dialog" aria-modal="true" aria-labelledby="pro-unlocks-title" className="relative w-full max-w-[420px] overflow-hidden rounded-[28px] bg-[#1a1c1b] px-5 pb-5 pt-5 text-white shadow-2xl">
         <button type="button" onClick={onClose} aria-label="Close upgrade" className="absolute right-4 top-4 grid h-9 w-9 place-items-center rounded-full text-white/70 hover:bg-white/10"><X className="h-4 w-4" /></button>
@@ -6324,7 +6331,7 @@ function BillingPlansModal({ plan, credits, onClose, onUpgrade }: {
           {mobileUnlocks.map((item) => <li key={item} className="flex items-start gap-2"><Check className="mt-0.5 h-4 w-4 shrink-0 text-[#3ddc84]" />{item}</li>)}
         </ul>
         <img src="/assets/brand/mark.png" alt="" className="pointer-events-none absolute -bottom-6 -right-4 h-44 w-44 object-contain opacity-90" />
-        <button type="button" onClick={onUpgrade} disabled={plan === 'premium'} className="relative z-10 mt-6 h-12 w-full rounded-xl bg-[#1f8f4a] text-[15px] font-medium text-white hover:bg-[#187a3e] disabled:opacity-60">{plan === 'premium' ? 'You’re on Pro' : 'Upgrade to Pro'}</button>
+        <button type="button" onClick={() => setReview(period)} disabled={plan === 'premium'} className="relative z-10 mt-6 h-12 w-full rounded-xl bg-[#1f8f4a] text-[15px] font-medium text-white hover:bg-[#187a3e] disabled:opacity-60">{plan === 'premium' ? 'You’re on Pro' : 'Upgrade to Pro'}</button>
       </section>
     </div>
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }} className="fixed inset-0 z-[100] hidden items-end justify-center bg-slate-950/35 p-0 backdrop-blur-[3px] sm:items-center sm:p-5 lg:flex" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
@@ -6336,7 +6343,7 @@ function BillingPlansModal({ plan, credits, onClose, onUpgrade }: {
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-7"><div className="mx-auto grid max-w-[1040px] items-stretch gap-4 lg:grid-cols-2 lg:gap-6">
           <article className="flex flex-col rounded-[22px] border border-slate-200 bg-white p-5 shadow-[0_8px_24px_rgba(15,23,42,.045)] sm:p-6"><div className="flex items-start justify-between gap-3"><div><p className="text-[11px] font-semibold tracking-[0.16em] text-slate-500">FREE</p><h3 className="mt-2 text-xl font-semibold">Start building</h3><p className="mt-1 text-sm leading-5 text-slate-500">For your first store or project.</p></div>{plan === 'free' && <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-600">Current plan</span>}</div><p className="mt-5 text-[34px] font-semibold tracking-[-0.05em]">$0<span className="ml-1 text-sm font-normal tracking-normal text-slate-500">/ month</span></p>{credits && plan === 'free' && <div className="mt-1"><div className="flex justify-between text-xs text-slate-500"><span>AI credit usage</span><span>{credits.used.toLocaleString()} / {credits.limit.toLocaleString()}</span></div><div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-emerald-500" style={{ width: `${creditUsage}%` }}/></div></div>}<div className="mt-4 space-y-2.5 border-t border-slate-100 pt-4 text-[13px] leading-5 text-slate-700">{freeFeatures.map((item) => <p key={item} className="flex gap-2.5"><CheckCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700"/><span>{item}</span></p>)}</div><div className="mt-auto pt-5"><div className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-center text-sm font-medium text-slate-500">{plan === 'free' ? 'You’re on Free' : 'Free plan'}</div></div></article>
-          <article className="relative flex flex-col overflow-hidden rounded-[22px] border border-emerald-700/35 bg-white p-5 pt-0 shadow-[0_12px_34px_rgba(16,185,129,.12)] sm:p-6 sm:pt-0"><div className="-mx-5 mb-5 flex h-14 items-center justify-center rounded-t-[22px] bg-gradient-to-r from-emerald-800 via-emerald-600 to-teal-700 shadow-[inset_0_-1px_0_rgba(255,255,255,.2)] sm:-mx-6"><span className="text-xs font-bold uppercase tracking-[0.24em] text-white drop-shadow-sm">Most Popular</span></div><div className="flex items-start justify-between gap-3"><div><p className="text-[11px] font-semibold tracking-[0.16em] text-emerald-800">SELTRA PRO</p><h3 className="mt-2 text-xl font-semibold">For ambitious brands</h3><p className="mt-1 text-sm leading-5 text-slate-500">More reach, control, and room to grow.</p></div></div><p className="mt-5 text-[34px] font-semibold tracking-[-0.05em]">{period === 'monthly' ? '$15' : '$144'}<span className="ml-1 text-sm font-normal tracking-normal text-slate-500">/ {period === 'monthly' ? 'month' : 'year'}</span></p><p className="-mt-1 text-xs text-slate-500">{period === 'yearly' ? 'Billed annually, 20% savings' : 'Billed monthly'}</p><div className="mt-4 space-y-2.5 border-t border-slate-100 pt-4 text-[13px] leading-5 text-slate-700">{proFeatures.map((item) => <p key={item} className="flex gap-2.5"><CheckCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700"/><span>{item}</span></p>)}</div><div className="mt-auto pt-5"><button type="button" onClick={onUpgrade} disabled={plan === 'premium'} className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-3.5 text-sm font-semibold text-white shadow-sm shadow-emerald-900/10 transition-colors hover:bg-emerald-700 active:bg-emerald-800 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-emerald-500/30 disabled:cursor-default disabled:bg-emerald-100 disabled:text-emerald-800 disabled:shadow-none disabled:hover:bg-emerald-100">{plan === 'premium' ? 'Current plan' : 'Upgrade'}{plan !== 'premium' && <ArrowRight className="h-4 w-4"/>}</button>{plan !== 'premium' && <p className="mt-2 text-center text-xs text-slate-500">Checkout will open here when billing is connected.</p>}</div></article>
+          <article className="relative flex flex-col overflow-hidden rounded-[22px] border border-emerald-700/35 bg-white p-5 pt-0 shadow-[0_12px_34px_rgba(16,185,129,.12)] sm:p-6 sm:pt-0"><div className="-mx-5 mb-5 flex h-14 items-center justify-center rounded-t-[22px] bg-gradient-to-r from-emerald-800 via-emerald-600 to-teal-700 shadow-[inset_0_-1px_0_rgba(255,255,255,.2)] sm:-mx-6"><span className="text-xs font-bold uppercase tracking-[0.24em] text-white drop-shadow-sm">Most Popular</span></div><div className="flex items-start justify-between gap-3"><div><p className="text-[11px] font-semibold tracking-[0.16em] text-emerald-800">SELTRA PRO</p><h3 className="mt-2 text-xl font-semibold">For ambitious brands</h3><p className="mt-1 text-sm leading-5 text-slate-500">More reach, control, and room to grow.</p></div></div><p className="mt-5 text-[34px] font-semibold tracking-[-0.05em]">{period === 'monthly' ? '$15' : '$144'}<span className="ml-1 text-sm font-normal tracking-normal text-slate-500">/ {period === 'monthly' ? 'month' : 'year'}</span></p><p className="-mt-1 text-xs text-slate-500">{period === 'yearly' ? 'Billed annually, 20% savings' : 'Billed monthly'}</p><div className="mt-4 space-y-2.5 border-t border-slate-100 pt-4 text-[13px] leading-5 text-slate-700">{proFeatures.map((item) => <p key={item} className="flex gap-2.5"><CheckCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700"/><span>{item}</span></p>)}</div><div className="mt-auto pt-5"><button type="button" onClick={() => setReview(period)} disabled={plan === 'premium'} className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-3.5 text-sm font-semibold text-white shadow-sm shadow-emerald-900/10 transition-colors hover:bg-emerald-700 active:bg-emerald-800 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-emerald-500/30 disabled:cursor-default disabled:bg-emerald-100 disabled:text-emerald-800 disabled:shadow-none disabled:hover:bg-emerald-100">{plan === 'premium' ? 'Current plan' : 'Upgrade'}{plan !== 'premium' && <ArrowRight className="h-4 w-4"/>}</button>{plan !== 'premium' && <p className="mt-2 text-center text-xs text-slate-500">You review the price before paying.</p>}</div></article>
         </div></div>
       </motion.section>
     </motion.div>
@@ -11347,6 +11354,7 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
               </div>
               {plan !== 'premium' && <button type="button" onClick={onUpgradePro} className="h-10 shrink-0 rounded-lg bg-[#1f8f4a] px-4 text-[14px] font-medium text-white hover:bg-[#187a3e] lg:h-8 lg:px-3 lg:text-[13px]">{tx('Upgrade to Pro')}</button>}
             </div>
+            <BillingStatusCard api={apiFetch} onUpgrade={onUpgradePro} refreshKey={plan} />
             <section className="settings-billing-panel mt-4 rounded-xl border border-white/10 bg-[#181918] p-4 sm:p-5">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
@@ -11452,40 +11460,7 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
               )}
             </section>
 
-            <section className="settings-domain-panel pt-4">
-              <div className="flex flex-col items-start gap-3 lg:flex-row lg:flex-wrap lg:items-start lg:justify-between">
-                <div>
-                  <h3 className="text-sm font-semibold">{tx('Custom domains')}</h3>
-                  <p className="mt-1 text-sm text-muted-foreground">{tx('Buy a domain here or connect one you already own.')}</p>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <Button variant="outline" className="h-10 rounded-full border border-white/15 bg-transparent px-4 text-white hover:bg-white/5 lg:h-8 lg:rounded-lg" onClick={onUpgradePro}>{tx('Transfer in')}</Button>
-                  <Button variant="outline" className="h-10 rounded-full border border-white/20 bg-white/10 px-4 text-white hover:bg-white/15 lg:h-8 lg:rounded-lg lg:border-transparent lg:bg-[#1f8f4a] lg:hover:bg-[#187a3e]" onClick={onUpgradePro}>{tx('Buy a domain')}</Button>
-                </div>
-              </div>
-              <div className="settings-domain-empty mt-4 grid min-h-[124px] place-items-center rounded-lg border border-dashed border-border bg-[#101111] p-6 text-center">
-                <div>
-                  <svg aria-hidden="true" viewBox="0 0 36 36" className="mx-auto h-9 w-9">
-                    <defs>
-                      <linearGradient id="domain-lock-shackle" x1="11" y1="8" x2="25" y2="19" gradientUnits="userSpaceOnUse">
-                        <stop stopColor="#52DCEB" />
-                        <stop offset="1" stopColor="#87E8F0" />
-                      </linearGradient>
-                      <linearGradient id="domain-lock-body" x1="8" y1="15" x2="28" y2="33" gradientUnits="userSpaceOnUse">
-                        <stop stopColor="#B08AE9" />
-                        <stop offset="1" stopColor="#7442B5" />
-                      </linearGradient>
-                    </defs>
-                    <path d="M12 16v-4.5a6 6 0 0 1 12 0V16" fill="none" stroke="url(#domain-lock-shackle)" strokeLinecap="round" strokeWidth="3.5" />
-                    <rect x="7" y="15" width="22" height="19" rx="6" fill="url(#domain-lock-body)" />
-                    <circle cx="18" cy="22" r="2" fill="#35264D" />
-                    <rect x="17" y="22" width="2" height="5" rx="1" fill="#35264D" />
-                  </svg>
-                  <p className="mt-3 text-sm font-medium">{tx('Custom domains require Pro plan.')}</p>
-                  <p className="mt-1 text-xs text-muted-foreground">{tx('Your Seltra subdomain keeps working either way.')}</p>
-                </div>
-              </div>
-            </section>
+            <CustomDomainsPanel api={apiFetch} isPro={plan === 'premium'} stores={stores} activeStoreId={activeStore?.id} userEmail={user?.email} onUpgradePro={onUpgradePro} />
             {publishPromptOpen && activeStore && (
               <div className="fixed inset-0 z-[80] grid place-items-center bg-black/60 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label={tx('Publish your store')} onMouseDown={(event) => { if (event.target === event.currentTarget) setPublishPromptOpen(false) }}>
                 <div className="w-full max-w-[380px] rounded-2xl border border-white/10 bg-[#1b1c1b] p-5 shadow-2xl">

@@ -1,6 +1,6 @@
 import test, { beforeEach, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
-import worker, { routeCache } from './worker.js'
+import worker, { hostCache, routeCache } from './worker.js'
 
 const originalFetch = globalThis.fetch
 let calls
@@ -10,20 +10,57 @@ beforeEach(() => {
   calls = []
   route = undefined
   routeCache.clear()
+  hostCache.clear()
+  hosts = {}
 })
 afterEach(() => { globalThis.fetch = originalFetch })
 
+let hosts = {}
 function env() {
-  return { ROUTES: { async get(key) { assert.equal(key, 'routes/shop.json'); return route ? { json: async () => route } : null } } }
+  return { ROUTES: { async get(key) {
+    if (key.startsWith('hosts/')) { const rec = hosts[key.slice(6, -5)]; return rec ? { json: async () => rec } : null }
+    assert.equal(key, 'routes/shop.json'); return route ? { json: async () => route } : null
+  } } }
 }
 function validRoute(overrides = {}) {
   return { slug: 'shop', tenantId: 'tenant_1', appId: 'app_1', origin: 'shop-abc123.vercel.app', deploymentId: 'dep_123456', vercelDeploymentId: 'dpl_12345678', sha: 'a'.repeat(40), updatedAt: new Date().toISOString(), ...overrides }
 }
 
-test('non-seltra host passes through without rewriting', async () => {
+test('an unmapped custom hostname is never served (no tenant is guessed from the Host header)', async () => {
   globalThis.fetch = async (request) => { calls.push(request.url); return new Response('ok') }
-  await worker.fetch(new Request('https://elsewhere.example/a'), env())
-  assert.deepEqual(calls, ['https://elsewhere.example/a'])
+  const response = await worker.fetch(new Request('https://elsewhere.example/a'), env())
+  assert.equal(response.status, 404)
+  assert.deepEqual(calls, [])
+})
+
+test('a mapped custom domain serves its project and is marked as ours', async () => {
+  route = validRoute()
+  hosts['mybrand.com'] = { hostname: 'mybrand.com', mode: 'serve', slug: 'shop', tenantId: 'tenant_1' }
+  globalThis.fetch = async (request) => { calls.push(request.url); return new Response('<html></html>', { headers: { 'content-type': 'text/html' } }) }
+  const response = await worker.fetch(new Request('https://mybrand.com/menu?x=1'), env())
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get('x-seltra-host'), '1')
+  assert.deepEqual(calls, ['https://shop-abc123.vercel.app/menu?x=1'])
+})
+
+test('www redirects to the apex once, and a record can never redirect to another domain', async () => {
+  hosts['www.mybrand.com'] = { hostname: 'www.mybrand.com', mode: 'redirect', redirectTo: 'https://mybrand.com' }
+  const redirect = await worker.fetch(new Request('https://www.mybrand.com/a?b=1'), env())
+  assert.equal(redirect.status, 301)
+  assert.equal(redirect.headers.get('location'), 'https://mybrand.com/a?b=1')
+  hosts['www.evil.com'] = { hostname: 'www.evil.com', mode: 'redirect', redirectTo: 'https://attacker.example' }
+  assert.equal((await worker.fetch(new Request('https://www.evil.com/'), env())).status, 404)
+  hosts['loop.com'] = { hostname: 'loop.com', mode: 'redirect', redirectTo: 'https://loop.com' }
+  assert.equal((await worker.fetch(new Request('https://loop.com/'), env())).status, 404)
+})
+
+test('a custom domain whose project is not published shows a friendly 503, and a record for another host is ignored', async () => {
+  hosts['mybrand.com'] = { hostname: 'mybrand.com', mode: 'serve', slug: 'shop', tenantId: 'tenant_1' }
+  const pending = await worker.fetch(new Request('https://mybrand.com/'), env())
+  assert.equal(pending.status, 503)
+  assert.equal(pending.headers.get('x-seltra-host'), '1')
+  hosts['other.com'] = { hostname: 'mybrand.com', mode: 'serve', slug: 'shop' }
+  assert.equal((await worker.fetch(new Request('https://other.com/'), env())).status, 404)
 })
 
 test('reserved and invalid subdomains keep the legacy mapping', async () => {
