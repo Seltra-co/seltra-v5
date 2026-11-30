@@ -7599,7 +7599,7 @@ function EmptyState({
       <Aurora tone="hero" />
 
       {/* Block 1 — hero: fills the viewport on desktop and keeps the white composer clear of the dark panel */}
-      <section className="relative z-20 flex w-full min-h-0 flex-col items-center pb-2 lg:min-h-[max(34rem,calc(100dvh_-_1rem_-_77px_-_5dvh))] lg:pb-0">
+      <section className="relative z-20 flex w-full min-h-0 flex-col items-center pb-2 lg:min-h-[max(32rem,calc(100dvh_-_1rem_-_77px_-_9dvh))] lg:pb-0">
         <div className="absolute inset-x-0 top-0 z-40 hidden w-full px-8 pt-6 lg:block">
           <div className="grid w-full grid-cols-[1fr_auto_1fr] items-center gap-3">
             <div className="flex items-center gap-2">
@@ -7614,11 +7614,11 @@ function EmptyState({
                 <button
                   type="button"
                   onClick={onUpgrade}
-                  className="inline-flex items-center gap-2.5 rounded-full border border-white/15 bg-[#141615]/90 backdrop-blur-xl ring-1 ring-inset ring-white/5 py-1.5 pl-4 pr-1.5 text-[13px] font-medium text-white shadow-[0_12px_30px_-16px_rgba(0,0,0,0.55)]"
+                  className="inline-flex items-center gap-2.5 group rounded-full py-1.5 pl-4 pr-1.5 text-[13px] font-medium text-neutral-900 ring-1 ring-black/[0.08] backdrop-blur-xl backdrop-saturate-150 bg-[linear-gradient(180deg,rgba(255,255,255,0.74),rgba(255,255,255,0.46))] hover:bg-[linear-gradient(180deg,rgba(255,255,255,0.86),rgba(255,255,255,0.6))] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.55),inset_0_1px_0_rgba(255,255,255,0.9),inset_0_-1px_0_rgba(0,0,0,0.04),0_1px_2px_rgba(0,0,0,0.05),0_8px_24px_-8px_rgba(0,0,0,0.10)] hover:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.65),inset_0_1px_0_rgba(255,255,255,0.95),inset_0_-1px_0_rgba(0,0,0,0.04),0_2px_4px_rgba(0,0,0,0.05),0_12px_28px_-8px_rgba(0,0,0,0.14)] transition-[box-shadow,background-image,transform] duration-300 ease-out hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98]"
                 >
                   Upgrade to Pro
-                  <span className="grid h-7 w-7 place-items-center rounded-full bg-[#22c55e]">
-                    <ArrowRight className="h-3.5 w-3.5" />
+                  <span className="grid h-7 w-7 place-items-center rounded-full bg-[#22c55e] text-white">
+                    <ArrowRight className="h-3.5 w-3.5 transition-transform duration-300 group-hover:translate-x-0.5" />
                   </span>
                 </button>
               )}
@@ -7642,11 +7642,11 @@ function EmptyState({
               <button
                 type="button"
                 onClick={onUpgrade}
-                className="mb-6 inline-flex items-center gap-2 rounded-full border border-white/15 bg-[#141615]/90 backdrop-blur-xl ring-1 ring-inset ring-white/5 py-1.5 pl-3.5 pr-1.5 text-[13px] font-medium text-white shadow-[0_12px_30px_-16px_rgba(0,0,0,0.55)] lg:hidden"
+                className="mb-6 inline-flex items-center gap-2 group rounded-full py-1.5 pl-3.5 pr-1.5 text-[13px] font-medium text-neutral-900 ring-1 ring-black/[0.08] backdrop-blur-xl backdrop-saturate-150 bg-[linear-gradient(180deg,rgba(255,255,255,0.74),rgba(255,255,255,0.46))] hover:bg-[linear-gradient(180deg,rgba(255,255,255,0.86),rgba(255,255,255,0.6))] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.55),inset_0_1px_0_rgba(255,255,255,0.9),inset_0_-1px_0_rgba(0,0,0,0.04),0_1px_2px_rgba(0,0,0,0.05),0_8px_24px_-8px_rgba(0,0,0,0.10)] hover:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.65),inset_0_1px_0_rgba(255,255,255,0.95),inset_0_-1px_0_rgba(0,0,0,0.04),0_2px_4px_rgba(0,0,0,0.05),0_12px_28px_-8px_rgba(0,0,0,0.14)] transition-[box-shadow,background-image,transform] duration-300 ease-out hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] lg:hidden"
               >
                 Upgrade to Pro
-                <span className="grid h-7 w-7 place-items-center rounded-full bg-[#22c55e]">
-                  <ArrowRight className="h-3.5 w-3.5" />
+                <span className="grid h-7 w-7 place-items-center rounded-full bg-[#22c55e] text-white">
+                  <ArrowRight className="h-3.5 w-3.5 transition-transform duration-300 group-hover:translate-x-0.5" />
                 </span>
               </button>
             )}
@@ -7660,7 +7660,7 @@ function EmptyState({
               </h1>
             </div>
 
-            <div className="landing-composer-halo landing-composer-halo--crisp mt-8 w-full lg:mt-12" data-tour="main-composer">
+            <div className="landing-composer-halo landing-composer-halo--crisp mt-8 w-full lg:mt-9" data-tour="main-composer">
               <div className="landing-prompt group relative flex min-h-[96px] w-full flex-col overflow-visible px-4 pb-3 pt-4 text-left">
                 {pendingAttachment && <div className="relative z-10 mb-3"><PendingImageChip attachment={pendingAttachment} onRemove={onClearAttachment} /></div>}
                 {coreFiles.length > 0 && <div className="relative z-10 mb-3 flex w-full flex-wrap gap-2">{coreFiles.map((file, index) => <CoreAttachmentChip key={`${file.name}-${index}`} file={file} onRemove={() => onRemoveCoreFile?.(file.name)} />)}</div>}
@@ -7803,11 +7803,11 @@ function EmptyState({
 function ProPlanBadge({ className }: { className?: string }) {
   return (
     <span
-      className={cn('inline-flex items-center gap-2.5 rounded-full border border-white/15 bg-[#141615]/90 backdrop-blur-xl ring-1 ring-inset ring-white/5 py-1.5 pl-4 pr-1.5 text-[13px] font-medium text-white shadow-[0_12px_30px_-16px_rgba(0,0,0,0.55)]', className)}
+      className={cn('inline-flex items-center gap-2.5 rounded-full py-1.5 pl-4 pr-1.5 text-[13px] font-medium text-neutral-900 ring-1 ring-black/[0.08] backdrop-blur-xl backdrop-saturate-150 bg-[linear-gradient(180deg,rgba(255,255,255,0.74),rgba(255,255,255,0.46))] hover:bg-[linear-gradient(180deg,rgba(255,255,255,0.86),rgba(255,255,255,0.6))] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.55),inset_0_1px_0_rgba(255,255,255,0.9),inset_0_-1px_0_rgba(0,0,0,0.04),0_1px_2px_rgba(0,0,0,0.05),0_8px_24px_-8px_rgba(0,0,0,0.10)] hover:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.65),inset_0_1px_0_rgba(255,255,255,0.95),inset_0_-1px_0_rgba(0,0,0,0.04),0_2px_4px_rgba(0,0,0,0.05),0_12px_28px_-8px_rgba(0,0,0,0.14)] transition-[box-shadow,background-image,transform] duration-300 ease-out', className)}
       title="Your workspace is on the Pro plan"
     >
       Seltra Pro
-      <span className="grid h-7 w-7 place-items-center rounded-full bg-[#22c55e]">
+      <span className="grid h-7 w-7 place-items-center rounded-full bg-[#22c55e] text-white">
         <Check className="h-3.5 w-3.5" />
       </span>
     </span>
