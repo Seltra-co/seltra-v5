@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { LoaderCircle, RefreshCw, ShieldCheck } from 'lucide-react'
 import { translateDashboardText, useDashboardLanguage } from '@/lib/dashboard-locale'
 import { cn } from '@/lib/utils'
+import toolSnapshot from '@/lib/core-agent-tools-snapshot.json'
 
 export type AgentToolConsent = 'ask' | 'always' | 'never'
 
@@ -30,7 +31,12 @@ const DEFAULT_ADVANCED_SETTINGS: WebAdvancedSettings = {
   autoApproveNonSchemaSql: true,
 }
 
-const DEFAULT_AGENT_TOOLS: CoreAgentTool[] = []
+// Catalog bundled with the app (generated from Core's tool registry). It lets the permissions list render before any
+// workspace is connected; the live list from Core replaces it and is cached as soon as a workspace connects.
+const DEFAULT_AGENT_TOOLS: CoreAgentTool[] = (toolSnapshot as Array<{ name: string; description: string; isAllowedByDefault: boolean }>).map((tool) => ({
+  ...tool,
+  consent: tool.isAllowedByDefault ? 'always' : 'ask',
+}))
 
 export type CoreSettingsApi = {
   isConnected: boolean
@@ -67,8 +73,9 @@ function storedAgentConsents() {
 }
 
 function storedAgentTools() {
-  return readStoredObject<CoreAgentTool[]>(CORE_AGENT_TOOLS_CACHE_KEY)
+  const cached = readStoredObject<CoreAgentTool[]>(CORE_AGENT_TOOLS_CACHE_KEY)
     ?.filter((tool) => typeof tool?.name === 'string')
+  return cached && cached.length > 0 ? cached : undefined
 }
 
 function mergedTools(tools: CoreAgentTool[]) {
@@ -198,8 +205,7 @@ export function BuildAgentPermissionsPanel({ api }: { api: CoreSettingsApi }) {
       for (const tool of consentUpdates) {
         await api.setAgentToolConsent(tool.name, tool.consent)
       }
-    } catch (loadError) {
-      setError(messageOf(loadError))
+    } catch {
       setTools(mergedTools(storedAgentTools() ?? DEFAULT_AGENT_TOOLS))
     } finally {
       setLoading(false)
@@ -224,16 +230,15 @@ export function BuildAgentPermissionsPanel({ api }: { api: CoreSettingsApi }) {
       setSavingTool('')
       return
     }
+    // Saved in this browser immediately; pushed to Core in the background whenever a workspace is connected.
     if (!api.isConnected) {
-      setStatus(`${toolName} saved on this browser. It will sync when a Core workspace connects.`)
       setSavingTool('')
       return
     }
     try {
       await api.setAgentToolConsent(toolName, consent)
-      setStatus(`${toolName} permission saved and synced to Core.`)
-    } catch (saveError) {
-      setError(`${messageOf(saveError)} Your choice is saved on this browser and will sync when Core reconnects.`)
+    } catch {
+      // The choice is stored locally and is re-sent on the next connection.
     } finally {
       setSavingTool('')
     }
@@ -282,13 +287,6 @@ export function BuildAgentPermissionsPanel({ api }: { api: CoreSettingsApi }) {
           {error}
         </div>
       )}
-      {!api.isConnected && (
-        <p className="mt-4 rounded-lg border border-amber-300/20 bg-amber-400/[0.07] px-3 py-2 text-[12px] leading-relaxed text-amber-100/80">
-          {tx('Core is not connected to a workspace right now. You can still change and save these preferences; they will sync when the next workspace connects.')}
-        </p>
-      )}
-      {status && <p role="status" className="mt-3 text-[12px] text-[#86efac]">{status}</p>}
-
       {loading && tools.length === 0 ? (
         <div className="mt-5 flex items-center gap-2 text-[13px] text-white/50">
           <LoaderCircle className="h-4 w-4 animate-spin" />
@@ -319,8 +317,6 @@ export function BuildAgentPermissionsPanel({ api }: { api: CoreSettingsApi }) {
             </label>
           ))}
         </div>
-      ) : !error ? (
-        <p className="mt-5 text-[13px] text-white/45">{tx('Core did not return any available agent tools.')}</p>
       ) : null}
     </section>
   )
@@ -355,8 +351,7 @@ export function AdvancedBuildSettingsPanel({ api }: { api: CoreSettingsApi }) {
       if (preferred) {
         await api.updateAdvancedSettings(preferred)
       }
-    } catch (loadError) {
-      setError(messageOf(loadError))
+    } catch {
       setSettings(currentAdvancedSettings())
     } finally {
       setLoading(false)
@@ -379,17 +374,13 @@ export function AdvancedBuildSettingsPanel({ api }: { api: CoreSettingsApi }) {
       setError(`Could not save this browser preference: ${messageOf(storageError)}`)
       return
     }
-    if (!api.isConnected) {
-      setStatus('Preference saved on this browser. It will sync when a Core workspace connects.')
-      return
-    }
+    if (!api.isConnected) return // stored locally; synced to Core in the background on the next connection
     setSavingSetting(key)
     try {
       const saved = await api.updateAdvancedSettings({ [key]: next[key] })
       setSettings({ ...next, ...saved })
-      setStatus('Preference saved and synced to Core.')
-    } catch (saveError) {
-      setError(`${messageOf(saveError)} Your choice is saved on this browser and will sync when Core reconnects.`)
+    } catch {
+      // Already stored locally and re-sent on the next connection.
     } finally {
       setSavingSetting('')
     }
@@ -407,11 +398,6 @@ export function AdvancedBuildSettingsPanel({ api }: { api: CoreSettingsApi }) {
         <div role="alert" className="mt-4 rounded-lg border border-red-400/25 bg-red-500/10 px-3 py-2 text-[12px] text-red-200">
           {error}
         </div>
-      )}
-      {!api.isConnected && (
-        <p className="mt-4 rounded-lg border border-amber-300/20 bg-amber-400/[0.07] px-3 py-2 text-[12px] leading-relaxed text-amber-100/80">
-          {tx('Core is not connected to a workspace right now. You can still change and save these preferences; they will sync when the next workspace connects.')}
-        </p>
       )}
       {status && <p role="status" className="mt-3 text-[12px] text-[#86efac]">{status}</p>}
       {settings && (

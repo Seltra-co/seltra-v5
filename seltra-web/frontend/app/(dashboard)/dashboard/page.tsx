@@ -60,7 +60,7 @@ import { PreviewDock } from '@/components/dashboard/PreviewDock'
 import { AnnotationLayer, drawStrokes, type AnnotationStroke } from '@/components/dashboard/AnnotationLayer'
 import { PublishPanel } from '@/components/dashboard/PublishPanel'
 import { CoreAgentMessage, CoreQuestionnaireCard, CoreTodoProgress, FinishedBuildingCard, type CoreBlueprint, type CoreQuestion, type CoreQuestionnaire, type CoreTodo } from '@/components/dashboard/CoreAgentMessage'
-import { AdvancedBuildSettingsPanel, BuildAgentPermissionsPanel, CORE_ADVANCED_SETTINGS_KEY, CORE_AGENT_CONSENTS_KEY, type CoreAgentTool, type CoreSettingsApi, type AgentToolConsent, type WebAdvancedSettings } from '@/components/dashboard/CoreSettingsPanels'
+import { AdvancedBuildSettingsPanel, BuildAgentPermissionsPanel, CORE_ADVANCED_SETTINGS_KEY, CORE_AGENT_CONSENTS_KEY, CORE_AGENT_TOOLS_CACHE_KEY, type CoreAgentTool, type CoreSettingsApi, type AgentToolConsent, type WebAdvancedSettings } from '@/components/dashboard/CoreSettingsPanels'
 import { AgentStream, LiveStatusLine, type StreamMeta } from '@/components/dashboard/AgentStream'
 import { PreviewBlurLoader } from '@/components/dashboard/PreviewBlurLoader'
 import { RunNotices, useRunMeta } from '@/components/dashboard/RunNotices'
@@ -1268,6 +1268,11 @@ export default function DashboardPage() {
       } catch {
         failures.push('advanced settings')
       }
+      // Keep the permissions list current without the merchant opening the panel: cache Core's live tool list.
+      try {
+        const live = await client.invoke<CoreAgentTool[]>('agent-tool:get-tools', [], runtime)
+        if (Array.isArray(live) && live.length) localStorage.setItem(CORE_AGENT_TOOLS_CACHE_KEY, JSON.stringify(live))
+      } catch { /* the bundled catalog keeps the panel populated */ }
       if (failures.length) {
         console.warn('[settings] Browser preferences could not sync to Core', {
           projectId: activeStore.id,
@@ -10481,7 +10486,7 @@ function SiteAnalyticsSettings({ store }: { store: StoreData | null }) {
   const published = Boolean(store?.dashboardApp?.publishedUrl)
   const address = (store?.dashboardApp?.publishedUrl || '').replace(/^https?:\/\//, '').replace(/\/$/, '')
   useEffect(() => {
-    if (!storeId || !published) { setData(null); return }
+    if (!storeId) { setData(null); return }
     let cancelled = false
     const cached = siteVisitsCache.get(`${storeId}:${days}`)
     setData(cached ?? null)
@@ -10493,7 +10498,7 @@ function SiteAnalyticsSettings({ store }: { store: StoreData | null }) {
       setLoading(false)
     })
     return () => { cancelled = true }
-  }, [storeId, published, days])
+  }, [storeId, days])
 
   const card = 'rounded-xl border border-white/10 bg-[#2c2c2a] p-4'
   const max = Math.max(1, ...(data?.daily.map((point) => point.visits) ?? [1]))
@@ -10526,9 +10531,9 @@ function SiteAnalyticsSettings({ store }: { store: StoreData | null }) {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-[17px] font-semibold tracking-[-0.02em]">Analytics</h2>
-          <p className="mt-1 text-[13px] text-white/50">{published ? address : 'Your site is not published yet'}</p>
+          <p className="mt-1 text-[13px] text-white/50">{published ? address : 'Not published yet. Visits will appear here as soon as your site goes live.'}</p>
         </div>
-        {published && (
+        {storeId && (
           <select value={days} onChange={(event) => setDays(Number(event.target.value))} aria-label="Date range" className="h-9 rounded-lg border border-white/10 bg-[#2c2c2a] px-3 text-[13px] text-white outline-none">
             <option value={7}>Last 7 days</option>
             <option value={30}>Last 30 days</option>
@@ -10537,19 +10542,19 @@ function SiteAnalyticsSettings({ store }: { store: StoreData | null }) {
         )}
       </div>
 
-      {!published && <div className={`${card} mt-5 text-[13px] text-white/60`}>Publish your app to start counting visits. Every visit to your published address shows up here.</div>}
-      {published && loading && !data && (
+      {!storeId && <div className={`${card} mt-5 text-[13px] text-white/60`}>Open a store to see its visits.</div>}
+      {storeId && loading && !data && (
         <div className="mt-5 animate-pulse" aria-busy="true" aria-label="Loading visits">
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">{[0, 1, 2, 3, 4].map((n) => <div key={n} className="h-[78px] rounded-xl bg-white/[0.06]" />)}</div>
           <div className="mt-3 h-[220px] rounded-xl bg-white/[0.06]" />
           <div className="mt-3 grid gap-3 sm:grid-cols-2"><div className="h-[120px] rounded-xl bg-white/[0.06]" /><div className="h-[120px] rounded-xl bg-white/[0.06]" /></div>
         </div>
       )}
-      {published && !loading && !data && <div className={`${card} mt-5 text-[13px] text-white/60`}>Visits could not be loaded right now. Try again in a moment.</div>}
-      {published && data && !data.configured && <div className={`${card} mt-5 text-[13px] text-white/60`}>Visit tracking is not set up for this workspace yet.</div>}
-      {published && data?.configured && data.unavailable && <div className={`${card} mt-5 text-[13px] text-white/60`}>Visits could not be loaded right now. Try again in a moment.</div>}
+      {storeId && !loading && !data && <div className={`${card} mt-5 text-[13px] text-white/60`}>Visits could not be loaded right now. Try again in a moment.</div>}
+      {storeId && data && !data.configured && <div className={`${card} mt-5 text-[13px] text-white/60`}>Visit tracking is not set up for this workspace yet.</div>}
+      {storeId && data?.configured && data.unavailable && <div className={`${card} mt-5 text-[13px] text-white/60`}>Visits could not be loaded right now. Try again in a moment.</div>}
 
-      {published && data?.configured && !data.unavailable && (
+      {storeId && data?.configured && !data.unavailable && (
         <>
           <div className="mt-5 grid grid-cols-2 gap-2 sm:grid-cols-5">
             <div className={card}><p className="text-[12px] text-white/50">All</p><p className="mt-1 text-[20px] font-semibold tabular-nums">{data.total}</p></div>
@@ -10593,7 +10598,7 @@ function SiteAnalyticsSettings({ store }: { store: StoreData | null }) {
   )
 }
 
-function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantProfile, coreSettingsApi, onStoreUpdated, onProfileUpdated, onPreferencesUpdated, onUpgradePro, sessions, sessionsLoading, onSessionsUpdated, onClose }: {
+function ProfileCenterTab({ mode, activeStore: activeStoreProp, user, stores, credits, merchantProfile, coreSettingsApi, onStoreUpdated, onProfileUpdated, onPreferencesUpdated, onUpgradePro, sessions, sessionsLoading, onSessionsUpdated, onClose }: {
   mode: 'account' | 'billing' | 'domains' | 'help' | 'agent' | 'advanced' | 'site-analytics' | 'settings' | 'danger'
   activeStore: StoreData | null
   user: { id?: string; email: string; name: string; joinedAt?: string; plan?: 'free' | 'premium'; preferences?: Record<string, unknown> } | null
@@ -10610,6 +10615,12 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
   onSessionsUpdated: (sessions: SessionInfo[]) => void
   onClose?: () => void
 }) {
+  // Settings always act on a project: the open one, else the most recently edited. No "select a store first" step.
+  const activeStore = useMemo<StoreData | null>(() => {
+    if (activeStoreProp) return activeStoreProp
+    if (!stores.length) return null
+    return [...stores].sort((x, y) => new Date(y.updatedAt ?? 0).getTime() - new Date(x.updatedAt ?? 0).getTime())[0]
+  }, [activeStoreProp, stores])
   const storeContext = (activeStore as (StoreData & { merchantContext?: { storeName?: string; industry?: string } | null }) | null)?.merchantContext
   const [name, setName] = useState(filledText(activeStore?.name, activeStore?.canonical?.businessName, activeStore?.canonical?.brandName, storeContext?.storeName, merchantProfile?.storeName, merchantProfile?.businessName))
   const [businessType, setBusinessType] = useState(filledText(activeStore?.businessType, activeStore?.storeDNA?.industry, storeContext?.industry, merchantProfile?.businessType))
@@ -11224,7 +11235,6 @@ function ProfileCenterTab({ mode, activeStore, user, stores, credits, merchantPr
               )}
             </section>
             <h3 className="pb-2 pt-5 text-[14px] font-semibold">{tx('Workspace')}</h3>
-            {!activeStore && <p className="mb-3 rounded-xl border border-amber-300/15 bg-amber-200/5 p-3 text-[12px] leading-relaxed text-amber-100/70">{tx('No active store is required. Save these details as a browser draft, then apply them when you create or select a store. Payout account details are not saved until a store is selected.')}</p>}
             <section className="rounded-xl border border-white/10 p-4">
               <h4 className="text-[14px] font-semibold">{tx('Workspace Details')}</h4>
               <div className="mt-3 grid gap-3 lg:grid-cols-2">
