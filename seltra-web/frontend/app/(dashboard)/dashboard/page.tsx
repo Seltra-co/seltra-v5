@@ -2044,9 +2044,11 @@ export default function DashboardPage() {
 
   // Settings → Domain asks to publish an unpublished store: open the project and the same publish panel as the preview pane.
   const requestPublishRef = useRef<() => void>(() => undefined)
-  requestPublishRef.current = () => { if (!activeStore) return; openStoreProject(activeStore); window.setTimeout(() => setPublishPanelOpen(true), 400) }
+  const requestPublishRef2 = useRef<(target?: StoreData) => void>(() => undefined)
+  requestPublishRef2.current = (target) => { const store = target ?? activeStore; if (!store) return; openStoreProject(store); window.setTimeout(() => setPublishPanelOpen(true), 400) }
+  requestPublishRef.current = () => requestPublishRef2.current()
   useEffect(() => {
-    const handler = () => requestPublishRef.current()
+    const handler = (event: Event) => requestPublishRef2.current((event as CustomEvent<{ store?: StoreData }>).detail?.store)
     window.addEventListener('seltra:request-publish', handler)
     return () => window.removeEventListener('seltra:request-publish', handler)
   }, [])
@@ -10618,8 +10620,10 @@ function ProfileCenterTab({ mode, activeStore: activeStoreProp, user, stores, cr
   // Settings always act on a project: the open one, else the most recently edited. No "select a store first" step.
   const activeStore = useMemo<StoreData | null>(() => {
     if (activeStoreProp) return activeStoreProp
-    if (!stores.length) return null
-    return [...stores].sort((x, y) => new Date(y.updatedAt ?? 0).getTime() - new Date(x.updatedAt ?? 0).getTime())[0]
+    // Raw tenants only carry `apps`; the project card rows attach `dashboardApp` (published URL, status). Do the same here.
+    const rows = stores.flatMap((store) => store.apps?.length ? store.apps.map((app) => ({ ...store, updatedAt: app.updatedAt || store.updatedAt, dashboardApp: app })) : [store])
+    if (!rows.length) return null
+    return rows.sort((x, y) => new Date(y.updatedAt ?? 0).getTime() - new Date(x.updatedAt ?? 0).getTime())[0]
   }, [activeStoreProp, stores])
   const storeContext = (activeStore as (StoreData & { merchantContext?: { storeName?: string; industry?: string } | null }) | null)?.merchantContext
   const [name, setName] = useState(filledText(activeStore?.name, activeStore?.canonical?.businessName, activeStore?.canonical?.brandName, storeContext?.storeName, merchantProfile?.storeName, merchantProfile?.businessName))
@@ -11499,7 +11503,7 @@ function ProfileCenterTab({ mode, activeStore: activeStoreProp, user, stores, cr
                   <p className="mt-2 text-[13px] leading-relaxed text-white/60"><span className="font-mono text-white/80">{activeStore.slug}.{ROOT_DOMAIN}</span> {tx('goes live as soon as you publish. Ready to publish now?')}</p>
                   <div className="mt-5 flex justify-end gap-2">
                     <Button variant="ghost" className="h-9 rounded-lg text-white/70 hover:bg-white/10 hover:text-white" onClick={() => setPublishPromptOpen(false)}>{tx('Not yet')}</Button>
-                    <Button className="h-9 rounded-lg bg-[#16a34a] text-white hover:bg-[#15803d]" onClick={() => { setPublishPromptOpen(false); window.dispatchEvent(new CustomEvent('seltra:request-publish', { detail: { storeId: activeStore.id } })) }}>{tx('Publish')}</Button>
+                    <Button className="h-9 rounded-lg bg-[#16a34a] text-white hover:bg-[#15803d]" onClick={() => { setPublishPromptOpen(false); window.dispatchEvent(new CustomEvent('seltra:request-publish', { detail: { storeId: activeStore.id, store: activeStore } })) }}>{tx('Publish')}</Button>
                   </div>
                 </div>
               </div>
