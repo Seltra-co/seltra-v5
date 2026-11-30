@@ -59,6 +59,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/comp
 import { PreviewDock } from '@/components/dashboard/PreviewDock'
 import { AnnotationLayer, drawStrokes, type AnnotationStroke } from '@/components/dashboard/AnnotationLayer'
 import { PublishPanel } from '@/components/dashboard/PublishPanel'
+import { OtpInput, type OtpResult } from '@/components/ui/otp-input'
 import { CoreAgentMessage, CoreQuestionnaireCard, CoreTodoProgress, FinishedBuildingCard, type CoreBlueprint, type CoreQuestion, type CoreQuestionnaire, type CoreTodo } from '@/components/dashboard/CoreAgentMessage'
 import { AdvancedBuildSettingsPanel, BuildAgentPermissionsPanel, CORE_ADVANCED_SETTINGS_KEY, CORE_AGENT_CONSENTS_KEY, CORE_AGENT_TOOLS_CACHE_KEY, type CoreAgentTool, type CoreSettingsApi, type AgentToolConsent, type WebAdvancedSettings } from '@/components/dashboard/CoreSettingsPanels'
 import { AgentStream, LiveStatusLine, type StreamMeta } from '@/components/dashboard/AgentStream'
@@ -9134,19 +9135,21 @@ function PaymentsTab({ activeStore }: { activeStore: StoreData | null }) {
     toast.success('Disbursement OTP sent')
   }
 
-  const confirmDisbursement = async () => {
+  // Runs as soon as the sixth digit is entered; the boxes show verifying, then success or the error.
+  const confirmDisbursement = async (code: string): Promise<OtpResult> => {
     const tenantId = storeIdOf(activeStore)
-    if (!tenantId || !disbursementId || !otp || processing) return
+    if (!tenantId || !disbursementId || code.length < 6 || processing) return { ok: false, message: 'Something is missing. Close this and try again.' }
     setProcessing(true)
     const { error } = await apiFetch('/api/v5/payment/disbursement/confirm', {
       method: 'POST',
-      body: JSON.stringify({ tenantId, disbursementId, otp }),
+      body: JSON.stringify({ tenantId, disbursementId, otp: code }),
     })
     setProcessing(false)
-    if (error) { toast.error(error); return }
-    setModalOpen(false); setDisbursementId(''); setOtp(''); setAmount(''); setStep('amount')
+    if (error) return { ok: false, message: error }
+    window.setTimeout(() => { setModalOpen(false); setDisbursementId(''); setOtp(''); setAmount(''); setStep('amount') }, 700)
     await loadLedger()
     toast.success('Disbursement sent and ledger debited')
+    return { ok: true }
   }
 
   const openDisbursementModal = () => {
@@ -9256,13 +9259,11 @@ function PaymentsTab({ activeStore }: { activeStore: StoreData | null }) {
               </>
             ) : (
               <>
-                <label className="mt-4 grid gap-1.5 text-sm">Disbursement OTP
-                  <input value={otp} onChange={(e) => setOtp(e.target.value.replace(/[^\d]/g, '').slice(0, 6))}
-                    className="rounded-xl border border-border bg-background px-3 py-2 font-mono text-sm outline-none focus:ring-2 focus:ring-ring" />
-                </label>
-                <Button onClick={() => void confirmDisbursement()} disabled={processing || otp.length < 6} className="mt-5 w-full rounded-full">
-                  {processing ? 'Sending...' : 'Confirm and send money'}
-                </Button>
+                <div className="mt-4">
+                  <p className="mb-2 text-sm">Disbursement OTP</p>
+                  <OtpInput tone="dark" value={otp} onChange={setOtp} onComplete={confirmDisbursement} label="6-digit disbursement code" />
+                  <p className="mt-1 text-xs text-muted-foreground">The money is sent as soon as the code is right.</p>
+                </div>
               </>
             )}
           </div>

@@ -2513,3 +2513,14 @@ html.light .tile-shimmer {
   .agent-pill, .agent-pill:hover, .agent-pill:active { transition: none; transform: none; }
   .settings-backdrop, .settings-backdrop .settings-dialog { animation: none; }
 }
+
+/* One-time-code boxes: shake on a wrong code. */
+@keyframes otp-shake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-7px); }
+  40% { transform: translateX(6px); }
+  60% { transform: translateX(-4px); }
+  80% { transform: translateX(3px); }
+}
+.otp-shake { animation: otp-shake 0.45s cubic-bezier(0.36, 0.07, 0.19, 0.97) both; }
+@media (prefers-reduced-motion: reduce) { .otp-shake { animation: none; } }

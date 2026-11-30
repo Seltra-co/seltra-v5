@@ -6,6 +6,7 @@ import Link from 'next/link'
 import { Eye, EyeOff } from 'lucide-react'
 import { toast } from 'sonner'
 import { storeSeltraSession } from '@/lib/auth-session'
+import { OtpInput, type OtpResult } from '@/components/ui/otp-input'
 
 const SELTRA_PROXY = '/api/v5'
 const MERCHANT_ID_PATTERN = /^SELTRA-[A-Z0-9]+-[0-9A-Z]+$/i
@@ -272,21 +273,14 @@ export function AuthFlowModal({
     await finish(data)
   }
 
-  const submitLoginOtp = async (event: React.FormEvent) => {
-    event.preventDefault()
-    if (otp.length !== 6) { setError('Enter the 6-digit code from your email.'); return }
-    setLoading(true)
+  // Runs the moment the sixth digit is entered (no button). Returns the result so the boxes can show success or error.
+  const verifyLoginOtp = async (code: string): Promise<OtpResult> => {
     setError(null)
-    const { data, error: verifyError } = await apiPost<AuthResponse>('/api/v5/auth/otp/verify', { merchantId: loginMerchantId, code: otp })
-    setLoading(false)
-    if (verifyError || !data?.user) {
-      const message = verifyError ?? 'That code could not be verified.'
-      setError(message)
-      toast.error(message)
-      return
-    }
+    const { data, error: verifyError } = await apiPost<AuthResponse>('/api/v5/auth/otp/verify', { merchantId: loginMerchantId, code })
+    if (verifyError || !data?.user) return { ok: false, message: verifyError ?? 'That code could not be verified.' }
     toast.success('You’re signed in. Welcome to Seltra.')
     await finish(data)
+    return { ok: true }
   }
 
   const submitEmail = async (event: React.FormEvent) => {
@@ -303,23 +297,13 @@ export function AuthFlowModal({
     setStep('otp')
   }
 
-  const submitOtp = async (event: React.FormEvent) => {
-    event.preventDefault()
-    if (otp.trim().length < 6) {
-      setError('Enter the 6-digit code')
-      return
-    }
-    setLoading(true)
+  const verifyResetOtp = async (code: string): Promise<OtpResult> => {
     setError(null)
-    const { error: verifyError } = await apiPost('/api/v5/auth/forgot-password/verify', { email, code: otp })
-    setLoading(false)
-    if (verifyError) {
-      setError(verifyError)
-      return
-    }
-    setNextPassword('')
-    setConfirmPassword('')
-    setStep('reset')
+    const { error: verifyError } = await apiPost('/api/v5/auth/forgot-password/verify', { email, code })
+    if (verifyError) return { ok: false, message: verifyError }
+    // Let the "Code verified" state show for a beat before the next step.
+    window.setTimeout(() => { setNextPassword(''); setConfirmPassword(''); setStep('reset') }, 600)
+    return { ok: true }
   }
 
   const submitReset = async (event: React.FormEvent) => {
@@ -352,7 +336,7 @@ export function AuthFlowModal({
     step === 'login' ? 'Log in' : step === 'login-otp' ? 'Check your email' : step === 'reset' ? 'Reset Password' : 'Forgot Password?'
 
   const onSubmit =
-    step === 'login' ? submitLogin : step === 'login-otp' ? submitLoginOtp : step === 'forgot-email' ? submitEmail : step === 'otp' ? submitOtp : submitReset
+    step === 'login' ? submitLogin : step === 'forgot-email' ? submitEmail : step === 'reset' ? submitReset : (event: React.FormEvent) => event.preventDefault()
 
   const card = (
     <div
@@ -435,27 +419,16 @@ export function AuthFlowModal({
             <div>
               <p className="text-sm font-medium text-neutral-900">{localLoginCode ? 'Email is not configured on this machine, so the local sign-in code is filled in below.' : `We sent a one-time code to ${maskedEmail}.`}</p>
               <p className="mt-1 text-xs text-neutral-500">Enter the 6-digit code. It expires in 10 minutes.</p>
-              <label className="sr-only" htmlFor="seltra-login-otp">6-digit sign-in code</label>
-              <input id="seltra-login-otp" inputMode="numeric" autoComplete="one-time-code" maxLength={6} required placeholder="000000" value={otp}
-                onChange={(event) => setOtp(event.target.value.replace(/\D/g, '').slice(0, 6))}
-                className="mt-4 h-14 w-full rounded-xl border border-neutral-300 bg-white text-center text-2xl font-semibold tracking-[0.65em] text-neutral-900 outline-none transition focus:border-[#16a34a] focus:ring-4 focus:ring-[#16a34a]/10" />
+              <OtpInput className="mt-4" value={otp} onChange={setOtp} onComplete={verifyLoginOtp} label="6-digit sign-in code" />
               <button type="button" className="mt-3 text-sm font-medium text-[#16803c] hover:underline" onClick={() => { setStep('login'); setOtp(''); setLocalLoginCode(false); setError(null) }}>Use another email or sign-in method</button>
             </div>
           )}
 
           {step === 'otp' && (
-            <Field label="Enter OTP">
-              <input
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                maxLength={6}
-                required
-                placeholder="------"
-                value={otp}
-                onChange={(event) => setOtp(event.target.value.replace(/\D/g, '').slice(0, 6))}
-                className={`${inputClass} tracking-[0.45em]`}
-              />
-            </Field>
+            <div>
+              <span className="text-[clamp(0.8125rem,1.9dvh,0.9375rem)] font-medium leading-none text-neutral-900">Enter OTP</span>
+              <OtpInput className="mt-[clamp(0.3rem,0.8dvh,0.625rem)]" value={otp} onChange={setOtp} onComplete={verifyResetOtp} label="6-digit reset code" />
+            </div>
           )}
 
           {step === 'reset' && (
@@ -488,13 +461,15 @@ export function AuthFlowModal({
 
         {error ? <p className="mt-[clamp(0.35rem,1dvh,1rem)] text-[clamp(0.75rem,1.6dvh,0.875rem)] leading-snug text-red-600">{error}</p> : null}
 
-        <button
-          type="submit"
-          disabled={loading}
-          className="mt-[clamp(0.55rem,1.8dvh,1.75rem)] h-[clamp(2.35rem,6dvh,3.25rem)] w-full rounded-[14px] bg-[#16a34a] text-[clamp(0.8125rem,1.8dvh,0.9375rem)] font-medium text-white transition-colors hover:bg-[#15803d] disabled:opacity-70"
-        >
-          {loading ? 'Please wait…' : step === 'login' ? 'Log in' : step === 'login-otp' ? 'Verify and sign in' : 'Continue'}
-        </button>
+        {step !== 'login-otp' && step !== 'otp' && (
+          <button
+            type="submit"
+            disabled={loading}
+            className="mt-[clamp(0.55rem,1.8dvh,1.75rem)] h-[clamp(2.35rem,6dvh,3.25rem)] w-full rounded-[14px] bg-[#16a34a] text-[clamp(0.8125rem,1.8dvh,0.9375rem)] font-medium text-white transition-colors hover:bg-[#15803d] disabled:opacity-70"
+          >
+            {loading ? 'Please wait…' : step === 'login' ? 'Log in' : 'Continue'}
+          </button>
+        )}
         <SlashMark />
         {step === 'login' ? (
           <p className="pt-[clamp(0.45rem,2dvh,2.5rem)] text-center text-[clamp(0.75rem,1.7dvh,0.875rem)] leading-snug text-neutral-600">

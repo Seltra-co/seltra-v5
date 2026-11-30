@@ -6,6 +6,7 @@ import { ArrowLeft, ArrowRight, Check, ChevronDown, Eye, EyeOff, Globe, Send, Sp
 import { z } from 'zod'
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
+import { OtpInput, type OtpResult } from '@/components/ui/otp-input'
 
 const PRODUCTION_API_BASE = 'https://seltra-merchant-backend.onrender.com'
 /** Same-origin proxy that does not forward browser Origin (avoids Render CORS 500s). */
@@ -178,7 +179,7 @@ export function SignupFlow({ formPhoto, donePhoto }: { formPhoto: string | null;
     setStep((current) => Math.max(0, current - 1))
   }
 
-  const submit = async (options?: { resend?: boolean }) => {
+  const submit = async (options?: { resend?: boolean }): Promise<OtpResult> => {
     const aiTools = data.ai_used_before ? {} : { ai_tools_used: '', ai_feelings: '' }
     const parsed = schema.safeParse({
       ...data,
@@ -188,20 +189,20 @@ export function SignupFlow({ formPhoto, donePhoto }: { formPhoto: string | null;
     })
     if (!parsed.success) {
       toast.error(parsed.error.issues[0].message)
-      return
+      return { ok: false, message: 'Check the details above first.' }
     }
     if (password.length < 10 || !/[a-z]/.test(password) || !/[A-Z]/.test(password) || !/\d/.test(password)) {
       toast.error('Use at least 10 characters with uppercase, lowercase, and a number.')
-      return
+      return { ok: false, message: 'Check your password above first.' }
     }
     if (password !== confirmPassword) {
       toast.error('Your passwords do not match.')
-      return
+      return { ok: false, message: 'Your passwords do not match.' }
     }
     const code = options?.resend ? '' : emailCode.trim()
     if (awaitingEmailCode && !options?.resend && !/^\d{6}$/.test(code)) {
       toast.error('Enter the 6-digit code from that inbox.')
-      return
+      return { ok: false, message: 'Enter the 6-digit code.' }
     }
     setLoading(true)
     try {
@@ -254,16 +255,19 @@ export function SignupFlow({ formPhoto, donePhoto }: { formPhoto: string | null;
         setAwaitingEmailCode(true)
         if (options?.resend) setEmailCode('')
         toast.success('We sent a 6-digit code to that inbox. Enter it to confirm the address.')
-        return
+        return { ok: true }
       }
 
       if (didSendWelcomeEmail) toast.success('Your Seltra account is ready. Check your email for your merchant ID.')
       else toast('Your account is ready', { description: 'Email delivery is delayed. Please check your inbox shortly for your merchant ID.' })
       setDone(true)
       window.scrollTo({ top: 0, behavior: 'smooth' })
+      return { ok: true }
     } catch (error) {
       const offline = error instanceof TypeError || !(error instanceof Error)
-      toast('Almost there!', { description: offline ? SUBMIT_RETRY_MESSAGE : error.message })
+      const message = offline ? SUBMIT_RETRY_MESSAGE : (error as Error).message
+      toast('Almost there!', { description: message })
+      return { ok: false, message }
     } finally {
       setLoading(false)
     }
@@ -454,12 +458,13 @@ export function SignupFlow({ formPhoto, donePhoto }: { formPhoto: string | null;
                         <p className="text-xs leading-relaxed text-white/55">Use uppercase and lowercase letters plus a number. We hash and protect your password.</p>
                         {awaitingEmailCode && (
                           <Field label="Email code *">
-                            <TextField
+                            <OtpInput
+                              tone="dark"
                               value={emailCode}
-                              onChange={(value) => setEmailCode(value.replace(/\D/g, '').slice(0, 6))}
-                              placeholder="6-digit code"
-                              inputMode="text"
-                              autoComplete="one-time-code"
+                              onChange={setEmailCode}
+                              onComplete={() => submit()}
+                              disabled={loading && emailCode.length < 6}
+                              label="6-digit email code"
                             />
                             <p className="text-xs leading-relaxed text-white/55">We sent this to {data.email.trim()}. If that inbox is not real, no code will arrive and the account will not be created.</p>
                             <button
