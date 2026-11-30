@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
+import { Skel, SkelGroup } from '@/components/ui/skeleton'
 import { LoaderCircle, RefreshCw, ShieldCheck } from 'lucide-react'
 import { translateDashboardText, useDashboardLanguage } from '@/lib/dashboard-locale'
 import { cn } from '@/lib/utils'
@@ -288,10 +289,14 @@ export function BuildAgentPermissionsPanel({ api }: { api: CoreSettingsApi }) {
         </div>
       )}
       {loading && tools.length === 0 ? (
-        <div className="mt-5 flex items-center gap-2 text-[13px] text-white/50">
-          <LoaderCircle className="h-4 w-4 animate-spin" />
-          {tx('Loading Core permissions…')}
-        </div>
+        <SkelGroup label={tx('Loading Core permissions…')} className="mt-5 divide-y divide-white/[0.08]">
+          {[0, 1, 2, 3, 4].map((row) => (
+            <div key={row} className="flex items-center justify-between gap-4 py-3.5">
+              <div className="space-y-2"><Skel className="h-3.5 w-36" /><Skel className="h-2.5 w-64 max-w-full" /></div>
+              <Skel className="h-8 w-24 rounded-lg" />
+            </div>
+          ))}
+        </SkelGroup>
       ) : tools.length > 0 ? (
         <div className="mt-5 divide-y divide-white/[0.08]">
           {tools.map((tool) => (
@@ -447,10 +452,14 @@ export function AdvancedBuildSettingsPanel({ api }: { api: CoreSettingsApi }) {
         </div>
       )}
       {loading && !settings && (
-        <div className="mt-5 flex items-center gap-2 text-[13px] text-white/50">
-          <LoaderCircle className="h-4 w-4 animate-spin" />
-          {tx('Loading Core advanced settings…')}
-        </div>
+        <SkelGroup label={tx('Loading Core advanced settings…')} className="mt-5 space-y-5">
+          {[0, 1, 2].map((row) => (
+            <div key={row} className="flex items-center justify-between gap-4">
+              <div className="space-y-2"><Skel className="h-3.5 w-40" /><Skel className="h-2.5 w-72 max-w-full" /></div>
+              <Skel className="h-8 w-28 rounded-lg" />
+            </div>
+          ))}
+        </SkelGroup>
       )}
     </section>
   )

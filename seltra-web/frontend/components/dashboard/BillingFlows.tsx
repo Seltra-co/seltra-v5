@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { Skel, SkelGroup } from '@/components/ui/skeleton'
 import { Loader2, Search, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -133,9 +134,21 @@ export function ProCheckoutReview({ api, period, onBack }: { api: BillingApi; pe
 /** Settings > Billing: plan status, renewal or exemption, cancel, recent payments. */
 export function BillingStatusCard({ api, onUpgrade, refreshKey }: { api: BillingApi; onUpgrade: () => void; refreshKey?: string }) {
   const [summary, setSummary] = useState<BillingSummary | null>(null)
+  const [loaded, setLoaded] = useState(false)
   const [busy, setBusy] = useState(false)
-  const load = useCallback(async () => { const r = await api<BillingSummary>('/api/v5/billing/summary'); setSummary(r.data) }, [api])
+  const load = useCallback(async () => { const r = await api<BillingSummary>('/api/v5/billing/summary'); setSummary(r.data); setLoaded(true) }, [api])
   useEffect(() => { void load() }, [load, refreshKey])
+  if (!loaded) {
+    return (
+      <SkelGroup label="Loading your subscription" className="mt-4 rounded-xl border border-white/10 bg-[#181918] p-4 sm:p-5">
+        <div className="flex items-center justify-between gap-3">
+          <div className="space-y-2.5"><Skel className="h-4 w-28" /><Skel className="h-3 w-56 max-w-full" /></div>
+          <Skel className="h-8 w-28 rounded-lg" />
+        </div>
+        <div className="mt-5 space-y-3 border-t border-white/10 pt-4">{[0, 1, 2].map((row) => <div key={row} className="flex justify-between"><Skel className="h-3 w-40" /><Skel className="h-3 w-12" /></div>)}</div>
+      </SkelGroup>
+    )
+  }
   if (!summary) return null
   const cancel = async () => {
     setBusy(true)
@@ -256,6 +269,7 @@ const CONNECTION_LABEL: Record<OwnedDomain['connection'], string> = { not_connec
 /** Settings > Domain: search, buy, and connect a custom domain to a project. No DNS or registrar terminology. */
 export function CustomDomainsPanel({ api, isPro, stores, activeStoreId, userEmail, onUpgradePro }: { api: BillingApi; isPro: boolean; stores: StoreRef[]; activeStoreId?: string; userEmail?: string; onUpgradePro: () => void }) {
   const [list, setList] = useState<DomainList | null>(null)
+  const [listLoaded, setListLoaded] = useState(false)
   const [query, setQuery] = useState('')
   const [searching, setSearching] = useState(false)
   const [results, setResults] = useState<DomainResult[] | null>(null)
@@ -269,7 +283,7 @@ export function CustomDomainsPanel({ api, isPro, stores, activeStoreId, userEmai
   const [cards, setCards] = useState<{ available: boolean; methods: SavedCard[] } | null>(null)
   const load = useCallback(async () => {
     const [r, c] = await Promise.all([api<DomainList>('/api/v5/billing/domains'), api<{ available: boolean; methods: SavedCard[] }>('/api/v5/billing/payment-methods')])
-    setList(r.data); setCards(c.data)
+    setList(r.data); setCards(c.data); setListLoaded(true)
   }, [api])
   useEffect(() => { void load() }, [load])
   useEffect(() => { const h = () => { void load() }; window.addEventListener('seltra:domains-changed', h); return () => window.removeEventListener('seltra:domains-changed', h) }, [load])
@@ -377,6 +391,17 @@ export function CustomDomainsPanel({ api, isPro, stores, activeStoreId, userEmai
             </ul>
           )}
         </>
+      )}
+
+      {isPro && !listLoaded && (
+        <SkelGroup label="Loading your domains" className="mt-4 divide-y divide-white/10 rounded-lg border border-white/10 bg-[#101111]">
+          {[0, 1].map((row) => (
+            <div key={row} className="flex items-center justify-between gap-3 px-3 py-3.5">
+              <div className="space-y-2"><Skel className="h-3.5 w-40" /><Skel className="h-2.5 w-64 max-w-full" /></div>
+              <Skel className="h-8 w-20 rounded-lg" />
+            </div>
+          ))}
+        </SkelGroup>
       )}
 
       {list && list.pendingOrders.length > 0 && (

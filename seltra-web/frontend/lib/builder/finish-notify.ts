@@ -79,13 +79,44 @@ export function playFinishChime(): void {
   }
 }
 
+/** Where the notification state stands in this browser. */
+export function notificationPermission(): NotificationPermission | 'unsupported' {
+  return typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'unsupported'
+}
+
+/**
+ * Show a desktop notification. `tag` replaces an earlier notification with the same tag instead of stacking, and clicking it
+ * brings the dashboard tab back to the front. Returns false when nothing could be shown (no permission, unsupported, blocked).
+ */
+export function showDesktopNotification(title: string, body: string, tag: string): boolean {
+  try {
+    if (notificationPermission() !== 'granted') return false
+    const notification = new Notification(title, { body, tag, icon: '/assets/brand/favicon.png', badge: '/assets/brand/favicon.png' })
+    notification.onclick = () => { try { window.focus(); notification.close() } catch { /* ignore */ } }
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** Sent when the merchant turns the switch on, so they can see it works before a build ever runs. */
+export function sendTestNotification(): boolean {
+  return showDesktopNotification('Notifications are on', 'Seltra will tell you here when a build finishes while this tab is in the background.', 'seltra-notify-test')
+}
+
 /** Called once when a build finishes: chime always (if opted in), desktop notification when the tab is in the background. */
+let lastFinishAt = 0
 export function notifyBuildFinished(store: Store, userId: string | undefined, appName: string): void {
   if (!isFinishNotifyEnabled(store, userId)) return
+  // Two completion paths can report the same build; announce it once.
+  if (Date.now() - lastFinishAt < 30_000) return
+  lastFinishAt = Date.now()
   playFinishChime()
-  try {
-    if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
-      new Notification('Your build is ready', { body: `${appName || 'Your app'} is ready to preview.` })
-    }
-  } catch { /* ignore */ }
+  if (document.hidden) showDesktopNotification('Your build is ready', `${appName || 'Your app'} is ready to preview.`, 'seltra-build-finished')
+}
+
+/** A run that paused, stopped or failed also needs the merchant, so it is announced the same way (no chime). */
+export function notifyBuildNeedsAttention(store: Store, userId: string | undefined, appName: string, reason: string): void {
+  if (!isFinishNotifyEnabled(store, userId) || !document.hidden) return
+  showDesktopNotification('Your build needs you', `${appName || 'Your app'}: ${reason}`, 'seltra-build-attention')
 }

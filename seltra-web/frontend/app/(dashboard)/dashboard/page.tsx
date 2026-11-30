@@ -26,6 +26,8 @@ import { setDashboardLanguage, translateDashboardText, useDashboardLanguage } fr
 import { ThinkingOrb } from 'thinking-orbs'
 import { Button } from '@/components/ui/button'
 import { CommunityCard, CommunityModal } from '@/components/dashboard/CommunityCard'
+import { Skel, SkelGroup } from '@/components/ui/skeleton'
+import { LogoutConfirm } from '@/components/dashboard/LogoutConfirm'
 import { BillingStatusCard, CustomDomainsPanel, ProCheckoutReview, useCheckoutReturn } from '@/components/dashboard/BillingFlows'
 import type { StoreData } from '@/components/storefront/StorefrontPreview'
 import { AgentBuildStream, type BuildProgress } from '@/components/storefront/AgentBuildStream'
@@ -51,7 +53,7 @@ import { isRunSilent } from '@/lib/builder/run-silence'
 import { decideRunCompletion } from '@/lib/core/run-completion.mjs'
 import { CREDITS_TTL_MS, NOTIFICATIONS_TTL_MS, STORE_LIST_TTL_MS, cacheKey, clearDashboardCache, dedupe, readCache, writeCache } from '@/lib/dashboard-cache'
 import { persistWithRetry } from '@/lib/builder/persist-retry'
-import { notifyBuildFinished } from '@/lib/builder/finish-notify'
+import { notifyBuildFinished, notifyBuildNeedsAttention, notificationPermission, sendTestNotification } from '@/lib/builder/finish-notify'
 import { FinishNotifyCard } from '@/components/dashboard/FinishNotifyCard'
 import { useRunEventStream } from '@/lib/run-activity/use-run-event-stream'
 import { fetchSeltraAuthMe, fetchWithSeltraAuth } from '@/lib/auth-session'
@@ -3596,6 +3598,12 @@ export default function DashboardPage() {
                   completionTonePlayedForRef.current = toneKey
                   playCompletionTone()
                 }
+                // Tell the merchant when the tab is in the background (opt-in; once per finished turn).
+                if (finishNotifiedRef.current !== toneKey) {
+                  finishNotifiedRef.current = toneKey
+                  const doneName = coreBlueprintRef.current?.appName || ''
+                  if (coreSourceEditsRef.current > 0 || coreAppSourceWrittenRef.current || corePreviewUrlRef.current) notifyBuildFinished(localStorage, getUser()?.id, doneName)
+                }
                 const currentTodos = coreTodosRef.current
                 const remainingTodos = currentTodos && currentTodos.chatId === coreChatRef.current
                   ? currentTodos.todos.filter((todo) => todo.status !== 'completed')
@@ -3612,6 +3620,7 @@ export default function DashboardPage() {
                   unfinishedTodos: remainingTodos.length,
                 })
                 const buildDone = decision.state === 'completed'
+                if (!buildDone && remainingTodos.length > 0) notifyBuildNeedsAttention(localStorage, getUser()?.id, coreBlueprintRef.current?.appName || '', 'paused with work left. Send "continue" to resume.')
                 setResumeProjectAvailable(remainingTodos.length > 0)
                 persistAppState(buildDone ? 'app.build.completed' : 'app.build.incomplete', {
                   status: buildDone ? 'preview_ready' : 'building',
@@ -3620,6 +3629,7 @@ export default function DashboardPage() {
                 })
               }
               if (terminalFailure) {
+                notifyBuildNeedsAttention(localStorage, getUser()?.id, coreBlueprintRef.current?.appName || '', 'the build stopped. Open Seltra to retry.')
                 setResumeProjectAvailable(true)
                 setAgentStreamPhase('error')
                 dispatchWorkbench({ type: 'failed', friendlyMessage: terminalFailure.reason })
@@ -5455,7 +5465,10 @@ const send = async () => {
     window.setTimeout(() => { void sendRef.current() }, 0)
   }, [activeStore])
 
-  const signOut = () => { clearAuth(); clearDashboardCache(); setCoreWorkspaceOpened(false); setProjectSessionActive(false); storeContext.setActiveStore(null); router.push('/auth') }
+  const performSignOut = () => { clearAuth(); clearDashboardCache(); setCoreWorkspaceOpened(false); setProjectSessionActive(false); storeContext.setActiveStore(null); router.push('/auth') }
+  // Every Log out button asks first.
+  const [logoutOpen, setLogoutOpen] = useState(false)
+  const signOut = () => setLogoutOpen(true)
 
   const storeTitle = workbench.projectName ?? activeStore?.name ?? 'New project'
   const streamAppName = (workflowBlueprint ?? coreBlueprint)?.appName || storeTitle
@@ -5871,6 +5884,7 @@ const handleAgentAttach = async (f: File) => {
           {(tab === 'history' || tab === 'library') && <MobileDock tab={tab} onChange={(next) => sidebarProps.setTab(next)} />}
         </main>
         <FigmaImportDialog open={figmaDialogOpen} value={figmaUrl} onChange={setFigmaUrl} busy={figmaImporting} onClose={() => setFigmaDialogOpen(false)} onSubmit={submitFigmaImport} />
+        <LogoutConfirm open={logoutOpen} onCancel={() => setLogoutOpen(false)} onConfirm={performSignOut} warning={sending ? 'A build is running and will stop updating here.' : undefined} />
         <ProjectLimitDialog open={projectLimitOpen} info={projectLimitInfo} onClose={() => setProjectLimitOpen(false)} onUpgrade={() => { setProjectLimitOpen(false); setTab('billing') }} />
         <AnimatePresence>{billingPlansOpen && <BillingPlansModal plan={user?.plan ?? 'free'} credits={credits} onClose={() => setBillingPlansOpen(false)} />}</AnimatePresence>
       </DashboardFrame>
@@ -6360,6 +6374,7 @@ const handleAgentAttach = async (f: File) => {
         )}
       </main>
       <FigmaImportDialog open={figmaDialogOpen} value={figmaUrl} onChange={setFigmaUrl} busy={figmaImporting} onClose={() => setFigmaDialogOpen(false)} onSubmit={submitFigmaImport} />
+      <LogoutConfirm open={logoutOpen} onCancel={() => setLogoutOpen(false)} onConfirm={performSignOut} warning={sending ? 'A build is running and will stop updating here.' : undefined} />
       <ProjectLimitDialog open={projectLimitOpen} info={projectLimitInfo} onClose={() => setProjectLimitOpen(false)} onUpgrade={() => { setProjectLimitOpen(false); setTab('billing') }} />
       <AnimatePresence>{billingPlansOpen && <BillingPlansModal plan={user?.plan ?? 'free'} credits={credits} onClose={() => setBillingPlansOpen(false)} />}</AnimatePresence>
     </DashboardFrame>
@@ -11067,7 +11082,7 @@ function ProfileCenterTab({ mode, activeStore: activeStoreProp, user, stores, cr
   }
 
   return (
-    <div className="settings-backdrop fixed inset-0 z-[80] flex bg-black/70 lg:items-center lg:justify-center lg:bg-black/55 lg:p-6" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose?.() }} onKeyDown={(event) => { if (event.key === 'Escape') onClose?.() }} role="presentation">
+    <div className="settings-backdrop fixed inset-0 z-[80] flex bg-black/70 backdrop-blur-[3px] lg:items-center lg:justify-center lg:bg-black/55 lg:p-6" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose?.() }} onKeyDown={(event) => { if (event.key === 'Escape') onClose?.() }} role="presentation">
       <div role="dialog" aria-modal="true" aria-label="Settings" className="settings-dialog flex h-dvh w-full flex-col overflow-hidden bg-[#1c1c1c] shadow-[0_24px_80px_rgba(0,0,0,0.45)] lg:h-[min(720px,calc(100dvh-2rem))] lg:max-w-[980px] lg:flex-row lg:rounded-2xl">
       <aside className={cn('flex min-h-0 w-full flex-1 flex-col bg-[#1c1c1c] px-5 pb-8 pt-5 text-white lg:w-[228px] lg:flex-none lg:bg-black lg:px-3 lg:pb-3 lg:pt-3', !mobileMenu && 'hidden lg:flex')}>
         <div className="mb-5 flex min-w-0 items-center gap-2 lg:hidden">
@@ -11199,7 +11214,16 @@ function ProfileCenterTab({ mode, activeStore: activeStoreProp, user, stores, cr
                 <span>{tx('Device')}</span><span>{tx('Location')}</span><span>{tx('Created')}</span><span>{tx('Updated')}</span>
               </div>
               <div className="border-y border-white/10 px-4 py-2 text-[13px] text-white/45 lg:hidden">{tx('Device')}</div>
-              {sessionsLoading ? <p className="px-4 py-3 text-[12px] text-white/45">{tx('Loading sessions…')}</p> : sessions.map((session) => {
+              {sessionsLoading ? (
+                <SkelGroup label={tx('Loading sessions…')} className="divide-y divide-white/[0.06]">
+                  {[0, 1, 2].map((row) => (
+                    <div key={row} className="grid grid-cols-1 gap-3 px-4 py-3.5 lg:grid-cols-[1.3fr_.8fr_.7fr_.7fr] lg:items-center">
+                      <div className="flex items-center gap-3"><Skel className="h-8 w-8 rounded-lg" /><div className="space-y-2"><Skel className="h-3 w-32" /><Skel className="h-2.5 w-16" /></div></div>
+                      <Skel className="hidden h-3 w-24 lg:block" /><Skel className="hidden h-3 w-28 lg:block" /><Skel className="hidden h-3 w-28 lg:block" />
+                    </div>
+                  ))}
+                </SkelGroup>
+              ) : sessions.map((session) => {
                 const parts = sessionDeviceParts(session.userAgent)
                 const DeviceIcon = parts.mobile ? Smartphone : /Mac/i.test(parts.os) ? Laptop : Monitor
                 return (
@@ -11258,17 +11282,24 @@ function ProfileCenterTab({ mode, activeStore: activeStoreProp, user, stores, cr
               <div>
                 <div className="text-[13px]">{tx('Enable Notification')}</div>
                 <p className="max-w-xl text-[12px] leading-snug text-white/40">{tx('Show a desktop notification when a build finishes while this tab is in the background. Browser permission is required.')}</p>
+                {notifyChat && notificationPermission() === 'denied' && <p className="mt-1 max-w-xl text-[12px] leading-snug text-amber-300/80">{tx('Your browser is blocking notifications for this site. Allow them from the lock icon in the address bar.')}</p>}
               </div>
-              <SettingsSwitch label="Enable notification" on={notifyChat} onClick={() => {
+              <SettingsSwitch label="Enable notification" on={notifyChat && notificationPermission() === 'granted'} onClick={() => {
                 void (async () => {
-                  if (!notifyChat) {
-                    if (!('Notification' in window)) { toast.error('This browser does not support desktop notifications.'); return }
+                  const turningOn = !(notifyChat && notificationPermission() === 'granted')
+                  if (turningOn) {
+                    if (notificationPermission() === 'unsupported') { toast.error('This browser does not support desktop notifications.'); return }
+                    if (notificationPermission() === 'denied') { toast.error('Notifications are blocked for this site. Allow them from the lock icon in the address bar, then try again.'); return }
                     const permission = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission()
                     if (permission !== 'granted') { toast.error('Allow notifications in your browser to enable build alerts.'); return }
                   }
-                  const next = !notifyChat
-                  setNotifyChat(next)
-                  await persistDashboardPreferences({ notifyChat: next })
+                  setNotifyChat(turningOn)
+                  const saved = await persistDashboardPreferences({ notifyChat: turningOn })
+                  if (turningOn && saved !== false) {
+                    // Prove it works now, not on the next build.
+                    if (sendTestNotification()) toast.success('Notifications are on. We just sent you a test.')
+                    else toast.success('Notifications are on.')
+                  }
                 })()
               }} />
             </div>
