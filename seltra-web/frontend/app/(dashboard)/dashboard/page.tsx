@@ -7599,7 +7599,7 @@ function EmptyState({
       <Aurora tone="hero" />
 
       {/* Block 1 — hero: fills the viewport on desktop and keeps the white composer clear of the dark panel */}
-      <section className="relative z-20 flex w-full min-h-0 flex-col items-center pb-2 lg:min-h-[calc(100dvh_-_1rem_-_77px)] lg:pb-0">
+      <section className="relative z-20 flex w-full min-h-0 flex-col items-center pb-2 lg:min-h-[max(30rem,calc(100dvh_-_1rem_-_77px_-_9dvh))] lg:pb-0">
         <div className="absolute inset-x-0 top-0 z-40 hidden w-full px-8 pt-6 lg:block">
           <div className="grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3">
             <div className="flex items-center gap-2">
@@ -7635,7 +7635,7 @@ function EmptyState({
           </div>
         )}
 
-        <div className="relative z-20 flex w-full flex-col items-center px-4 pt-5 sm:px-6 lg:pt-[18vh]">
+        <div className="relative z-20 flex w-full flex-col items-center px-4 pt-5 sm:px-6 lg:pt-[12dvh]">
           <div className="flex w-full max-w-[640px] flex-col items-center">
             {showUpgrade && (
               <button
