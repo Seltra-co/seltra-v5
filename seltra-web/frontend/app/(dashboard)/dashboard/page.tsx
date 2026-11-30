@@ -5406,6 +5406,31 @@ const send = async () => {
     setSidebarOpen(true)
   }
 
+  // A prompt typed on the home screen always starts a NEW project. The last project stays "active" in the background
+  // (restored after a reload, or left over when a project is closed); sending into it would silently rewrite that project.
+  const homeSendPendingRef = useRef(false)
+  const sendRef = useRef<() => Promise<void>>(async () => undefined)
+  sendRef.current = send
+  const sendFromHome = async () => {
+    if (!activeStore || sending) { await send(); return }
+    const limitCheck = await apiFetch<{ allowed: boolean; reason?: string; currentStoreCount?: number; maxStores?: number; plan?: 'free' | 'premium' }>('/api/v5/seltra/store/check-limit')
+    if (limitCheck.error || !limitCheck.data) { toast.error(limitCheck.error || 'Could not check your project limit. Please try again.'); return }
+    if (!limitCheck.data.allowed) { setProjectLimitInfo(limitCheck.data ?? {}); setProjectLimitOpen(true); return }
+    coreAppRef.current = undefined
+    coreChatRef.current = undefined
+    coreIntentRef.current = undefined
+    coreCompletedIntentRef.current = undefined
+    coreDashboardConversationRef.current = undefined
+    setConvId(undefined)
+    homeSendPendingRef.current = true
+    storeContext.setActiveStore(null)
+  }
+  useEffect(() => {
+    if (!homeSendPendingRef.current || activeStore) return
+    homeSendPendingRef.current = false
+    void sendRef.current()
+  }, [activeStore])
+
   const signOut = () => { clearAuth(); clearDashboardCache(); setCoreWorkspaceOpened(false); setProjectSessionActive(false); storeContext.setActiveStore(null); router.push('/auth') }
 
   const storeTitle = workbench.projectName ?? activeStore?.name ?? 'New project'
@@ -5881,7 +5906,7 @@ const handleAgentAttach = async (f: File) => {
       >
         {showAgentHome ? (
           <EmptyState
-            input={input} setInput={setInput} send={send} sending={sending} name={user?.name ?? ''} email={user?.email ?? ''} userId={user?.id ?? ''}
+            input={input} setInput={setInput} send={sendFromHome} sending={sending} name={user?.name ?? ''} email={user?.email ?? ''} userId={user?.id ?? ''}
             onMobileNav={(next) => sidebarProps.setTab(next)}
             merchantProfile={merchantProfile}
             pendingAttachment={pendingAttachment}
@@ -7682,7 +7707,7 @@ function EmptyState({
                     onChange={(e) => setInput(e.target.value)}
                     onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() } }}
                     rows={1}
-                    placeholder={hasProjects ? tx('Ask Seltra to build or update a store…') : ''}
+                    placeholder={hasProjects ? tx('Describe a new store to build…') : ''}
                     aria-label={tx('Describe the store you want to build')}
                     className={cn(
                       'composer-textarea composer-textarea-light relative z-10 m-0 block w-full resize-none overflow-y-auto whitespace-pre-wrap break-words border-0 bg-transparent p-0 text-[15px] leading-[22px] text-neutral-900 shadow-none outline-none ring-0 focus:border-0 focus:outline-none focus:ring-0',
