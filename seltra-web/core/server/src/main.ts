@@ -90,7 +90,7 @@ type PreviewClaims = {
   storeSlug?: string;
   plan?: string;
   label: string;
-  purpose: "preview" | "preview_session";
+  purpose: "preview" | "preview_session" | "preview_handoff";
   exp: number;
 };
 type UsageBucket = { requests: number; tokens: number; startedAt: number };
@@ -886,6 +886,31 @@ async function main(): Promise<void> {
       .sign(jwtSecret);
   }
 
+  /**
+   * "Open preview in a new tab": a link a merchant can see, hover, copy or share must not carry a reusable credential.
+   * The dashboard mints one of these per click; it is valid for 60 seconds and accepted exactly once (exchanged for the
+   * HttpOnly preview cookie and a redirect to the clean URL), so a copied link is dead after it has been opened.
+   */
+  const consumedHandoffs = new Map<string, number>();
+  async function issuePreviewHandoffToken(label: string, claims: SessionClaims): Promise<string> {
+    return new SignJWT({ ...previewIdentityClaims(claims), label, purpose: "preview_handoff" })
+      .setProtectedHeader({ alg: "HS256" })
+      .setJti(randomUUID())
+      .setIssuedAt()
+      .setExpirationTime("60s")
+      .sign(jwtSecret);
+  }
+  /** True the first time a handoff token is used; false on every replay. */
+  function consumeHandoff(claims: PreviewClaims): boolean {
+    const jti = (claims as unknown as { jti?: unknown }).jti;
+    if (typeof jti !== "string" || !jti) return false;
+    const now = Math.floor(Date.now() / 1000);
+    for (const [key, exp] of consumedHandoffs) if (exp < now) consumedHandoffs.delete(key);
+    if (consumedHandoffs.has(jti)) return false;
+    consumedHandoffs.set(jti, claims.exp);
+    return true;
+  }
+
   function previewCookie(token: string): string {
     return (
       "seltra_preview=" +
@@ -1119,7 +1144,9 @@ async function main(): Promise<void> {
       return localClaims;
     const url = new URL(request.url ?? "/", "http://gateway.invalid");
     const queryToken = url.searchParams.get("preview_token") ?? undefined;
-    const queryClaims = await validPreviewToken(queryToken, label, ["preview"]);
+    const queryCandidate = await validPreviewToken(queryToken, label, ["preview", "preview_handoff"]);
+    // A handoff token works once; a replayed one is treated as no token at all.
+    const queryClaims = queryCandidate && (queryCandidate.purpose !== "preview_handoff" || consumeHandoff(queryCandidate)) ? queryCandidate : null;
     if (queryClaims) {
       const identity = await previewIdentity(queryClaims);
       if (!identity) return null;
@@ -2235,6 +2262,27 @@ async function main(): Promise<void> {
       const claims = await authenticate(request);
       if (!claims)
         throw new HttpError(401, "UNAUTHORIZED", "Authentication is required.");
+      if (url.pathname === "/api/preview/open-link" && request.method === "POST") {
+        // Mints a single-use link to this merchant's own preview (see issuePreviewHandoffToken).
+        let target: URL;
+        try {
+          const body = JSON.parse((await readBody(request, 4 * 1024)).toString("utf8")) as { url?: unknown };
+          target = new URL(String(body.url ?? ""));
+        } catch {
+          throw new HttpError(400, "INVALID_REQUEST", "A preview URL is required.");
+        }
+        const suffix = "." + config.PREVIEW_BASE_DOMAIN.toLowerCase();
+        const host = target.hostname.toLowerCase();
+        const label = host.endsWith(suffix) ? host.slice(0, -suffix.length) : "";
+        const owned = claims.coreWorkspaceKey
+          ? /^[a-f0-9]{12,128}$/i.test(claims.coreWorkspaceKey) && new RegExp(`^ws-${claims.coreWorkspaceKey}-app-[1-9][0-9]{0,14}$`).test(label)
+          : /^app-[1-9]\d{0,14}$/.test(label);
+        if (!owned) throw new HttpError(403, "PREVIEW_FORBIDDEN", "That preview does not belong to this workspace.");
+        target.searchParams.delete("preview_token");
+        target.searchParams.set("preview_token", await issuePreviewHandoffToken(label, claims));
+        sendJson(response, 200, { url: target.toString() });
+        return;
+      }
       if (url.pathname === "/api/auth/me" && request.method === "GET") {
         sendJson(response, 200, {
           user: { id: claims.sub, email: claims.email },
@@ -2974,9 +3022,10 @@ async function main(): Promise<void> {
                         seq?: unknown;
                       };
                       if (typeof frame.seq === "number") frameSeq = frame.seq;
-                      // A build turn finished: save the app once (debounced, never blocks the frame).
+                      // A build turn finished, or stopped on an error: save the app once (debounced, never blocks the
+                      // frame), so whatever the agent wrote is in GitHub before the sandbox can idle out or be replaced.
                       if (
-                        frame.channel === "chat:response:end" &&
+                        (frame.channel === "chat:response:end" || frame.channel === "chat:response:error") &&
                         tenantRuntime?.remote &&
                         durability
                       )

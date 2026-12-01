@@ -1140,6 +1140,7 @@ export default function DashboardPage() {
   const previewUrlAtRecoveryRef = useRef('')
   const corePreviewFrameRef = useRef<HTMLIFrameElement | null>(null)
   const completionTonePlayedForRef = useRef('')
+  const finishSummaryRef = useRef('')
   const corePreviewScreenshotRequestRef = useRef<string>()
   const heroCaptureRequestRef = useRef<string>()
   const heroCaptureAttemptedRef = useRef('')
@@ -2142,6 +2143,31 @@ export default function DashboardPage() {
       return corePreviewUrl
     }
   }, [corePreviewUrl, user?.plan])
+  // The preview URL the frame uses carries a reusable token, so it is never exposed as a link. A click opens the tab
+  // at once (popup blockers allow it) and points it at a single-use link minted by Core for this preview only.
+  const openPreviewInNewTab = async () => {
+    const storeId = activeStore?.id
+    if (!corePreviewDisplayUrl || !storeId) return
+    const tab = window.open('about:blank', '_blank')
+    try {
+      const coreUrl = process.env.NEXT_PUBLIC_CORE_URL?.replace(/\/$/, '')
+      if (!coreUrl) throw new Error('The Seltra builder is not configured.')
+      const session = await getCoreSession(storeId)
+      const target = new URL(corePreviewDisplayUrl)
+      target.searchParams.delete('preview_token')
+      const response = await fetch(`${coreUrl}/api/preview/open-link`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${session.coreToken}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ url: target.toString() }),
+      })
+      const body = await response.json().catch(() => ({})) as { url?: string }
+      if (!response.ok || !body.url) throw new Error('Could not open the preview.')
+      if (tab) { tab.opener = null; tab.location.href = body.url } else window.open(body.url, '_blank', 'noopener')
+    } catch {
+      tab?.close()
+      toast.error('Could not open the preview in a new tab. Please try again.')
+    }
+  }
   const [merchantProfile, setMerchantProfile] = useState<{ businessType?: string; businessName?: string; storeName?: string; whatYouSell?: string; basedIn?: string } | null>(null)
   const [msgs, setMsgs] = useState<Msg[]>([])
   const [hasNewActivity, setHasNewActivity] = useState(false)
@@ -3620,6 +3646,23 @@ export default function DashboardPage() {
                   unfinishedTodos: remainingTodos.length,
                 })
                 const buildDone = decision.state === 'completed'
+                // The agent's last turn usually ends on tool calls, so the build used to finish in silence. Close it with
+                // what was built (the checklist it completed) and what to do next, once per finished turn.
+                if (buildDone && finishSummaryRef.current !== toneKey) {
+                  finishSummaryRef.current = toneKey
+                  const completed = (currentTodos && currentTodos.chatId === coreChatRef.current ? currentTodos.todos : [])
+                    .filter((todo) => todo.status === 'completed')
+                    .map((todo) => todo.content.replace(/\s+/g, ' ').trim())
+                    .filter(Boolean)
+                  const appName = (coreBlueprintRef.current?.appName || activeStore?.name || '').replace(/&amp;/g, '&').trim()
+                  const summary = [
+                    `**${appName ? `${appName} is ready` : 'Your app is ready'}**`,
+                    completed.length ? `What I built:\n${completed.slice(0, 8).map((item) => `- ${item}`).join('\n')}${completed.length > 8 ? `\n- …and ${completed.length - 8} more` : ''}` : '',
+                    'Try it in the preview, tell me anything you want changed, or press **Publish** to put it live.',
+                  ].filter(Boolean).join('\n\n')
+                  coreReplyRef.current = `${coreReplyRef.current.trimEnd()}\n\n${summary}`
+                  updateCoreAssistantMessage(coreReplyRef.current)
+                }
                 if (!buildDone && remainingTodos.length > 0) notifyBuildNeedsAttention(localStorage, getUser()?.id, coreBlueprintRef.current?.appName || '', 'paused with work left. Send "continue" to resume.')
                 setResumeProjectAvailable(remainingTodos.length > 0)
                 persistAppState(buildDone ? 'app.build.completed' : 'app.build.incomplete', {
@@ -6294,7 +6337,7 @@ const handleAgentAttach = async (f: File) => {
                           </ul>}
                         </div>
                         {corePreviewUrl ? (
-                          <a href={corePreviewDisplayUrl} target="_blank" rel="noreferrer" className="grid h-8 w-8 place-items-center rounded-lg text-white/65 hover:bg-white/10 hover:text-white" aria-label="Open preview in a new tab" title="Open preview in a new tab"><ExternalLink className="h-4 w-4" /></a>
+                          <button type="button" onClick={() => void openPreviewInNewTab()} className="grid h-8 w-8 place-items-center rounded-lg text-white/65 hover:bg-white/10 hover:text-white" aria-label="Open preview in a new tab" title="Open preview in a new tab"><ExternalLink className="h-4 w-4" /></button>
                         ) : (
                           <span className="grid h-8 w-8 place-items-center rounded-lg text-white/25" aria-disabled="true"><ExternalLink className="h-4 w-4" /></span>
                         )}
@@ -6329,7 +6372,7 @@ const handleAgentAttach = async (f: File) => {
                             </div>}
                           </div>}
                           </div>
-                          {(firstBuildHold || ((!previewRevealed || !previewSettled) && !(activeStore?.id && previewShownFor === activeStore.id)) || previewActivityState === 'failed') &&<div className="absolute inset-0 z-10"><WorkbenchPreviewSurface snapshotUrl={previewSnapshotUrl} questionnaire={Boolean(coreQuestionnaire)} planReady={Boolean(coreBlueprint)} replay={!coreQuestionnaire && !coreBlueprint} tip={previewTipIndex} paused={previewTipPaused} dismissed={previewTipsDismissed} onPause={() => setPreviewTipPaused((value) => !value)} onDismiss={() => setPreviewTipsDismissed(true)} onTip={setPreviewTipIndex} previewState={previewActivityState} previewMessage={typeof previewActivityPayload.error === 'string' ? previewActivityPayload.error : undefined} previewAttempt={typeof previewActivityPayload.attempt === 'number' ? previewActivityPayload.attempt : typeof previewActivityPayload.attempts === 'number' ? previewActivityPayload.attempts : undefined} onRetryPreview={() => setPreviewReloadKey((key) => key + 1)} onOpenLogs={() => setCorePreviewConsoleOpen(true)} /></div>}
+                          {(firstBuildHold || ((!previewRevealed || !previewSettled) && !(activeStore?.id && previewShownFor === activeStore.id)) || previewActivityState === 'failed') &&<div className="absolute inset-0 z-10"><WorkbenchPreviewSurface snapshotUrl={previewSnapshotUrl} questionnaire={Boolean(coreQuestionnaire)} planReady={Boolean(coreBlueprint)} replay={(sending || Boolean(workflowRunId)) && !coreQuestionnaire && !coreBlueprint} tip={previewTipIndex} paused={previewTipPaused} dismissed={previewTipsDismissed} onPause={() => setPreviewTipPaused((value) => !value)} onDismiss={() => setPreviewTipsDismissed(true)} onTip={setPreviewTipIndex} previewState={previewActivityState} previewMessage={typeof previewActivityPayload.error === 'string' ? previewActivityPayload.error : undefined} previewAttempt={typeof previewActivityPayload.attempt === 'number' ? previewActivityPayload.attempt : typeof previewActivityPayload.attempts === 'number' ? previewActivityPayload.attempts : undefined} onRetryPreview={() => setPreviewReloadKey((key) => key + 1)} onOpenLogs={() => setCorePreviewConsoleOpen(true)} /></div>}
                           {previewRecovering && <div className="absolute inset-0 z-20"><PreviewBlurLoader snapshotUrl={activeStore?.dashboardApp?.heroSnapshotUrl || activeStore?.heroSnapshotUrl || undefined} accent={(workflowBlueprint ?? coreBlueprint)?.primaryColor} label="Restoring your preview…" /></div>}
                           {!previewRecovering && previewRecoveryError && <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-[#141615]/95 px-6 text-center text-white backdrop-blur-sm" role={previewRecoveryError && !previewRecovering ? 'alert' : 'status'}>
                             <div className="grid h-12 w-12 place-items-center rounded-2xl bg-emerald-400/10 text-emerald-300">{previewRecovering ? <Loader2 className="h-5 w-5 animate-spin" /> : <RefreshCw className="h-5 w-5" />}</div>
@@ -7334,9 +7377,12 @@ function StoreThumb({ store, variant = 'tile' }: { store: StoreData; variant?: '
   const cover = storeCover(store)
   const shape = variant === 'banner' ? 'wide' : 'square'
   const [failed, setFailed] = useState(false)
-  const [shot, setShot] = useState<string | null>(() => readStorePreview(store.slug, shape))
+  // The painted still renders the legacy /store/<slug> page, which knows nothing about V5 apps and only ever says
+  // "This V5 app is not published yet". A V5 app shows its real snapshot (or its initials) instead, never that still.
+  const isV5App = Boolean(store.dashboardApp)
+  const [shot, setShot] = useState<string | null>(() => (isV5App ? null : readStorePreview(store.slug, shape)))
   useEffect(() => {
-    if ((cover && !failed) || shot) return
+    if ((cover && !failed) || shot || isV5App) return
     let cancel = false
     let tries = 0
     const frame = document.createElement('iframe')
@@ -7380,7 +7426,7 @@ function StoreThumb({ store, variant = 'tile' }: { store: StoreData; variant?: '
       cancel = true
       frame.remove()
     }
-  }, [store.slug, cover, failed, shot, shape])
+  }, [store.slug, cover, failed, shot, shape, isV5App])
   const image = (cover && !failed) ? cover : shot
   const frameClass = variant === 'banner'
     ? 'absolute inset-0 block h-full w-full overflow-hidden bg-[#f7f7f5]'
