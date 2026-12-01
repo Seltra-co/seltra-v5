@@ -104,6 +104,9 @@
           // html-to-image otherwise multiplies the canvas by devicePixelRatio,
           // which can turn a bounded screenshot into a 4-9x memory spike.
           pixelRatio: 1,
+          // One image that fails to load (a 404, a blocked host) otherwise rejects the whole capture with a bare
+          // Event, so the project never gets a thumbnail. Draw a transparent pixel in its place instead.
+          imagePlaceholder: "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7",
         };
 
         if (dimensions.isViewport) {
@@ -183,7 +186,13 @@
           type: "dyad-screenshot-response",
           requestId,
           success: false,
-          error: error.message,
+          // html-to-image can reject with an Event (not an Error); keep the reason readable either way.
+          error:
+            error instanceof Error
+              ? error.message
+              : error && error.type
+                ? `${error.type} while loading ${error.target?.src || error.target?.tagName || "a resource"}`
+                : String(error),
         },
         "*",
       );

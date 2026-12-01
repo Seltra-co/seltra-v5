@@ -48,6 +48,23 @@ function resolveThemeId(
 
 const logger = log.scope("write_app_blueprint");
 
+// Models sometimes copy names out of escaped XML in the transcript ("Kente &amp; Co"). The name becomes the
+// store title and slug, so decode entities (repeatedly, for double escaping) before anything uses it.
+export function normalizeAppName(name: string): string {
+  let current = name;
+  for (let i = 0; i < 3; i++) {
+    const next = current
+      .replace(/&lt;/gi, "<")
+      .replace(/&gt;/gi, ">")
+      .replace(/&quot;/gi, '"')
+      .replace(/&(?:apos|#0*39|#x0*27);/gi, "'")
+      .replace(/&amp;/gi, "&");
+    if (next === current) break;
+    current = next;
+  }
+  return current.trim();
+}
+
 // `buildXml` runs once per streaming chunk, so reading settings (sync disk I/O)
 // inside it would re-read the file dozens of times for a single blueprint.
 // Cache the read for a short window — long enough to cover one streaming pass
@@ -197,7 +214,7 @@ export const writeAppBlueprintTool: ToolDefinition<
     if (!args.app_name) return undefined;
 
     const settings = getCachedSettings();
-    const appName = escapeXmlAttr(args.app_name);
+    const appName = escapeXmlAttr(normalizeAppName(args.app_name));
     const template = escapeXmlAttr(
       resolveTemplateId(args.template_id, settings),
     );
@@ -258,7 +275,7 @@ export const writeAppBlueprintTool: ToolDefinition<
     }));
 
     const data = {
-      appName: args.app_name,
+      appName: normalizeAppName(args.app_name),
       userPrompt: args.user_prompt,
       attachments: args.attachments ?? [],
       templateId: resolveTemplateId(args.template_id, settings),
