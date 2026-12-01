@@ -3,7 +3,7 @@ import { chat } from '../client'
 import type { CanonicalStore } from '../../types'
 import { cleanJSON, repairTruncatedJSON } from '../utils/json-repair.util'
 
-const SYSTEM_PROMPT = `You are Seltra's Store Builder AI. Creator: Seltra Inc.
+const SYSTEM_PROMPT = `You are Seltra's Store Builder AI. Creator: Seltra Company Limited
 Given a user description of a business, design a comprehensive store blueprint.
 
 Rules:

@@ -6,7 +6,7 @@ import type { StoreDNA } from '../../types/store-dna'
 import { type HeroDesignSpec, type HeroSecondaryCardSpec, type NavDesignSpec } from '../design-system/contracts'
 import { isFabricationGuarded, PAYMENT_PROVIDER_MENTION } from '../design-system/guards'
 
-const DESIGN_SYSTEM_PROMPT = `You are Seltra's Design Agent. Creator: Seltra Inc. You do NOT write code. You decide ONE hero
+const DESIGN_SYSTEM_PROMPT = `You are Seltra's Design Agent. Creator: Seltra Company Limited You do NOT write code. You decide ONE hero
 layout archetype for this specific brand and return strict JSON only, matching:
 {"archetype": "...", "dominantElement": "...", "imageTreatment": "...", "headline": "...", "tagline": "...", "secondaryCard": {"kind":"none","position":"float-below","fields":{}}, "ctaLabel": "...", "secondaryCtaLabel": "...", "spacingRhythm": "...", "trustBadges": ["...", "..."], "rationale": "..."}
 

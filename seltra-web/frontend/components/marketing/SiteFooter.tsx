@@ -1,5 +1,7 @@
 import Link from 'next/link'
-import { Instagram, Linkedin } from 'lucide-react'
+import { Instagram, Linkedin, ShieldCheck } from 'lucide-react'
+import { FooterLegalMenu } from '@/components/marketing/FooterLegalMenu'
+import { COPYRIGHT_LINE } from '@/lib/company'
 import { SiX } from '@icons-pack/react-simple-icons'
 import { Aurora } from '@/components/marketing/Aurora'
 import { SlashDivider } from '@/components/marketing/SlashDivider'
@@ -14,6 +16,7 @@ const footerLinks = [
   { href: '/#showcase', label: 'Showcase' },
   { href: '/features', label: 'Features' },
   { href: '/careers', label: 'Careers' },
+  { href: '/support', label: 'Support' },
   { href: '/terms', label: 'Terms of Service' },
   { href: '/privacy', label: 'Privacy Policy' },
 ]
@@ -34,11 +37,22 @@ export function SiteFooter() {
                 {item.label}
               </Link>
             ))}
+            <FooterLegalMenu />
           </nav>
 
           <SlashDivider className="mt-8" />
 
-          <div className="mt-7 flex items-center justify-center gap-2 text-white/85">
+          <Link
+            href="/security"
+            className="landing-menu mt-7 inline-flex items-center gap-2 rounded-full border border-white/12 bg-white/[0.05] px-3.5 py-1.5 text-[12px] text-white/75 transition-colors hover:border-[#4ade80]/40 hover:text-white"
+          >
+            <ShieldCheck className="h-3.5 w-3.5 text-[#4ade80]" />
+            Secured by Seltra
+            <span className="text-white/40">·</span>
+            <span className="text-[#4ade80]">How we protect your store</span>
+          </Link>
+
+          <div className="mt-5 flex items-center justify-center gap-2 text-white/85">
             {socials.map(({ href, label, icon }) => (
               <a
                 key={label}
@@ -53,7 +67,7 @@ export function SiteFooter() {
             ))}
           </div>
 
-          <p className="landing-menu mt-5 text-[12px] text-white/60">© Copyright 2026, All Rights Reserved</p>
+          <p className="landing-menu mt-5 text-[12px] text-white/60">{COPYRIGHT_LINE}</p>
         </div>
       </div>
     </footer>

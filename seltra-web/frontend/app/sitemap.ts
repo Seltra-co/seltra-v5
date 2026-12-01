@@ -9,6 +9,13 @@ const staticRoutes: Array<{ path: string; changeFrequency: MetadataRoute.Sitemap
   { path: '/apply', changeFrequency: 'monthly', priority: 0.8 },
   { path: '/privacy', changeFrequency: 'yearly', priority: 0.3 },
   { path: '/terms', changeFrequency: 'yearly', priority: 0.3 },
+  { path: '/support', changeFrequency: 'yearly', priority: 0.3 },
+  { path: '/security', changeFrequency: 'yearly', priority: 0.3 },
+  { path: '/cookies', changeFrequency: 'yearly', priority: 0.3 },
+  { path: '/aup', changeFrequency: 'yearly', priority: 0.3 },
+  { path: '/legal/domain-terms', changeFrequency: 'yearly', priority: 0.3 },
+  { path: '/legal/report-abuse', changeFrequency: 'yearly', priority: 0.3 },
+  { path: '/legal/report-security', changeFrequency: 'yearly', priority: 0.3 },
 ]
 
 export default function sitemap(): MetadataRoute.Sitemap {

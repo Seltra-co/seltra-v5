@@ -11410,15 +11410,15 @@ function ProfileCenterTab({ mode, activeStore: activeStoreProp, user, stores, cr
               ['protect', 'How we protect your data', [
                 'Passwords are stored as hashes. Sign-in uses a one-time code sent to your inbox, and payout details stay on the merchant account that owns the store.',
                 'You have control over your conversation data and can change your preferences any time.',
-                'When you request account deletion, Seltra Inc. deletes your account and blocks future sign-in.',
-                'Seltra Inc. does not sell your data to third parties.',
+                'When you request account deletion, Seltra Company Limited deletes your account and blocks future sign-in.',
+                'Seltra Company Limited does not sell your data to third parties.',
               ]],
               ['use', 'How we use your data', [
                 'Your name, store, orders, and customers are used to run this workspace. Product emails are optional, and the unsubscribe link in those emails stops them.',
                 'With your permission, we will use your chats and coding sessions to train and improve our AI agents and models. This helps us improve our models to make Seltra more helpful and accurate for everyone, and develop more robust safeguards against harmful outputs.',
-                'Seltra Inc. may use your email for account verification, billing, and Seltra-led communications and marketing (for example, emails sharing new product offerings and features).',
-                'Seltra Inc. may conduct aggregated, anonymized analysis of data to understand how people use Seltra.',
-                "Seltra Inc. may offer additional features that enable us to collect and use more of your data. You'll always be in control and can turn off these features in your account settings.",
+                'Seltra Company Limited may use your email for account verification, billing, and Seltra-led communications and marketing (for example, emails sharing new product offerings and features).',
+                'Seltra Company Limited may conduct aggregated, anonymized analysis of data to understand how people use Seltra.',
+                "Seltra Company Limited may offer additional features that enable us to collect and use more of your data. You'll always be in control and can turn off these features in your account settings.",
               ]],
             ] as const).map(([id, label, body]) => (
               <div key={id} className="border-b border-white/10">
@@ -11438,7 +11438,7 @@ function ProfileCenterTab({ mode, activeStore: activeStoreProp, user, stores, cr
                 <div className="min-w-0">
                   <h3 className="text-[14px] font-medium">{tx('Help improve our AI agents and models')}</h3>
                   <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-white/50">
-                    {tx('Allow the use of your chats and coding sessions to train and improve Seltra Inc. AI agents and models.')}{' '}
+                    {tx('Allow the use of your chats and coding sessions to train and improve Seltra Company Limited AI agents and models.')}{' '}
                     <a href="/privacy" className="underline underline-offset-2 hover:text-foreground">{tx('Learn more.')}</a>
                   </p>
                 </div>
@@ -11630,7 +11630,7 @@ function ProfileCenterTab({ mode, activeStore: activeStoreProp, user, stores, cr
                 <HelpCircle className="h-5 w-5 text-primary" />
                 <h2 className="mt-3 text-sm font-semibold">{tx(heading)}</h2>
                   <p className="mt-1 text-sm text-muted-foreground">{tx(body)}</p>
-                  <Button variant="outline" className="mt-4 rounded-full" onClick={() => { window.location.href = `mailto:hello@seltra.co?subject=${encodeURIComponent(`Seltra support: ${heading}`)}` }}>{tx('Contact support')}</Button>
+                  <Button variant="outline" className="mt-4 rounded-full" onClick={() => { window.location.href = `mailto:seltra.commerce@gmail.com?subject=${encodeURIComponent(`Seltra support: ${heading}`)}` }}>{tx('Contact support')}</Button>
               </section>
             ))}
           </div>

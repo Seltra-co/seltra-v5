@@ -10,6 +10,7 @@ import { WorkspaceProvider } from '@/context/WorkspaceContext'
 import { SessionGuard } from '@/components/auth/SessionGuard'
 import { ScrollReveal } from '@/components/marketing/ScrollReveal'
 import { ScrollToTop } from '@/components/marketing/ScrollToTop'
+import { CookieBanner } from '@/components/marketing/CookieBanner'
 import { defaultDescription, ogImage, siteName, siteUrl } from '@/lib/seo'
 import './globals.css'
 
@@ -177,6 +178,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             </WorkspaceProvider>
             <ScrollReveal />
             <ScrollToTop />
+            <CookieBanner />
           </StoreProvider>
           <Toaster
             position="bottom-left"

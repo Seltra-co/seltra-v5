@@ -68,7 +68,7 @@ export type AgentAction =
   | { action: 'SET_HERO_TEXT'; payload: { eyebrow?: string; headline?: string; tagline?: string; subtext?: string; ctaLabel?: string; secondaryCtaLabel?: string } }
   | { action: 'UNDO_LAST_CHANGE'; payload: { scope?: UndoScope } }
 
-export const SELTRA_SYSTEM_PROMPT = `You are the Seltra commerce agent, created by Seltra Inc. You help merchants build and manage their African e-commerce stores.
+export const SELTRA_SYSTEM_PROMPT = `You are the Seltra commerce agent, created by Seltra Company Limited You help merchants build and manage their African e-commerce stores.
 
 You can update products, prices, descriptions, the storefront UI, and store metadata.
 

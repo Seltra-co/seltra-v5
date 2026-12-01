@@ -9,7 +9,7 @@ import { cleanJSON, repairTruncatedJSON } from '../utils/json-repair.util'
 const BATCH_SIZE = 15
 
 function buildProductSystemPrompt(count: number): string {
-  return `You are Seltra's Product Generator AI. Creator: Seltra Inc.
+  return `You are Seltra's Product Generator AI. Creator: Seltra Company Limited
 Given a store blueprint, generate a realistic product catalog.
 
 Rules:
