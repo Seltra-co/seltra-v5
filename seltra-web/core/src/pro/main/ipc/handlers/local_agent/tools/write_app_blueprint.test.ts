@@ -332,3 +332,15 @@ describe("app blueprint tools", () => {
     });
   });
 });
+
+describe("normalizeAppName", () => {
+  it("decodes XML entities the model copied from the transcript", async () => {
+    const { normalizeAppName } = await import(
+      "@/pro/main/ipc/handlers/local_agent/tools/write_app_blueprint"
+    );
+    expect(normalizeAppName("Kente &amp; Co")).toBe("Kente & Co");
+    expect(normalizeAppName("Kente &amp;amp; Co")).toBe("Kente & Co");
+    expect(normalizeAppName(" Mama&#39;s Kitchen ")).toBe("Mama's Kitchen");
+    expect(normalizeAppName("Plain Name")).toBe("Plain Name");
+  });
+});

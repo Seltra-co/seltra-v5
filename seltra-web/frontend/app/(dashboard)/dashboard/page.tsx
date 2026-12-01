@@ -70,6 +70,7 @@ import { PreviewBlurLoader } from '@/components/dashboard/PreviewBlurLoader'
 import { RunNotices, useRunMeta } from '@/components/dashboard/RunNotices'
 import { parseMessage } from '@/components/dashboard/CoreAgentMessage'
 import { planStream, suggestionChips, type RawBlock } from '@/lib/run-activity/stream-model'
+import { decodeEntities } from '@/lib/run-activity/tool-presentation.mjs'
 import { WorkbenchPreviewDock } from '@/components/dashboard/WorkbenchPreviewDock'
 import { PREVIEW_TIPS, ReplayPreviewMock, WorkbenchPreviewSurface } from '@/components/dashboard/WorkbenchPreviewSurface'
 import { AnimatedGlobe } from '@/components/dashboard/AnimatedGlobe'
@@ -3183,7 +3184,8 @@ export default function DashboardPage() {
       if (frame.channel === 'app-blueprint:update') {
         const payload = frame.payload as { chatId?: number; data?: Omit<CoreBlueprint, 'chatId'> }
         if (typeof payload.chatId === 'number' && payload.chatId === coreChatRef.current && payload.data) {
-          const blueprint = { ...payload.data, chatId: payload.chatId }
+          // Older Core builds pass the model's name through as written, sometimes still XML-escaped ("Kente &amp; Co").
+          const blueprint = { ...payload.data, appName: decodeEntities(String(payload.data.appName ?? '')).trim(), chatId: payload.chatId }
           localStorage.removeItem(`seltra:core:blueprint-approved:${activeStore?.id ?? ''}:attempt:${payload.chatId}`)
           coreBlueprintRef.current = blueprint
           setCoreBlueprintApprovalError('')
