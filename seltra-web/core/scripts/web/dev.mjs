@@ -624,8 +624,11 @@ try {
     "PUBLISH_GIT_AUTHOR_NAME",
     "PUBLISH_GIT_AUTHOR_EMAIL",
     "DURABILITY_ENABLED",
-    // Step 3E publish: the gateway talks to Vercel; PUBLISH_DIRECT_URL is read by the Backend.
+    // Step 3E publish: PUBLISH_PROVIDER=cloudflare builds in the sandbox and serves from R2 (R2_BUCKET_SITES,
+    // default R2_BUCKET_ROUTES); otherwise Vercel. PUBLISH_DIRECT_URL is read by the Backend.
     "PUBLISH_ENABLED",
+    "PUBLISH_PROVIDER",
+    "R2_BUCKET_SITES",
     "PUBLISH_ROOT_DOMAIN",
     "PUBLISH_DIRECT_URL",
     "R2_BUCKET_ROUTES",
