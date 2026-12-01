@@ -1,5 +1,5 @@
 import Link from 'next/link'
-import { Instagram, Linkedin, ShieldCheck } from 'lucide-react'
+import { Instagram, Linkedin } from 'lucide-react'
 import { FooterLegalMenu } from '@/components/marketing/FooterLegalMenu'
 import { COPYRIGHT_LINE } from '@/lib/company'
 import { SiX } from '@icons-pack/react-simple-icons'
@@ -17,6 +17,7 @@ const footerLinks = [
   { href: '/features', label: 'Features' },
   { href: '/careers', label: 'Careers' },
   { href: '/support', label: 'Support' },
+  { href: '/security', label: 'Security' },
   { href: '/terms', label: 'Terms of Service' },
   { href: '/privacy', label: 'Privacy Policy' },
 ]
@@ -42,12 +43,7 @@ export function SiteFooter() {
 
           <SlashDivider className="mt-8" />
 
-          <Link href="/security" className="landing-menu mt-6 inline-flex items-center gap-1.5 text-[12px] text-white/60 transition-colors hover:text-white">
-            <ShieldCheck className="h-3.5 w-3.5 text-[#4ade80]" />
-            Secured by Seltra
-          </Link>
-
-          <div className="mt-4 flex items-center justify-center gap-2 text-white/85">
+          <div className="mt-7 flex items-center justify-center gap-2 text-white/85">
             {socials.map(({ href, label, icon }) => (
               <a
                 key={label}
