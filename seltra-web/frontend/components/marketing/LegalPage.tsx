@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { BackgroundMark } from '@/components/marketing/BackgroundMark'
 import { SiteFooter } from '@/components/marketing/SiteFooter'
 import { SiteHeader } from '@/components/marketing/SiteHeader'
-import { COMPANY_ADDRESS, COMPANY_NAME, CONTACT_EMAIL, LEGAL_UPDATED } from '@/lib/company'
+import { CONTACT_EMAIL, LEGAL_UPDATED } from '@/lib/company'
 
 export type LegalSection = {
   heading: string
@@ -47,7 +47,7 @@ export function LegalPage({
           {title}
           <span className="text-[#4ade80]">.</span>
         </h1>
-        <p className="landing-menu mt-4 text-[13px] text-white/45">Last updated {updated}</p>
+        {updated && <p className="landing-menu mt-4 text-[13px] text-white/45">Last updated {updated}</p>}
         <p className="mt-6 text-[16px] leading-relaxed text-white/75 sm:text-lg">{lead}</p>
 
         {sections.length > 4 && (
@@ -103,9 +103,6 @@ export function LegalPage({
             <a href={`mailto:${CONTACT_EMAIL}`} className="mt-2 inline-block text-[15px] text-[#4ade80] hover:underline">
               {CONTACT_EMAIL}
             </a>
-            <p className="mt-3 text-[13px] leading-relaxed text-white/45">
-              {COMPANY_NAME}, {COMPANY_ADDRESS}
-            </p>
           </section>
         </div>
       </main>

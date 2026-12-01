@@ -1,6 +1,6 @@
 import type { Metadata } from 'next'
 import { LegalPage, type LegalSection } from '@/components/marketing/LegalPage'
-import { COMPANY_ADDRESS, COMPANY_NAME } from '@/lib/company'
+import { COMPANY_NAME } from '@/lib/company'
 import { pageMeta } from '@/lib/seo'
 
 export const metadata: Metadata = pageMeta({
@@ -13,7 +13,7 @@ const sections: LegalSection[] = [
   {
     heading: 'About these terms',
     body: [
-      `These Terms of Service ("Terms") are a legally binding agreement between you and ${COMPANY_NAME}, a company registered in Ghana with its office at ${COMPANY_ADDRESS} ("Seltra", "we", "us"). They cover the Seltra website, dashboard, AI store builder, hosted storefronts, custom domains, payment tools and everything else we provide (together, the "Services").`,
+      `These Terms of Service ("Terms") are a legally binding agreement between you and ${COMPANY_NAME}, a company registered in Ghana ("Seltra", "we", "us"). They cover the Seltra website, dashboard, AI store builder, hosted storefronts, custom domains, payment tools and everything else we provide (together, the "Services").`,
       'By creating an account or using the Services you accept these Terms, the Acceptable Use Policy, the Privacy Policy and the Cookie Policy, which form part of this agreement. If you use Seltra for a business, you confirm you can bind that business. If you do not agree, do not use the Services.',
     ],
   },

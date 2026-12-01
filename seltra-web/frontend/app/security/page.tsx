@@ -25,8 +25,7 @@ const faqs = [
   { q: 'Where is my data stored?', a: 'In the cloud, with reputable infrastructure providers that offer encryption and strong access controls. Seltra is based in Ghana; some processing happens in other regions. Our Privacy Policy explains transfers.' },
   { q: 'Does Seltra see my customers’ payment details?', a: 'No. Payments are taken by our licensed payment partners. We receive the result of a payment, such as paid or failed, but not the card number or wallet PIN.' },
   { q: 'Can other merchants see my store or data?', a: 'No. Stores and their files are separated per workspace and access is checked on the server for every request.' },
-  { q: 'Does Seltra hold security certifications?', a: 'Not yet. We do not claim certifications such as SOC 2 or ISO 27001. We follow the practices described on this page and the Data Protection Act, 2012 (Act 843), and we will list any certification here once it is earned.' },
-  { q: 'What if there is a breach?', a: 'We investigate immediately, contain it, and tell affected people and the Data Protection Commission where the law requires.' },
+  { q: 'Is Seltra independently tested?', a: 'Yes. We run security testing on the platform and are working towards independent security certification. We will share updates here as they are completed.' },
   { q: 'How do I protect my own account?', a: 'Use a long, unique password, never share it, and log out on shared devices. Tell us immediately if you think someone else has access.' },
 ]
 

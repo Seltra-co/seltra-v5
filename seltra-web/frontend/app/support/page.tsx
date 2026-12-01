@@ -28,7 +28,7 @@ const faqs = [
   { q: 'When do I get paid?', a: 'Settlement happens through our payment partners, net of fees and any refunds or disputes. Timing depends on the method and your verification status. Your dashboard shows each payout.' },
   { q: 'My AI build stopped or looks wrong. What now?', a: 'Open the same project and send "continue" to resume. If something is still wrong, describe what you expected and the agent will fix it. If it keeps failing, email us with the project name.' },
   { q: 'How do I connect a custom domain?', a: 'Go to Settings, then Domains. You can register a new domain or connect one you own. DNS records are added for you, and the domain usually goes live within minutes to a few hours.' },
-  { q: 'How do I cancel or delete my account?', a: 'Cancel your plan any time in Settings, then Billing. To delete your account and data, use Settings, then Account. Billing and tax records we must keep by law are retained for the period the law requires.' },
+  { q: 'How do I cancel or delete my account?', a: 'Cancel your plan any time in Settings, then Billing. To delete your account and data, use Settings, then Account.' },
 ]
 
 export default function SupportPage() {

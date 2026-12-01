@@ -1,6 +1,6 @@
 import type { Metadata } from 'next'
 import { LegalPage, type LegalSection } from '@/components/marketing/LegalPage'
-import { COMPANY_ADDRESS, COMPANY_NAME, CONTACT_EMAIL } from '@/lib/company'
+import { COMPANY_NAME, CONTACT_EMAIL } from '@/lib/company'
 import { pageMeta } from '@/lib/seo'
 
 export const metadata: Metadata = pageMeta({
@@ -13,7 +13,7 @@ const sections: LegalSection[] = [
   {
     heading: 'Who we are and what this covers',
     body: [
-      `${COMPANY_NAME} ("Seltra", "we", "us"), ${COMPANY_ADDRESS}, is the data controller for personal data we collect about people who visit our website, create a Seltra account or apply for a role with us. We process personal data under the Data Protection Act, 2012 (Act 843) of Ghana and, for people in the European Economic Area and the United Kingdom, the GDPR and UK GDPR where they apply.`,
+      `${COMPANY_NAME} ("Seltra", "we", "us"), is the data controller for personal data we collect about people who visit our website, create a Seltra account or apply for a role with us. We process personal data under the Data Protection Act, 2012 (Act 843) of Ghana and, for people in the European Economic Area and the United Kingdom, the GDPR and UK GDPR where they apply.`,
       'When you run a store on Seltra, you are the controller of the personal data of your own customers (their names, contact details and orders). In that case we act as your processor: we handle that data only to provide the Services and on your instructions. This policy explains both roles.',
     ],
   },
@@ -81,7 +81,7 @@ const sections: LegalSection[] = [
   },
   {
     heading: 'How we protect data',
-    body: 'We use encryption in transit (HTTPS/TLS) and encryption at rest with our hosting providers, hashed passwords, role-based access with least privilege, isolated build environments for each store, monitoring and rate limiting. No system is perfectly secure. If a breach is likely to put your rights at risk, we will notify the Data Protection Commission and affected people as the Data Protection Act requires. See our Security page for more detail.',
+    body: 'We use encryption in transit (HTTPS/TLS) and encryption at rest with our hosting providers, hashed passwords, role-based access with least privilege, isolated build environments for each store, monitoring and rate limiting. See our Security page for more detail.',
   },
   {
     heading: 'Cookies and similar technologies',
