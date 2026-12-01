@@ -8,13 +8,13 @@ import { OPEN_COOKIE_SETTINGS_EVENT } from '@/components/marketing/CookieBanner'
 
 const items = [
   { href: '/aup', label: 'Acceptable Use Policy' },
-  { href: '/legal/domain-terms', label: 'Domain Registration Terms' },
+  { href: '/legal/domain-terms', label: 'Domain Terms' },
   { href: '/legal/report-abuse', label: 'Report Abuse' },
-  { href: '/legal/report-security', label: 'Report a Security Concern' },
+  { href: '/legal/report-security', label: 'Report Security Issue' },
 ]
 
-const MENU_WIDTH = 250
-const MENU_HEIGHT = 5 * 36 + 12
+const MENU_WIDTH = 196
+const MENU_HEIGHT = 5 * 32 + 10
 
 /**
  * The footer "Legal" menu. The footer panel clips its overflow, so the menu is portalled to <body> and positioned from the
@@ -73,7 +73,7 @@ export function FooterLegalMenu() {
           ref={menuRef}
           role="menu"
           style={{ left: pos.left, top: pos.top, width: MENU_WIDTH }}
-          className="landing-menu fixed z-[90] rounded-2xl border border-white/10 bg-[#1f2420]/95 p-1.5 text-left shadow-[0_24px_60px_rgba(0,0,0,0.45)] backdrop-blur-md"
+          className="landing-menu fixed z-[90] rounded-xl border border-white/10 bg-[#1f2420]/95 p-1 text-left shadow-[0_24px_60px_rgba(0,0,0,0.45)] backdrop-blur-md"
         >
           {items.map((item) => (
             <Link
@@ -81,7 +81,7 @@ export function FooterLegalMenu() {
               role="menuitem"
               href={item.href}
               onClick={() => setPos(null)}
-              className="block rounded-xl px-3 py-2 text-[13px] text-white/75 transition-colors hover:bg-white/[0.07] hover:text-white"
+              className="block rounded-lg px-2.5 py-1.5 text-[12.5px] text-white/75 transition-colors hover:bg-white/[0.07] hover:text-white"
             >
               {item.label}
             </Link>

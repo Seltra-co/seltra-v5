@@ -42,17 +42,12 @@ export function SiteFooter() {
 
           <SlashDivider className="mt-8" />
 
-          <Link
-            href="/security"
-            className="landing-menu mt-7 inline-flex items-center gap-2 rounded-full border border-white/12 bg-white/[0.05] px-3.5 py-1.5 text-[12px] text-white/75 transition-colors hover:border-[#4ade80]/40 hover:text-white"
-          >
+          <Link href="/security" className="landing-menu mt-6 inline-flex items-center gap-1.5 text-[12px] text-white/60 transition-colors hover:text-white">
             <ShieldCheck className="h-3.5 w-3.5 text-[#4ade80]" />
             Secured by Seltra
-            <span className="text-white/40">·</span>
-            <span className="text-[#4ade80]">How we protect your store</span>
           </Link>
 
-          <div className="mt-5 flex items-center justify-center gap-2 text-white/85">
+          <div className="mt-4 flex items-center justify-center gap-2 text-white/85">
             {socials.map(({ href, label, icon }) => (
               <a
                 key={label}

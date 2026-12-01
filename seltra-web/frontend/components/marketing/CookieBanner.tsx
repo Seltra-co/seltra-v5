@@ -2,7 +2,6 @@
 
 import Link from 'next/link'
 import { useCallback, useEffect, useState } from 'react'
-import { Cookie } from 'lucide-react'
 
 export const OPEN_COOKIE_SETTINGS_EVENT = 'seltra:open-cookie-settings'
 const STORAGE_KEY = 'seltra:cookie-consent'
@@ -87,52 +86,46 @@ export function CookieBanner() {
       role="dialog"
       aria-live="polite"
       aria-label="Cookie preferences"
-      className="cookie-banner landing-menu fixed inset-x-3 bottom-3 z-[80] mx-auto w-auto max-w-[560px] rounded-2xl border border-white/10 bg-[#1b1f1c]/95 p-5 text-white shadow-[0_24px_70px_rgba(0,0,0,0.5)] backdrop-blur-md sm:inset-x-auto sm:bottom-5 sm:left-5 sm:mx-0"
+      className="cookie-banner landing-menu fixed inset-x-3 bottom-3 z-[80] mx-auto w-auto max-w-[360px] rounded-xl border border-white/10 bg-[#1b1f1c]/95 p-4 text-white shadow-[0_24px_70px_rgba(0,0,0,0.5)] backdrop-blur-md sm:inset-x-auto sm:bottom-4 sm:left-4 sm:mx-0"
     >
-      <div className="flex items-start gap-3">
-        <span className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[#22c55e]/15 text-[#4ade80]"><Cookie className="h-4 w-4" /></span>
-        <div className="min-w-0">
-          <h2 className="text-[15px] font-semibold">Your privacy, your choice</h2>
-          <p className="mt-1 text-[13px] leading-[1.55] text-white/65">
-            Seltra uses essential cookies to keep you signed in and your stores safe. With your permission we also use optional cookies to remember your settings and understand how Seltra is used. Read our{' '}
-            <Link href="/cookies" className="text-[#4ade80] underline-offset-2 hover:underline">Cookie Policy</Link> and{' '}
-            <Link href="/privacy" className="text-[#4ade80] underline-offset-2 hover:underline">Privacy Policy</Link>.
-          </p>
-        </div>
-      </div>
+      <h2 className="text-[14px] font-semibold">We use cookies</h2>
+      <p className="mt-1 text-[12.5px] leading-[1.5] text-white/60">
+        Essential cookies keep you signed in. Optional ones are only used if you agree. See our{' '}
+        <Link href="/cookies" className="text-[#4ade80] underline-offset-2 hover:underline">Cookie Policy</Link>.
+      </p>
 
       {customizing && (
-        <div className="mt-4 space-y-3 border-t border-white/10 pt-4">
+        <div className="mt-3 space-y-2.5 border-t border-white/10 pt-3">
           <div className="flex items-center justify-between gap-4">
-            <div><p className="text-[13px] font-medium">Essential</p><p className="text-[12px] text-white/50">Sign-in, security and fraud prevention. Always on.</p></div>
+            <div><p className="text-[12.5px] font-medium">Essential</p><p className="text-[12px] text-white/50">Sign-in, security and fraud prevention. Always on.</p></div>
             <Toggle on disabled label="Essential cookies (always on)" />
           </div>
           <div className="flex items-center justify-between gap-4">
-            <div><p className="text-[13px] font-medium">Preferences</p><p className="text-[12px] text-white/50">Remembers your language, theme and layout choices.</p></div>
+            <div><p className="text-[12.5px] font-medium">Preferences</p><p className="text-[12px] text-white/50">Remembers your language, theme and layout choices.</p></div>
             <Toggle on={preferences} onChange={setPreferences} label="Preference cookies" />
           </div>
           <div className="flex items-center justify-between gap-4">
-            <div><p className="text-[13px] font-medium">Analytics</p><p className="text-[12px] text-white/50">Helps us see which pages and features are useful.</p></div>
+            <div><p className="text-[12.5px] font-medium">Analytics</p><p className="text-[12px] text-white/50">Helps us see which pages and features are useful.</p></div>
             <Toggle on={analytics} onChange={setAnalytics} label="Analytics cookies" />
           </div>
         </div>
       )}
 
-      <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
+      <div className="mt-3 flex flex-wrap items-center justify-end gap-1.5">
         {customizing ? (
-          <button type="button" onClick={() => decide({ preferences, analytics })} className="h-9 rounded-full bg-white px-4 text-[13px] font-medium text-black transition-colors hover:bg-white/90">
+          <button type="button" onClick={() => decide({ preferences, analytics })} className="h-8 rounded-full bg-white px-4 text-[12.5px] font-medium text-black transition-colors hover:bg-white/90">
             Save choices
           </button>
         ) : (
-          <button type="button" onClick={() => setCustomizing(true)} className="h-9 rounded-full px-3 text-[13px] font-medium text-white/70 transition-colors hover:bg-white/[0.07] hover:text-white">
+          <button type="button" onClick={() => setCustomizing(true)} className="h-8 rounded-full px-3 text-[12.5px] font-medium text-white/70 transition-colors hover:bg-white/[0.07] hover:text-white">
             Customize
           </button>
         )}
-        <button type="button" onClick={() => decide({ preferences: false, analytics: false })} className="h-9 rounded-full border border-white/15 px-4 text-[13px] font-medium text-white/85 transition-colors hover:bg-white/[0.07]">
-          Reject non-essential
+        <button type="button" onClick={() => decide({ preferences: false, analytics: false })} className="h-8 rounded-full border border-white/15 px-4 text-[12.5px] font-medium text-white/85 transition-colors hover:bg-white/[0.07]">
+          Reject
         </button>
         {!customizing && (
-          <button type="button" onClick={() => decide({ preferences: true, analytics: true })} className="h-9 rounded-full bg-white px-4 text-[13px] font-medium text-black transition-colors hover:bg-white/90">
+          <button type="button" onClick={() => decide({ preferences: true, analytics: true })} className="h-8 rounded-full bg-white px-4 text-[12.5px] font-medium text-black transition-colors hover:bg-white/90">
             Accept all
           </button>
         )}
