@@ -8,6 +8,10 @@ const STATIC_PREFIXES = ['/_next/', '/favicon.ico', '/manifest.webmanifest', '/r
 const SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/
 const ORIGIN_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.vercel\.app$/
 const DEPLOYMENT_RE = /^[A-Za-z0-9_-]{6,80}$/
+// Cloudflare-hosted sites: the immutable R2 prefix of one build, and a safe relative file path inside it.
+const SITE_RE = /^sites\/[A-Za-z0-9_-]{1,64}\/[A-Za-z0-9_-]{6,80}$/
+const FILE_RE = /^[A-Za-z0-9._@~+-]+(?:\/[A-Za-z0-9._@~+-]+)*$/
+const SHA_RE = /^[a-f0-9]{40,64}$/i
 const ROUTE_TTL_MS = 5_000
 const ROUTE_CACHE_MAX = 500
 const routeCache = new Map()
@@ -20,6 +24,12 @@ function normalizeOrigin(value) {
 
 function validateRoute(value, slug) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  if (value.provider === 'cloudflare') {
+    if (value.slug !== slug || !DEPLOYMENT_RE.test(String(value.deploymentId || '')) || !SITE_RE.test(String(value.site || ''))) return null
+    if (typeof value.tenantId !== 'string' || !value.tenantId || typeof value.appId !== 'string' || !value.appId) return null
+    if (typeof value.entry !== 'string' || !FILE_RE.test(value.entry) || typeof value.sha !== 'string' || !SHA_RE.test(value.sha)) return null
+    return value
+  }
   const origin = normalizeOrigin(value.origin)
   if (!origin || value.slug !== slug || !DEPLOYMENT_RE.test(String(value.deploymentId || ''))) return null
   if (typeof value.tenantId !== 'string' || !value.tenantId || typeof value.appId !== 'string' || !value.appId) return null
@@ -28,19 +38,20 @@ function validateRoute(value, slug) {
   return { ...value, origin }
 }
 
-async function getRoute(env, slug) {
+async function getRoute(env, slug, previous = false) {
   const now = Date.now()
-  const cached = routeCache.get(slug)
+  const cacheKey = previous ? `${slug}#prev` : slug
+  const cached = routeCache.get(cacheKey)
   if (cached && now - cached.at < ROUTE_TTL_MS) return cached.value
   let value = null
   try {
-    const object = await env.ROUTES.get(`routes/${slug}.json`)
+    const object = await env.ROUTES.get(`routes/${slug}${previous ? '.prev' : ''}.json`)
     if (object) value = validateRoute(await object.json(), slug)
   } catch {
     value = null
   }
   if (routeCache.size >= ROUTE_CACHE_MAX) routeCache.clear()
-  routeCache.set(slug, { value, at: now })
+  routeCache.set(cacheKey, { value, at: now })
   return value
 }
 
@@ -99,7 +110,7 @@ async function customHostRequest(request, env, ctx, url, host) {
   }
   const route = await getRoute(env, record.slug)
   if (!route) return plainPage(503, 'Coming soon', 'This site has not been published yet.')
-  const response = await proxyToApp(request, url, host, route)
+  const response = await serveRoute(request, env, ctx, url, host, route)
   trackVisit(env, ctx, request, response, record.slug, url)
   return withHostMarker(response)
 }
@@ -175,6 +186,140 @@ async function proxyToApp(request, url, publicHost, route) {
   }
   if (upstream.headers.has('x-vercel-error') || upstream.status >= 500) return unavailable()
   return cleanProviderResponse(upstream, publicHost, route.origin, route.deploymentId, request.method === 'HEAD')
+}
+
+// ---- Cloudflare-hosted sites (served from R2) ---------------------------------------------------------------
+
+const TYPES = {
+  html: 'text/html; charset=utf-8', htm: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8',
+  css: 'text/css; charset=utf-8', json: 'application/json; charset=utf-8', webmanifest: 'application/manifest+json',
+  txt: 'text/plain; charset=utf-8', xml: 'application/xml; charset=utf-8', svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg',
+  jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', ico: 'image/x-icon', bmp: 'image/bmp',
+  woff: 'font/woff', woff2: 'font/woff2', ttf: 'font/ttf', otf: 'font/otf', eot: 'application/vnd.ms-fontobject',
+  mp4: 'video/mp4', webm: 'video/webm', mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', pdf: 'application/pdf',
+  wasm: 'application/wasm', glb: 'model/gltf-binary', gltf: 'model/gltf+json',
+}
+// Vite writes content-hashed names into assets/ as <name>-<8-char hash>.<ext> (index-B2x9kQ1a.js, index-2i1fg6vc.js);
+// those never change, so browsers keep them a year. A plain word is not a hash: product-photo-wholesale.jpg or
+// hero-products.jpg can be replaced by a later build under the same name, so they only get an hour.
+const HASH_SUFFIX_RE = /(?:^|\/)assets\/[^/]+-([A-Za-z0-9_-]{8})\.[A-Za-z0-9]+$/
+
+function isHashedAsset(path) {
+  const match = HASH_SUFFIX_RE.exec(path)
+  return Boolean(match && /[A-Z0-9_]/.test(match[1]))
+}
+
+function extensionOf(path) {
+  const name = path.slice(path.lastIndexOf('/') + 1)
+  const dot = name.lastIndexOf('.')
+  return dot > 0 ? name.slice(dot + 1).toLowerCase() : ''
+}
+
+function browserCacheControl(path) {
+  if (path.endsWith('.html')) return 'public, max-age=0, must-revalidate'
+  if (isHashedAsset(path)) return 'public, max-age=31536000, immutable'
+  return 'public, max-age=3600'
+}
+
+function siteBucket(env) {
+  return env.SITES || env.ROUTES
+}
+
+/**
+ * Reads one file of one immutable build. The edge cache key includes the build prefix, so a cached copy can never
+ * outlive the deployment it belongs to: a new publish is a new prefix.
+ */
+async function readSiteFile(env, ctx, site, path) {
+  const cacheKey = new Request(`https://site-cache.seltra.internal/${site}/${path}`)
+  const cache = typeof caches !== 'undefined' && caches.default ? caches.default : null
+  if (cache) {
+    const hit = await cache.match(cacheKey).catch(() => null)
+    if (hit) return { body: hit.body, etag: hit.headers.get('etag') || '', size: Number(hit.headers.get('content-length')) || null }
+  }
+  const bucket = siteBucket(env)
+  if (!bucket) return null
+  const object = await bucket.get(`${site}/files/${path}`).catch(() => null)
+  if (!object) return null
+  const etag = object.httpEtag || ''
+  if (!cache || !ctx || typeof ctx.waitUntil !== 'function' || !object.body || typeof object.body.tee !== 'function') return { body: object.body, etag, size: object.size }
+  const [forClient, forCache] = object.body.tee()
+  const headers = { etag, 'cache-control': 'public, max-age=31536000, immutable', ...(Number.isFinite(object.size) ? { 'content-length': String(object.size) } : {}) }
+  ctx.waitUntil(cache.put(cacheKey, new Response(forCache, { headers })).catch(() => undefined))
+  return { body: forClient, etag, size: object.size }
+}
+
+function siteHeaders(path, etag, deploymentId) {
+  const headers = new Headers({
+    'content-type': TYPES[extensionOf(path)] || 'application/octet-stream',
+    'cache-control': browserCacheControl(path),
+    'x-content-type-options': 'nosniff',
+    'referrer-policy': 'strict-origin-when-cross-origin',
+    'strict-transport-security': 'max-age=31536000',
+    'x-seltra-deployment': deploymentId,
+  })
+  if (etag) headers.set('etag', etag)
+  return headers
+}
+
+function notFoundPage(deploymentId) {
+  return new Response('<!doctype html><meta charset="utf-8"><title>Page not found</title><body style="font-family:system-ui;text-align:center;padding:4rem"><h1>Page not found</h1><p>This page does not exist.</p></body>', {
+    status: 404,
+    headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'x-seltra-deployment': deploymentId },
+  })
+}
+
+/** A request path as a file inside the build, or null when it is not a safe path. */
+function sitePath(pathname) {
+  let decoded
+  try { decoded = decodeURIComponent(pathname) } catch { return null }
+  if (decoded.includes('\0') || decoded.includes('\\') || decoded.split('/').some((part) => part === '..' || part === '.')) return null
+  let path = decoded.replace(/^\/+/, '')
+  if (path === '' || path.endsWith('/')) path += 'index.html'
+  return FILE_RE.test(path) ? path : null
+}
+
+function discard(body) {
+  if (body && typeof body.cancel === 'function') body.cancel().catch(() => undefined)
+}
+
+async function serveSite(request, env, ctx, url, route, slug) {
+  if (request.method !== 'GET' && request.method !== 'HEAD') {
+    return new Response('Method not allowed', { status: 405, headers: { allow: 'GET, HEAD', 'cache-control': 'no-store', 'x-seltra-deployment': route.deploymentId } })
+  }
+  const path = sitePath(url.pathname)
+  if (!path) return new Response('Bad request', { status: 400, headers: { 'cache-control': 'no-store', 'x-seltra-deployment': route.deploymentId } })
+  let servedPath = path
+  let file = await readSiteFile(env, ctx, route.site, path)
+  if (!file && extensionOf(path)) {
+    // Version skew: a page loaded just before a publish may still ask for the previous build's hashed files.
+    const previous = slug ? await getRoute(env, slug, true) : null
+    if (previous && previous.provider === 'cloudflare' && previous.site !== route.site) file = await readSiteFile(env, ctx, previous.site, path)
+    if (!file) return notFoundPage(route.deploymentId)
+  }
+  if (!file) {
+    // Single-page app: every route without a file extension is the app shell.
+    servedPath = 'index.html'
+    file = await readSiteFile(env, ctx, route.site, servedPath)
+    if (!file) return unavailable()
+  }
+  const headers = siteHeaders(servedPath, file.etag, route.deploymentId)
+  const match = request.headers.get('if-none-match')
+  if (file.etag && match && match.split(',').some((tag) => tag.trim() === file.etag || tag.trim() === `W/${file.etag}`)) {
+    discard(file.body)
+    return new Response(null, { status: 304, headers })
+  }
+  if (typeof file.size === 'number' && Number.isFinite(file.size)) headers.set('content-length', String(file.size))
+  if (request.method === 'HEAD') {
+    discard(file.body)
+    return new Response(null, { status: 200, headers })
+  }
+  return new Response(file.body, { status: 200, headers })
+}
+
+/** Serves a published route from wherever its deployment lives. */
+async function serveRoute(request, env, ctx, url, host, route, slug = route.slug) {
+  if (route.provider === 'cloudflare') return serveSite(request, env, ctx, url, route, slug)
+  return proxyToApp(request, url, host, route)
 }
 
 function hasBody(method) {
@@ -253,7 +398,12 @@ function trackVisit(env, ctx, request, response, slug, url) {
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url)
-    const host = url.hostname.toLowerCase()
+    let host = url.hostname.toLowerCase()
+    // Staging only (never set in production): the Worker answers on workers.dev, so a test names the store host.
+    if (env.STAGING_TEST_HOSTS === 'true') {
+      const testHost = (request.headers.get('x-seltra-test-host') || '').toLowerCase()
+      if (/^[a-z0-9.-]{3,253}$/.test(testHost)) host = testHost
+    }
     if (host !== ROOT_DOMAIN && !host.endsWith(`.${ROOT_DOMAIN}`)) return customHostRequest(request, env, ctx, url, host)
     if (host === ROOT_DOMAIN) return fetch(request)
     const subdomain = host.slice(0, -(ROOT_DOMAIN.length + 1))
@@ -264,7 +414,7 @@ export default {
     if (!reserved && SLUG_RE.test(subdomain) && env.ROUTES) {
       const route = await getRoute(env, subdomain)
       if (route) {
-        const response = await proxyToApp(request, url, host, route)
+        const response = await serveRoute(request, env, ctx, url, host, route, subdomain)
         trackVisit(env, ctx, request, response, subdomain, url)
         return response
       }
@@ -273,4 +423,4 @@ export default {
   },
 }
 
-export { classifyDevice, classifySource, getHostRecord, getRoute, hostCache, proxyToApp, routeCache, trackVisit, validateHostRecord, validateRoute }
+export { browserCacheControl, classifyDevice, classifySource, getHostRecord, getRoute, hostCache, proxyToApp, routeCache, serveRoute, sitePath, trackVisit, validateHostRecord, validateRoute }

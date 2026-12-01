@@ -357,6 +357,29 @@ export class CloudflareSandboxProvider implements WorkspaceExecutionProvider {
     };
   }
 
+  /** Writes files (paths relative to /workspace) through the signed files route. */
+  async writeFiles(workspaceKey: string, files: Array<{ path: string; base64: string }>): Promise<void> {
+    if (!WORKSPACE_KEY.test(workspaceKey))
+      throw new SandboxGatewayError(403, "WORKSPACE_FORBIDDEN", "Cloudflare sandbox files require a valid workspace key.");
+    if (files.some((file) => !file.path || file.path.startsWith("/") || file.path.split(/[\\/]/).includes("..")))
+      throw new SandboxGatewayError(403, "WORKSPACE_FORBIDDEN", "Sandbox file paths must stay inside /workspace.");
+    const response = await this.send(`/v1/workspaces/${workspaceKey}/files`, "PUT", JSON.stringify({ files }), 60_000);
+    if (!response.ok) throw new SandboxGatewayError(503, "SANDBOX_FILES_FAILED", `Cloudflare sandbox file write failed (${response.status}).`);
+  }
+
+  /** Reads up to 200 files (paths relative to /workspace); missing files are simply absent from the result. */
+  async readFiles(workspaceKey: string, paths: string[]): Promise<Array<{ path: string; base64: string }>> {
+    if (!WORKSPACE_KEY.test(workspaceKey))
+      throw new SandboxGatewayError(403, "WORKSPACE_FORBIDDEN", "Cloudflare sandbox files require a valid workspace key.");
+    if (!paths.length || paths.length > 200 || paths.some((file) => !file || file.startsWith("/") || file.split(/[\\/]/).includes("..")))
+      throw new SandboxGatewayError(403, "WORKSPACE_FORBIDDEN", "Sandbox file paths must stay inside /workspace.");
+    const response = await this.send(`/v1/workspaces/${workspaceKey}/files`, "POST", JSON.stringify({ paths }), 60_000);
+    if (!response.ok) throw new SandboxGatewayError(503, "SANDBOX_FILES_FAILED", `Cloudflare sandbox file read failed (${response.status}).`);
+    const rows = (await response.json().catch(() => [])) as unknown;
+    if (!Array.isArray(rows)) throw new SandboxGatewayError(503, "SANDBOX_FILES_FAILED", "Cloudflare sandbox file read returned an invalid response.");
+    return rows.filter((row): row is { path: string; base64: string } => Boolean(row) && typeof (row as { path?: unknown }).path === "string" && typeof (row as { base64?: unknown }).base64 === "string");
+  }
+
   async listWorkspaces(): Promise<
     Array<{ workspaceKey: string; createdAt: number; lastSeenAt: number }>
   > {

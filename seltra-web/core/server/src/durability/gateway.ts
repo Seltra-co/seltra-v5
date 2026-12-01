@@ -21,6 +21,8 @@ export type GatewayDurability = {
   scheduleSave(runtime: TenantRuntime): void;
   /** Save now and wait (publishing needs the confirmed sha before it deploys). */
   saveNow(runtime: TenantRuntime): Promise<SaveOutcome[]>;
+  /** The app's directory inside the sandbox (/workspace/apps/<name>), or undefined when it is not there. */
+  appDir(runtime: TenantRuntime, appId: number): Promise<string | undefined>;
   /** First bytes of one top-level file of an app (for example index.html); undefined when it cannot be read. */
   readAppFile(runtime: TenantRuntime, appId: number, file: string, maxBytes?: number): Promise<string | undefined>;
   /**
@@ -132,6 +134,14 @@ export function createGatewayDurability(input: {
       const outcome = await durability.restoreIfNeeded(target);
       if (outcome !== "skipped")
         console.info(JSON.stringify({ event: "durability_restore_outcome", workspace: runtime.workspaceKey, outcome }));
+    },
+    appDir: async (runtime, appId) => {
+      const target = targetFor(runtime);
+      if (!target) return undefined;
+      const app = (await target.listApps()).find((item) => item.id === appId);
+      if (!app) return undefined;
+      const dir = `/workspace/apps/${app.path.replace(/^\/workspace\/apps\//, "")}`;
+      return /^\/workspace\/apps\/[A-Za-z0-9][A-Za-z0-9._-]{0,100}$/.test(dir) ? dir : undefined;
     },
     readAppFile: async (runtime, appId, file, maxBytes = 32_768) => {
       const target = targetFor(runtime);

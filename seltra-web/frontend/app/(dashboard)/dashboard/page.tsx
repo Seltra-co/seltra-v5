@@ -6355,8 +6355,7 @@ const handleAgentAttach = async (f: File) => {
                               </div>
                               <div className="mt-5 rounded-2xl border border-slate-200 bg-white px-4 py-3.5"><p className="text-[11px] font-medium uppercase tracking-[0.12em] text-slate-500">Website address</p><p className="mt-1.5 truncate text-sm font-medium text-slate-800">{publishedProjectUrl || 'A public URL will appear here'}</p></div>
                               <div className="mt-4 rounded-2xl border border-slate-200 bg-white p-4">
-                                <div className="flex items-center justify-between gap-3"><div><p className="text-sm font-medium">Deployment</p><p className="mt-1 text-xs text-slate-500">Connect a provider to publish your app.</p></div><span className="shrink-0 rounded-full bg-emerald-50 px-2.5 py-1 text-[10px] font-medium text-emerald-700">Coming soon</span></div>
-                                <div className="mt-3 flex gap-2"><span className="rounded-lg bg-slate-100 px-3 py-2 text-xs text-slate-600">GitHub</span><span className="rounded-lg bg-slate-100 px-3 py-2 text-xs text-slate-600">Vercel</span></div>
+                                <div className="flex items-center justify-between gap-3"><div><p className="text-sm font-medium">Deployment</p><p className="mt-1 text-xs text-slate-500">One-click publishing is being switched on for your account.</p></div><span className="shrink-0 rounded-full bg-emerald-50 px-2.5 py-1 text-[10px] font-medium text-emerald-700">Coming soon</span></div>
                               </div>
                               <p className="mt-4 text-xs leading-5 text-slate-500">Publishing will be available here once deployment connections are ready. Your preview and project files remain available.</p>
                             </section>

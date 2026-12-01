@@ -60,6 +60,8 @@ import { createGatewayDurability } from "./durability/gateway.js";
 import { PublishOrchestrator, PublishFailure } from "./publish/orchestrator.js";
 import { R2Store } from "./durability/r2.js";
 import { VercelPublisher, VercelApiError } from "./publish/vercel.js";
+import { createCloudflareHosting } from "./publish/cloudflare_hosting.js";
+import { SiteBuildError } from "./publish/site_build.js";
 import { parseAppearance } from "./publish/appearance.js";
 
 const encoder = new TextEncoder();
@@ -508,8 +510,10 @@ async function main(): Promise<void> {
     provider: executionProvider,
     backend: seltraBackend,
   });
-  // Step 3E: publish to Vercel from the sha-verified GitHub save. Off unless PUBLISH_ENABLED=true and the
-  // Vercel token, the Backend client and durability are all present.
+  // Step 3E: publish from the sha-verified GitHub save. Off unless PUBLISH_ENABLED=true and the Backend client and
+  // durability are present. PUBLISH_PROVIDER=cloudflare builds in the workspace sandbox and serves from R2 through the
+  // subdomain router; otherwise (legacy) Vercel builds from GitHub. VERCEL_TOKEN stays useful during the migration
+  // window: it lets a merchant roll back to a Vercel-era deployment and closes Vercel projects on unpublish.
   const publishRoutesStore =
     process.env.PUBLISH_DIRECT_URL?.trim() !== "true" && process.env.R2_BUCKET_ROUTES?.trim()
       ? R2Store.fromEnv({ ...process.env, R2_BUCKET_WORKSPACES: process.env.R2_BUCKET_ROUTES, R2_BUCKET_NAME: "" })
@@ -520,16 +524,21 @@ async function main(): Promise<void> {
       : undefined;
   if (publishRoutesStore && !(publishRoutesStore instanceof R2Store))
     console.warn(JSON.stringify({ event: "publish_routes_disabled", reason: "r2_not_configured", missing: publishRoutesStore.missing }));
+  const publishProvider = process.env.PUBLISH_PROVIDER?.trim().toLowerCase() === "cloudflare" ? "cloudflare" : "vercel";
+  const cloudflareHosting = publishProvider === "cloudflare" && publishRoutes ? createCloudflareHosting(process.env, executionProvider) : undefined;
+  if (publishProvider === "cloudflare" && !cloudflareHosting)
+    console.error(JSON.stringify({ event: "publish_provider_unavailable", provider: "cloudflare", reason: publishRoutes ? "hosting_not_configured" : "routes_bucket_missing" }));
+  const vercelPublisher = process.env.VERCEL_TOKEN?.trim()
+    ? new VercelPublisher({ vercelToken: process.env.VERCEL_TOKEN.trim(), vercelTeamId: process.env.VERCEL_TEAM_ID?.trim() })
+    : undefined;
   const publishOrchestrator =
     process.env.PUBLISH_ENABLED?.trim() === "true" &&
-    process.env.VERCEL_TOKEN?.trim() &&
+    (publishProvider === "cloudflare" ? Boolean(cloudflareHosting) : Boolean(vercelPublisher)) &&
     seltraBackend &&
     durability
       ? new PublishOrchestrator({
-          vercel: new VercelPublisher({
-            vercelToken: process.env.VERCEL_TOKEN.trim(),
-            vercelTeamId: process.env.VERCEL_TEAM_ID?.trim(),
-          }),
+          ...(vercelPublisher ? { vercel: vercelPublisher } : {}),
+          ...(cloudflareHosting ? { cloudflare: cloudflareHosting.hosting } : {}),
           backend: { call: (route, payload) => seltraBackend.publishCall(route, payload) },
           publicApiUrl: process.env.PUBLISH_PUBLIC_API_URL?.trim() ?? "",
           // Real hostnames (`<slug>.seltra.co`) need a routes bucket the subdomain router Worker reads. Without
@@ -537,7 +546,7 @@ async function main(): Promise<void> {
           ...(publishRoutes ? { routes: publishRoutes } : {}),
         })
       : undefined;
-  console.info(JSON.stringify({ event: "publish_ready", enabled: Boolean(publishOrchestrator), mode: publishRoutes ? "hostname" : "direct" }));
+  console.info(JSON.stringify({ event: "publish_ready", enabled: Boolean(publishOrchestrator), provider: publishOrchestrator?.provider ?? null, mode: publishRoutes ? "hostname" : "direct" }));
   const tenantRuntimes = seltraBackend
     ? new TenantRuntimeSupervisor({
         root: runtimeRoot,
@@ -2204,6 +2213,24 @@ async function main(): Promise<void> {
       }
       throw new HttpError(404, "NOT_FOUND", "Not found.");
     }
+    if (url.pathname.startsWith("/ops/publish/")) {
+      // Operator-only: moves live Vercel-hosted sites to Cloudflare hosting, one address at a time. Authenticated
+      // with the core service secret (never a merchant session) and disabled unless Cloudflare hosting is active.
+      const secret = request.headers["x-seltra-ops-secret"];
+      if (!publishOrchestrator || publishOrchestrator.provider !== "cloudflare" || !config.CORE_SERVICE_SECRET || typeof secret !== "string" || !safeEqual(secret, config.CORE_SERVICE_SECRET))
+        throw new HttpError(404, "NOT_FOUND", "Not found.");
+      const slug = url.searchParams.get("slug")?.trim().toLowerCase() ?? "";
+      if (!/^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/.test(slug)) throw new HttpError(400, "INVALID_REQUEST", "A valid slug is required.");
+      try {
+        if (url.pathname === "/ops/publish/migrate" && request.method === "POST") { sendJson(response, 202, await publishOrchestrator.migrate(slug, { force: url.searchParams.get("force") === "1" })); return; }
+        if (url.pathname === "/ops/publish/migrate" && request.method === "GET") { sendJson(response, 200, publishOrchestrator.migrationStatus(slug) ?? { slug, state: "unknown" }); return; }
+      } catch (error) {
+        if (error instanceof PublishFailure) throw new HttpError(422, error.code, error.message);
+        if (error instanceof SeltraBackendError) throw new HttpError(error.status, error.code, error.message);
+        throw error;
+      }
+      throw new HttpError(404, "NOT_FOUND", "Not found.");
+    }
     if (url.pathname.startsWith("/api/")) {
       const claims = await authenticate(request);
       if (!claims)
@@ -2336,7 +2363,7 @@ async function main(): Promise<void> {
         const publishError = (error: unknown): never => {
           if (error instanceof HttpError) throw error;
           if (error instanceof SeltraBackendError) throw new HttpError(error.status, error.code, error.message);
-          if (error instanceof PublishFailure) throw new HttpError(422, error.code, error.message);
+          if (error instanceof PublishFailure || error instanceof SiteBuildError) throw new HttpError(422, error.code, error.message);
           if (error instanceof VercelApiError) throw new HttpError(502, error.code, error.message);
           throw error;
         };
@@ -2349,6 +2376,7 @@ async function main(): Promise<void> {
             const tenantRuntime = runtime.tenantRuntime;
             const source = {
               saveNow: async () => (await durability.saveNow(tenantRuntime)).map((item) => ({ appId: item.appId, sha: item.sha })),
+              ...(cloudflareHosting ? { buildSite: cloudflareHosting.workspaceBuilder(tenantRuntime.workspaceKey, () => durability.appDir(tenantRuntime, appId)) } : {}),
             };
             sendJson(response, 202, await publishOrchestrator.start(publishClaims, appId, needKey(body.idempotencyKey), source, body.confirmReplaceLegacy === true));
             return;

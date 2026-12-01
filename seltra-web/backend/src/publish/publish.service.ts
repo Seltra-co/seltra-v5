@@ -56,6 +56,29 @@ function enabled(): boolean {
   return process.env.PUBLISH_ENABLED === 'true'
 }
 
+const HOSTING_PROVIDERS = new Set(['vercel', 'cloudflare'])
+// sites/<tenantAppId>/<deploymentId>: the immutable R2 prefix of one Cloudflare build.
+const ARTIFACT_KEY = /^sites\/[A-Za-z0-9_-]{1,64}\/[A-Za-z0-9_-]{6,80}$/
+const ARTIFACT_FIELDS = { provider: true, artifactKey: true, artifactChecksum: true, artifactFiles: true, artifactBytes: true } as const
+
+/** A deployment has something servable: a Vercel origin (legacy) or a verified R2 artifact (Cloudflare). */
+function hasServable(deployment: { vercelOrigin?: string | null; artifactKey?: string | null }): boolean {
+  return Boolean(deployment.vercelOrigin || deployment.artifactKey)
+}
+
+function rootDomain(): string {
+  return process.env.PUBLISH_ROOT_DOMAIN || 'seltra.co'
+}
+
+/** Only well-formed hosting fields reach the database; anything else in a patch is dropped. */
+function validHostingPatch(key: string, value: unknown): boolean {
+  if (key === 'provider') return typeof value === 'string' && HOSTING_PROVIDERS.has(value)
+  if (key === 'artifactKey') return typeof value === 'string' && ARTIFACT_KEY.test(value)
+  if (key === 'artifactChecksum') return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)
+  if (key === 'artifactFiles' || key === 'artifactBytes') return Number.isSafeInteger(value) && (value as number) >= 0 && (value as number) <= 2_000_000_000
+  return true
+}
+
 @Injectable()
 export class PublishService implements OnModuleInit {
   private readonly logger = new Logger(PublishService.name)
@@ -139,7 +162,7 @@ export class PublishService implements OnModuleInit {
     let rollbackTarget: any = undefined
     if (kind === DeploymentKind.ROLLBACK) {
       rollbackTarget = input.rollbackSourceId ? await prisma.deployment.findFirst({
-        where: { id: input.rollbackSourceId, tenantAppId: app.id, verifiedAt: { not: null }, vercelOrigin: { not: null }, status: { in: [DeploymentStatus.SUPERSEDED, DeploymentStatus.LIVE] } },
+        where: { id: input.rollbackSourceId, tenantAppId: app.id, verifiedAt: { not: null }, OR: [{ vercelOrigin: { not: null } }, { artifactKey: { not: null } }], status: { in: [DeploymentStatus.SUPERSEDED, DeploymentStatus.LIVE] } },
       }) : null
       if (!rollbackTarget) throw httpError(HttpStatus.UNPROCESSABLE_ENTITY, 'ROLLBACK_TARGET_INVALID', 'This deployment is not eligible for rollback.')
     }
@@ -182,6 +205,11 @@ export class PublishService implements OnModuleInit {
             vercelProjectId: app.vercelProjectId,
             vercelDeploymentId: rollbackTarget.vercelDeploymentId,
             vercelOrigin: rollbackTarget.vercelOrigin,
+            provider: rollbackTarget.provider,
+            artifactKey: rollbackTarget.artifactKey,
+            artifactChecksum: rollbackTarget.artifactChecksum,
+            artifactFiles: rollbackTarget.artifactFiles,
+            artifactBytes: rollbackTarget.artifactBytes,
           } : {}),
           ...(app.liveDeploymentId ? { previousDeploymentId: app.liveDeploymentId } : {}),
           deployMode,
@@ -204,6 +232,49 @@ export class PublishService implements OnModuleInit {
         throw error
       })
     return this.beginResponse(app, row, false, rollbackTarget)
+  }
+
+  /**
+   * Operator-only (internal route): opens a deployment that rebuilds the revision that is live right now on the new
+   * host. It never changes what the merchant sees: the source is pinned to the live commit, no workspace is touched,
+   * the merchant quota is not consumed, and the publish lock still prevents it from racing a merchant publish.
+   */
+  async beginMigration(input: { tenantAppId: string; slug: string; sourceSha: string; idempotencyKey: string }) {
+    this.requireEnabled()
+    if (!input.idempotencyKey?.trim() || input.idempotencyKey.length > 200) throw httpError(HttpStatus.BAD_REQUEST, 'INVALID_IDEMPOTENCY_KEY', 'A valid idempotencyKey is required.')
+    const app = await prisma.tenantApp.findUnique({ where: { id: input.tenantAppId }, include: { tenant: true } })
+    if (!app || app.tenant.slug !== input.slug) throw new NotFoundException('App not found for this address.')
+    const live = app.liveDeploymentId ? await prisma.deployment.findUnique({ where: { id: app.liveDeploymentId } }) : null
+    if (!live || live.status !== DeploymentStatus.LIVE || app.publicationStatus !== PublishPublicationStatus.PUBLISHED) throw httpError(HttpStatus.CONFLICT, 'NOT_LIVE', 'Only a live app can be migrated.')
+    if (live.sourceCommitSha !== input.sourceSha) throw httpError(HttpStatus.CONFLICT, 'SHA_MISMATCH', 'The live revision changed; read the route again.')
+    if (!app.githubRepoFullName || app.githubRepoVisibility !== PublishRepoVisibility.private) throw httpError(HttpStatus.CONFLICT, 'SOURCE_NOT_SAVED', 'A private source repository is required.')
+    const ownerId = app.tenant.ownerId
+    if (!ownerId || !app.tenant.coreWorkspaceKey) throw httpError(HttpStatus.CONFLICT, 'OWNER_MISSING', 'This app has no owner workspace.')
+    const existing = await prisma.deployment.findUnique({ where: { tenantAppId_idempotencyKey: { tenantAppId: app.id, idempotencyKey: input.idempotencyKey } } })
+    const context = { tenantAppId: app.id, tenantId: app.tenantId, coreAppId: app.coreAppId, ownerId, workspaceKey: app.tenant.coreWorkspaceKey, githubRepoFullName: app.githubRepoFullName, githubDefaultBranch: app.githubDefaultBranch, sourceSha: input.sourceSha, liveProvider: live.provider }
+    if (existing) return { ...(await this.beginResponse(app, existing, true)), context }
+    const row = await prisma.$transaction(async (tx) => {
+      const deployment = await tx.deployment.create({ data: {
+        tenantId: app.tenantId, tenantAppId: app.id, slug: app.tenant.slug, kind: DeploymentKind.PUBLISH, status: DeploymentStatus.QUEUED,
+        idempotencyKey: input.idempotencyKey, triggeredByUserId: ownerId, sourceCommitSha: input.sourceSha,
+        previousDeploymentId: live.id, deployMode: mode(), repoVisibility: PublishRepoVisibility.private, lastEventSeq: 1,
+        events: { create: { seq: 1, status: DeploymentStatus.QUEUED, message: 'Hosting migration queued.' } },
+      } })
+      const updated = await tx.tenantApp.updateMany({ where: { id: app.id, activePublishId: null }, data: { activePublishId: deployment.id } })
+      if (updated.count !== 1) throw httpError(HttpStatus.CONFLICT, 'PUBLISH_IN_PROGRESS', 'A publish is already in progress.')
+      return deployment
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable })
+    return { ...(await this.beginResponse(app, row, false)), context }
+  }
+
+  /** Per-app artifacts that must be kept: the live one and the most recent verified ones that rollback can target. */
+  async retainedArtifacts(input: { tenantAppId: string; keep?: number }) {
+    const keep = Math.min(20, Math.max(1, input.keep ?? 5))
+    const app = await prisma.tenantApp.findUnique({ where: { id: input.tenantAppId }, select: { id: true, liveDeploymentId: true, activePublishId: true } })
+    if (!app) throw new NotFoundException('App not found.')
+    const rows = await prisma.deployment.findMany({ where: { tenantAppId: app.id, artifactKey: { not: null }, verifiedAt: { not: null } }, orderBy: { createdAt: 'desc' }, take: keep, select: { artifactKey: true } })
+    const pinned = await prisma.deployment.findMany({ where: { id: { in: [app.liveDeploymentId, app.activePublishId].filter((id): id is string => Boolean(id)) }, artifactKey: { not: null } }, select: { artifactKey: true } })
+    return { keys: [...new Set([...rows, ...pinned].map((row) => row.artifactKey as string))] }
   }
 
   async assertNoActiveRun(input: { userId: string; workspaceKey: string }) {
@@ -264,7 +335,7 @@ export class PublishService implements OnModuleInit {
       })
       if (updated.count !== 1) return { job: null }
       const deployment = await tx.deployment.findUnique({ where: { id: eligible.id }, include: { tenantApp: { include: { tenant: { include: { owner: { select: { email: true, plan: true } } } } } } } })
-      const rollbackTarget = deployment.rollbackSourceId ? await tx.deployment.findUnique({ where: { id: deployment.rollbackSourceId }, select: { id: true, vercelOrigin: true, vercelDeploymentId: true } }) : null
+      const rollbackTarget = deployment.rollbackSourceId ? await tx.deployment.findUnique({ where: { id: deployment.rollbackSourceId }, select: { id: true, vercelOrigin: true, vercelDeploymentId: true, sourceCommitSha: true, ...ARTIFACT_FIELDS } }) : null
       return { job: { ...deployment, leaseToken: token, ...(rollbackTarget ? { rollbackTarget } : {}) } }
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }).catch((error: any) => {
       if (error?.code === 'P2034') return { job: null }
@@ -364,8 +435,8 @@ export class PublishService implements OnModuleInit {
       rootDomain: process.env.PUBLISH_ROOT_DOMAIN || 'seltra.co',
       github: { repoId: app.githubRepoId, fullName: app.githubRepoFullName },
       vercel: { projectId: app.vercelProjectId, projectName: app.vercelProjectName },
-      current: current ? { deploymentId: current.id, vercelOrigin: current.vercelOrigin } : null,
-      ...(rollbackTarget ? { rollbackTarget: { id: rollbackTarget.id, vercelOrigin: rollbackTarget.vercelOrigin, vercelDeploymentId: rollbackTarget.vercelDeploymentId } } : {}),
+      current: current ? { deploymentId: current.id, vercelOrigin: current.vercelOrigin, provider: current.provider, artifactKey: current.artifactKey } : null,
+      ...(rollbackTarget ? { rollbackTarget: { id: rollbackTarget.id, vercelOrigin: rollbackTarget.vercelOrigin, vercelDeploymentId: rollbackTarget.vercelDeploymentId, sourceCommitSha: rollbackTarget.sourceCommitSha, provider: rollbackTarget.provider, artifactKey: rollbackTarget.artifactKey, artifactChecksum: rollbackTarget.artifactChecksum } } : {}),
     }
   }
 
@@ -379,10 +450,11 @@ export class PublishService implements OnModuleInit {
     if (current.finishedAt || STATUS_RANK[input.status] < STATUS_RANK[current.status]) {
       throw httpError(HttpStatus.CONFLICT, 'STATUS_REGRESSION', 'Publish status cannot move backwards or continue after completion.')
     }
-    const allowedPatch = ['sourceCommitSha', 'vercelProjectId', 'vercelDeploymentId', 'vercelOrigin', 'healthStatus', 'healthCheckedAt', 'verifiedAt', 'timings']
+    const allowedPatch = ['sourceCommitSha', 'vercelProjectId', 'vercelDeploymentId', 'vercelOrigin', 'healthStatus', 'healthCheckedAt', 'verifiedAt', 'timings', ...Object.keys(ARTIFACT_FIELDS)]
     const data: Record<string, unknown> = {}
     const eventData: Record<string, unknown> = {}
     for (const key of allowedPatch) if (input.patch && Object.prototype.hasOwnProperty.call(input.patch, key)) {
+      if (!validHostingPatch(key, input.patch[key])) throw httpError(HttpStatus.BAD_REQUEST, 'INVALID_PATCH', `Invalid value for ${key}.`)
       data[key] = input.patch[key]
       eventData[key] = input.patch[key]
     }
@@ -418,7 +490,7 @@ export class PublishService implements OnModuleInit {
       ])
       return { outcome: 'FAILED' }
     }
-    if (!deployment.vercelOrigin || !deployment.verifiedAt) throw httpError(HttpStatus.CONFLICT, 'DEPLOYMENT_NOT_VERIFIED', 'A deployment must pass health verification before it can go live.')
+    if (!hasServable(deployment) || !deployment.verifiedAt) throw httpError(HttpStatus.CONFLICT, 'DEPLOYMENT_NOT_VERIFIED', 'A deployment must pass health verification before it can go live.')
     await prisma.$transaction(async (tx) => {
       if (deployment.previousDeploymentId) await tx.deployment.updateMany({ where: { id: deployment.previousDeploymentId, tenantAppId: deployment.tenantAppId, status: DeploymentStatus.LIVE }, data: { status: DeploymentStatus.SUPERSEDED } })
       await tx.deployment.update({ where: { id: deployment.id, ...leaseWhere }, data: { status: DeploymentStatus.LIVE, liveAt: now, publicVerifiedAt: now, finishedAt: now, lastEventSeq: deployment.lastEventSeq + 1, queueLeaseOwner: null, queueLeaseToken: null, queueLeaseExpiresAt: null } })
@@ -428,10 +500,11 @@ export class PublishService implements OnModuleInit {
         liveDeploymentId: deployment.id,
         lastKnownGoodDeploymentId: deployment.id,
         publicationStatus: PublishPublicationStatus.PUBLISHED,
-        // PUBLISH_DIRECT_URL=true (dev): the shareable address is the Vercel deployment itself; no store hostname is claimed.
-        publishedUrl: process.env.PUBLISH_DIRECT_URL === 'true' ? `https://${deployment.vercelOrigin}` : `https://${deployment.slug}.${process.env.PUBLISH_ROOT_DOMAIN || 'seltra.co'}`,
+        // PUBLISH_DIRECT_URL=true (dev, Vercel only): the shareable address is the Vercel deployment itself. A Cloudflare
+        // deployment is only ever served through its store hostname.
+        publishedUrl: process.env.PUBLISH_DIRECT_URL === 'true' && deployment.provider !== 'cloudflare' && deployment.vercelOrigin ? `https://${deployment.vercelOrigin}` : `https://${deployment.slug}.${rootDomain()}`,
         lastCommitSha: deployment.sourceCommitSha,
-        deploymentUrl: deployment.vercelOrigin,
+        deploymentUrl: deployment.provider === 'cloudflare' ? `${deployment.slug}.${rootDomain()}` : deployment.vercelOrigin,
       } })
     })
     return { outcome: 'LIVE' }
@@ -681,7 +754,7 @@ export class PublishService implements OnModuleInit {
     const rows = await prisma.deployment.findMany({ where: { tenantAppId: app.id }, orderBy: { createdAt: 'desc' }, take: take + 1, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}) })
     const hasMore = rows.length > take
     const page = hasMore ? rows.slice(0, take) : rows
-    return { items: page.map((item: any) => ({ ...item, rollbackEligible: Boolean(item.verifiedAt && item.vercelOrigin && [DeploymentStatus.LIVE, DeploymentStatus.SUPERSEDED].includes(item.status)) })), nextCursor: hasMore ? page.at(-1)?.id : null }
+    return { items: page.map((item: any) => ({ ...item, rollbackEligible: Boolean(item.verifiedAt && hasServable(item) && [DeploymentStatus.LIVE, DeploymentStatus.SUPERSEDED].includes(item.status)) })), nextCursor: hasMore ? page.at(-1)?.id : null }
   }
 
   async deployment(userId: string, deploymentId: string, sinceSeq = 0) {

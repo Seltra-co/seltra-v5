@@ -1,0 +1,33 @@
+{
+  // Seltra subdomain router: serves every published store at <slug>.seltra.co and attached custom domains.
+  // Production mirrors the live Worker's bindings exactly (read from the account on 2026-12-01).
+  //   Deploy production:  npx wrangler deploy
+  //   Deploy staging:     npx wrangler deploy --env staging   (workers.dev only, its own routes bucket)
+  "$schema": "https://unpkg.com/wrangler@4/config-schema.json",
+  "name": "seltra-subdomain-router",
+  "main": "worker.js",
+  "compatibility_date": "2026-07-22",
+  "workers_dev": false,
+  "routes": [{ "pattern": "*.seltra.co/*", "zone_name": "seltra.co" }],
+  "r2_buckets": [
+    // Route records (routes/<slug>.json), custom-domain records (hosts/<host>.json) and Cloudflare-hosted builds
+    // (sites/<tenantAppId>/<deploymentId>/...). Add a separate SITES binding only if builds move to their own bucket.
+    { "binding": "ROUTES", "bucket_name": "seltra-routes" }
+  ],
+  "analytics_engine_datasets": [{ "binding": "VISITS", "dataset": "seltra_site_visits" }],
+  "observability": { "enabled": true },
+  "limits": { "cpu_ms": 100 },
+  "env": {
+    "staging": {
+      "name": "seltra-subdomain-router-staging",
+      "workers_dev": true,
+      "routes": [],
+      "r2_buckets": [{ "binding": "ROUTES", "bucket_name": "seltra-routes-staging" }],
+      "analytics_engine_datasets": [],
+      // Lets a test name the store host with x-seltra-test-host (the Worker answers on workers.dev). Never in production.
+      "vars": { "STAGING_TEST_HOSTS": "true" },
+      "observability": { "enabled": true },
+      "limits": { "cpu_ms": 100 }
+    }
+  }
+}

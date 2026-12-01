@@ -1,7 +1,7 @@
 //seltra-web/backend/src/core-internal/core-internal.controller.ts
 import { BadRequestException, Body, Controller, Get, Param, Post, UseGuards } from '@nestjs/common'
 import { Transform, Type } from 'class-transformer'
-import { ArrayMaxSize, IsArray, IsBoolean, IsDateString, IsEnum, IsIn, IsInt, IsObject, IsOptional, IsString, IsUUID, Max, MaxLength, Min, ValidateNested } from 'class-validator'
+import { ArrayMaxSize, IsArray, IsBoolean, IsDateString, IsEnum, IsIn, IsInt, IsObject, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, ValidateNested } from 'class-validator'
 import { ApiExcludeController } from '@nestjs/swagger'
 import { BuilderService } from '../builder/builder.service'
 import { CoreServiceGuard } from './core-service.guard'
@@ -163,6 +163,18 @@ class PublishProgressDto {
   @IsOptional() @IsObject() patch?: Record<string, unknown>
   @IsOptional() @IsString() workerId?: string
   @IsOptional() @IsString() leaseToken?: string
+}
+
+class PublishMigrationBeginDto {
+  @IsUUID() tenantAppId!: string
+  @IsString() @Matches(/^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/) slug!: string
+  @IsString() @Matches(/^[a-f0-9]{40,64}$/i) sourceSha!: string
+  @IsString() @MaxLength(200) idempotencyKey!: string
+}
+
+class PublishRetainedArtifactsDto {
+  @IsUUID() tenantAppId!: string
+  @IsOptional() @IsInt() @Min(1) @Max(20) keep?: number
 }
 
 class PublishFinishDto {
@@ -377,6 +389,12 @@ export class CoreInternalController {
 
   @Post('publish/deployment')
   publishDeployment(@Body() body: PublishUserDeploymentDto) { return this.publish.deployment(body.userId, body.deploymentId, body.sinceSeq) }
+
+  @Post('publish/migration/begin')
+  publishMigrationBegin(@Body() body: PublishMigrationBeginDto) { return this.publish.beginMigration(body) }
+
+  @Post('publish/artifacts/retained')
+  publishRetainedArtifacts(@Body() body: PublishRetainedArtifactsDto) { return this.publish.retainedArtifacts(body) }
 
   @Post('publish/progress')
   publishProgress(@Body() body: PublishProgressDto) { return this.publish.progress(body) }

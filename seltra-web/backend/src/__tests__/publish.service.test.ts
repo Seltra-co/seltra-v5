@@ -260,6 +260,60 @@ describe('PublishService', () => {
     expect(db.deployment.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'deployment-1', tenantAppId: app.id, status: DeploymentStatus.LIVE }, data: { status: DeploymentStatus.SUPERSEDED } }))
     expect(db.tenantApp.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ liveDeploymentId: 'deployment-2', lastKnownGoodDeploymentId: 'deployment-2', lastCommitSha: 'sha2', publicationStatus: PublishPublicationStatus.PUBLISHED }) }))
   })
+  describe('Cloudflare hosting', () => {
+    const ARTIFACT = 'sites/tenant-app-1/deployment-3'
+
+    it('lets a verified Cloudflare artifact go live on the store hostname (no Vercel origin needed)', async () => {
+      db.deployment.findUnique.mockResolvedValue({ id: 'deployment-3', tenantAppId: app.id, finishedAt: null, sourceCommitSha: 'sha3', provider: 'cloudflare', artifactKey: ARTIFACT, vercelOrigin: null, verifiedAt: new Date(), previousDeploymentId: null, slug: tenant.slug, tenantApp: app })
+      await service.finish({ deploymentId: 'deployment-3', outcome: 'LIVE' })
+      expect(db.tenantApp.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ liveDeploymentId: 'deployment-3', publishedUrl: `https://${tenant.slug}.seltra.co`, deploymentUrl: `${tenant.slug}.seltra.co` }) }))
+    })
+
+    it('never lets an unverified or artifact-less deployment go live', async () => {
+      db.deployment.findUnique.mockResolvedValue({ id: 'deployment-3', tenantAppId: app.id, finishedAt: null, provider: 'cloudflare', artifactKey: null, vercelOrigin: null, verifiedAt: new Date(), slug: tenant.slug, tenantApp: app })
+      await expect(service.finish({ deploymentId: 'deployment-3', outcome: 'LIVE' })).rejects.toMatchObject({ status: 409 })
+      db.deployment.findUnique.mockResolvedValue({ id: 'deployment-3', tenantAppId: app.id, finishedAt: null, provider: 'cloudflare', artifactKey: ARTIFACT, verifiedAt: null, slug: tenant.slug, tenantApp: app })
+      await expect(service.finish({ deploymentId: 'deployment-3', outcome: 'LIVE' })).rejects.toMatchObject({ status: 409 })
+    })
+
+    it('records validated hosting fields and rejects malformed ones', async () => {
+      db.deployment.findUnique.mockResolvedValue({ id: 'deployment-3', status: DeploymentStatus.BUILDING, lastEventSeq: 2, finishedAt: null })
+      await service.progress({ deploymentId: 'deployment-3', seq: 3, status: DeploymentStatus.BUILDING, patch: { provider: 'cloudflare', artifactKey: ARTIFACT, artifactChecksum: 'a'.repeat(64), artifactFiles: 12, artifactBytes: 4096 } })
+      expect(db.deployment.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ provider: 'cloudflare', artifactKey: ARTIFACT, artifactFiles: 12 }) }))
+      for (const patch of [{ provider: 'netlify' }, { artifactKey: '../routes/other.json' }, { artifactChecksum: 'nope' }, { artifactBytes: -1 }]) {
+        await expect(service.progress({ deploymentId: 'deployment-3', seq: 4, status: DeploymentStatus.BUILDING, patch })).rejects.toMatchObject({ status: 400 })
+      }
+    })
+
+    it('treats a verified Cloudflare deployment as a rollback target', async () => {
+      db.deployment.findMany.mockResolvedValue([{ id: 'deployment-3', status: DeploymentStatus.SUPERSEDED, verifiedAt: new Date(), artifactKey: ARTIFACT, vercelOrigin: null }])
+      db.tenantApp.findMany.mockResolvedValue([{ ...app, tenant }])
+      const page = await service.deployments('user-1', app.coreAppId)
+      expect(page.items[0].rollbackEligible).toBe(true)
+    })
+
+    it('opens a migration only for the exact live revision, without consuming the merchant quota', async () => {
+      const live = { id: 'deployment-live', status: DeploymentStatus.LIVE, sourceCommitSha: 'a'.repeat(40), provider: 'vercel' }
+      db.tenantApp.findUnique.mockResolvedValue({ ...app, liveDeploymentId: live.id, publicationStatus: PublishPublicationStatus.PUBLISHED, githubRepoFullName: 'Seltra-Cloud/seltra-1-app1', githubRepoVisibility: 'private', githubDefaultBranch: 'main' })
+      db.deployment.findUnique.mockImplementation(async ({ where }: any) => (where.id === live.id ? live : null))
+      const result = await service.beginMigration({ tenantAppId: app.id, slug: tenant.slug, sourceSha: 'a'.repeat(40), idempotencyKey: 'migrate-1' })
+      expect(result.context).toMatchObject({ githubRepoFullName: 'Seltra-Cloud/seltra-1-app1', sourceSha: 'a'.repeat(40), ownerId: 'user-1', liveProvider: 'vercel' })
+      expect(db.deployment.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ sourceCommitSha: 'a'.repeat(40), previousDeploymentId: live.id }) }))
+      expect(db.deployment.count).not.toHaveBeenCalled()
+      await expect(service.beginMigration({ tenantAppId: app.id, slug: tenant.slug, sourceSha: 'b'.repeat(40), idempotencyKey: 'migrate-2' })).rejects.toMatchObject({ status: 409 })
+      await expect(service.beginMigration({ tenantAppId: app.id, slug: 'someone-else', sourceSha: 'a'.repeat(40), idempotencyKey: 'migrate-3' })).rejects.toBeInstanceOf(NotFoundException)
+    })
+
+    it('keeps the live, in-flight and recent artifacts', async () => {
+      db.tenantApp.findUnique.mockResolvedValue({ id: app.id, liveDeploymentId: 'deployment-live', activePublishId: 'deployment-new' })
+      db.deployment.findMany
+        .mockResolvedValueOnce([{ artifactKey: 'sites/tenant-app-1/recent1' }, { artifactKey: 'sites/tenant-app-1/recent2' }])
+        .mockResolvedValueOnce([{ artifactKey: 'sites/tenant-app-1/live01' }, { artifactKey: 'sites/tenant-app-1/recent1' }])
+      const { keys } = await service.retainedArtifacts({ tenantAppId: app.id })
+      expect(keys.sort()).toEqual(['sites/tenant-app-1/live01', 'sites/tenant-app-1/recent1', 'sites/tenant-app-1/recent2'])
+    })
+  })
+
   describe('assertNoActiveRun', () => {
     const input = { userId: 'user-1', workspaceKey: 'workspace-1' }
     const longAgo = new Date(Date.now() - 10 * 60_000)

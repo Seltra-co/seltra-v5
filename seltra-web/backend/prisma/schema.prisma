@@ -307,6 +307,12 @@ model Deployment {
   vercelProjectId      String?
   vercelDeploymentId   String?
   vercelOrigin         String?
+  // "vercel" (legacy) or "cloudflare". Cloudflare deployments are an immutable R2 artifact (artifactKey = its prefix).
+  provider             String                 @default("vercel")
+  artifactKey          String?
+  artifactChecksum     String?
+  artifactFiles        Int?
+  artifactBytes        Int?
   healthStatus         String?
   healthCheckedAt      DateTime?
   verifiedAt           DateTime?

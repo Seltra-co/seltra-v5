@@ -65,10 +65,13 @@ export class R2Store {
 
   /** Size of the stored object, or null when it does not exist. */
   async head(key: string): Promise<ObjectHead | null> {
-    const response = await this.signedFetch("HEAD", key);
+    // Identity encoding: with fetch's default Accept-Encoding, compressible objects (html, js, css, svg) come back
+    // without their stored Content-Length, which would read as size 0.
+    const response = await this.signedFetch("HEAD", key, Buffer.alloc(0), { "accept-encoding": "identity" });
     if (response.status === 404) return null;
     if (!response.ok) throw r2Error("R2_HEAD_FAILED", response.status);
-    const size = Number(response.headers.get("content-length"));
+    const header = response.headers.get("content-length");
+    const size = header === null ? NaN : Number(header);
     if (!Number.isFinite(size)) throw r2Error("R2_HEAD_FAILED", response.status);
     return { size };
   }
@@ -76,6 +79,23 @@ export class R2Store {
   async delete(key: string): Promise<void> {
     const response = await this.signedFetch("DELETE", key);
     if (!response.ok && response.status !== 404) throw r2Error("R2_DELETE_FAILED", response.status);
+  }
+
+  /** Every key under `prefix` (ListObjectsV2, paginated). `limit` bounds the walk so a bad prefix cannot run away. */
+  async list(prefix: string, limit = 20_000): Promise<string[]> {
+    const keys: string[] = [];
+    let token: string | undefined;
+    do {
+      const query: Record<string, string> = { "list-type": "2", prefix, "max-keys": "1000", ...(token ? { "continuation-token": token } : {}) };
+      const response = await this.signedFetch("GET", null, Buffer.alloc(0), {}, query);
+      if (!response.ok) throw r2Error("R2_LIST_FAILED", response.status);
+      const xml = await response.text();
+      for (const match of xml.matchAll(/<Key>([\s\S]*?)<\/Key>/g)) keys.push(xmlUnescape(match[1]));
+      token = /<IsTruncated>true<\/IsTruncated>/.test(xml)
+        ? xmlUnescape(/<NextContinuationToken>([\s\S]*?)<\/NextContinuationToken>/.exec(xml)?.[1] ?? "") || undefined
+        : undefined;
+    } while (token && keys.length < limit);
+    return keys.slice(0, limit);
   }
 
   /** A time-limited URL the sandbox can PUT to (or GET from) without holding any credential. */
@@ -103,13 +123,16 @@ export class R2Store {
 
   private async signedFetch(
     method: string,
-    key: string,
+    key: string | null,
     body: Buffer = Buffer.alloc(0),
     extra: Record<string, string> = {},
+    query: Record<string, string> = {},
   ): Promise<Response> {
     const date = amzDate(this.now());
     const payloadHash = createHash("sha256").update(body).digest("hex");
-    const uri = this.uri(key);
+    // A null key addresses the bucket itself (listing).
+    const uri = key === null ? `/${awsEncode(this.config.bucket)}` : this.uri(key);
+    const queryString = canonicalQuery(query);
     const headers: Record<string, string> = {
       host: this.endpoint.host,
       "x-amz-content-sha256": payloadHash,
@@ -119,11 +142,11 @@ export class R2Store {
     const names = Object.keys(headers).map((name) => name.toLowerCase()).sort();
     const canonicalHeaders = names.map((name) => `${name}:${headers[name].trim().replace(/\s+/g, " ")}\n`).join("");
     const scope = `${date.slice(0, 8)}/auto/s3/aws4_request`;
-    const canonicalRequest = [method, uri, "", canonicalHeaders, names.join(";"), payloadHash].join("\n");
+    const canonicalRequest = [method, uri, queryString, canonicalHeaders, names.join(";"), payloadHash].join("\n");
     const stringToSign = ["AWS4-HMAC-SHA256", date, scope, sha256Hex(canonicalRequest)].join("\n");
     const signature = createHmac("sha256", signingKey(this.config.secretAccessKey, date.slice(0, 8))).update(stringToSign).digest("hex");
     headers.authorization = `AWS4-HMAC-SHA256 Credential=${this.config.accessKeyId}/${scope}, SignedHeaders=${names.join(";")}, Signature=${signature}`;
-    return this.fetcher(`${this.endpoint.origin}${uri}`, {
+    return this.fetcher(`${this.endpoint.origin}${uri}${queryString ? `?${queryString}` : ""}`, {
       method,
       headers,
       ...(method === "PUT" ? { body: new Blob([Uint8Array.from(body)]) } : {}),
@@ -150,6 +173,9 @@ function canonicalQuery(query: Record<string, string>): string {
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .map(([k, v]) => `${awsEncode(k)}=${awsEncode(v)}`)
     .join("&");
+}
+function xmlUnescape(value: string): string {
+  return value.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&");
 }
 function r2Error(code: string, status: number): Error & { code: string } {
   return Object.assign(new Error(`R2 request failed with status ${status}.`), { code });

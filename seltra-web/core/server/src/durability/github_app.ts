@@ -114,10 +114,10 @@ export class GithubApp {
 
   /**
    * An installation token. With `repoName` it is limited to that one repository and to contents
-   * write access, which is what a push needs; without it, it carries the app's full permissions
-   * (used only inside this process to create the repository).
+   * write access, which is what a push needs (or contents read only, for a build that just clones); without it,
+   * it carries the app's full permissions (used only inside this process to create the repository).
    */
-  async installationToken(repoName?: string): Promise<string> {
+  async installationToken(repoName?: string, access: "write" | "read" = "write"): Promise<string> {
     if (repoName !== undefined && !REPO_NAME.test(repoName))
       throw new GithubError("GITHUB_REPOSITORY_NAME_INVALID", 400);
     const response = await this.fetchImpl(
@@ -128,7 +128,7 @@ export class GithubApp {
         body: repoName
           ? JSON.stringify({
               repositories: [repoName],
-              permissions: { contents: "write", metadata: "read" },
+              permissions: { contents: access, metadata: "read" },
             })
           : undefined,
         signal: AbortSignal.timeout(15_000),
