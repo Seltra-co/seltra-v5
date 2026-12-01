@@ -66,7 +66,8 @@ function repoUrl(fullName: string): string {
  * Prints the tree of the working tree as it would be saved, built from a private temporary index so
  * that nothing the runtime committed earlier (and nothing in `.gitignore`) can leak into it.
  */
-const SNAPSHOT_SCRIPT = [
+/** Writes the working tree (ignore rules applied) as a git tree through a throwaway index and prints its id. */
+export const SNAPSHOT_SCRIPT = [
   "set -e",
   'idx="$(mktemp -u /workspace/tmp/seltra-save-index.XXXXXX)"',
   "trap 'rm -f \"$idx\"' EXIT",

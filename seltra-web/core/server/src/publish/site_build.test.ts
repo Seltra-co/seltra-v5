@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { artifactKeyFor, buildSite, contentTypeFor, mainModule, manifestChecksum, pruneSites, publicBuildEnv, readSiteManifest, referencedFiles, SiteBuildError, type SiteStore, type SiteWorkspace } from "./site_build.js";
 
 const SHA = "b".repeat(40);
+const TREE = "d".repeat(40);
 const KEY = "sites/app-1/dep_123456";
 const INDEX = '<!doctype html><html><head><script type="module" crossorigin src="/assets/index-abc.js"></script><link rel="stylesheet" href="/assets/index-abc.css"><link rel="icon" href="https://cdn.example.com/x.png"></head><body><div id="root"></div></body></html>';
 
@@ -35,8 +36,9 @@ function fakeWorkspace(options: { head?: string; dirty?: string; buildFailsOnce?
     run: async (argv) => {
       calls.push(argv);
       const ok = (stdout = "") => ({ exitCode: 0, stdout, stderr: "" });
-      if (argv[0] === "git" && argv[1] === "rev-parse") return ok(`${options.head ?? SHA}\n`);
-      if (argv[0] === "git" && argv[1] === "status") return ok(options.dirty ?? "");
+      // The saved commit's tree, and the working tree as the save would snapshot it (differs when edited/elsewhere).
+      if (argv[0] === "git" && argv[1] === "rev-parse") return ok(`${TREE}\n`);
+      if (argv[0] === "sh" && argv[2]?.includes("write-tree")) return ok(`${options.head || options.dirty ? "e".repeat(40) : TREE}\n`);
       if (argv[0] === "test") return { exitCode: options.noDeps ? 1 : 0, stdout: "", stderr: "" };
       if (argv[0] === "sh") { installs += 1; return ok("installed"); }
       if (argv[0] === "env") {

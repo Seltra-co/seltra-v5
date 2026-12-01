@@ -145,6 +145,8 @@ class PublishProjectDto {
 class PublishUserAppDto {
   @IsString() userId!: string
   @IsString() appId!: string
+  // A merchant with several projects has an app numbered 1 in each; the workspace says which one is meant.
+  @IsOptional() @IsString() workspaceKey?: string
   @IsOptional() @IsInt() @Min(1) limit?: number
   @IsOptional() @IsString() cursor?: string
 }
@@ -382,10 +384,10 @@ export class CoreInternalController {
   publishProject(@Body() body: PublishProjectDto) { return this.publish.saveProject(body) }
 
   @Post('publish/status')
-  publishStatus(@Body() body: PublishUserAppDto) { return this.publish.status(body.userId, body.appId) }
+  publishStatus(@Body() body: PublishUserAppDto) { return this.publish.status(body.userId, body.appId, body.workspaceKey) }
 
   @Post('publish/history')
-  publishHistory(@Body() body: PublishUserAppDto) { return this.publish.deployments(body.userId, body.appId, body.limit, body.cursor) }
+  publishHistory(@Body() body: PublishUserAppDto) { return this.publish.deployments(body.userId, body.appId, body.limit, body.cursor, body.workspaceKey) }
 
   @Post('publish/deployment')
   publishDeployment(@Body() body: PublishUserDeploymentDto) { return this.publish.deployment(body.userId, body.deploymentId, body.sinceSeq) }

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { SNAPSHOT_SCRIPT } from "../durability/sandbox_git.js";
 
 /**
  * Cloudflare hosting, build half. A published app is the immutable output of `vite build` stored in R2 under
@@ -225,14 +226,15 @@ export async function buildSite(input: BuildSiteInput): Promise<SiteArtifact> {
   const relStage = stageDir.slice("/workspace/".length);
 
   try {
-    // 1. The exact revision: HEAD must be the saved commit and tracked files must be unmodified.
+    // 1. The exact revision. Saves snapshot the working tree onto a side ref (the runtime keeps its own branch), so
+    //    the check is content, not HEAD: the working tree, snapshotted the same way the save does, must be exactly
+    //    the saved commit's tree.
     let started = now();
-    const head = await workspace.run(["git", "rev-parse", "HEAD"], appDir, 20_000);
-    if (head.exitCode !== 0 || head.stdout.trim() !== input.sourceSha)
-      throw new SiteBuildError("SHA_MISMATCH", "The workspace is not at the saved revision.");
-    const dirty = await workspace.run(["git", "status", "--porcelain", "--untracked-files=no"], appDir, 20_000);
-    if (dirty.exitCode !== 0 || dirty.stdout.trim())
-      throw new SiteBuildError("SHA_MISMATCH", "The workspace has changes that are not in the saved revision.");
+    const expected = await workspace.run(["git", "rev-parse", "--verify", `${input.sourceSha}^{tree}`], appDir, 20_000);
+    const actual = await workspace.run(["sh", "-c", SNAPSHOT_SCRIPT], appDir, 60_000);
+    const expectedTree = expected.stdout.trim();
+    if (expected.exitCode !== 0 || actual.exitCode !== 0 || !/^[a-f0-9]{40,64}$/.test(expectedTree) || actual.stdout.trim().split(/\s+/).pop() !== expectedTree)
+      throw new SiteBuildError("SHA_MISMATCH", "The workspace does not match the saved revision.");
     timings.sourceMs = now() - started;
 
     // 2. Dependencies (a warm workspace already has them) and the build, into a private stage directory.

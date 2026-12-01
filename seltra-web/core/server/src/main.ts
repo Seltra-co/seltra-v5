@@ -2411,7 +2411,7 @@ async function main(): Promise<void> {
           if (url.pathname === "/api/publish/status" && request.method === "GET") {
             const appId = url.searchParams.get("appId");
             if (!appId) throw new HttpError(400, "INVALID_REQUEST", "appId is required.");
-            sendJson(response, 200, await seltraBackend.publishCall("status", { userId: claims.sub, appId }));
+            sendJson(response, 200, await seltraBackend.publishCall("status", { userId: claims.sub, appId, workspaceKey: claims.coreWorkspaceKey }));
             return;
           }
           if (url.pathname === "/api/publish/deployments" && request.method === "GET") {
@@ -2420,7 +2420,7 @@ async function main(): Promise<void> {
             const limit = Number(url.searchParams.get("limit") || 10);
             if (!Number.isSafeInteger(limit) || limit < 1 || limit > 50) throw new HttpError(400, "INVALID_REQUEST", "limit must be between 1 and 50.");
             const cursor = url.searchParams.get("cursor");
-            sendJson(response, 200, await seltraBackend.publishCall("history", { userId: claims.sub, appId, limit, ...(cursor ? { cursor } : {}) }));
+            sendJson(response, 200, await seltraBackend.publishCall("history", { userId: claims.sub, appId, workspaceKey: claims.coreWorkspaceKey, limit, ...(cursor ? { cursor } : {}) }));
             return;
           }
           const events = url.pathname.match(/^\/api\/publish\/([^/]+)\/events$/);

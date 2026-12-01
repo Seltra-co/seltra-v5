@@ -723,9 +723,9 @@ export class PublishService implements OnModuleInit {
     return { ok: true }
   }
 
-  async status(userId: string, appId: string | number) {
+  async status(userId: string, appId: string | number, workspaceKey?: string) {
     this.requireEnabled()
-    const app = await this.resolveOwnedApp(userId, appId)
+    const app = await this.resolveOwnedApp(userId, appId, workspaceKey)
     const recent = await prisma.deployment.findMany({ where: { tenantAppId: app.id }, orderBy: { createdAt: 'desc' }, take: 10 })
     const active = app.activePublishId ? recent.find((deployment: any) => deployment.id === app.activePublishId) ?? await prisma.deployment.findUnique({ where: { id: app.activePublishId } }) : null
     const queuePosition = active?.status === DeploymentStatus.QUEUED ? await prisma.deployment.count({ where: { status: DeploymentStatus.QUEUED, createdAt: { lt: active.createdAt } } }) + 1 : undefined
@@ -747,9 +747,9 @@ export class PublishService implements OnModuleInit {
     }
   }
 
-  async deployments(userId: string, appId: string | number, limit = 10, cursor?: string) {
+  async deployments(userId: string, appId: string | number, limit = 10, cursor?: string, workspaceKey?: string) {
     this.requireEnabled()
-    const app = await this.resolveOwnedApp(userId, appId)
+    const app = await this.resolveOwnedApp(userId, appId, workspaceKey)
     const take = Math.min(50, Math.max(1, Number.isFinite(limit) ? Math.trunc(limit) : 10))
     const rows = await prisma.deployment.findMany({ where: { tenantAppId: app.id }, orderBy: { createdAt: 'desc' }, take: take + 1, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}) })
     const hasMore = rows.length > take
