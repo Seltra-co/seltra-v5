@@ -187,7 +187,6 @@ export class ResendService {
     const rows: [string, string][] = [
       ['Role', a.role_title], ['Name', a.full_name], ['Email', a.email], ['Phone', a.phone], ['Location', a.location],
       ['GitHub', a.github], ['LinkedIn', a.linkedin], ['Other links', a.links], ['Earliest start', a.start_date],
-      ['Compensation', a.compensation], ['Joins before funding', a.before_funding], ['Equity-weighted pay', a.equity_ok],
       ['Built with an AI builder', a.built_with_ai], ['Heard about us', a.heard_from],
     ]
     const long: [string, string][] = [

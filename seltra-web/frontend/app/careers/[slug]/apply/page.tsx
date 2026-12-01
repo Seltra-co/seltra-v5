@@ -34,9 +34,6 @@ const schema = z.object({
   impressive_work: long('Describe your most impressive work', 60),
   production_story: long('Describe the incident', 60),
   start_date: z.string().trim().min(1, 'Tell us when you could start').max(80),
-  compensation: z.string().trim().min(1, 'Share your compensation expectations').max(200),
-  before_funding: z.string().min(1, 'Please choose an option'),
-  equity_ok: z.string().min(1, 'Please choose an option'),
   built_with_ai: optionalUrl,
   heard_from: z.string().optional(),
 })
@@ -46,8 +43,8 @@ type Errors = Partial<Record<keyof FormState | 'resume', string>>
 
 const EMPTY: FormState = {
   full_name: '', email: '', phone: '', location: '', github: '', linkedin: '', links: '',
-  why_seltra: '', impressive_work: '', production_story: '', start_date: '', compensation: '',
-  before_funding: '', equity_ok: '', built_with_ai: '', heard_from: '',
+  why_seltra: '', impressive_work: '', production_story: '', start_date: '',
+  built_with_ai: '', heard_from: '',
 }
 
 const input =
@@ -274,19 +271,8 @@ export default function RoleApplyPage() {
             </Group>
 
             <Group title="Working together">
-              <div className="grid gap-6 sm:grid-cols-2">
-                <Field label="What is the earliest date you can start?" required error={errors.start_date}>
-                  <input className={cn(input, errors.start_date ? 'border-red-400/70' : 'border-white/10')} value={data.start_date} onChange={(e) => set('start_date', e.target.value)} placeholder="Immediately, or a date" />
-                </Field>
-                <Field label="What are your compensation expectations?" hint="Cash and equity, in USD if you can." required error={errors.compensation}>
-                  <input className={cn(input, errors.compensation ? 'border-red-400/70' : 'border-white/10')} value={data.compensation} onChange={(e) => set('compensation', e.target.value)} placeholder="e.g. $X cash + equity" />
-                </Field>
-              </div>
-              <Field label="Are you comfortable joining before we have raised funding?" required error={errors.before_funding}>
-                <Choice value={data.before_funding} options={YES_NO} onChange={(v) => set('before_funding', v)} invalid={!!errors.before_funding} />
-              </Field>
-              <Field label="Are you open to a package weighted towards equity?" required error={errors.equity_ok}>
-                <Choice value={data.equity_ok} options={YES_NO} onChange={(v) => set('equity_ok', v)} invalid={!!errors.equity_ok} />
+              <Field label="What is the earliest date you can start?" required error={errors.start_date}>
+                <input className={cn(input, errors.start_date ? 'border-red-400/70' : 'border-white/10')} value={data.start_date} onChange={(e) => set('start_date', e.target.value)} placeholder="Immediately, or a date" />
               </Field>
               <Field label="How did you hear about us?">
                 <select value={data.heard_from ?? ''} onChange={(e) => set('heard_from', e.target.value)} className={cn(input, 'border-white/10 [&>option]:bg-neutral-900')}>

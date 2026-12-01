@@ -100,9 +100,6 @@ export class CareersService {
       impressive_work: text(input.impressive_work, 3000, 'Most impressive work'),
       production_story: text(input.production_story, 3000, 'Production story'),
       start_date: text(input.start_date, 80, 'Start date'),
-      compensation: text(input.compensation, 200, 'Compensation expectations'),
-      before_funding: text(input.before_funding, 40, 'Before-funding answer'),
-      equity_ok: text(input.equity_ok, 40, 'Equity answer'),
       built_with_ai: text(input.built_with_ai, 500, 'AI builder link', false),
       heard_from: text(input.heard_from, 80, 'Source', false),
     }
