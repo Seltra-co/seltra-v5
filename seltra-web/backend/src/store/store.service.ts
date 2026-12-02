@@ -1055,6 +1055,8 @@ export class StoreService {
       }
     }
 
+    await this.takeDownPublishedSites(tenant.id, tenant.slug)
+
     await prisma.$transaction(async (tx) => {
       const projectFiles = await tx.projectFile.findMany({
         where: { projectId: tenant.id },
@@ -1089,6 +1091,39 @@ export class StoreService {
       }
     }, { timeout: 30_000 })
     return { success: true }
+  }
+
+  /**
+   * Deleting a project used to leave its published site online: the router kept serving `routes/<slug>.json`.
+   * Remove the route records for every address this project published, but only records that point at this project
+   * (an address released and reused by another merchant is left alone). A failure is logged and does not block the
+   * deletion; the record can be removed by hand from the runbook.
+   */
+  private async takeDownPublishedSites(tenantId: string, tenantSlug: string | null) {
+    const { routesStore } = await import('../billing/domain-connector')
+    const store = routesStore()
+    if (!store) return
+    const [apps, deployments] = await Promise.all([
+      prisma.tenantApp.findMany({ where: { tenantId }, select: { id: true } }),
+      prisma.deployment.findMany({ where: { tenantId }, select: { slug: true }, distinct: ['slug'] }),
+    ])
+    const ownIds = [tenantId, ...apps.map((app) => app.id)]
+    const slugs = new Set([...deployments.map((item) => item.slug), ...(tenantSlug ? [tenantSlug] : [])].filter(Boolean))
+    for (const slug of slugs) {
+      const key = `routes/${slug}.json`
+      try {
+        const head = await store.head(key)
+        if (!head) continue
+        const record = (await store.get(key)).toString('utf8')
+        const ours = ownIds.some((id) => record.includes(id))
+        const usedElsewhere = !ours && await prisma.deployment.findFirst({ where: { slug, tenantId: { not: tenantId } }, select: { id: true } })
+        if (!ours && usedElsewhere) continue
+        await store.delete(key)
+        console.log(JSON.stringify({ event: 'project_delete_route_removed', tenantId, slug }))
+      } catch (error) {
+        console.error(JSON.stringify({ event: 'project_delete_route_remove_failed', tenantId, slug, error: error instanceof Error ? error.name : 'unknown' }))
+      }
+    }
   }
 
   async regenerateStorefrontCodeForOwner(storeId: string, authorization?: string) {
