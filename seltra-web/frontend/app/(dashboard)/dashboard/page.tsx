@@ -1100,6 +1100,9 @@ export default function DashboardPage() {
   const coreRetryAssetRef = useRef<(prompt: string) => Promise<void>>(async () => undefined)
   const coreMessageRef = useRef<number>()
   const coreReplyRef = useRef('')
+  // When the agent's turn continues after a question (same Core message), a new bubble starts below the answers; it
+  // shows only the text after this offset so the opening line is not repeated.
+  const coreReplyShownOffsetRef = useRef(0)
   const coreDashboardConversationRef = useRef<string>()
   const coreEventsRef = useRef<CoreEvents | null>(null)
   const [corePreviewUrl, setCorePreviewUrl] = useState('')
@@ -1383,6 +1386,7 @@ export default function DashboardPage() {
       setAgentStreamPhase('narrating')
       setCoreStartupStatus('')
       coreMessageRef.current = undefined
+      coreReplyShownOffsetRef.current = coreReplyRef.current.length
     }
     try {
       await client.invoke('user-input:respond', [{ requestId: questionnaire.requestId, response: { kind: 'questionnaire', answers } }], runtime)
@@ -1716,7 +1720,7 @@ export default function DashboardPage() {
       const payloadHash = Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('')
       coreIntentRef.current = intentId
       coreCompletedIntentRef.current = undefined
-      coreReplyRef.current = ''
+      coreReplyRef.current = ''; coreReplyShownOffsetRef.current = 0
       shouldFollowStreamRef.current = true
       setMsgs((current) => {
         // The merchant's request is already in the thread (it started this plan), so approval adds only the
@@ -1804,7 +1808,8 @@ export default function DashboardPage() {
   }, [corePreviewUrl, previewReloadKey])
 
   const updateCoreAssistantMessage = (content: string) => {
-    const visibleContent = projectAssistantStreamText(content)
+    const offset = coreReplyShownOffsetRef.current
+    const visibleContent = projectAssistantStreamText(offset > 0 && content.length >= offset ? content.slice(offset) : content)
     setMsgs((current) => {
       const activeIndex = coreMessageRef.current
       if (typeof activeIndex === 'number' && current[activeIndex]?.role === 'assistant') {
@@ -3316,6 +3321,7 @@ export default function DashboardPage() {
           setAgentStreamPhase('narrating')
           setCoreStartupStatus('')
           coreMessageRef.current = undefined
+          coreReplyShownOffsetRef.current = coreReplyRef.current.length
         }
       }
       if (frame.channel === 'app-blueprint:approved') {
@@ -4691,7 +4697,7 @@ export default function DashboardPage() {
     })
     const userMessageCreatedAt = new Date().toISOString()
     const row = { role: 'user' as const, content: `${text}${otherFiles.length ? `${text ? '\n' : ''}Attached: ${otherFiles.map((file) => file.name).join(', ')}` : ''}`, attachments: imageAttachments, createdAt: userMessageCreatedAt }
-    coreReplyRef.current = ''
+    coreReplyRef.current = ''; coreReplyShownOffsetRef.current = 0
     setCoreFrameError('')
     setCoreNoResponse(false)
     if (!optimistic) setMsgs((current) => {
@@ -5211,7 +5217,7 @@ const send = async () => {
     return { type: 'image' as const, name: file.name, url }
   })
   if (pendingAttachment) attachments.push({ type: 'image' as const, name: pendingAttachment.name, url: pendingAttachment.previewUrl })
-  coreReplyRef.current = ''
+  coreReplyRef.current = ''; coreReplyShownOffsetRef.current = 0
   flushSync(() => setMsgs((current) => {
     coreMessageRef.current = current.length + 1
     return [...current, { role: 'user', content: text || 'Use the attached files as context for my app.', attachments, createdAt }, { role: 'assistant', content: '' }]
