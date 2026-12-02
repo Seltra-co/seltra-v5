@@ -100,23 +100,22 @@ Dependencies: non-breaking security upgrades applied to the frontend, backend, C
 
 From `CLOUDFLARE-HOSTING.md` section 8 (prices read 1 December 2026, re-check before relying on them): Workers Paid $5/month; at 1,000 apps about $0.45/month of R2 storage and a few dollars of reads; builds about $0.01 to $0.03 each when a fresh container is needed. Hosting at 1,000 active stores is in the low tens of dollars a month, excluding AI usage. Billing alerts are not configured yet.
 
-## 12. Migration readiness
+## 12. Migration
 
-The router is already in production. The backend and Core are deployed and the migration `20261201000000_cloudflare_hosting` is applied. 7 stores are still on Vercel; all were checked as published, live, with private source, and with no calls to a Seltra API.
+Done on 2 December: all 7 remaining stores moved from Vercel to Cloudflare through production Core. Checked afterwards: each answers 200 with the same page title, renders in a browser, and is recorded in the production database as `LIVE` on `cloudflare` with no publish lock. The previous Vercel route of each is kept as `routes/<slug>.prev.json`.
 
-**Blocked (2 December, 23:00):** production Core answers 404 on `/ops/publish/migrate`, which it does while Cloudflare hosting is not active. Set these on the Core service and redeploy:
-
-- `PUBLISH_PROVIDER=cloudflare`
-- `PUBLISH_PUBLIC_API_URL=https://seltra-v5-merchant-backend.onrender.com/api/v5`
-
-The Core log should then show `cloudflare_hosting_ready` and `publish_ready` with provider `cloudflare`.
+- `act-as-world-project` failed once ("build environment could not be prepared") and succeeded on retry; the site stayed up.
+- `vespera` reported "unknown" because the job status lives in Core's memory (likely a redeploy mid-run); the migration itself completed.
+- Rebuilt JavaScript bundles are about 6 to 10% larger than the Vercel builds. Cause not established.
 
 ## 13. Cutover plan
 
-1. Deploy the backend (it applies the pending migration on start) and confirm it in the log.
-2. Deploy Core with `PUBLISH_PROVIDER=cloudflare`, `PUBLISH_ENABLED=true`, the R2 variables and `PUBLISH_PUBLIC_API_URL`; keep `VERCEL_TOKEN`.
-3. Publish, update and roll back one test store in production.
-4. Migrate `vespera`, check it, then the other six two at a time (`seltra-web/core/scripts/web/migrate-hosting.mjs`).
-5. Watch for 7 days. Roll back a store by restoring its previous route.
-6. Set billing alerts, then retire Vercel for generated apps.
-7. Rotate the production database password, which was shared in a chat session.
+Done: backend and Core deployed, migration applied, 7 stores moved.
+
+Remaining:
+
+1. Publish, update and roll back one test store in production.
+2. Watch the migrated stores for 7 days (until 9 December). Roll back a store by restoring its previous route.
+3. Then delete the generated-app projects on Vercel and remove `VERCEL_TOKEN` from Core. Keep the `seltra-v5` frontend project.
+4. Set Cloudflare billing alerts.
+5. Rotate the production database password, which was shared in a chat session.

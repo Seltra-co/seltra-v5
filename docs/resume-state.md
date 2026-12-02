@@ -83,31 +83,11 @@ Remote branch `origin/ci/core-sandbox-gateway/screenshot-and-name-fix` still exi
 git push origin --delete ci/core-sandbox-gateway/screenshot-and-name-fix
 ```
 
-## 5a. The 7 stores still on Vercel
+## 5a. Vercel stores: migrated
 
-act-as-experienced-project, act-as-world-project, bloomnbrew, can-split-bills-project, glow-circle-beauty, storefront-selling-gaming-project, vespera.
+All 7 moved to Cloudflare on 2 December (details: `docs/INFRA/LOCAL-TEST-REPORT.md` sections 12 and 13). Do not delete their Vercel projects before 9 December; they are the rollback copies.
 
-- They live in the **production** database, so the local dev stack cannot migrate them ("App not found for this address").
-- Checked read-only: all 7 are PUBLISHED and LIVE with private source repositories. Their bundles call no Seltra API, so a rebuild cannot repoint them.
-- Not migrated yet; nothing changed for them. Applying the schema change to production by hand was blocked by Claude Code's permission check.
-- The push does not need them migrated: the router keeps serving them from Vercel.
-- After the backend and Core are deployed, run from `seltra-web/core` against **production** Core, with `CORE_SERVICE_SECRET` and the Cloudflare token and account id set:
-
-```
-node scripts/web/migrate-hosting.mjs --core <production core url> --slugs vespera --execute
-node scripts/web/migrate-hosting.mjs --core <production core url> --all --execute --batch 2
-```
-
-- Do not start the full local backend against the production database: its scheduled jobs would run there (billing reminders, order emails, workspace cleanup).
-- Rotate the production database password: it was pasted into a chat session.
-
-## 5b. Status after the 2 December push
-
-- Pushed up to `a32560e`. **Later commits on `main` are not pushed** (fixes, security upgrades, this report). Push them once the first deployment is confirmed.
-- Router `253ebc3b` is live (ETag fix). Roll back to `1581f71d`.
-- Done on Orbita: publish, update, rollback, restore, failed build and recovery. Report: `docs/INFRA/LOCAL-TEST-REPORT.md`.
-- Still to do: live sign-up on Orbita (by hand), upgrade Core runtime and scaffold dependencies with a sandbox image rebuild, then the major upgrades listed in the report.
-- Migrate the 7 stores after the user confirms the deployment.
+Open: production publish/update/rollback test, billing alerts, production database password rotation, Core runtime and scaffold dependency upgrades (alerts dismissed as accepted).
 
 ## 6. Run the stack yourself
 
