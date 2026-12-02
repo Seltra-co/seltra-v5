@@ -1030,6 +1030,8 @@ export default function DashboardPage() {
   const router = useRouter()
   const storeContext = useStore()
   const activeStore = storeContext.activeStore
+  const activeStoreRef = useRef(activeStore)
+  activeStoreRef.current = activeStore
   const [coreWorkspaceOpened, setCoreWorkspaceOpened] = useState(false)
   const [projectSessionActive, setProjectSessionActive] = useState(false)
   const coreClientRef = useRef<CoreClient | null>(null)
@@ -4250,6 +4252,11 @@ export default function DashboardPage() {
     if (Array.isArray(data)) {
       setStores(data)
       writeCache(cacheKey('stores', userIdRef.current), data)
+      // The open project is a separate copy. The Backend renames a project's address to its brand once the blueprint
+      // has one, so keep the copy's address and name in step; otherwise Publish shows the old placeholder address.
+      const open = activeStoreRef.current
+      const fresh = open?.id ? data.find((item) => item.id === open.id) : undefined
+      if (open && fresh && (fresh.slug !== open.slug || fresh.name !== open.name)) storeContext.setActiveStore({ ...open, slug: fresh.slug, name: fresh.name })
     }
     setStoresLoading(false)
   }, [])

@@ -193,7 +193,14 @@ export function PublishPanel({ open, store, isAgentBusy, getCoreSession, beforeP
           }
         }
       } catch {
-        if (!controller.signal.aborted) setStreamConnected(false)
+        // handled below
+      }
+      // However the stream ends (a "done" event, the server closing it, or an error), go back to polling and reload
+      // once. Leaving streamConnected set after a stream closed without "done" stopped polling for good, so the panel
+      // kept showing the pre-publish or pre-rollback status.
+      if (!controller.signal.aborted) {
+        setStreamConnected(false)
+        void load(controller.signal).catch(() => undefined)
       }
     })()
     return () => { closed = true; controller.abort(); void reader?.cancel().catch(() => undefined); setStreamConnected(false) }
