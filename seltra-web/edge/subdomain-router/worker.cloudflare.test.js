@@ -54,7 +54,7 @@ test('serves the app shell at / from R2, marked with the deployment and revalida
   assert.equal(response.status, 200)
   assert.equal(response.headers.get('x-seltra-deployment'), 'dep_cf_new')
   assert.match(response.headers.get('content-type'), /text\/html/)
-  assert.equal(response.headers.get('cache-control'), 'public, max-age=0, must-revalidate')
+  assert.equal(response.headers.get('cache-control'), 'public, max-age=0, must-revalidate, no-transform')
   assert.equal(response.headers.get('x-content-type-options'), 'nosniff')
   assert.match(await response.text(), /index-AbCd1234\.js/)
 })
@@ -150,7 +150,7 @@ test('the staging test-host header only works when staging is switched on', asyn
 })
 
 test('cache policy by file kind', () => {
-  assert.equal(browserCacheControl('index.html'), 'public, max-age=0, must-revalidate')
+  assert.equal(browserCacheControl('index.html'), 'public, max-age=0, must-revalidate, no-transform')
   assert.equal(browserCacheControl('assets/index-B2x9kQ1a.css'), 'public, max-age=31536000, immutable')
   assert.equal(browserCacheControl('favicon.ico'), 'public, max-age=3600')
   assert.equal(browserCacheControl('images/hero.png'), 'public, max-age=3600')

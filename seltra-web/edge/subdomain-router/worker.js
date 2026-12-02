@@ -216,7 +216,8 @@ function extensionOf(path) {
 }
 
 function browserCacheControl(path) {
-  if (path.endsWith('.html')) return 'public, max-age=0, must-revalidate'
+  // no-transform: zone features that rewrite HTML on the way out drop its ETag, so repeat visits re-download the page.
+  if (path.endsWith('.html')) return 'public, max-age=0, must-revalidate, no-transform'
   if (isHashedAsset(path)) return 'public, max-age=31536000, immutable'
   return 'public, max-age=3600'
 }
