@@ -347,7 +347,7 @@ export class BuilderService {
         ...(input.name ? { name: input.name.trim().slice(0, 120) } : {}),
         ...(input.corePath ? { corePath: input.corePath.slice(0, 500) } : {}),
         ...(input.status ? { status: input.status } : {}),
-        ...(eventType === 'app.build.completed' ? { version: 1 } : {}),
+        ...(eventType === 'app.build.completed' ? { version: { increment: 1 } } : {}),
         ...(canonicalPreviewUrl ? { previewUrl: canonicalPreviewUrl } : {}),
         ...(input.workspaceInstanceId ? { workspaceInstanceId: input.workspaceInstanceId } : {}),
         ...(input.runId ? { lastRunId: input.runId } : {}),

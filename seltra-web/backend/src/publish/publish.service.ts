@@ -505,7 +505,11 @@ export class PublishService implements OnModuleInit {
         publishedUrl: process.env.PUBLISH_DIRECT_URL === 'true' && deployment.provider !== 'cloudflare' && deployment.vercelOrigin ? `https://${deployment.vercelOrigin}` : `https://${deployment.slug}.${rootDomain()}`,
         lastCommitSha: deployment.sourceCommitSha,
         deploymentUrl: deployment.provider === 'cloudflare' ? `${deployment.slug}.${rootDomain()}` : deployment.vercelOrigin,
+        // A live app is a built app: builds that ended 'incomplete' (an unticked todo) used to leave it 'building' at version 0,
+        // which made the dashboard treat every later edit as a first build.
+        status: 'published',
       } })
+      await tx.tenantApp.updateMany({ where: { id: deployment.tenantAppId, version: 0 }, data: { version: 1 } })
     })
     return { outcome: 'LIVE' }
   }
