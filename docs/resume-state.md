@@ -27,8 +27,9 @@ Done:
 
 To do, in order:
 
-- [ ] Publish. Check the new progress view, time from click to live, and that the security line reads "No security findings".
-- [ ] Live site: HTTP to HTTPS, compression, cache headers, ETag 304, deep-link refresh, 404 page, no secrets or source maps, photo sizes, every image loads on every mission page.
+- [x] Publish: live at https://orbita-launch-systems.seltra.co, 56 s from click to "Your website is live". The security line read "No security findings" before publishing; check it again.
+- [x] Live site: HTTP to HTTPS 301, br/zstd compression, immutable assets with ETag 304, deep links 200, no source map or secret in the bundle, 15 photos (1033 KB total, largest 127 KB), none broken.
+- [ ] The home HTML has no ETag (assets do). Decide whether that matters. Check the live 404 page in a browser (unknown paths answer 200 with the app shell).
 - [ ] Submit one real sign-up on the live site (**ask first**), and confirm it is stored and visible in the admin view.
 - [ ] Small edit, then publish the update. Compare edit time with Lovable (about 35 s).
 - [ ] Roll back, then restore forward.
@@ -68,19 +69,37 @@ Until fixed: **do not edit frontend files while a build is running** (hot reload
 Run the publish tests in section 2 first. Then:
 
 - [ ] `git push origin main`. This triggers `frontend-checks`, and may auto-deploy the frontend on Vercel.
-- [ ] Apply the database migration `20261201000000_cloudflare_hosting` to the production database (adds columns only). Do this before the new backend serves traffic.
+- [ ] Database migration `20261201000000_cloudflare_hosting` (adds columns only) is the only one pending on production (checked 2 December). The backend applies it by itself on start (`prestart`, `NODE_ENV=production`); confirm it in the deploy log.
 - [ ] Render backend: it showed "Service Suspended". Restore it, or backend changes will not go live.
 - [ ] Production Core env for Cloudflare publishing: `PUBLISH_PROVIDER=cloudflare`, `PUBLISH_ENABLED=true`, `R2_BUCKET_SITES`, `R2_BUCKET_ROUTES`, R2 credentials, and `PUBLISH_PUBLIC_API_URL`. Without `PUBLISH_PROVIDER` it stays on Vercel. Keep `VERCEL_TOKEN` during the migration window.
 - [ ] Frontend env (optional): `NEXT_PUBLIC_WHATSAPP_COMMUNITY_URL`.
 - [ ] Rebuild the sandbox image if Core runtime files change (push a branch named `ci/core-sandbox-gateway/<name>`, then delete it).
 - [ ] After deploy: an unknown store address returns 404, the live stores load, and one publish and rollback work.
-- [ ] Later: move the remaining stores, set billing alerts, retire Vercel.
+- [ ] Move the 7 stores still on Vercel (section 5a), set billing alerts, retire Vercel.
 
 Remote branch `origin/ci/core-sandbox-gateway/screenshot-and-name-fix` still exists. Its commits are merged into `main`; delete it with:
 
 ```
 git push origin --delete ci/core-sandbox-gateway/screenshot-and-name-fix
 ```
+
+## 5a. The 7 stores still on Vercel
+
+act-as-experienced-project, act-as-world-project, bloomnbrew, can-split-bills-project, glow-circle-beauty, storefront-selling-gaming-project, vespera.
+
+- They live in the **production** database, so the local dev stack cannot migrate them ("App not found for this address").
+- Checked read-only: all 7 are PUBLISHED and LIVE with private source repositories. Their bundles call no Seltra API, so a rebuild cannot repoint them.
+- Not migrated yet; nothing changed for them. Applying the schema change to production by hand was blocked by Claude Code's permission check.
+- The push does not need them migrated: the router keeps serving them from Vercel.
+- After the backend and Core are deployed, run from `seltra-web/core` against **production** Core, with `CORE_SERVICE_SECRET` and the Cloudflare token and account id set:
+
+```
+node scripts/web/migrate-hosting.mjs --core <production core url> --slugs vespera --execute
+node scripts/web/migrate-hosting.mjs --core <production core url> --all --execute --batch 2
+```
+
+- Do not start the full local backend against the production database: its scheduled jobs would run there (billing reminders, order emails, workspace cleanup).
+- Rotate the production database password: it was pasted into a chat session.
 
 ## 6. Run the stack yourself
 
@@ -108,4 +127,4 @@ cloudflared tunnel run seltra-core-dev
 
 ## 7. Account limit
 
-The test account allows 3 projects: Orbita Launch Systems, Munchr, Sweet Crumb Bakehouse. Delete one before each new build. New test prompts are in `prompts.md` (root, not tracked by git).
+The test account is limited in projects (Orbita Launch Systems and Farmgate are the newest). Delete one before a new build if refused. New test prompts are in `prompts.md` (root, not tracked by git).
