@@ -21,6 +21,25 @@ import { DyadError, DyadErrorKind, isDyadError } from "@/errors/dyad_error";
 import { getSeltraEngineBaseUrl } from "../utils/seltra_engine_url";
 import { ensureDyadGitignored } from "../handlers/gitignoreUtils";
 
+// Photos for a published site arrive as 0.5-1 MB rasters (the provider's maximum quality), so every visitor downloaded
+// megabytes of images per page. Re-encode in the same format (the app references a fixed .jpg/.webp path) at a web
+// quality and at most 1600px wide. `sharp` is loaded lazily: if it is unavailable the original bytes are kept.
+const WEB_PHOTO_MAX_WIDTH = 1600;
+const WEB_PHOTO_QUALITY = 78;
+export async function compressWebPhoto(buffer: Buffer, extension: string): Promise<Buffer> {
+  if (extension !== "jpg" && extension !== "webp") return buffer;
+  try {
+    const sharp = (await import("sharp")).default;
+    const pipeline = sharp(buffer, { failOn: "none" }).rotate().resize({ width: WEB_PHOTO_MAX_WIDTH, withoutEnlargement: true });
+    const output = extension === "jpg"
+      ? await pipeline.jpeg({ quality: WEB_PHOTO_QUALITY, mozjpeg: true, progressive: true }).toBuffer()
+      : await pipeline.webp({ quality: WEB_PHOTO_QUALITY }).toBuffer();
+    return output.byteLength > 0 && output.byteLength < buffer.byteLength ? output : buffer;
+  } catch {
+    return buffer;
+  }
+}
+
 const logger = log.scope("image_generation_service");
 
 const IMAGE_GENERATION_TIMEOUT_MS = 120_000;
@@ -202,15 +221,16 @@ export class ImageGenerationService {
     if (!/^[a-z0-9][a-z0-9-]{0,63}$/i.test(input.assetSlot) || input.prompt.length > 2000) {
       throw new DyadError("Invalid blueprint image.", DyadErrorKind.Validation)
     }
-    const imageBuffer = Buffer.from(input.base64, "base64")
-    if (imageBuffer.toString("base64") !== input.base64 || imageBuffer.byteLength < 20 * 1024 || imageBuffer.byteLength > 2 * 1024 * 1024) {
+    const receivedBuffer = Buffer.from(input.base64, "base64")
+    if (receivedBuffer.toString("base64") !== input.base64 || receivedBuffer.byteLength < 20 * 1024 || receivedBuffer.byteLength > 2 * 1024 * 1024) {
       throw new DyadError("Stock image data is invalid or outside the supported size.", DyadErrorKind.Validation)
     }
-    const extension = generatedImageExtension(imageBuffer)
+    const extension = generatedImageExtension(receivedBuffer)
     const expectedMime = extension === "jpg" ? "image/jpeg" : extension ? `image/${extension}` : undefined
     if (!extension || input.mimeType !== expectedMime) {
       throw new DyadError("Stock image format does not match its raster bytes.", DyadErrorKind.Validation)
     }
+    const imageBuffer = await compressWebPhoto(receivedBuffer, extension)
     const controller = new AbortController()
     return appOperationCoordinator.run(
       {
@@ -448,6 +468,8 @@ export class ImageGenerationService {
         DyadErrorKind.External,
       );
     }
+    // Blueprint photos go straight onto the published site; keep them web-sized.
+    if (params.assetSlot) imageBuffer = await compressWebPhoto(imageBuffer, imageExtension);
     // Save to app's media folder under lock (consistent with media CRUD handlers)
     const savedImage = await appOperationCoordinator.run(
       {
