@@ -398,6 +398,12 @@ function trackVisit(env, ctx, request, response, slug, url) {
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url)
+    // Plain HTTP must never serve a store (HSTS only helps browsers that already visited over HTTPS). GET/HEAD move
+    // permanently; other methods get 308 so a form post is not silently turned into a GET.
+    if (url.protocol === 'http:' && env.STAGING_TEST_HOSTS !== 'true') {
+      url.protocol = 'https:'
+      return Response.redirect(url.toString(), ['GET', 'HEAD'].includes(request.method) ? 301 : 308)
+    }
     let host = url.hostname.toLowerCase()
     // Staging only (never set in production): the Worker answers on workers.dev, so a test names the store host.
     if (env.STAGING_TEST_HOSTS === 'true') {

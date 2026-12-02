@@ -161,3 +161,11 @@ test('cache policy by file kind', () => {
   assert.equal(browserCacheControl('assets/product-photo-pallet-of-40-crates.jpg'), 'public, max-age=3600')
   assert.equal(browserCacheControl('assets/hero.jpg'), 'public, max-age=3600')
 })
+
+test('plain http is redirected to https (301 for GET, 308 for a POST)', async () => {
+  const get = await worker.fetch(new Request('http://shop.seltra.co/courts?x=1'), { ROUTES: { get: async () => null } }, { waitUntil() {} })
+  assert.equal(get.status, 301)
+  assert.equal(get.headers.get('location'), 'https://shop.seltra.co/courts?x=1')
+  const post = await worker.fetch(new Request('http://shop.seltra.co/api', { method: 'POST', body: 'x' }), { ROUTES: { get: async () => null } }, { waitUntil() {} })
+  assert.equal(post.status, 308)
+})
