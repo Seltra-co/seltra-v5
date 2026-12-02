@@ -37,3 +37,6 @@ seltra-web/core/.sandbox-gateway-secrets/
 /.phase5-logs/
 /.logs/
 /.claude/
+
+# TypeScript incremental cache
+*.tsbuildinfo

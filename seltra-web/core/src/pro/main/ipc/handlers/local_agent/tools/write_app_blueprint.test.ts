@@ -146,7 +146,7 @@ describe("app blueprint tools", () => {
   it("allows an existing unapproved blueprint to be updated without another questionnaire", async () => {
     const chatId = 1005;
     const initialCtx = createAgentContext(chatId);
-    const args = {
+    const args: Parameters<typeof writeAppBlueprintTool.execute>[0] = {
       app_name: "Initial Blueprint",
       user_prompt: "Build me an app",
       attachments: [],
