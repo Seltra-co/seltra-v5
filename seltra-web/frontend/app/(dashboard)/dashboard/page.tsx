@@ -157,6 +157,26 @@ function rememberRecentStore(store: StoreData) {
   const id = store.id ?? store.slug
   const current = readRecentStoreIds().filter((item) => item !== id)
   localStorage.setItem('seltra:recent_store_ids', JSON.stringify([id, ...current].slice(0, 12)))
+  try {
+    const views = readRecentStoreViews()
+    const kept = Object.fromEntries([id, ...current].slice(0, 12).filter((key) => key === id || views[key]).map((key) => [key, key === id ? new Date().toISOString() : views[key]]))
+    localStorage.setItem('seltra:recent_store_views', JSON.stringify(kept))
+  } catch {
+    // A full or blocked storage only loses the "Viewed" time; the recents order above is already saved.
+  }
+}
+
+/** When this browser last opened each project (id or slug -> ISO time). */
+function readRecentStoreViews(): Record<string, string> {
+  if (typeof window === 'undefined') return {}
+  try {
+    const parsed = JSON.parse(localStorage.getItem('seltra:recent_store_views') ?? '{}')
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? Object.fromEntries(Object.entries(parsed).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
+      : {}
+  } catch {
+    return {}
+  }
 }
 
 function readRecentStoreIds() {
@@ -184,15 +204,26 @@ function imageUrl(value?: string | null) {
   return /^https?:\/\//.test(value) || value.startsWith('/') ? value : ''
 }
 
-function editedLabel(iso?: string) {
+/** "Edited 12 minutes ago", "Viewed 3 hours ago", "Edited yesterday", "Viewed Nov 29, 2026". */
+function activityLabel(verb: 'Edited' | 'Viewed', iso?: string, now = Date.now()) {
   const date = safeDate(iso)
   if (!date) return ''
-  const then = date.getTime()
-  const days = Math.floor((Date.now() - then) / 86_400_000)
-  if (days <= 0) return 'Edited today'
-  if (days === 1) return 'Edited yesterday'
-  if (days < 30) return `Edited ${days} days ago`
-  return `Edited ${date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}`
+  const seconds = Math.max(0, Math.floor((now - date.getTime()) / 1000))
+  const minutes = Math.floor(seconds / 60)
+  const hours = Math.floor(minutes / 60)
+  const startOfToday = new Date(now)
+  startOfToday.setHours(0, 0, 0, 0)
+  const calendarDays = Math.ceil((startOfToday.getTime() - date.getTime()) / 86_400_000)
+  if (minutes < 1) return `${verb} just now`
+  if (minutes < 60) return `${verb} ${minutes} minute${minutes === 1 ? '' : 's'} ago`
+  if (hours < 24 && calendarDays <= 0) return `${verb} ${hours} hour${hours === 1 ? '' : 's'} ago`
+  if (calendarDays <= 1) return `${verb} yesterday`
+  if (calendarDays < 7) return `${verb} ${calendarDays} days ago`
+  return `${verb} ${date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}`
+}
+
+function editedLabel(iso?: string, now?: number) {
+  return activityLabel('Edited', iso, now)
 }
 
 function clearAuth() {
@@ -6411,6 +6442,11 @@ const handleAgentAttach = async (f: File) => {
                           {(corePreviewError || coreConnectionError) && <div role="alert" className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-[#141615]/95 px-6 text-center"><img src="/assets/brand/mark.png" alt="" className="h-12 w-12 object-contain"/><p className="max-w-sm text-sm text-white/80">Seltra couldn’t start the app preview.</p><button type="button" className="rounded-xl bg-emerald-400 px-4 py-2 text-sm font-semibold text-[#082012] hover:bg-emerald-300" onClick={() => { setCorePreviewError(''); setCoreConnectionError(''); setCorePreviewLoaded(false); if (corePreviewUrl) { setPreviewReloadKey((key) => key + 1); void recoverCorePreview() } else void retryCoreConnection() }}>Retry preview</button></div>}
                           {corePreviewConsoleOpen && <section aria-label="Core preview console" className="absolute inset-x-0 bottom-0 z-10 flex h-[38%] min-h-28 flex-col border-t border-white/15 bg-[#111312]/95 text-[11px] text-white backdrop-blur"><div className="flex items-center justify-between border-b border-white/10 px-3 py-2"><span>Core preview console</span><button type="button" onClick={() => setCorePreviewConsole([])} className="text-white/55 hover:text-white">Clear</button></div><div className="min-h-0 flex-1 overflow-y-auto p-2 font-mono">{corePreviewConsole.length ? corePreviewConsole.map((entry, index) => <p key={`${entry.timestamp}-${index}`} className={cn('whitespace-pre-wrap break-words py-0.5', entry.level === 'error' ? 'text-red-300' : entry.level === 'warn' ? 'text-amber-200' : 'text-white/70')}><span className="mr-2 text-white/35">{new Date(entry.timestamp).toLocaleTimeString()}</span>{entry.message || `[${entry.level}]`}</p>) : <p className="p-2 text-white/40">No console messages yet.</p>}</div></section>}
                           
+                        </div>
+                      ) : (
+                        corePreviewUrl === 'about:blank#seltra-replay' ? <ReplayPreviewMock /> : <WorkbenchPreviewSurface snapshotUrl={previewSnapshotUrl} questionnaire={Boolean(coreQuestionnaire)} planReady={Boolean(coreBlueprint)} replay={(sending || Boolean(workflowRunId)) && !coreQuestionnaire && !coreBlueprint} tip={previewTipIndex} paused={previewTipPaused} dismissed={previewTipsDismissed} onPause={() => setPreviewTipPaused((value) => !value)} onDismiss={() => setPreviewTipsDismissed(true)} onTip={setPreviewTipIndex} previewState={previewActivityState} previewMessage={typeof previewActivityPayload.error === 'string' ? previewActivityPayload.error : undefined} previewAttempt={typeof previewActivityPayload.attempt === 'number' ? previewActivityPayload.attempt : typeof previewActivityPayload.attempts === 'number' ? previewActivityPayload.attempts : undefined} onRetryPreview={() => setPreviewReloadKey((key) => key + 1)} onOpenLogs={() => setCorePreviewConsoleOpen(true)} />
+                      )}
+                          {/* Publish panel: available while the preview is still loading too. */}
                           {publishPanelOpen && FF_PUBLISH && activeStore && <div className="absolute inset-0 z-30 flex items-start justify-end p-3 sm:p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) setPublishPanelOpen(false) }}>
                             <PublishPanel open store={activeStore} isAgentBusy={sending} getCoreSession={getPublishCoreSession} beforePublish={async () => { await coreRunEventQueueRef.current.catch(() => undefined); await coreRunFinalizationRef.current?.promise.catch(() => undefined) }} onClose={() => setPublishPanelOpen(false)} onRenameSubdomain={renameStoreSubdomain} onSlugChanged={applyRenamedSubdomain} getVisits={getSiteVisits} onOpenAnalytics={() => { setPublishPanelOpen(false); setTab('site-analytics') }} onAskSeltra={(prompt) => { void runCorePrompt(prompt, 'build', activeStore) }} onFixWithSeltra={(logTail) => {
                               void runCorePrompt(`Fix the failed production deployment. Build log tail:\n${logTail}`, 'build', activeStore)
@@ -6430,10 +6466,6 @@ const handleAgentAttach = async (f: File) => {
                               <p className="mt-4 text-xs leading-5 text-slate-500">Publishing will be available here once deployment connections are ready. Your preview and project files remain available.</p>
                             </section>
                           </div>}
-                        </div>
-                      ) : (
-                        corePreviewUrl === 'about:blank#seltra-replay' ? <ReplayPreviewMock /> : <WorkbenchPreviewSurface snapshotUrl={previewSnapshotUrl} questionnaire={Boolean(coreQuestionnaire)} planReady={Boolean(coreBlueprint)} replay={(sending || Boolean(workflowRunId)) && !coreQuestionnaire && !coreBlueprint} tip={previewTipIndex} paused={previewTipPaused} dismissed={previewTipsDismissed} onPause={() => setPreviewTipPaused((value) => !value)} onDismiss={() => setPreviewTipsDismissed(true)} onTip={setPreviewTipIndex} previewState={previewActivityState} previewMessage={typeof previewActivityPayload.error === 'string' ? previewActivityPayload.error : undefined} previewAttempt={typeof previewActivityPayload.attempt === 'number' ? previewActivityPayload.attempt : typeof previewActivityPayload.attempts === 'number' ? previewActivityPayload.attempts : undefined} onRetryPreview={() => setPreviewReloadKey((key) => key + 1)} onOpenLogs={() => setCorePreviewConsoleOpen(true)} />
-                      )}
                     </div>
                   </div>
                 </WorkbenchPreviewDock>
@@ -7559,6 +7591,8 @@ function EmptyState({
   const [library, setLibrary] = useState<'recents' | 'stores'>('recents')
   const [query, setQuery] = useState('')
   const [recentIds, setRecentIds] = useState<string[]>([])
+  const [recentViews, setRecentViews] = useState<Record<string, string>>({})
+  const [clockNow, setClockNow] = useState(() => Date.now())
   const [composerMenu, setComposerMenu] = useState<'attachments' | 'mode' | null>(null)
   const [recording, setRecording] = useState(false)
   const [voicePaused, setVoicePaused] = useState(false)
@@ -7622,7 +7656,15 @@ function EmptyState({
     const localDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
     setGreetingContext({ hour: now.getHours(), seed: `${userId || 'guest'}:${localDate}` })
   }, [userId])
-  useEffect(() => { setRecentIds(readRecentStoreIds()) }, [stores])
+  useEffect(() => {
+    setRecentIds(readRecentStoreIds())
+    setRecentViews(readRecentStoreViews())
+  }, [stores])
+  // Keeps "Edited 12 minutes ago" honest while the home screen stays open.
+  useEffect(() => {
+    const timer = window.setInterval(() => setClockNow(Date.now()), 60_000)
+    return () => window.clearInterval(timer)
+  }, [])
   useEffect(() => {
     const el = composerRef.current
     if (!el) return
@@ -7937,6 +7979,9 @@ function EmptyState({
               <div className={cn('mt-4 grid gap-4', library === 'recents' ? 'md:grid-cols-2 xl:grid-cols-3' : 'sm:grid-cols-2 xl:grid-cols-3')}>
                 {visibleStores.map((store) => {
                   const cover = storeCover(store)
+                  const viewedAt = library === 'recents' ? (recentViews[store.id ?? ''] ?? recentViews[store.slug]) : undefined
+                  const timeLabel = viewedAt ? activityLabel('Viewed', viewedAt, clockNow) : editedLabel(store.updatedAt, clockNow)
+                  const timeTitle = safeDate(viewedAt ?? store.updatedAt)?.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
                   return (
                     <button key={store.dashboardApp ? `${store.id}:${store.dashboardApp.coreAppId}` : store.id ?? store.slug} type="button" onClick={() => onOpenStore(store)} onPointerEnter={() => onWarmStore?.(store)} onFocus={() => onWarmStore?.(store)} className="overflow-hidden rounded-2xl bg-[#242624] text-left transition-colors hover:bg-[#2c2e2c]">
                       <div className="relative h-36 overflow-hidden bg-[#f6f7f6] sm:h-[168px]">
@@ -7947,7 +7992,7 @@ function EmptyState({
                       </div>
                       <div className="px-3.5 py-3">
                         <div className="truncate text-[14px] font-semibold">{store.name}</div>
-                        <div className="mt-0.5 truncate text-[12px] text-white/45">{editedLabel(store.updatedAt) || `${store.slug}.seltra.co`}</div>
+                        <div className="mt-0.5 truncate text-[12px] text-white/45" title={timeTitle}>{timeLabel || `${store.slug}.seltra.co`}</div>
                       </div>
                     </button>
                   )

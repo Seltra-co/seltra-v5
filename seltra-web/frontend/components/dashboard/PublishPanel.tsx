@@ -1,8 +1,8 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { BookOpen, Check, Eye, ChevronLeft, ChevronRight, Clipboard, ExternalLink, EyeOff, Globe, History, Loader2, Lock, MoreVertical, Pencil, Plus, RotateCcw, Search, ShieldCheck, Sparkles, X, Zap, Users } from 'lucide-react'
+import { ArrowUpRight, ChevronDown, MoreHorizontal, Share2, BookOpen, Check, Eye, ChevronLeft, ChevronRight, Clipboard, ExternalLink, EyeOff, Globe, History, Loader2, Lock, MoreVertical, Pencil, Plus, RotateCcw, Search, ShieldCheck, Sparkles, X, Zap, Users } from 'lucide-react'
 import type { StoreData } from '@/components/storefront/StorefrontPreview'
 import { translateDashboardText, useDashboardLanguage } from '@/lib/dashboard-locale'
 
@@ -12,7 +12,7 @@ type PublishStatus = { enabled: boolean; publicationStatus: string; liveUrl?: st
 type HistoryPage = { items: Array<Deployment & { rollbackEligible?: boolean }>; nextCursor?: string | null }
 type Appearance = { title: string; description: string; siteName: string; image: string; icon: string }
 type Visits = { configured: boolean; unavailable?: boolean; total: number }
-type View = 'main' | 'visibility' | 'security' | 'appearance' | 'history' | 'unpublish'
+type View = 'main' | 'launch' | 'visibility' | 'security' | 'appearance' | 'history' | 'unpublish'
 type Props = {
   open: boolean
   store: StoreData
@@ -47,6 +47,14 @@ const STAGE_LABELS: Record<string, string> = {
 const BUTTON_PRIMARY = 'inline-flex h-10 items-center justify-center gap-2 rounded-full bg-emerald-500 px-5 text-sm font-semibold text-[#082012] transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50'
 const BUTTON_QUIET = 'inline-flex h-10 items-center justify-center gap-2 rounded-full px-4 text-sm font-medium text-white/80 transition hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-50'
 const ROW = 'flex w-full items-center gap-3 px-4 py-3.5 text-left text-[15px]'
+// Where the launch progress bar sits for each publish stage ([start, end] percent). Inside a stage the bar eases
+// toward the end of its band over time, so it keeps moving without ever claiming a stage that has not started.
+const STAGE_BANDS: Record<string, [number, number, number]> = {
+  // [start %, end %, seconds for the band to be ~63% filled]
+  // FINISHING covers the wait for the publish request itself (the source is saved before it answers, ~15 s today).
+  FINISHING: [2, 22, 9], QUEUED: [14, 24, 4], PREPARING_WORKSPACE: [18, 28, 5], SAVING_SOURCE: [24, 38, 6],
+  BUILDING: [38, 82, 12], VERIFYING: [82, 92, 4], ACTIVATING: [92, 98, 3],
+}
 
 // Last status seen per app: reopening the panel shows it straight away (then refreshes) instead of flashing "Not published".
 const statusCache = new Map<string, PublishStatus>()
@@ -73,6 +81,13 @@ export function PublishPanel({ open, store, isAgentBusy, getCoreSession, beforeP
   const [renaming, setRenaming] = useState(false)
   const [appearance, setAppearance] = useState<Appearance | null | undefined>(undefined)
   const [visits, setVisits] = useState<Visits | null>(null)
+  // The launch view (Publishing… -> Your website is live). `fromLiveId` is the live deployment before this publish.
+  const [launch, setLaunch] = useState<{ phase: 'running' | 'live'; fromLiveId: string | null } | null>(null)
+  const [launchDismissed, setLaunchDismissed] = useState(false)
+  const [shareOpen, setShareOpen] = useState(false)
+  const [progressClock, setProgressClock] = useState(() => Date.now())
+  const stageEnteredRef = useRef<{ stage: string; at: number }>({ stage: '', at: Date.now() })
+  const progressRef = useRef(0)
   const activeDeploymentId = status?.current?.id
   const active = Boolean(status?.current && ACTIVE_STATES.has(status.current.status))
   const published = status?.publicationStatus === 'PUBLISHED'
@@ -95,7 +110,38 @@ export function PublishPanel({ open, store, isAgentBusy, getCoreSession, beforeP
 
   useEffect(() => {
     setStatus(coreAppId ? statusCache.get(String(coreAppId)) ?? null : null); setHistory([]); setError(''); setStageMessage(''); setView('main'); setEditing(false); setAppearance(undefined)
+    setLaunch(null); setLaunchDismissed(false); setShareOpen(false)
   }, [coreAppId])
+
+  // Reopening the panel while a publish is running goes straight to the progress view (unless the merchant backed out of it).
+  useEffect(() => {
+    if (!open || !active || launchDismissed || view !== 'main' || launch) return
+    setLaunch({ phase: 'running', fromLiveId: status?.live?.id ?? null })
+    setView('launch')
+  }, [open, active, launchDismissed, view, launch, status?.live?.id])
+  useEffect(() => { if (!active && !busy) setLaunchDismissed(false) }, [active, busy])
+
+  // Running -> live once a new deployment is serving; a failure returns to the overview, which explains it.
+  useEffect(() => {
+    if (launch?.phase !== 'running' || busy || active || !status) return
+    if (failed) { setLaunch(null); if (view === 'launch') setView('main'); return }
+    if (published && status.live?.id && status.live.id !== launch.fromLiveId) { setLaunch({ ...launch, phase: 'live' }); return }
+    // Nothing running and nothing new went live (for example the publish joined one that had already finished).
+    if (published && status.live?.id) setLaunch({ ...launch, phase: 'live' })
+  }, [launch, busy, active, status, failed, published, view])
+
+  // The "live" celebration is shown once: closing the panel returns it to the overview for next time.
+  useEffect(() => {
+    if (open || launch?.phase !== 'live') return
+    setLaunch(null); setShareOpen(false); setView('main')
+  }, [open, launch?.phase])
+
+  // Smooth progress clock while publishing.
+  useEffect(() => {
+    if (launch?.phase !== 'running' || !open) return
+    const timer = window.setInterval(() => setProgressClock(Date.now()), 250)
+    return () => window.clearInterval(timer)
+  }, [launch?.phase, open])
 
   useEffect(() => {
     try { setPromoDismissed(window.localStorage.getItem(PROMO_KEY) === '1') } catch { setPromoDismissed(false) }
@@ -106,13 +152,15 @@ export function PublishPanel({ open, store, isAgentBusy, getCoreSession, beforeP
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || busy) return
       if (menuOpen) setMenuOpen(false)
+      else if (shareOpen) setShareOpen(false)
+      else if (view === 'launch') onClose()
       else if (editing) setEditing(false)
       else if (view !== 'main') setView('main')
       else onClose()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [open, busy, onClose, menuOpen, editing, view])
+  }, [open, busy, onClose, menuOpen, shareOpen, editing, view])
 
   const request = useCallback(async <T,>(path: string, init: RequestInit = {}): Promise<T> => {
     const session = await getCoreSession()
@@ -208,7 +256,7 @@ export function PublishPanel({ open, store, isAgentBusy, getCoreSession, beforeP
 
   // What search results and link previews will show: read from the app's own index.html.
   useEffect(() => {
-    if (!open || view !== 'appearance' || !coreAppId || appearance !== undefined) return
+    if (!open || (view !== 'appearance' && view !== 'launch') || !coreAppId || appearance !== undefined) return
     let cancelled = false
     void request<{ appearance: Appearance | null }>(`/api/publish/appearance?appId=${encodeURIComponent(coreAppId)}`)
       .then((body) => { if (!cancelled) setAppearance(body.appearance ?? null) })
@@ -229,6 +277,12 @@ export function PublishPanel({ open, store, isAgentBusy, getCoreSession, beforeP
   const start = async (confirmReplaceLegacy = false, key = crypto.randomUUID()) => {
     if (!coreAppId) return
     setBusy(true); setError(''); setStageMessage('')
+    if (!confirmReplaceLegacy) {
+      progressRef.current = 0
+      stageEnteredRef.current = { stage: '', at: Date.now() }
+      setLaunch({ phase: 'running', fromLiveId: status?.live?.id ?? null })
+      setLaunchDismissed(false); setShareOpen(false); setView('launch')
+    }
     try {
       // The builder closes its run in the background after an edit finishes. Wait for that, and if the
       // Backend still reports an active build, keep retrying for a while instead of failing the click.
@@ -252,6 +306,7 @@ export function PublishPanel({ open, store, isAgentBusy, getCoreSession, beforeP
       const issue = cause as Error & { code?: string }
       if (issue.code === 'LEGACY_STORE_LIVE_CONFIRMATION_REQUIRED' && !confirmReplaceLegacy) return start(true, key)
       setError(issue.message || 'The app could not be published.')
+      setLaunch(null); setView('main')
     } finally { setBusy(false) }
   }
 
@@ -321,6 +376,29 @@ export function PublishPanel({ open, store, isAgentBusy, getCoreSession, beforeP
   const canPublish = !busy && !unknownYet && !active && !isAgentBusy && !editing && Boolean(coreAppId) && !disabledMessage && !upToDate
   const socialImage = appearance?.image || store.dashboardApp?.heroSnapshotUrl || store.heroSnapshotUrl || ''
   const previewHost = (liveUrl ? liveUrl.replace(/^https?:\/\//, '').replace(/\/$/, '') : `${slug}.${ROOT_DOMAIN}`)
+  const siteUrl = liveUrl || `https://${slug}.${ROOT_DOMAIN}`
+
+  // Launch progress: the band of the current stage, eased by how long that stage has been running. Never goes backwards.
+  const launchStage = active && status?.current ? status.current.status : 'FINISHING'
+  if (stageEnteredRef.current.stage !== launchStage) stageEnteredRef.current = { stage: launchStage, at: progressClock }
+  const band = STAGE_BANDS[launchStage] ?? STAGE_BANDS.FINISHING
+  const inStage = Math.max(0, progressClock - stageEnteredRef.current.at) / 1000
+  const eased = band[0] + (band[1] - band[0]) * (1 - Math.exp(-inStage / band[2]))
+  if (launch?.phase === 'live') progressRef.current = 100
+  else if (launch?.phase === 'running') progressRef.current = Math.max(progressRef.current, Math.min(98, eased))
+  const launchProgress = progressRef.current
+  const launchCaption = launch?.phase === 'running'
+    ? (stageMessage ? tx(stageMessage) : active && status?.current ? stageLabel(status.current.status) : tx('Getting ready…'))
+    : ''
+  const shareLinks = [
+    { label: 'WhatsApp', href: `https://wa.me/?text=${encodeURIComponent(`${store.name} ${siteUrl}`)}` },
+    { label: 'X', href: `https://twitter.com/intent/tweet?url=${encodeURIComponent(siteUrl)}&text=${encodeURIComponent(store.name)}` },
+    { label: 'Facebook', href: `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(siteUrl)}` },
+  ]
+  const nativeShare = async () => {
+    setShareOpen(false)
+    try { await navigator.share({ title: store.name, url: siteUrl }) } catch { /* the merchant closed the share sheet */ }
+  }
 
   const subHeader = (label: string, onDone?: () => void) => (
     <div className="flex items-center justify-between px-5 pb-1 pt-5">
@@ -458,6 +536,70 @@ export function PublishPanel({ open, store, isAgentBusy, getCoreSession, beforeP
               {loading && !status ? tx('Loading publish status…') : isAgentBusy ? tx('Wait for the current build to finish.') : sourceSha ? `${tx('Live source')} ${sourceSha.slice(0, 10)}` : ''}
             </p>
             <button type="button" disabled={!canPublish} onClick={() => void start()} className={BUTTON_PRIMARY}>{active && <Loader2 className="h-4 w-4 animate-spin" />}{publishLabel}</button>
+          </div>
+        </div>
+      )}
+
+      {view === 'launch' && launch && (
+        <div className="max-h-[min(82vh,640px)] overflow-y-auto p-5">
+          <div className="flex items-center justify-between">
+            <button type="button" onClick={() => { setLaunchDismissed(true); setShareOpen(false); if (launch.phase === 'live') setLaunch(null); setView('main') }} aria-label={tx('Back')} className="grid h-8 w-8 place-items-center rounded-full text-white/60 hover:bg-white/10 hover:text-white"><ChevronLeft className="h-4 w-4" /></button>
+            <button type="button" onClick={() => { if (launch.phase === 'live') { setLaunch(null); setView('main') } onClose() }} aria-label={tx('Close')} className="grid h-8 w-8 place-items-center rounded-full text-white/60 hover:bg-white/10 hover:text-white"><X className="h-4 w-4" /></button>
+          </div>
+
+          <div role="status" aria-live="polite" className="flex flex-col items-center px-2 pb-1 text-center">
+            <img key={launch.phase} src="/assets/brand/favicon.png" alt="" className={`h-11 w-11 rounded-xl ${launch.phase === 'live' ? 'publish-launch-live' : 'publish-launch-waiting'}`} />
+            <h2 id="publish-panel-title" className="mt-4 text-[19px] font-semibold">{launch.phase === 'live' ? tx('Your website is live') : tx('Publishing your site…')}</h2>
+            <div className="mt-1.5 flex max-w-full items-center gap-1.5 text-sm text-white/55">
+              <span className="truncate">{previewHost}</span>
+              <button type="button" onClick={() => void navigator.clipboard.writeText(siteUrl).then(() => { setCopied(true); window.setTimeout(() => setCopied(false), 1500) }).catch(() => undefined)} aria-label={tx('Copy URL')} title={tx('Copy URL')} className="grid h-6 w-6 shrink-0 place-items-center rounded-md hover:bg-white/10 hover:text-white">{copied ? <Check className="h-3.5 w-3.5" /> : <Clipboard className="h-3.5 w-3.5" />}</button>
+            </div>
+
+            {launch.phase === 'running' ? (
+              <>
+                <div className="publish-launch-track mt-5 h-1.5 w-48 overflow-hidden rounded-full" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(launchProgress)} aria-label={tx('Publishing progress')}>
+                  <div className="h-full rounded-full bg-white/75 transition-[width] duration-300 ease-out" style={{ width: `${launchProgress}%` }} />
+                </div>
+                <p className="mt-2.5 h-4 text-xs text-white/45">{launchCaption}</p>
+              </>
+            ) : (
+              <div className="publish-launch-rise relative mt-4 flex items-center gap-2">
+                <button type="button" onClick={() => setShareOpen((value) => !value)} aria-expanded={shareOpen} className="inline-flex h-9 items-center gap-1.5 rounded-full border border-white/15 px-4 text-sm font-medium hover:bg-white/10">{tx('Share it')}<ChevronDown className="h-3.5 w-3.5" /></button>
+                <a href={siteUrl} target="_blank" rel="noreferrer" className="inline-flex h-9 items-center gap-1.5 rounded-full bg-white px-4 text-sm font-semibold text-black hover:bg-white/90">{tx('Visit site')}<ArrowUpRight className="h-4 w-4" /></a>
+                {shareOpen && (
+                  <>
+                    <button type="button" aria-label={tx('Close menu')} className="fixed inset-0 z-10 cursor-default" onClick={() => setShareOpen(false)} />
+                    <div role="menu" className="absolute left-0 top-11 z-20 w-52 overflow-hidden rounded-xl bg-[oklch(0.3_0.003_107)] py-1 text-left text-sm shadow-[0_0_0_1px_rgba(255,255,255,0.08),0_12px_32px_rgba(0,0,0,0.4)]">
+                      <button role="menuitem" type="button" onClick={() => { void copyUrl(); setShareOpen(false) }} className="flex w-full items-center gap-3 px-3.5 py-2.5 hover:bg-white/10"><Clipboard className="h-4 w-4 text-white/60" />{tx('Copy link')}</button>
+                      {shareLinks.map((item) => (
+                        <a key={item.label} role="menuitem" href={item.href} target="_blank" rel="noreferrer" onClick={() => setShareOpen(false)} className="flex w-full items-center gap-3 px-3.5 py-2.5 hover:bg-white/10"><Share2 className="h-4 w-4 text-white/60" />{item.label}</a>
+                      ))}
+                      {typeof navigator !== 'undefined' && 'share' in navigator && (
+                        <button role="menuitem" type="button" onClick={() => void nativeShare()} className="flex w-full items-center gap-3 px-3.5 py-2.5 hover:bg-white/10"><MoreHorizontal className="h-4 w-4 text-white/60" />{tx('More options…')}</button>
+                      )}
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="mt-6 rounded-2xl bg-white/[0.05] p-4">
+            <p className="text-[15px] font-semibold">{tx('Get more visitors')}</p>
+            <p className="mt-0.5 text-sm text-white/55">{tx('This is how your site shows up on Google. Seltra can help people find it.')}</p>
+            <div className="mt-3 rounded-xl border border-white/10 bg-black/10 px-3.5 py-3">
+              <div className="flex items-start gap-2">
+                <img src="/assets/brand/favicon.png" alt="" className="mt-0.5 h-4 w-4 shrink-0 rounded-sm" />
+                <p className="min-w-0 flex-1 truncate text-[15px] font-medium text-sky-300">{appearance?.title || store.name}</p>
+                <button type="button" onClick={() => setView('appearance')} className="inline-flex shrink-0 items-center gap-1 rounded-md border border-white/15 px-2 py-0.5 text-xs font-medium text-white/80 hover:bg-white/10"><Pencil className="h-3 w-3" />{tx('Edit')}</button>
+              </div>
+              <p className="mt-0.5 truncate text-sm text-emerald-300/90">{previewHost}</p>
+              <p className="mt-0.5 line-clamp-2 text-sm text-white/55">{appearance === undefined ? tx('Loading…') : appearance?.description || tx('No description yet.')}</p>
+            </div>
+            <div className="mt-3 flex flex-wrap justify-end gap-2">
+              {onAskSeltra && <button type="button" onClick={() => { onAskSeltra('Help more people find this site: improve the page titles, meta descriptions, headings and social share image for search engines and link previews, keeping the content accurate.'); onClose() }} className="inline-flex h-9 items-center rounded-full bg-white/10 px-4 text-sm font-medium hover:bg-white/15">{tx('Get visitors')}</button>}
+              <button type="button" onClick={() => toast(tx('Custom domains are coming soon.'))} className="inline-flex h-9 items-center rounded-full bg-white/10 px-4 text-sm font-medium hover:bg-white/15">{tx('Get custom domain')}</button>
+            </div>
           </div>
         </div>
       )}
