@@ -18,6 +18,18 @@ function isValidAssetReference(path: string) {
   return /^public\/assets\/[a-z0-9-]+\.(?:png|jpe?g|webp)$/i.test(path)
 }
 
+// Photo names must read as complete. A name cut mid-phrase ("...-station-over.jpg") was "finished" by the agent when it
+// wrote its code ("...-over-earth.jpg"), which pointed the page at a file that did not exist.
+const MAX_SLOT_LENGTH = 40
+const DANGLING_WORDS = new Set(['a', 'an', 'the', 'and', 'or', 'of', 'on', 'in', 'at', 'to', 'with', 'for', 'from', 'by', 'over', 'under', 'above', 'near', 'into', 'its', 'their'])
+
+function shortSlot(slug: string): string {
+  if (slug.length <= MAX_SLOT_LENGTH) return slug
+  const words = slug.slice(0, MAX_SLOT_LENGTH + 1).split('-').slice(0, -1)
+  while (words.length > 1 && DANGLING_WORDS.has(words[words.length - 1])) words.pop()
+  return words.join('-') || slug.slice(0, MAX_SLOT_LENGTH)
+}
+
 function semanticAssetSlot(visual: BlueprintVisualInput): string {
   const content = `${visual.type} ${visual.description} ${visual.prompt}`.toLowerCase()
   if (/\b(hero|banner|cover|landing)\b/.test(content)) return 'hero'
@@ -25,11 +37,10 @@ function semanticAssetSlot(visual: BlueprintVisualInput): string {
   if (/\bwomen(?:'s)?\b/.test(content)) return 'women'
   if (/\bmen(?:'s)?\b/.test(content)) return 'men'
   if (/\baccessor(?:y|ies)\b/.test(content)) return 'accessories'
-  return visual.description.toLowerCase().normalize('NFD')
+  return shortSlot(visual.description.toLowerCase().normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-|-$/g, '')
-    .slice(0, 64) || 'photo'
+    .replace(/^-|-$/g, '')) || 'photo'
 }
 
 export function composeImagePrompt(input: {

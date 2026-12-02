@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { composeImagePrompt, generateBlueprintPhotoAssets, generateBlueprintPhotoAssetsParallel } from './blueprint-assets.ts'
+import { blueprintPhotoSlots, composeImagePrompt, generateBlueprintPhotoAssets, generateBlueprintPhotoAssetsParallel } from './blueprint-assets.ts'
 
 test('image prompt is below the engine limit, has one slot aspect, and omits questionnaire and project brief', () => {
   const prompt = composeImagePrompt({ slot: 'hero', visualBrief: 'A premium leather bag', brand: 'Seltra', palette: 'deep green', artDirection: 'editorial', aspect: '4:3' })
@@ -61,4 +61,12 @@ test('parallel build reports a photo that failed or was saved under another name
     retries: 0,
   }, async () => 'built')
   assert.deepEqual(outcome.mismatched.map((item) => [item.slot, item.status]).sort(), [['hero', 'generated'], ['soap-photo', 'failed']])
+})
+
+test('long photo names are short and end on a whole word', () => {
+  const [slot] = blueprintPhotoSlots([{ type: 'photo', description: 'Mission detail: cargo spacecraft approaching a space station over Earth', prompt: 'Cargo' }])
+  assert.equal(slot.slot, 'mission-detail-cargo-spacecraft')
+  assert.ok(slot.slot.length <= 40)
+  const [short] = blueprintPhotoSlots([{ type: 'photo', description: 'soap photo', prompt: 'Soap' }])
+  assert.equal(short.slot, 'soap-photo')
 })
