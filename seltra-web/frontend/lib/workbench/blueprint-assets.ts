@@ -152,6 +152,8 @@ export async function generateBlueprintPhotoAssets<TGenerated, TFallback>(
       if (generated === undefined) throw failureReason ?? new Error('Image generation returned no result.')
       path = await withTimeout(options.saveGenerated(slot, generated), timeoutMs)
       if (!isValidAssetReference(path)) throw new Error('Generated image did not resolve to a public raster asset.')
+      // Report success too: without this the tile (and the run's asset.generated event) stayed "generating" forever.
+      options.onTransition?.(slot, 'generated', path)
     } catch (error) {
       failureReason = error
       const generationError = error instanceof Error ? error.message : String(error)
