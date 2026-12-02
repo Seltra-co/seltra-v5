@@ -126,10 +126,14 @@ export function PublishPanel({ open, store, builderCoreAppId, isAgentBusy, getCo
   // Running -> live once a new deployment is serving; a failure returns to the overview, which explains it.
   useEffect(() => {
     if (launch?.phase !== 'running' || busy || active || !status) return
-    if (failed) { setLaunch(null); if (view === 'launch') setView('main'); return }
-    if (published && status.live?.id && status.live.id !== launch.fromLiveId) { setLaunch({ ...launch, phase: 'live' }); return }
-    // Nothing running and nothing new went live (for example the publish joined one that had already finished).
-    if (published && status.live?.id) setLaunch({ ...launch, phase: 'live' })
+    // The event stream marks an attempt finished a moment before the full status is reloaded. Until the Backend no
+    // longer calls it current, nothing is known: reading that gap as success showed "Your website is live" for a
+    // publish that had failed.
+    if (status.current) return
+    // "Live" only ever means a new deployment is serving. Anything else returns to the overview, which says why.
+    if (!failed && published && status.live?.id && status.live.id !== launch.fromLiveId) { setLaunch({ ...launch, phase: 'live' }); return }
+    setLaunch(null)
+    if (view === 'launch') setView('main')
   }, [launch, busy, active, status, failed, published, view])
 
   // The "live" celebration is shown once: closing the panel returns it to the overview for next time.
