@@ -148,7 +148,8 @@ function adoptRestoredThread<T extends { role: string; content: string }>(curren
   const lastUser = [...current].reverse().find((message) => message.role === 'user')
   if (!lastUser) return restored
   const wanted = lastUser.content.trim()
-  return restored.some((message) => message.role === 'user' && message.content.trim() === wanted) ? restored : current
+  // Core may keep the prompt wrapped in instructions; the merchant's words inside it still identify the thread.
+  return restored.some((message) => message.role === 'user' && message.content.trim().includes(wanted)) ? restored : current
 }
 
 function rememberRecentStore(store: StoreData) {
