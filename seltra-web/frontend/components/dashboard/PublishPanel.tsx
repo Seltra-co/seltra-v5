@@ -16,6 +16,8 @@ type View = 'main' | 'launch' | 'visibility' | 'security' | 'appearance' | 'hist
 type Props = {
   open: boolean
   store: StoreData
+  /** The app the builder is working on, for a project whose list entry was loaded before its first build created it. */
+  builderCoreAppId?: number
   isAgentBusy: boolean
   getCoreSession: () => Promise<CoreSession>
   /** Resolves once the builder has finished closing its last run, so the Backend no longer sees an active build. */
@@ -59,11 +61,11 @@ const STAGE_BANDS: Record<string, [number, number, number]> = {
 // Last status seen per app: reopening the panel shows it straight away (then refreshes) instead of flashing "Not published".
 const statusCache = new Map<string, PublishStatus>()
 
-export function PublishPanel({ open, store, isAgentBusy, getCoreSession, beforePublish, onClose, onFixWithSeltra, onRenameSubdomain, onSlugChanged, onAskSeltra, getVisits, onOpenAnalytics }: Props) {
+export function PublishPanel({ open, store, builderCoreAppId, isAgentBusy, getCoreSession, beforePublish, onClose, onFixWithSeltra, onRenameSubdomain, onSlugChanged, onAskSeltra, getVisits, onOpenAnalytics }: Props) {
   const language = useDashboardLanguage()
   const tx = (text: string) => translateDashboardText(text, language)
   const stageLabel = (status: string) => tx(STAGE_LABELS[status] || status)
-  const coreAppId = store.dashboardApp?.coreAppId ?? store.apps?.[0]?.coreAppId
+  const coreAppId = store.dashboardApp?.coreAppId ?? store.apps?.[0]?.coreAppId ?? builderCoreAppId
   const [status, setStatus] = useState<PublishStatus | null>(() => (coreAppId ? statusCache.get(String(coreAppId)) ?? null : null))
   const [history, setHistory] = useState<HistoryPage['items']>([])
   const [loading, setLoading] = useState(false)

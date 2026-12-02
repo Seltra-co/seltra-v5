@@ -4287,7 +4287,10 @@ export default function DashboardPage() {
       // has one, so keep the copy's address and name in step; otherwise Publish shows the old placeholder address.
       const open = activeStoreRef.current
       const fresh = open?.id ? data.find((item) => item.id === open.id) : undefined
-      if (open && fresh && (fresh.slug !== open.slug || fresh.name !== open.name)) storeContext.setActiveStore({ ...open, slug: fresh.slug, name: fresh.name })
+      // It also lacks the app record when the project was opened before its first build, which left Publish with no app
+      // to ask about ("Checking status…" until a reload).
+      const appMissing = Boolean(open && fresh?.apps?.length && !open.apps?.length && !open.dashboardApp)
+      if (open && fresh && (fresh.slug !== open.slug || fresh.name !== open.name || appMissing)) storeContext.setActiveStore({ ...open, slug: fresh.slug, name: fresh.name, ...(appMissing ? { apps: fresh.apps } : {}) })
     }
     setStoresLoading(false)
   }, [])
@@ -6454,7 +6457,7 @@ const handleAgentAttach = async (f: File) => {
                       )}
                           {/* Publish panel: available while the preview is still loading too. */}
                           {publishPanelOpen && FF_PUBLISH && activeStore && <div className="absolute inset-0 z-30 flex items-start justify-end p-3 sm:p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) setPublishPanelOpen(false) }}>
-                            <PublishPanel open store={activeStore} isAgentBusy={sending} getCoreSession={getPublishCoreSession} beforePublish={async () => { await coreRunEventQueueRef.current.catch(() => undefined); await coreRunFinalizationRef.current?.promise.catch(() => undefined) }} onClose={() => setPublishPanelOpen(false)} onRenameSubdomain={renameStoreSubdomain} onSlugChanged={applyRenamedSubdomain} getVisits={getSiteVisits} onOpenAnalytics={() => { setPublishPanelOpen(false); setTab('site-analytics') }} onAskSeltra={(prompt) => { void runCorePrompt(prompt, 'build', activeStore) }} onFixWithSeltra={(logTail) => {
+                            <PublishPanel open store={activeStore} builderCoreAppId={coreAppRef.current} isAgentBusy={sending} getCoreSession={getPublishCoreSession} beforePublish={async () => { await coreRunEventQueueRef.current.catch(() => undefined); await coreRunFinalizationRef.current?.promise.catch(() => undefined) }} onClose={() => setPublishPanelOpen(false)} onRenameSubdomain={renameStoreSubdomain} onSlugChanged={applyRenamedSubdomain} getVisits={getSiteVisits} onOpenAnalytics={() => { setPublishPanelOpen(false); setTab('site-analytics') }} onAskSeltra={(prompt) => { void runCorePrompt(prompt, 'build', activeStore) }} onFixWithSeltra={(logTail) => {
                               void runCorePrompt(`Fix the failed production deployment. Build log tail:\n${logTail}`, 'build', activeStore)
                               setPublishPanelOpen(false)
                             }} />
@@ -7520,17 +7523,19 @@ function storeStatusLabel(store: StoreData) {
   return 'Pending'
 }
 
+// Snapshots this tab has already shown. Coming back to the list must paint them at once, not fade them in again over
+// a placeholder.
+const shownCovers = new Set<string>()
+
 function ProjectCardPreview({ store, cover }: {
   store: StoreData
   cover: string
 }) {
-  const [snapshotLoaded, setSnapshotLoaded] = useState(false)
-  const [snapshotFailed, setSnapshotFailed] = useState(false)
-
-  useEffect(() => {
-    setSnapshotLoaded(false)
-    setSnapshotFailed(false)
-  }, [cover])
+  const [loadedCover, setLoadedCover] = useState(() => (shownCovers.has(cover) ? cover : ''))
+  const [failedCover, setFailedCover] = useState('')
+  const loaded = Boolean(cover) && (loadedCover === cover || shownCovers.has(cover))
+  const showImage = Boolean(cover) && failedCover !== cover
+  const markLoaded = () => { shownCovers.add(cover); setLoadedCover(cover) }
 
   return (
     <div className="absolute inset-0 flex items-center justify-center overflow-hidden bg-[#101211]">
@@ -7538,19 +7543,22 @@ function ProjectCardPreview({ store, cover }: {
         aria-hidden="true"
         className="absolute inset-0 bg-gradient-to-br from-indigo-700/70 via-violet-700/60 to-sky-600/60"
       />
-      <span aria-hidden="true" className="text-4xl font-semibold tracking-widest text-white/80">
+      {/* Initials stand in only when there is no snapshot; while one loads, the quiet backdrop is enough. */}
+      {!showImage && <span aria-hidden="true" className="text-4xl font-semibold tracking-widest text-white/80">
         {storeInitials(store)}
-      </span>
-      {cover && !snapshotFailed && (
+      </span>}
+      {showImage && (
         <Image
+          ref={(img) => { if (img?.complete && img.naturalWidth > 0 && !loaded) markLoaded() }}
           src={cover}
           alt={`${store.name} project preview`}
           fill
           unoptimized
+          loading="eager"
           sizes="(max-width: 768px) 50vw, 320px"
-          onLoad={() => setSnapshotLoaded(true)}
-          onError={() => setSnapshotFailed(true)}
-          className={`absolute inset-0 h-full w-full object-cover transition-opacity ${snapshotLoaded ? 'opacity-100' : 'opacity-0'}`}
+          onLoad={markLoaded}
+          onError={() => setFailedCover(cover)}
+          className={`absolute inset-0 h-full w-full object-cover ${shownCovers.has(cover) ? '' : 'transition-opacity'} ${loaded ? 'opacity-100' : 'opacity-0'}`}
         />
       )}
     </div>
