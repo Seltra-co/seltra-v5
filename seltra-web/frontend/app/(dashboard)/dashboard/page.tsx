@@ -1571,13 +1571,13 @@ export default function DashboardPage() {
         const requestId = crypto.randomUUID()
         const operationId = crypto.randomUUID()
         const jobId = crypto.randomUUID()
-        const receipt = await client.invoke<{ kind: string; reason?: string }>('distributed-machine:dispatch', [{ ...machine, expectedActorInstanceId: actor.actorInstanceId, expectedRevision: actor.revision, messageId: crypto.randomUUID(), encodedEvent: { type: 'SUBMIT', requestId, operationId, job: { id: jobId, startedAt: Date.now(), prompt: slot.prompt, themeMode: 'plain', targetAppId: appId, targetAppName: finalAppName, source: 'chat' } } }], activeRuntime)
+        const receipt = await client.invoke<{ kind: string; reason?: string }>('distributed-machine:dispatch', [{ ...machine, expectedActorInstanceId: actor.actorInstanceId, expectedRevision: actor.revision, messageId: crypto.randomUUID(), encodedEvent: { type: 'SUBMIT', requestId, operationId, job: { id: jobId, startedAt: Date.now(), prompt: slot.prompt, themeMode: 'plain', targetAppId: appId, targetAppName: finalAppName, source: 'chat', assetSlot: slot.slot } } }], activeRuntime)
         if (receipt.kind !== 'applied' && receipt.kind !== 'replayed') {
           console.warn('[asset] image_generation SUBMIT rejected', { slot: slot.slot, receipt })
           throw new Error(`image_generation rejected (${receipt.kind}): ${receipt.reason ?? 'no reason'} ${JSON.stringify(receipt).slice(0, 400)}`)
         }
         const outcome = await client.invoke<{ kind: string; result?: { fileName: string; publicAssetPath?: string }; message?: string }>('image-generation:wait-for-operation', [{ requestId }], activeRuntime)
-        if (outcome.kind !== 'succeeded' || !outcome.result?.fileName || !outcome.result.publicAssetPath) throw new Error(outcome.message || 'Core image generation did not save a public raster.')
+        if (outcome.kind !== 'succeeded' || !outcome.result?.fileName || !outcome.result.publicAssetPath) throw new Error(outcome.message || (outcome.kind === 'succeeded' ? 'Core generated the image but did not save it under public/assets.' : `Core image generation ended as ${outcome.kind}.`))
         return { fileName: outcome.result.fileName, publicAssetPath: outcome.result.publicAssetPath }
       }
       const saveGeneratedImage = async (slot: { slot: string }, generated: { publicAssetPath?: string }) => {
@@ -3648,9 +3648,13 @@ export default function DashboardPage() {
                   unfinishedTodos: remainingTodos.length,
                 })
                 const buildDone = decision.state === 'completed'
-                // The agent's last turn usually ends on tool calls, so the build used to finish in silence. Close it with
+                // Prose after the last tool tag is the agent's own closing message; only fill in when it ended silently.
+                const closingProse = coreReplyRef.current.split(/<\/(?:dyad|seltra)-[a-z-]+>|<(?:dyad|seltra)-[a-z-]+[^>]*\/>/i).pop()?.trim() ?? ''
+                const agentSummarised = closingProse.length >= 200
+                console.info('[builder] run completion', { state: decision.state, reason: decision.reason, unfinishedTodos: remainingTodos.length, agentSummarised })
+                // The agent's last turn sometimes ends on tool calls, so the build used to finish in silence. Close it with
                 // what was built (the checklist it completed) and what to do next, once per finished turn.
-                if (buildDone && finishSummaryRef.current !== toneKey) {
+                if (buildDone && !agentSummarised && finishSummaryRef.current !== toneKey) {
                   finishSummaryRef.current = toneKey
                   const completed = (currentTodos && currentTodos.chatId === coreChatRef.current ? currentTodos.todos : [])
                     .filter((todo) => todo.status === 'completed')
