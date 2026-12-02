@@ -101,6 +101,14 @@ node scripts/web/migrate-hosting.mjs --core <production core url> --all --execut
 - Do not start the full local backend against the production database: its scheduled jobs would run there (billing reminders, order emails, workspace cleanup).
 - Rotate the production database password: it was pasted into a chat session.
 
+## 5b. Status after the 2 December push
+
+- Pushed up to `a32560e`. **Later commits on `main` are not pushed** (fixes, security upgrades, this report). Push them once the first deployment is confirmed.
+- Router `253ebc3b` is live (ETag fix). Roll back to `1581f71d`.
+- Done on Orbita: publish, update, rollback, restore, failed build and recovery. Report: `docs/INFRA/LOCAL-TEST-REPORT.md`.
+- Still to do: live sign-up on Orbita (by hand), upgrade Core runtime and scaffold dependencies with a sandbox image rebuild, then the major upgrades listed in the report.
+- Migrate the 7 stores after the user confirms the deployment.
+
 ## 6. Run the stack yourself
 
 Two terminals (PowerShell), both left open.
