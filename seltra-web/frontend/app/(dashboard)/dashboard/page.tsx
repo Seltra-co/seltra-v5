@@ -5586,6 +5586,7 @@ const send = async () => {
   const finishedChips = useMemo(() => (!sending && !awaitingUser && latestAssistantContent.trim() ? suggestionChips(latestAssistantContent) : []), [sending, awaitingUser, latestAssistantContent])
   // Projects whose first runnable version has already appeared (or that were reopened): the preview never waits again.
   const firstVersionSeenRef = useRef(new Set<string>())
+  const appBuiltRef = useRef(new Set<string>())
   // Where the run's event list stood when the first page was written; a preview.ready after that means the app has reloaded with it.
   const firstVersionWriteBaselineRef = useRef(new Map<string, number>())
   const [scrolledUp, setScrolledUp] = useState(false)
@@ -5998,7 +5999,9 @@ const handleAgentAttach = async (f: File) => {
   const projectApp = activeStore?.dashboardApp ?? activeStore?.apps?.[0]
   const projectHasApp = Boolean(
     (projectApp?.version ?? 0) > 0 || projectApp?.publishedUrl || projectApp?.heroSnapshotUrl || activeStore?.heroSnapshotUrl
-    || (firstBuildProjectKey && firstVersionSeenRef.current.has(firstBuildProjectKey) && !sending),
+    // A run already finished on this project in this session (its first build, or a restore): every later run is an
+    // edit. Checking "not sending" instead stopped working the moment the follow-up edit started.
+    || (firstBuildProjectKey && appBuiltRef.current.has(firstBuildProjectKey)),
   )
   const firstBuildHold = Boolean(
     sending && coreLastPromptRef.current?.mode === 'build' && firstBuildProjectKey && !workbenchRestoring
@@ -6015,6 +6018,9 @@ const handleAgentAttach = async (f: File) => {
   if (projectKey && firstVersionWritten && sending && !firstVersionWriteBaselineRef.current.has(projectKey)) firstVersionWriteBaselineRef.current.set(projectKey, workflowEvents.length)
   if (projectKey && !sending) firstVersionWriteBaselineRef.current.delete(projectKey)
   if (projectKey && (firstVersionWritten || runMeta.complete || workbenchRestoring || (activeStore?.dashboardApp?.version ?? 0) > 0)) firstVersionSeenRef.current.add(projectKey)
+  // Settled with files actually written: from now on this project has an app, whatever its saved version says.
+  // (Questions and restores alone do not count, so a real first build still shows its tips.)
+  if (projectKey && !sending && (firstVersionWritten || runMeta.complete || /<dyad-(?:write|search-replace|edit)\s/.test(latestAssistantText))) appBuiltRef.current.add(projectKey)
   const holdForFirstVersion = Boolean(sending && coreLastPromptRef.current?.mode === 'build' && projectKey && !firstVersionSeenRef.current.has(projectKey))
   const previewPaneOpen = previewOpen && !holdForFirstVersion
   const previewRevealed = corePreviewLoaded && !firstBuildHold
