@@ -1,17 +1,24 @@
 //seltra-web/frontend/app/store/[slug]/page.tsx
 import { Suspense } from 'react'
 import type { Metadata } from 'next'
-import { redirect } from 'next/navigation'
+import { notFound, redirect } from 'next/navigation'
 import { StorefrontCanvas } from '@/components/storefront/StorefrontCanvas'
 
 const API_BASE = process.env.API_BASE_URL ?? 'http://localhost:3001'
 
-async function getStore(slug: string) {
+// `missing` (the API answered 404) is different from `unavailable` (any other failure): only a store that really does not
+// exist may answer 404, so a backend outage never makes a live store look deleted.
+async function lookupStore(slug: string): Promise<{ state: 'found'; store: any } | { state: 'missing' } | { state: 'unavailable' }> {
   try {
     const res = await fetch(`${API_BASE}/api/v5/seltra/store/${encodeURIComponent(slug)}`, { next: { revalidate: 30 } })
-    if (!res.ok) return null
-    return res.json()
-  } catch { return null }
+    if (res.status === 404) return { state: 'missing' }
+    if (!res.ok) return { state: 'unavailable' }
+    return { state: 'found', store: await res.json() }
+  } catch { return { state: 'unavailable' } }
+}
+async function getStore(slug: string) {
+  const result = await lookupStore(slug)
+  return result.state === 'found' ? result.store : null
 }
 
 type StoreRouteProps = { params: Promise<{ slug: string }> }
@@ -64,24 +71,22 @@ function Skeleton() {
   )
 }
 
-function fallback(slug: string) {
-  const name = slug.split('-').map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ')
-  return {
-    id: `fallback-${slug}`, name, slug,
-    businessType: 'AI-built storefront', targetAudience: 'modern shoppers',
-    heroTitle: name, heroSubtitle: 'A polished storefront.',
-    canonical: { storeFeatures: ['Fast checkout','Curated catalog','Local delivery','AI merchandising'], productCategories: ['Starter','Signature','Gift'], recommendedTechStack: { paymentGateways: ['Moolre'] } },
-    products: [
-      { id:`${slug}-1`, name:'Signature Starter Set', description:'A ready-to-launch bundle.',  price: 49, currency:'GHS', category:'Signature' },
-      { id:`${slug}-2`, name:'Daily Essential',        description:'Your hero product.',         price: 28, currency:'GHS', category:'Starter'   },
-      { id:`${slug}-3`, name:'Gift Box',               description:'A premium giftable option.', price: 72, currency:'GHS', category:'Gift'      },
-    ],
-  }
-}
-
 export default async function StorefrontPage({ params }: StoreRouteProps) {
   const { slug } = await params
-  const savedStore = await getStore(slug)
+  const lookup = await lookupStore(slug)
+  // An unknown address must fail safely: a real 404, never an invented storefront with sample products.
+  if (lookup.state === 'missing') notFound()
+  if (lookup.state === 'unavailable') {
+    return (
+      <main className="grid min-h-screen place-items-center bg-[#f7f8f7] px-6 text-center text-slate-900">
+        <section className="max-w-lg">
+          <h1 className="text-2xl font-semibold tracking-tight">This store is temporarily unavailable</h1>
+          <p className="mt-3 leading-7 text-slate-600">Please try again in a few minutes.</p>
+        </section>
+      </main>
+    )
+  }
+  const savedStore = lookup.store
   const v5App = savedStore?.apps?.find((app: { publishedUrl?: string | null }) => app.publishedUrl)
   let publishedDestination: string | undefined
   if (v5App?.publishedUrl) {
@@ -110,7 +115,7 @@ export default async function StorefrontPage({ params }: StoreRouteProps) {
     )
   }
 
-  const store = savedStore ?? fallback(slug)
+  const store = savedStore
   const dna  = (store as { storeDNA?: { brandPersonality?: string } }).storeDNA
   const cv   = (store as { canonical?: { layoutVariant?: string } }).canonical
   const themeKey =
