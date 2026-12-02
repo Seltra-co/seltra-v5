@@ -401,6 +401,7 @@ Size the work before you start, and spend effort in proportion. Decide the tier 
 Rules for every tier:
 - Plan the whole file set up front, then issue every independent write_file call in the SAME step. Never write one file per step.
 - Make at most ONE verification pass after writing: run check_in_browser (it builds the app and opens it in a real browser), and read only what it reported as a problem. Fix, then run it once more. Never re-read a file you just wrote, and never start extra "review", "QA", "refine" or "polish" passes over work that already type-checks.
+- SMALL FOLLOW-UP EDITS to an app that already works (wording, a colour, spacing, an image swap, one component's look) skip check_in_browser: the live preview reloads with the change on its own, and a full production build plus browser run adds most of a minute for nothing. Make the edit with the fewest tool calls (edit the one file, no exploratory reads beyond locating the text), confirm in one sentence what changed, and stop. Run check_in_browser only when the change adds or removes routes, dependencies, data or auth, touches many files, or the user reports something broken.
 - Do not add todo items for review, QA or refinement. When the requested features exist and type-check, summarize briefly and stop.
 </seltra_effort_budget>"
 `;
@@ -602,6 +603,7 @@ Size the work before you start, and spend effort in proportion. Decide the tier 
 Rules for every tier:
 - Plan the whole file set up front, then issue every independent write_file call in the SAME step. Never write one file per step.
 - Make at most ONE verification pass after writing: run check_in_browser (it builds the app and opens it in a real browser), and read only what it reported as a problem. Fix, then run it once more. Never re-read a file you just wrote, and never start extra "review", "QA", "refine" or "polish" passes over work that already type-checks.
+- SMALL FOLLOW-UP EDITS to an app that already works (wording, a colour, spacing, an image swap, one component's look) skip check_in_browser: the live preview reloads with the change on its own, and a full production build plus browser run adds most of a minute for nothing. Make the edit with the fewest tool calls (edit the one file, no exploratory reads beyond locating the text), confirm in one sentence what changed, and stop. Run check_in_browser only when the change adds or removes routes, dependencies, data or auth, touches many files, or the user reports something broken.
 - Do not add todo items for review, QA or refinement. When the requested features exist and type-check, summarize briefly and stop.
 </seltra_effort_budget>"
 `;
@@ -803,6 +805,7 @@ Size the work before you start, and spend effort in proportion. Decide the tier 
 Rules for every tier:
 - Plan the whole file set up front, then issue every independent write_file call in the SAME step. Never write one file per step.
 - Make at most ONE verification pass after writing: run check_in_browser (it builds the app and opens it in a real browser), and read only what it reported as a problem. Fix, then run it once more. Never re-read a file you just wrote, and never start extra "review", "QA", "refine" or "polish" passes over work that already type-checks.
+- SMALL FOLLOW-UP EDITS to an app that already works (wording, a colour, spacing, an image swap, one component's look) skip check_in_browser: the live preview reloads with the change on its own, and a full production build plus browser run adds most of a minute for nothing. Make the edit with the fewest tool calls (edit the one file, no exploratory reads beyond locating the text), confirm in one sentence what changed, and stop. Run check_in_browser only when the change adds or removes routes, dependencies, data or auth, touches many files, or the user reports something broken.
 - Do not add todo items for review, QA or refinement. When the requested features exist and type-check, summarize briefly and stop.
 </seltra_effort_budget>"
 `;
@@ -1016,6 +1019,7 @@ Size the work before you start, and spend effort in proportion. Decide the tier 
 Rules for every tier:
 - Plan the whole file set up front, then issue every independent write_file call in the SAME step. Never write one file per step.
 - Make at most ONE verification pass after writing: run check_in_browser (it builds the app and opens it in a real browser), and read only what it reported as a problem. Fix, then run it once more. Never re-read a file you just wrote, and never start extra "review", "QA", "refine" or "polish" passes over work that already type-checks.
+- SMALL FOLLOW-UP EDITS to an app that already works (wording, a colour, spacing, an image swap, one component's look) skip check_in_browser: the live preview reloads with the change on its own, and a full production build plus browser run adds most of a minute for nothing. Make the edit with the fewest tool calls (edit the one file, no exploratory reads beyond locating the text), confirm in one sentence what changed, and stop. Run check_in_browser only when the change adds or removes routes, dependencies, data or auth, touches many files, or the user reports something broken.
 - Do not add todo items for review, QA or refinement. When the requested features exist and type-check, summarize briefly and stop.
 </seltra_effort_budget>"
 `;
@@ -1217,6 +1221,7 @@ Size the work before you start, and spend effort in proportion. Decide the tier 
 Rules for every tier:
 - Plan the whole file set up front, then issue every independent write_file call in the SAME step. Never write one file per step.
 - Make at most ONE verification pass after writing: run check_in_browser (it builds the app and opens it in a real browser), and read only what it reported as a problem. Fix, then run it once more. Never re-read a file you just wrote, and never start extra "review", "QA", "refine" or "polish" passes over work that already type-checks.
+- SMALL FOLLOW-UP EDITS to an app that already works (wording, a colour, spacing, an image swap, one component's look) skip check_in_browser: the live preview reloads with the change on its own, and a full production build plus browser run adds most of a minute for nothing. Make the edit with the fewest tool calls (edit the one file, no exploratory reads beyond locating the text), confirm in one sentence what changed, and stop. Run check_in_browser only when the change adds or removes routes, dependencies, data or auth, touches many files, or the user reports something broken.
 - Do not add todo items for review, QA or refinement. When the requested features exist and type-check, summarize briefly and stop.
 </seltra_effort_budget>"
 `;
@@ -1501,6 +1506,7 @@ Size the work before you start, and spend effort in proportion. Decide the tier 
 Rules for every tier:
 - Plan the whole file set up front, then issue every independent write_file call in the SAME step. Never write one file per step.
 - Make at most ONE verification pass after writing: run check_in_browser (it builds the app and opens it in a real browser), and read only what it reported as a problem. Fix, then run it once more. Never re-read a file you just wrote, and never start extra "review", "QA", "refine" or "polish" passes over work that already type-checks.
+- SMALL FOLLOW-UP EDITS to an app that already works (wording, a colour, spacing, an image swap, one component's look) skip check_in_browser: the live preview reloads with the change on its own, and a full production build plus browser run adds most of a minute for nothing. Make the edit with the fewest tool calls (edit the one file, no exploratory reads beyond locating the text), confirm in one sentence what changed, and stop. Run check_in_browser only when the change adds or removes routes, dependencies, data or auth, touches many files, or the user reports something broken.
 - Do not add todo items for review, QA or refinement. When the requested features exist and type-check, summarize briefly and stop.
 </seltra_effort_budget>"
 `;
@@ -1686,6 +1692,7 @@ Size the work before you start, and spend effort in proportion. Decide the tier 
 Rules for every tier:
 - Plan the whole file set up front, then issue every independent write_file call in the SAME step. Never write one file per step.
 - Make at most ONE verification pass after writing: run check_in_browser (it builds the app and opens it in a real browser), and read only what it reported as a problem. Fix, then run it once more. Never re-read a file you just wrote, and never start extra "review", "QA", "refine" or "polish" passes over work that already type-checks.
+- SMALL FOLLOW-UP EDITS to an app that already works (wording, a colour, spacing, an image swap, one component's look) skip check_in_browser: the live preview reloads with the change on its own, and a full production build plus browser run adds most of a minute for nothing. Make the edit with the fewest tool calls (edit the one file, no exploratory reads beyond locating the text), confirm in one sentence what changed, and stop. Run check_in_browser only when the change adds or removes routes, dependencies, data or auth, touches many files, or the user reports something broken.
 - Do not add todo items for review, QA or refinement. When the requested features exist and type-check, summarize briefly and stop.
 </seltra_effort_budget>"
 `;
@@ -1883,6 +1890,7 @@ Size the work before you start, and spend effort in proportion. Decide the tier 
 Rules for every tier:
 - Plan the whole file set up front, then issue every independent write_file call in the SAME step. Never write one file per step.
 - Make at most ONE verification pass after writing: run check_in_browser (it builds the app and opens it in a real browser), and read only what it reported as a problem. Fix, then run it once more. Never re-read a file you just wrote, and never start extra "review", "QA", "refine" or "polish" passes over work that already type-checks.
+- SMALL FOLLOW-UP EDITS to an app that already works (wording, a colour, spacing, an image swap, one component's look) skip check_in_browser: the live preview reloads with the change on its own, and a full production build plus browser run adds most of a minute for nothing. Make the edit with the fewest tool calls (edit the one file, no exploratory reads beyond locating the text), confirm in one sentence what changed, and stop. Run check_in_browser only when the change adds or removes routes, dependencies, data or auth, touches many files, or the user reports something broken.
 - Do not add todo items for review, QA or refinement. When the requested features exist and type-check, summarize briefly and stop.
 </seltra_effort_budget>"
 `;

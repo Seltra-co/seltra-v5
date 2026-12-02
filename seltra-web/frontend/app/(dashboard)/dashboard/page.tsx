@@ -5962,9 +5962,16 @@ const handleAgentAttach = async (f: File) => {
   // (a preview.ready event after that write), or when the run ends.
   const firstBuildProjectKey = activeStore?.id ?? ''
   const firstWriteBaseline = firstBuildProjectKey ? firstVersionWriteBaselineRef.current.get(firstBuildProjectKey) : undefined
+  // `version` stays 0 on many apps that were built and even published, so it cannot be the only sign of an existing
+  // app: without the others every follow-up edit was treated as a first build and covered the preview with tips.
+  const projectApp = activeStore?.dashboardApp ?? activeStore?.apps?.[0]
+  const projectHasApp = Boolean(
+    (projectApp?.version ?? 0) > 0 || projectApp?.publishedUrl || projectApp?.heroSnapshotUrl || activeStore?.heroSnapshotUrl
+    || (firstBuildProjectKey && firstVersionSeenRef.current.has(firstBuildProjectKey) && !sending),
+  )
   const firstBuildHold = Boolean(
     sending && coreLastPromptRef.current?.mode === 'build' && firstBuildProjectKey && !workbenchRestoring
-    && (activeStore?.dashboardApp?.version ?? 0) === 0
+    && !projectHasApp
     && (firstWriteBaseline === undefined || !workflowEvents.slice(firstWriteBaseline).some((event) => event.sourceType === 'preview.ready')),
   )
   // The pane itself stays open (it shows the tips and suggestions while the app is built); only the app inside
