@@ -162,6 +162,40 @@ describe("Durability.saveNow", () => {
     saveSourceMock.mockRejectedValue(new SandboxGitError("GITHUB_PUSH_FAILED", "push failed"));
     await expect(durability(github, api).saveNow(target([app1]))).rejects.toMatchObject({ code: "GITHUB_PUSH_FAILED" });
   });
+
+  it("never runs two saves of the same workspace at once (publish save + turn-end save)", async () => {
+    const { github } = fakeGithub();
+    const { api } = backend({ githubRepoFullName: "acme/r" });
+    let inFlight = 0;
+    let maxInFlight = 0;
+    saveSourceMock.mockImplementation(async () => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      inFlight -= 1;
+      return { sha: SHA_A, changed: true };
+    });
+    const d = durability(github, api);
+    d.scheduleSave(target([app1]), 0);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const [first, second] = await Promise.all([d.saveNow(target([app1])), d.saveNow(target([app1]))]);
+    await d.idle();
+    expect(first[0].sha).toBe(SHA_A);
+    expect(second[0].sha).toBe(SHA_A);
+    expect(saveSourceMock).toHaveBeenCalledTimes(3);
+    expect(maxInFlight).toBe(1);
+  });
+
+  it("a failed save does not block the next one", async () => {
+    const { github } = fakeGithub();
+    const { api } = backend({ githubRepoFullName: "acme/r" });
+    saveSourceMock.mockRejectedValueOnce(new SandboxGitError("GITHUB_PUSH_FAILED", "push failed")).mockResolvedValue({ sha: SHA_B, changed: true });
+    const d = durability(github, api);
+    const failed = d.saveNow(target([app1]));
+    const next = d.saveNow(target([app1]));
+    await expect(failed).rejects.toMatchObject({ code: "GITHUB_PUSH_FAILED" });
+    expect((await next)[0].sha).toBe(SHA_B);
+  });
 });
 
 describe("Durability.scheduleSave", () => {

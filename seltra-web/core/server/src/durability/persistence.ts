@@ -104,6 +104,10 @@ export class Durability {
   private readonly timers = new Map<string, NodeJS.Timeout>();
   private readonly running = new Map<string, Promise<void>>();
   private readonly rerun = new Set<string>();
+  // One save at a time per workspace, whoever asks (turn-end debounce, publish, preview restore). Two saves of the
+  // same workspace racing each other made the loser's journal step fail, and its INTERRUPTED report then overwrote
+  // the winner's success: the app showed "Needs attention" although its source and snapshot were saved.
+  private readonly chains = new Map<string, Promise<unknown>>();
   private readonly sleep: (ms: number) => Promise<void>;
 
   constructor(private readonly deps: DurabilityDeps) {
@@ -137,7 +141,7 @@ export class Durability {
 
   private start(target: DurabilityTarget): void {
     const key = target.workspaceKey;
-    const job = this.saveWithRetry(target)
+    const job = this.exclusive(key, () => this.saveWithRetry(target))
       .catch(() => undefined)
       .finally(() => {
         this.running.delete(key);
@@ -148,14 +152,24 @@ export class Durability {
 
   /** Test and shutdown hook: resolves when no save is pending or running. */
   async idle(): Promise<void> {
-    while (this.timers.size || this.running.size)
+    while (this.timers.size || this.running.size || this.chains.size)
       await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+
+  /** Runs `work` after every earlier save of this workspace has settled (success or failure). */
+  private exclusive<T>(key: string, work: () => Promise<T>): Promise<T> {
+    const previous = this.chains.get(key) ?? Promise.resolve();
+    const result = previous.then(work, work);
+    const tail = result.then(() => undefined, () => undefined);
+    this.chains.set(key, tail);
+    void tail.then(() => { if (this.chains.get(key) === tail) this.chains.delete(key); });
+    return result;
   }
 
   private async saveWithRetry(target: DurabilityTarget): Promise<void> {
     for (let attempt = 0; ; attempt += 1) {
       try {
-        await this.saveNow(target);
+        await this.saveOnce(target);
         return;
       } catch (error) {
         const failure = code(error);
@@ -174,7 +188,12 @@ export class Durability {
     }
   }
 
-  async saveNow(target: DurabilityTarget): Promise<SaveOutcome[]> {
+  /** Saves now, after any save of the same workspace that is already running. */
+  saveNow(target: DurabilityTarget): Promise<SaveOutcome[]> {
+    return this.exclusive(target.workspaceKey, () => this.saveOnce(target));
+  }
+
+  private async saveOnce(target: DurabilityTarget): Promise<SaveOutcome[]> {
     const startedAt = Date.now();
     const apps = await target.listApps();
     const outcomes: SaveOutcome[] = [];
