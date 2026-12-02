@@ -93,7 +93,7 @@
     return Number.isFinite(value) ? Math.max(0, value) : 0;
   }
 
-  async function captureScreenshotOnce() {
+  async function captureScreenshotOnce(extraOptions = {}) {
     try {
       // Use html-to-image if available
       if (typeof htmlToImage !== "undefined") {
@@ -107,6 +107,7 @@
           // One image that fails to load (a 404, a blocked host) otherwise rejects the whole capture with a bare
           // Event, so the project never gets a thumbnail. Draw a transparent pixel in its place instead.
           imagePlaceholder: "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7",
+          ...extraOptions,
         };
 
         if (dimensions.isViewport) {
@@ -144,6 +145,70 @@
     }
   }
 
+  // A missing asset in a Vite app is not a 404: the SPA fallback answers with index.html, which html-to-image then
+  // fails to decode as an image and the whole capture rejects. Find images that do not decode as images.
+  function loadsAsImage(url) {
+    return new Promise((resolve) => {
+      const probe = new Image();
+      const timer = setTimeout(() => resolve(false), 5000);
+      probe.onload = () => { clearTimeout(timer); resolve(probe.naturalWidth > 0); };
+      probe.onerror = () => { clearTimeout(timer); resolve(false); };
+      probe.src = url;
+    });
+  }
+
+  async function hideBrokenImages() {
+    const restore = [];
+    const urlPattern = /url\((['"]?)(.*?)\1\)/g;
+    const checks = [];
+    for (const img of Array.from(document.images)) {
+      const src = img.currentSrc || img.src;
+      if (!src) continue;
+      checks.push(
+        (img.complete && img.naturalWidth === 0 ? Promise.resolve(false) : loadsAsImage(src)).then((ok) => {
+          if (ok) return;
+          const previous = img.style.visibility;
+          img.style.visibility = "hidden";
+          img.setAttribute("data-dyad-screenshot-skip", "");
+          restore.push(() => { img.style.visibility = previous; img.removeAttribute("data-dyad-screenshot-skip"); });
+        }),
+      );
+    }
+    for (const element of Array.from(document.querySelectorAll("body *"))) {
+      const background = getComputedStyle(element).backgroundImage;
+      if (!background || background === "none" || !background.includes("url(")) continue;
+      const urls = Array.from(background.matchAll(urlPattern), (match) => match[2]).filter((url) => !url.startsWith("data:"));
+      if (urls.length === 0) continue;
+      checks.push(
+        Promise.all(urls.map(loadsAsImage)).then((results) => {
+          if (results.every(Boolean)) return;
+          const previous = element.style.backgroundImage;
+          element.style.backgroundImage = "none";
+          restore.push(() => { element.style.backgroundImage = previous; });
+        }),
+      );
+    }
+    await Promise.all(checks);
+    return () => restore.forEach((undo) => undo());
+  }
+
+  async function captureWithBrokenImagesHidden() {
+    try {
+      return await captureScreenshotOnce();
+    } catch (firstError) {
+      const restore = await hideBrokenImages();
+      try {
+        return await captureScreenshotOnce({
+          filter: (node) => !(node instanceof Element && node.hasAttribute("data-dyad-screenshot-skip")),
+        });
+      } catch {
+        throw firstError;
+      } finally {
+        restore();
+      }
+    }
+  }
+
   async function captureScreenshot() {
     // HMR, a commit, and the annotator can request a screenshot at nearly the
     // same time. Reuse one bounded capture instead of allocating a canvas for
@@ -152,7 +217,7 @@
       return activeCapturePromise;
     }
 
-    activeCapturePromise = captureScreenshotOnce();
+    activeCapturePromise = captureWithBrokenImagesHidden();
     try {
       return await activeCapturePromise;
     } finally {

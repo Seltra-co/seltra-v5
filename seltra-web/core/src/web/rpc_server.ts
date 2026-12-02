@@ -55,6 +55,7 @@ type EventSessionState = {
   graceTimer?: NodeJS.Timeout;
 };
 
+const MAX_RPC_BODY_BYTES = 8 * 1024 * 1024;
 const MAX_BUFFERED_FRAMES = 5_000;
 const MAX_BUFFERED_BYTES = 16 * 1024 * 1024;
 
@@ -143,7 +144,8 @@ async function readBody(request: IncomingMessage): Promise<unknown> {
   for await (const chunk of request) {
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     size += buffer.length;
-    if (size > 1024 * 1024)
+    // Stock and generated photos arrive base64-encoded (up to 2 MiB raw, ~2.7 MiB encoded); match Core's 8 MiB RPC cap.
+    if (size > MAX_RPC_BODY_BYTES)
       throw Object.assign(new Error("Request body too large"), {
         code: "BODY_TOO_LARGE",
       });
