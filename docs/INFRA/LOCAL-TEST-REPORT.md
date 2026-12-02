@@ -88,7 +88,7 @@ Dependencies: non-breaking security upgrades applied to the frontend, backend, C
 - A reload or lost connection during a build can leave the screen on "Thinking" and block publishing for up to 15 minutes.
 - Publish acknowledgement misses the 2 s target.
 - Home HTML is now served uncompressed (about 3 KB), the price of keeping its ETag.
-- Dependency alerts still open:
+- Dependency alerts (on 2 December the Core runtime, scaffold, tagger, fixture and benchmark alerts were dismissed as accepted or unused; reopen them in GitHub if that changes):
   - Core runtime (`seltra-web/core`): not upgraded. It feeds the sandbox image and needs its own tested rebuild.
   - Backend and Core server: the rest need major upgrades (NestJS, Express, Prisma).
   - Frontend: `zod` needs a major upgrade; the `cross-spawn` fix (also in the backend, a development tool) was only days old and is waiting.
@@ -102,7 +102,14 @@ From `CLOUDFLARE-HOSTING.md` section 8 (prices read 1 December 2026, re-check be
 
 ## 12. Migration readiness
 
-The router is already in production. 7 stores are still on Vercel; all were checked read-only as published, live, with private source, and with no calls to a Seltra API. They can be migrated once the backend and Core are deployed.
+The router is already in production. The backend and Core are deployed and the migration `20261201000000_cloudflare_hosting` is applied. 7 stores are still on Vercel; all were checked as published, live, with private source, and with no calls to a Seltra API.
+
+**Blocked (2 December, 23:00):** production Core answers 404 on `/ops/publish/migrate`, which it does while Cloudflare hosting is not active. Set these on the Core service and redeploy:
+
+- `PUBLISH_PROVIDER=cloudflare`
+- `PUBLISH_PUBLIC_API_URL=https://seltra-v5-merchant-backend.onrender.com/api/v5`
+
+The Core log should then show `cloudflare_hosting_ready` and `publish_ready` with provider `cloudflare`.
 
 ## 13. Cutover plan
 
