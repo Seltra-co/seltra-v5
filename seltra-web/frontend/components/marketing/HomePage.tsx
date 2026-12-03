@@ -110,9 +110,9 @@ const showcaseStores = [
     url: 'https://bolt-food-clone-project.seltra.co/',
   },
   {
-    name: 'TechVault',
-    category: 'Electronics',
-    image: '/seltra/showcase-act-as-world.webp',
+    name: 'Marginalia',
+    category: 'Reading Journal',
+    image: '/seltra/showcase-marginalia.webp',
     url: 'https://act-as-world-project.seltra.co/',
   },
   {
@@ -132,6 +132,24 @@ const showcaseStores = [
     category: 'Gaming & Electronics',
     image: '/seltra/showcase-gaming-store.webp',
     url: 'https://storefront-selling-gaming-project.seltra.co/',
+  },
+  {
+    name: 'Vespera',
+    category: 'Home & Lighting',
+    image: '/seltra/showcase-vespera.webp',
+    url: 'https://vespera.seltra.co/',
+  },
+  {
+    name: 'TOV Grace',
+    category: 'Farm & Wholesale',
+    image: '/seltra/showcase-tov-grace.webp',
+    url: 'https://act-as-experienced-project.seltra.co/',
+  },
+  {
+    name: 'CashTrack',
+    category: 'Personal Finance',
+    image: '/seltra/showcase-cashtrack.webp',
+    url: 'https://can-split-bills-project.seltra.co/',
   },
 ]
 
@@ -585,13 +603,13 @@ function Showcase() {
               rel="noreferrer"
               aria-hidden={duplicate || undefined}
               tabIndex={duplicate ? -1 : undefined}
-              aria-label={duplicate ? undefined : `${store.name}, ${store.category} store. Opens in a new tab`}
+              aria-label={duplicate ? undefined : `${store.name}, ${store.category}. Opens in a new tab`}
               className="group relative flex w-[min(86vw,460px)] flex-shrink-0 flex-col sm:w-[clamp(420px,34vw,600px)]"
             >
               <div className="relative aspect-[16/10] overflow-hidden rounded-xl border border-black/[0.07] bg-white shadow-[0_1px_2px_rgba(0,0,0,0.04)] transition-shadow duration-300 group-hover:shadow-[0_18px_40px_-18px_rgba(0,0,0,0.35)]">
                 <img
                   src={store.image}
-                  alt={duplicate ? '' : `${store.name} storefront`}
+                  alt={duplicate ? '' : `${store.name} preview`}
                   width={1200}
                   height={750}
                   loading={index < showcaseStores.length ? 'eager' : 'lazy'}
