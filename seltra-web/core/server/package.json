@@ -25,5 +25,15 @@
     "@types/ws": "8.18.1",
     "prisma": "6.19.0",
     "typescript": "6.0.3"
+  },
+  "overrides": {
+    "multer": "2.5.0",
+    "body-parser": "1.20.9",
+    "express": {
+      "path-to-regexp": "0.1.13"
+    },
+    "@prisma/config": {
+      "effect": "3.22.4"
+    }
   }
 }

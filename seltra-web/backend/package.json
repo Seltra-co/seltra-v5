@@ -67,5 +67,13 @@
     "prisma": "^5",
     "ts-jest": "^29.4.12",
     "typescript": "^5"
+  },
+  "overrides": {
+    "multer": "2.5.0",
+    "body-parser": "1.20.9",
+    "lodash": "4.18.1",
+    "@nestjs/swagger": {
+      "js-yaml": "4.3.2"
+    }
   }
 }
