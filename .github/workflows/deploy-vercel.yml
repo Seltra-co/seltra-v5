@@ -1,0 +1,124 @@
+name: Deploy frontend to Vercel
+
+# Deploys seltra-web/frontend with the Vercel CLI, using the project owner's token.
+# main deploys to Production; every other branch deploys to Preview.
+#
+# The CLI runs from the repository root because the Vercel project already sets
+# Root Directory = seltra-web/frontend (and includes files outside it).
+on:
+  push:
+    branches:
+      - "**"
+    paths:
+      - "seltra-web/frontend/**"
+      - ".github/workflows/deploy-vercel.yml"
+  # Available once this file is on the default branch.
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch or commit to deploy (blank = the branch selected above). Only "main" goes to Production.
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vercel-${{ inputs.ref || github.ref_name }}
+  cancel-in-progress: ${{ (inputs.ref || github.ref_name) != 'main' }}
+
+jobs:
+  deploy:
+    # Tag pushes are not deployments.
+    if: github.ref_type == 'branch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID || vars.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID || vars.VERCEL_PROJECT_ID }}
+      DEPLOY_REF: ${{ inputs.ref || github.ref_name }}
+      DEPLOY_ENV: ${{ (inputs.ref || github.ref_name) == 'main' && 'production' || 'preview' }}
+      VERCEL_CLI: vercel@68.6.0
+    steps:
+      - name: Validate Vercel credentials (names only)
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          missing=0
+          for name in VERCEL_TOKEN VERCEL_ORG_ID VERCEL_PROJECT_ID; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Missing credential $name"
+              missing=1
+            fi
+          done
+          exit "$missing"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: seltra-web/frontend/package-lock.json
+
+      - name: Install Vercel CLI
+        run: npm install --global "$VERCEL_CLI"
+
+      - name: Pull Vercel project settings and environment
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          args=(--yes --environment="$DEPLOY_ENV" --token="$VERCEL_TOKEN")
+          if [ "$DEPLOY_ENV" = preview ]; then args+=(--git-branch="$DEPLOY_REF"); fi
+          vercel pull "${args[@]}"
+
+      - name: Build
+        run: |
+          if [ "$DEPLOY_ENV" = production ]; then
+            vercel build --prod
+          else
+            vercel build
+          fi
+
+      - name: Deploy prebuilt output
+        id: deploy
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          args=(--prebuilt --token="$VERCEL_TOKEN")
+          if [ "$DEPLOY_ENV" = production ]; then args+=(--prod); fi
+          url=$(vercel deploy "${args[@]}")
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+
+      # A blocked deployment can still hand back a URL, so ask Vercel for its real state.
+      - name: Confirm the deployment is ready
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          DEPLOY_URL: ${{ steps.deploy.outputs.url }}
+        run: |
+          node <<'JS'
+          const fs = require("node:fs");
+          const { VERCEL_TOKEN, VERCEL_ORG_ID, DEPLOY_URL, DEPLOY_ENV, DEPLOY_REF, GITHUB_STEP_SUMMARY } = process.env;
+          const host = new URL(DEPLOY_URL).host;
+          (async () => {
+            let d;
+            for (let attempt = 0; attempt < 60; attempt++) {
+              const res = await fetch(`https://api.vercel.com/v13/deployments/${host}?teamId=${VERCEL_ORG_ID}`, {
+                headers: { Authorization: `Bearer ${VERCEL_TOKEN}` },
+              });
+              if (!res.ok) throw new Error(`Vercel API returned ${res.status}`);
+              d = await res.json();
+              if (["READY", "ERROR", "BLOCKED", "CANCELED"].includes(d.readyState)) break;
+              await new Promise((resolve) => setTimeout(resolve, 5000));
+            }
+            const reason = d.readyStateReason || d.errorMessage || "";
+            fs.appendFileSync(GITHUB_STEP_SUMMARY, `**${DEPLOY_ENV}** of \`${DEPLOY_REF}\`: ${d.readyState} ${DEPLOY_URL} ${reason}\n`);
+            console.log(`${d.readyState} ${DEPLOY_URL} ${reason}`);
+            if (d.readyState !== "READY") process.exit(1);
+          })().catch((error) => {
+            console.error(error.message);
+            process.exit(1);
+          });
+          JS
