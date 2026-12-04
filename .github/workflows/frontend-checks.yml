@@ -1,6 +1,17 @@
 name: Frontend checks
 
 on:
+  # deploy-vercel.yml calls these checks and deploys only if they pass.
+  workflow_call:
+    inputs:
+      ref:
+        description: Branch or commit to check (blank = the triggering commit)
+        type: string
+        required: false
+    outputs:
+      sha:
+        description: The commit that was checked
+        value: ${{ jobs.frontend.outputs.sha }}
   pull_request:
     paths:
       - "seltra-web/frontend/**"
@@ -22,11 +33,17 @@ permissions:
 jobs:
   frontend:
     runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.commit.outputs.sha }}
     defaults:
       run:
         working-directory: seltra-web/frontend
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - id: commit
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@v4
         with:
           node-version: 24
