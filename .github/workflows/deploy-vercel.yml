@@ -2,6 +2,9 @@ name: Deploy frontend to Vercel
 
 # Deploys seltra-web/frontend with the Vercel CLI, using the project owner's token.
 # main deploys to Production; every other branch deploys to Preview.
+# Nothing is deployed unless the frontend checks pass on the same commit.
+# This is the only deployment path: the Vercel project is not connected to this repository
+# (seltra-web/frontend/vercel.json keeps Git deployments off if it is ever reconnected).
 #
 # The CLI runs from the repository root because the Vercel project already sets
 # Root Directory = seltra-web/frontend (and includes files outside it).
