@@ -7,6 +7,7 @@ import { X, Minus, Plus, ArrowRight, Loader2, ShoppingBag } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { toast } from 'sonner'
 import type { DeliveryTier, SelectedVariants, StoreProduct } from './types'
+import { formatAmount } from '@/lib/utils'
 
 export interface CartItem { key: string; product: StoreProduct; quantity: number; selectedVariants?: SelectedVariants }
 
@@ -132,7 +133,7 @@ export function CartDrawer({
                           <div className="flex-1 min-w-0">
                             <div className="truncate text-[0.8rem] font-semibold" style={{ color:'var(--store-text)' }}>{product.name}</div>
                             {variantLabel && <div className="mt-0.5 line-clamp-2 text-[0.68rem]" style={{ color:'var(--store-muted)' }}>{variantLabel}</div>}
-                            <div className="text-[0.7rem]" style={{ color:'var(--store-muted)' }}>{product.currency} {Number(product.price).toFixed(2)}</div>
+                            <div className="text-[0.7rem]" style={{ color:'var(--store-muted)' }}>{product.currency} {formatAmount(product.price)}</div>
                           </div>
                           <div className="flex flex-shrink-0 items-center gap-1.5 text-sm">
                             <button onClick={() => onUpdateQty(key,-1)} className="flex h-6 w-6 items-center justify-center rounded border transition-colors hover:border-[color:var(--store-accent)]" style={{ borderColor:'var(--store-border)', color:'var(--store-text)' }}><Minus className="h-3 w-3" /></button>
@@ -150,7 +151,7 @@ export function CartDrawer({
               <div className="flex-shrink-0 border-t p-4" style={{ borderColor:'var(--store-border)', background:'var(--store-surface)' }}>
                 <div className="mb-3 flex items-center justify-between text-sm">
                   <span style={{ color:'var(--store-muted)' }}>Total</span>
-                  <span className="font-extrabold" style={{ color:'var(--store-accent)' }}>{currency} {total.toFixed(2)}</span>
+                  <span className="font-extrabold" style={{ color:'var(--store-accent)' }}>{currency} {formatAmount(total)}</span>
                 </div>
                 <Button className="store-btn-primary w-full py-2.5 text-sm font-bold" style={{ background:'var(--store-cta-checkout-bg)', color:'var(--store-cta-checkout-text)', borderRadius:'var(--store-radius)' }} onClick={() => { onClose(); setCo(true) }}>
                   {checkoutLabel ?? 'Checkout'} <ArrowRight className="ml-1.5 h-4 w-4" />
@@ -169,7 +170,7 @@ export function CartDrawer({
                 <div className="flex items-start justify-between border-b px-5 py-4" style={{ borderColor:'var(--store-border)' }}>
                   <div>
                     <h3 className="font-bold" style={{ color:'var(--store-text)' }}>Complete your order</h3>
-                    <p className="mt-0.5 text-xs" style={{ color:'var(--store-muted)' }}>Total: <span className="font-semibold" style={{ color:'var(--store-accent)' }}>{currency} {total.toFixed(2)}</span></p>
+                    <p className="mt-0.5 text-xs" style={{ color:'var(--store-muted)' }}>Total: <span className="font-semibold" style={{ color:'var(--store-accent)' }}>{currency} {formatAmount(total)}</span></p>
                   </div>
                   <button onClick={() => setCo(false)} className="opacity-40 hover:opacity-100 transition-opacity" style={{ color:'var(--store-text)' }}><X className="h-4 w-4" /></button>
                 </div>
@@ -244,7 +245,7 @@ export function CartDrawer({
                     className="store-btn-primary mt-1 flex w-full items-center justify-center gap-2 py-3 text-sm font-bold disabled:opacity-40"
                     style={{ background:'var(--store-cta-checkout-bg)', color:'var(--store-cta-checkout-text)', borderRadius:'var(--store-radius)' }}
                   >
-                    {loading ? <><Loader2 className="h-4 w-4 animate-spin" /> Opening Moolre...</> : <>{checkoutLabel ?? 'Pay'} {currency} {total.toFixed(2)} <ArrowRight className="h-4 w-4" /></>}
+                    {loading ? <><Loader2 className="h-4 w-4 animate-spin" /> Opening Moolre...</> : <>{checkoutLabel ?? 'Pay'} {currency} {formatAmount(total)} <ArrowRight className="h-4 w-4" /></>}
                   </button>
                 </div>
               </div>

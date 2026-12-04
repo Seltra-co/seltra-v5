@@ -2599,3 +2599,12 @@ html.light .tile-shimmer {
 .cookie-banner { animation: cookie-rise 0.32s cubic-bezier(0.22, 1, 0.36, 1) both; }
 @keyframes cookie-rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
 @media (prefers-reduced-motion: reduce) { .cookie-banner { animation: none; } }
+
+/* iOS zooms the page when a focused field is under 16px. Large fields such as the code boxes keep their size. */
+@media (pointer: coarse) and (max-width: 1023px) {
+  input:not([type='checkbox']):not([type='radio']):not([type='range']):not(.text-xl),
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
+}

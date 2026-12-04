@@ -129,7 +129,7 @@ function MetaMenu({ meta, running, messageHref }: { meta?: StreamMeta; running: 
   void tick
   const seconds = meta?.elapsedSeconds
   return <div ref={box} className="relative">
-    <button type="button" onClick={() => setOpen((value) => !value)} aria-label="More" aria-expanded={open} className="grid h-7 w-7 place-items-center rounded-md text-white/45 hover:bg-white/[0.06] hover:text-white"><MoreHorizontal className="h-4 w-4" /></button>
+    <button type="button" onClick={() => setOpen((value) => !value)} aria-label="More" aria-expanded={open} className="grid h-7 w-7 max-lg:h-9 max-lg:w-9 place-items-center rounded-md text-white/45 hover:bg-white/[0.06] hover:text-white"><MoreHorizontal className="h-4 w-4" /></button>
     {open && <div role="menu" className="absolute bottom-full left-0 z-30 mb-1.5 w-[240px] rounded-xl border border-white/10 bg-[#222522] p-1.5 text-[14px] text-white shadow-xl">
       <button type="button" role="menuitem" onClick={() => { void navigator.clipboard?.writeText(messageHref).then(() => { setCopied(true); window.setTimeout(() => setCopied(false), 1500) }).catch(() => undefined) }} className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left hover:bg-white/[0.06]">Copy message link{copied ? <Check className="h-3.5 w-3.5 text-emerald-300" /> : <Copy className="h-3.5 w-3.5 text-white/45" />}</button>
       {typeof seconds === 'number' && seconds > 0 ? <p className="flex items-center justify-between px-2.5 py-2"><span>{running ? 'Working for' : 'Worked for'}</span><span className="text-white/55">{formatElapsed(seconds)}</span></p> : null}
@@ -141,7 +141,7 @@ function MetaMenu({ meta, running, messageHref }: { meta?: StreamMeta; running: 
 
 function ActionRow({ text, meta, rating, onRate, onUndo, messageHref }: { text: string; meta?: StreamMeta; rating: 'up' | 'down' | null; onRate: (value: 'up' | 'down' | null) => void; onUndo?: () => void; messageHref: string }) {
   const [copied, setCopied] = useState(false)
-  const btn = 'grid h-7 w-7 place-items-center rounded-md text-white/45 hover:bg-white/[0.06] hover:text-white'
+  const btn = 'grid h-7 w-7 max-lg:h-9 max-lg:w-9 place-items-center rounded-md text-white/45 hover:bg-white/[0.06] hover:text-white'
   return <div className="my-2 flex items-center gap-1" data-testid="message-actions">
     {onUndo ? <button type="button" onClick={onUndo} aria-label="Undo this change" title="Undo this change" className={btn}><Undo2 className="h-4 w-4" /></button> : null}
     <button type="button" onClick={() => onRate(rating === 'up' ? null : 'up')} aria-label="Good response" aria-pressed={rating === 'up'} className={cn(btn, rating === 'up' && 'text-emerald-300')}><ThumbsUp className="h-4 w-4" /></button>

@@ -21,7 +21,7 @@ import { toast } from 'sonner'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Aurora } from '@/components/marketing/Aurora'
 import { TypewriterPlaceholder } from '@/components/marketing/TypewriterPlaceholder'
-import { cn } from '@/lib/utils'
+import { cn, formatAmount } from '@/lib/utils'
 import { setDashboardLanguage, translateDashboardText, useDashboardLanguage } from '@/lib/dashboard-locale'
 import { ThinkingOrb } from 'thinking-orbs'
 import { Button } from '@/components/ui/button'
@@ -300,7 +300,7 @@ function deterministicProjectName(prompt: string): string {
 }
 
 const money = (value: string | number | null | undefined, currency = 'GHS') =>
-  `${currency} ${Number(value ?? 0).toFixed(2)}`
+  `${currency} ${formatAmount(value)}`
 
 function shortOrderRef(ref?: string | null) {
   if (!ref) return '—'
@@ -554,11 +554,11 @@ function UserPromptBubble({ content, attachments, createdAt, onEdit }: { content
         )}
         {isLong && <button type="button" onClick={() => setExpanded((value) => !value)} className="mt-1.5 block ml-auto text-[14px] text-white/50 hover:text-white">{expanded ? 'Show less' : 'Show more'}</button>}
         <div className="mt-1.5 flex items-center justify-end gap-2 text-[12px] text-white/40">
-          <button type="button" className="grid h-6 w-6 place-items-center rounded-md hover:bg-white/5 hover:text-white" aria-label="Copy message" onClick={() => void navigator.clipboard.writeText(content)}>
+          <button type="button" className="grid h-6 w-6 place-items-center rounded-md hover:bg-white/5 hover:text-white max-lg:h-9 max-lg:w-9" aria-label="Copy message" onClick={() => void navigator.clipboard.writeText(content)}>
             <Copy className="h-3.5 w-3.5" />
           </button>
           {onEdit && (
-            <button type="button" className="grid h-6 w-6 place-items-center rounded-md hover:bg-white/5 hover:text-white" aria-label="Edit message" onClick={() => onEdit(content)}>
+            <button type="button" className="grid h-6 w-6 place-items-center rounded-md hover:bg-white/5 hover:text-white max-lg:h-9 max-lg:w-9" aria-label="Edit message" onClick={() => onEdit(content)}>
               <Pencil className="h-3.5 w-3.5" />
             </button>
           )}
@@ -7997,7 +7997,7 @@ function EmptyState({
                   const timeLabel = viewedAt ? activityLabel('Viewed', viewedAt, clockNow) : editedLabel(store.updatedAt, clockNow)
                   const timeTitle = safeDate(viewedAt ?? store.updatedAt)?.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
                   return (
-                    <button key={store.dashboardApp ? `${store.id}:${store.dashboardApp.coreAppId}` : store.id ?? store.slug} type="button" onClick={() => onOpenStore(store)} onPointerEnter={() => onWarmStore?.(store)} onFocus={() => onWarmStore?.(store)} className="overflow-hidden rounded-2xl bg-[#242624] text-left transition-colors hover:bg-[#2c2e2c]">
+                    <button key={store.dashboardApp ? `${store.id}:${store.dashboardApp.coreAppId}` : store.id ?? store.slug} type="button" onClick={() => onOpenStore(store)} onPointerEnter={() => onWarmStore?.(store)} onFocus={() => onWarmStore?.(store)} className="overflow-hidden rounded-2xl bg-[#242624] text-left transition-colors hover:bg-[#2c2e2c] max-sm:[&:nth-child(n+2)]:hidden">
                       <div className="relative h-36 overflow-hidden bg-[#f6f7f6] sm:h-[168px]">
                         {store.dashboardApp && cover ? <ProjectCardPreview store={store} cover={cover} /> : (
                           <StoreThumb store={store} variant="banner" />
@@ -8354,7 +8354,7 @@ function MetricCard({ label, value, delta }: { label: string; value: string; del
     <div className="dash-metric-card rounded-2xl border border-[#3a3a38] bg-[#21211f] px-3.5 py-4 lg:rounded-xl lg:px-3 lg:py-2.5">
       <div className="text-[10px] font-medium uppercase tracking-[0.08em] text-white/45">{translateDashboardText(label, language)}</div>
       <div className="mt-3 flex flex-col items-start gap-1.5 lg:mt-1.5 lg:flex-row lg:items-end lg:gap-1.5">
-        <div className="text-[1.65rem] font-semibold leading-none tracking-tight text-white lg:text-[1.15rem]">{value}</div>
+        <div className={cn('max-w-full break-words font-semibold leading-tight tracking-tight text-white lg:text-[1.15rem] lg:leading-none', value.length > 10 ? 'text-[1.2rem]' : 'text-[1.65rem]')}>{value}</div>
         {delta != null && (
           <span className="inline-flex items-center gap-0.5 text-[12px] font-medium text-[#3ddc84] lg:mb-0.5 lg:text-[11px]">
             + {delta} <ArrowUp aria-hidden className="h-3 w-3" />
@@ -8424,6 +8424,14 @@ function dashActionClass(extra = '') {
 
 function RevenueChart({ orders, range }: { orders: OrderRecord[]; range: '12m' | '6m' | '30d' | '7d' }) {
   const [hover, setHover] = useState<number | null>(null)
+  const [box, setBox] = useState<HTMLDivElement | null>(null)
+  const [boxWidth, setBoxWidth] = useState(0)
+  useEffect(() => {
+    if (!box) return
+    const observer = new ResizeObserver(([entry]) => setBoxWidth(entry.contentRect.width))
+    observer.observe(box)
+    return () => observer.disconnect()
+  }, [box])
   const points = useMemo(() => {
     const now = new Date()
     const buckets: { label: string; value: number }[] = []
@@ -8456,8 +8464,10 @@ function RevenueChart({ orders, range }: { orders: OrderRecord[]; range: '12m' |
   }, [orders, range])
 
   if (points.every((point) => point.value === 0)) return null
-  const width = 720
   const height = 168
+  // On narrow screens the viewBox matches the box (160px tall for 196 units) so text is not shrunk to fit 720 units.
+  const width = boxWidth > 0 && boxWidth < 560 ? Math.round(boxWidth * (height + 28) / 160) : 720
+  const labelStep = Math.max(1, Math.ceil(44 / (width / Math.max(1, points.length - 1))))
   const max = Math.max(...points.map((point) => point.value), 1)
   const coords = points.map((point, index) => ({
     ...point,
@@ -8469,6 +8479,7 @@ function RevenueChart({ orders, range }: { orders: OrderRecord[]; range: '12m' |
 
   return (
     <div className="relative px-3 pb-1 pt-3">
+      <div ref={setBox} aria-hidden />
       {active && (
         <div className="pointer-events-none absolute z-10 -translate-x-1/2 rounded-xl bg-white px-3 py-2 text-center text-neutral-950 shadow-lg" style={{ left: `calc(${(active.x / width) * 100}% )`, top: 8 }}>
           <div className="text-xs">{active.label}</div>
@@ -8487,7 +8498,9 @@ function RevenueChart({ orders, range }: { orders: OrderRecord[]; range: '12m' |
                 <circle cx={point.x} cy={point.y} r="5" fill="#3ddc84" stroke="#0f1a14" strokeWidth="2" />
               </>
             )}
-            <text x={point.x} y={height + 20} textAnchor="middle" fill="rgba(255,255,255,0.45)" fontSize="11">{point.label}</text>
+            {(coords.length - 1 - index) % labelStep === 0 && (
+              <text x={point.x} y={height + 20} textAnchor={index === 0 ? 'start' : index === coords.length - 1 ? 'end' : 'middle'} fill="rgba(255,255,255,0.45)" fontSize="11">{point.label}</text>
+            )}
           </g>
         ))}
       </svg>
@@ -8786,7 +8799,7 @@ function InvoicesTab({ activeStore, onCreateStore }: { activeStore: StoreData | 
                   <h2 className="text-base font-semibold">Create invoice</h2>
                   <p className="mt-0.5 text-xs text-muted-foreground">Add one or more invoice items, then send or download it from the list.</p>
                 </div>
-                <button type="button" onClick={() => setModalOpen(false)} className="rounded-xl p-1 text-muted-foreground hover:bg-muted hover:text-foreground"><X className="h-4 w-4" /></button>
+                <button type="button" onClick={() => setModalOpen(false)} className="rounded-xl p-1 text-muted-foreground hover:bg-muted hover:text-foreground max-lg:p-2.5"><X className="h-4 w-4" /></button>
               </div>
 
               <div className="mt-4 grid gap-2.5 sm:grid-cols-2">
@@ -8798,8 +8811,8 @@ function InvoicesTab({ activeStore, onCreateStore }: { activeStore: StoreData | 
                 </label>
               </div>
 
-              <div className="mt-2.5 grid grid-cols-3 gap-2.5">
-                <label className="grid gap-1 text-xs font-medium text-muted-foreground">Due date
+              <div className="mt-2.5 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                <label className="col-span-2 grid gap-1 text-xs font-medium text-muted-foreground sm:col-span-1">Due date
                   <input type="date" value={form.dueDate} onChange={(e) => setForm((current) => ({ ...current, dueDate: e.target.value }))} className="rounded-lg border border-border bg-background px-2.5 py-1.5 text-sm text-foreground outline-none focus:ring-2 focus:ring-ring" />
                 </label>
                 <label className="grid gap-1 text-xs font-medium text-muted-foreground">Tax
@@ -8823,16 +8836,16 @@ function InvoicesTab({ activeStore, onCreateStore }: { activeStore: StoreData | 
 
               <div className="mt-2.5 space-y-2">
                 {form.items.map((item, index) => (
-                  <div key={index} className="grid grid-cols-2 gap-1.5 sm:grid-cols-[minmax(0,1fr)_3.5rem_5.5rem_1.75rem] sm:items-end">
-                    <label className="grid gap-1 text-[11px] text-muted-foreground">
+                  <div key={index} className="grid grid-cols-[4.5rem_minmax(0,1fr)_2rem] items-end gap-1.5 sm:grid-cols-[minmax(0,1fr)_3.5rem_5.5rem_1.75rem]">
+                    <label className="col-span-3 grid grid-cols-1 gap-1 text-[11px] text-muted-foreground sm:col-span-1">
                       {index === 0 && 'Item'}
                       <input value={item.description} onChange={(e) => updateItem(index, 'description', e.target.value)} className="rounded-lg border border-border bg-background px-2.5 py-1.5 text-sm text-foreground outline-none focus:ring-2 focus:ring-ring" />
                     </label>
-                    <label className="grid gap-1 text-[11px] text-muted-foreground">
+                    <label className="grid grid-cols-1 gap-1 text-[11px] text-muted-foreground">
                       {index === 0 && 'Qty'}
                       <input type="number" min="1" value={item.quantity} onChange={(e) => updateItem(index, 'quantity', e.target.value)} className="rounded-lg border border-border bg-background px-2 py-1.5 text-sm text-foreground outline-none focus:ring-2 focus:ring-ring" />
                     </label>
-                    <label className="grid gap-1 text-[11px] text-muted-foreground">
+                    <label className="grid grid-cols-1 gap-1 text-[11px] text-muted-foreground">
                       {index === 0 && 'Unit price'}
                       <div className="relative">
                         <span className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">₵</span>
@@ -8902,7 +8915,7 @@ function StoreTab({ stores, activeStore, onSelectStore, onStoreDeleted, deleteSt
             <EmptyArtwork size="page" icon={DASH_ICONS.store} text="Launch a store from Home to start customizing." />
           </DashPanel>
         ) : (
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
             {paginatedStores.map((store) => {
               const providers = (store as StoreData & { paymentProviders?: { provider: string }[] }).paymentProviders?.map((p) => p.provider).join(' / ') || 'Moolre'
               const active = activeStore?.id === store.id || activeStore?.slug === store.slug
@@ -8911,7 +8924,7 @@ function StoreTab({ stores, activeStore, onSelectStore, onStoreDeleted, deleteSt
                   <div className="mb-3 flex items-start justify-between gap-3">
                     <button type="button" onClick={() => onSelectStore(store)} className="min-w-0 flex-1 text-left">
                       <h2 className="truncate text-[15px] font-semibold">{store.name}</h2>
-                      <p className="font-mono text-[11px] text-primary">{store.slug}.seltra.co</p>
+                      <p className="break-words font-mono text-[11px] text-primary">{store.slug}.seltra.co</p>
                     </button>
                     <div className="flex items-center gap-1.5">
                       <span className="rounded-full border border-border px-2.5 py-1 font-mono text-[10px] text-muted-foreground">{(store as StoreData & { status?: string }).status ?? 'active'}</span>
@@ -8983,7 +8996,7 @@ function OrderDetailModal({ order, productImages, updating, onStatusChange, onCl
               <h2 className="truncate text-base font-semibold">Order {order.paystackRef ?? order.id}</h2>
               <p className="mt-0.5 text-xs text-muted-foreground">{new Date(order.createdAt).toLocaleString()}</p>
             </div>
-            <button type="button" onClick={onClose} className="flex-shrink-0 rounded-xl p-1 text-muted-foreground hover:bg-muted hover:text-foreground">
+            <button type="button" onClick={onClose} className="flex-shrink-0 rounded-xl p-1 text-muted-foreground hover:bg-muted hover:text-foreground max-lg:p-2.5">
               <X className="h-4 w-4" />
             </button>
           </div>
@@ -9454,7 +9467,7 @@ function PaymentsTab({ activeStore }: { activeStore: StoreData | null }) {
                   {step === 'amount' ? `Choose an amount. ${money(50, currency)} must remain in your balance.` : `Enter the OTP sent by SMS to release ${money(Number(amount || 0), currency)}.`}
                 </p>
               </div>
-              <button type="button" onClick={() => { setModalOpen(false); setStep('amount') }} className="rounded-xl p-1 text-muted-foreground hover:bg-muted hover:text-foreground"><X className="h-4 w-4" /></button>
+              <button type="button" onClick={() => { setModalOpen(false); setStep('amount') }} className="rounded-xl p-1 text-muted-foreground hover:bg-muted hover:text-foreground max-lg:p-2.5"><X className="h-4 w-4" /></button>
             </div>
             {step === 'amount' ? (
               <>
@@ -10242,7 +10255,7 @@ function CustomersTab({ activeStore, mode, onCreateStore }: { activeStore: Store
                   <h2 className="text-lg font-semibold">New message</h2>
                   <p className="mt-1 text-sm text-muted-foreground">Compose an email or SMS for one customer or a bulk audience.</p>
                 </div>
-                <button type="button" onClick={() => setComposeOpen(false)} className="rounded-xl p-1 text-muted-foreground hover:bg-muted hover:text-foreground"><X className="h-4 w-4" /></button>
+                <button type="button" onClick={() => setComposeOpen(false)} className="rounded-xl p-1 text-muted-foreground hover:bg-muted hover:text-foreground max-lg:p-2.5"><X className="h-4 w-4" /></button>
               </div>
               <div className="mt-5 grid gap-3 sm:grid-cols-2">
                 <label className="grid gap-1.5 text-sm">Channel
@@ -10611,7 +10624,7 @@ function ConnectorLogo({ name }: { name: string }) {
 function SettingsSwitch({ on, onClick, label, disabled }: { on: boolean; onClick: () => void; label: string; disabled?: boolean }) {
   const language = useDashboardLanguage()
   return (
-    <button type="button" role="switch" aria-checked={on} aria-label={translateDashboardText(label, language)} onClick={onClick} disabled={disabled} className={cn('relative h-[22px] w-[38px] shrink-0 rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-50', on ? 'bg-[#148754]' : 'bg-[#3a3a38]')}>
+    <button type="button" role="switch" aria-checked={on} aria-label={translateDashboardText(label, language)} onClick={onClick} disabled={disabled} className={cn('relative h-[22px] w-[38px] shrink-0 rounded-full transition-colors after:absolute after:-inset-x-1.5 after:-inset-y-3 disabled:cursor-not-allowed disabled:opacity-50', on ? 'bg-[#148754]' : 'bg-[#3a3a38]')}>
       <span className={cn('absolute top-[2px] h-[18px] w-[18px] rounded-full bg-white shadow-sm transition-all', on ? 'left-[18px]' : 'left-[2px]')} />
     </button>
   )
@@ -11656,9 +11669,9 @@ function ProfileCenterTab({ mode, activeStore: activeStoreProp, user, stores, cr
                   { name: 'Pro Plan', price: '$15', current: plan === 'premium' },
                 ] as const).map((tier) => (
                   <div key={tier.name} className={cn('settings-billing-card min-h-[82px] rounded-lg border bg-[#202120] px-3.5 py-3', tier.current ? 'settings-billing-card-current border-[#30A66F]' : 'border-white/10')}>
-                    <div className="flex items-start justify-between gap-2">
+                    <div className="flex flex-wrap items-start justify-between gap-1.5">
                       <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-white/60">{tx(tier.name)}</div>
-                      {tier.current && <span className="rounded-full bg-[#14532d]/70 px-2 py-1 text-[10px] font-medium text-[#86efac]">{tx('Your current tier')}</span>}
+                      {tier.current && <span className="whitespace-nowrap rounded-full bg-[#14532d]/70 px-2 py-1 text-[10px] font-medium text-[#86efac]">{tx('Your current tier')}</span>}
                     </div>
                     <div className="mt-3 text-[18px] font-semibold leading-none text-white">{tier.price}<span className="ml-1 text-[11px] font-normal text-white/45">/ {tx('month')}</span></div>
                   </div>
@@ -11686,25 +11699,25 @@ function ProfileCenterTab({ mode, activeStore: activeStoreProp, user, stores, cr
               <h3 className="text-sm font-semibold">{tx('Your Seltra subdomain')}</h3>
               <p className="mt-1 text-sm text-muted-foreground">{tx('Every store gets a free, permanent subdomain the moment it launches.')}</p>
               {activeStore ? (
-                <div className="settings-domain-empty mt-4 flex min-h-[88px] items-center justify-between gap-3 rounded-lg border border-dashed border-border bg-[#101111] px-4 py-3">
+                <div className="settings-domain-empty mt-4 flex min-h-[88px] flex-col items-stretch justify-between gap-3 sm:flex-row sm:items-center rounded-lg border border-dashed border-border bg-[#101111] px-4 py-3">
                   <div className="flex min-w-0 items-center gap-3">
                     <img src={DASH_ICONS.store} alt="" className="h-12 w-12 flex-shrink-0 object-contain" />
                     {domainPublished ? <a
                       href={storefrontUrl(activeStore)}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="truncate font-mono text-sm text-primary hover:underline"
+                      className="min-w-0 break-all font-mono text-sm text-primary hover:underline sm:truncate"
                     >
                       {activeStore.slug}.{ROOT_DOMAIN}
-                    </a> : <button type="button" onClick={() => setPublishPromptOpen(true)} className="truncate text-left font-mono text-sm text-primary hover:underline" title={tx('Not published yet')}>
+                    </a> : <button type="button" onClick={() => setPublishPromptOpen(true)} className="min-w-0 break-all text-left font-mono text-sm text-primary hover:underline sm:truncate" title={tx('Not published yet')}>
                       {activeStore.slug}.{ROOT_DOMAIN}
                     </button>}
                   </div>
-                  <div className="flex flex-shrink-0 items-center gap-1.5">
+                  <div className="flex flex-shrink-0 items-center justify-end gap-1.5">
                     <Button
                       size="sm"
                       variant="ghost"
-                      className="h-8 w-8 rounded-full p-0 text-muted-foreground hover:text-foreground"
+                      className="h-8 w-8 rounded-full p-0 text-muted-foreground hover:text-foreground max-lg:h-10 max-lg:w-10"
                       onClick={() => { setDomainSlug(activeStore.slug); setDomainError(''); setEditDomainOpen(true) }}
                       aria-label={tx('Edit subdomain')}
                     >
@@ -11779,7 +11792,7 @@ function ProfileCenterTab({ mode, activeStore: activeStoreProp, user, stores, cr
               <button
                 type="button"
                 onClick={() => { setEditDomainOpen(false); setDomainSlug(activeStore.slug); setDomainError('') }}
-                className="rounded-xl p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                className="rounded-xl p-1 text-muted-foreground hover:bg-muted hover:text-foreground max-lg:p-2.5"
               >
                 <X className="h-4 w-4" />
               </button>

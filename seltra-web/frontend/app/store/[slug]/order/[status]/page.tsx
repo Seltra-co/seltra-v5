@@ -7,6 +7,7 @@ import { useParams } from 'next/navigation'
 import { AlertCircle, CheckCircle, Loader2, ShoppingBag } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { motion } from 'framer-motion'
+import { formatAmount } from '@/lib/utils'
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? 'http://localhost:3001'
 const SELTRA_LOGO = '/assets/brand/logo.png'
@@ -90,7 +91,7 @@ export default function OrderStatusPage() {
   }, [isSuccessPath, reference])
 
   const amount = order?.totalAmount
-    ? `${order.currency || 'GHS'} ${Number(order.totalAmount).toFixed(2)}`
+    ? `${order.currency || 'GHS'} ${formatAmount(order.totalAmount)}`
     : null
 
   return (
