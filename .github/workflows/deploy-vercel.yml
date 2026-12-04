@@ -28,9 +28,15 @@ concurrency:
   cancel-in-progress: ${{ (inputs.ref || github.ref_name) != 'main' }}
 
 jobs:
-  deploy:
+  checks:
     # Tag pushes are not deployments.
     if: github.ref_type == 'branch'
+    uses: ./.github/workflows/frontend-checks.yml
+    with:
+      ref: ${{ inputs.ref }}
+
+  deploy:
+    needs: checks
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -55,7 +61,12 @@ jobs:
 
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref || github.sha }}
+          ref: ${{ needs.checks.outputs.sha }}
+
+      # Vercel records the branch name from the local checkout; a bare commit would show as "HEAD".
+      - name: Name the checked-out branch
+        run: |
+          if ! [[ "$DEPLOY_REF" =~ ^[0-9a-f]{7,40}$ ]]; then git switch -C "$DEPLOY_REF"; fi
 
       - uses: actions/setup-node@v4
         with:
@@ -97,10 +108,11 @@ jobs:
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           DEPLOY_URL: ${{ steps.deploy.outputs.url }}
+          EXPECTED_SHA: ${{ needs.checks.outputs.sha }}
         run: |
           node <<'JS'
           const fs = require("node:fs");
-          const { VERCEL_TOKEN, VERCEL_ORG_ID, DEPLOY_URL, DEPLOY_ENV, DEPLOY_REF, GITHUB_STEP_SUMMARY } = process.env;
+          const { VERCEL_TOKEN, VERCEL_ORG_ID, DEPLOY_URL, DEPLOY_ENV, DEPLOY_REF, EXPECTED_SHA, GITHUB_STEP_SUMMARY } = process.env;
           const host = new URL(DEPLOY_URL).host;
           (async () => {
             let d;
@@ -114,9 +126,13 @@ jobs:
               await new Promise((resolve) => setTimeout(resolve, 5000));
             }
             const reason = d.readyStateReason || d.errorMessage || "";
-            fs.appendFileSync(GITHUB_STEP_SUMMARY, `**${DEPLOY_ENV}** of \`${DEPLOY_REF}\`: ${d.readyState} ${DEPLOY_URL} ${reason}\n`);
-            console.log(`${d.readyState} ${DEPLOY_URL} ${reason}`);
+            const sha = d.meta?.githubCommitSha;
+            const line = `${d.readyState} ${DEPLOY_URL} commit ${sha} by ${d.meta?.githubCommitAuthorName} ${reason}`;
+            fs.appendFileSync(GITHUB_STEP_SUMMARY, `**${DEPLOY_ENV}** of \`${DEPLOY_REF}\`: ${line}\n`);
+            console.log(line);
+            if (DEPLOY_ENV === "production") console.log(`Aliases: ${(d.alias || []).join(", ")}`);
             if (d.readyState !== "READY") process.exit(1);
+            if (sha !== EXPECTED_SHA) throw new Error(`Deployed commit ${sha} is not the checked commit ${EXPECTED_SHA}`);
           })().catch((error) => {
             console.error(error.message);
             process.exit(1);
