@@ -84,7 +84,6 @@ type BrandLogo = {
 }
 
 const logos: BrandLogo[] = [
-  { name: 'Glow Circle Beauty', img: '/seltra/Glow_Circle_Beauty.jpg' },
   { name: 'Amy Beats',  img: '/seltra/Amy_Beats.jpg' },
   { name: 'Colossals', font: 'font-sans font-bold uppercase tracking-tight' },
   { name: "Kem's Outlet", img: '/seltra/kems-outlet.jpg' },
@@ -98,10 +97,16 @@ const logos: BrandLogo[] = [
 
 const showcaseStores = [
   {
-    name: 'Glow Circle',
-    category: 'Beauty',
-    image: '/seltra/showcase-glow-circle-beauty.webp',
-    url: 'https://glow-circle-beauty.seltra.co/',
+    name: 'LORAE Beauty',
+    category: 'Hair & Wigs',
+    image: '/seltra/showcase-lorae-beauty.webp',
+    url: 'https://lorae-beauty.seltra.co/',
+  },
+  {
+    name: 'Naya Skin',
+    category: 'Skincare',
+    image: '/seltra/showcase-naya-skin.webp',
+    url: 'https://naya-skin.seltra.co/',
   },
   {
     name: 'Munchr',
@@ -182,12 +187,6 @@ const customerQuotes = [
     name: "Kem's Outlet",
     role: 'Fashion merchant',
     avatar: '/seltra/kems-outlet.jpg',
-  },
-  {
-    quote: 'The catalog and images came together without a designer. I just kept selling.',
-    name: 'Glow Circle Beauty',
-    role: 'Beauty brand',
-    avatar: '/seltra/Glow_Circle_Beauty.jpg',
   },
   {
     quote: 'We went from WhatsApp orders to a real checkout without rebuilding anything ourselves.',
