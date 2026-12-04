@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import Image from 'next/image'
 import { Badge } from '@/components/ui/badge'
 import type { SelectedVariants, StoreProduct } from './types'
+import { formatAmount } from '@/lib/utils'
 
 interface Props {
   section: { badge: string; headline: string; subtext: string; showCountdown?: boolean }
@@ -55,7 +56,7 @@ export function FeaturedDrop({ section, products, onAddToCart, onViewDetail, add
           style={{ background:'var(--store-cta-add-to-cart-bg)', color:'var(--store-cta-add-to-cart-text)' }}
           onClick={() => onAddToCart(product)}
         >
-          {addToCartLabel ?? 'Shop Drop'} - {product.currency} {Number(product.price).toFixed(2)}
+          {addToCartLabel ?? 'Shop Drop'} - {product.currency} {formatAmount(product.price)}
         </button>
       </div>
       {hasImg && <div className="relative h-[200px] w-full overflow-hidden rounded-[var(--store-radius)] sm:w-[200px] sm:flex-shrink-0"><Image src={imgUrl} alt={product.name} fill className="object-cover" /></div>}

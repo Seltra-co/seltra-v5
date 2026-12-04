@@ -32,9 +32,9 @@ export function SiteFooter() {
             <img src="/assets/brand/logo.png" alt="seltra" className="h-7 w-auto sm:h-8" />
           </Link>
 
-          <nav className="landing-menu mt-8 flex flex-wrap items-center justify-center gap-x-7 gap-y-3 text-[14px] text-white/75 sm:gap-x-10">
+          <nav className="landing-menu mt-8 flex flex-wrap items-center justify-center gap-x-7 gap-y-1 sm:gap-y-3 text-[14px] text-white/75 sm:gap-x-10">
             {footerLinks.map((item) => (
-              <Link key={item.href} href={item.href} className="transition-colors hover:text-white">
+              <Link key={item.href} href={item.href} className="py-2 transition-colors hover:text-white sm:py-0">
                 {item.label}
               </Link>
             ))}

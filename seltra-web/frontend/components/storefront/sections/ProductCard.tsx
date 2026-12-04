@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react'
 import { SafeImage } from './SafeImage'
 import { ShoppingBag, Heart } from 'lucide-react'
 import type { SelectedVariants, StoreProduct } from './types'
+import { formatAmount } from '@/lib/utils'
 
 export type ProductCardVariant = 'default' | 'editorial' | 'overlay'
 
@@ -53,7 +54,7 @@ export function ProductCard({
   const hasImg = Boolean(imgUrl) && !imgUrl.startsWith('data:')
   const [imageLoaded, setImageLoaded] = useState(false)
   const [imageError, setImageError] = useState(false)
-  const price = Number(product.price).toFixed(2)
+  const price = formatAmount(product.price)
   const displayName = trimProductName(product.name)
 
   useEffect(() => {

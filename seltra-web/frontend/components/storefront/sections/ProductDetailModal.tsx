@@ -5,6 +5,7 @@ import { AnimatePresence, motion } from 'framer-motion'
 import { Check, ShoppingBag, X } from 'lucide-react'
 import { SafeImage } from './SafeImage'
 import type { SelectedVariants, StoreProduct } from './types'
+import { formatAmount } from '@/lib/utils'
 
 interface Props {
   product: StoreProduct | null
@@ -122,7 +123,7 @@ export function ProductDetailModal({ product, onClose, onAddToCart, inCart, addT
                         className="text-2xl font-extrabold"
                         style={{ fontFamily:'var(--store-heading-font), serif', color:'var(--store-accent)' }}
                       >
-                        {product.currency} {Number(product.price).toFixed(2)}
+                        {product.currency} {formatAmount(product.price)}
                       </span>
                     </div>
 
