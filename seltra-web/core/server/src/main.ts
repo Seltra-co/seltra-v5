@@ -1809,7 +1809,10 @@ async function main(): Promise<void> {
     );
     const compatibleFallbacks = priced.allowed.filter((model, index, models) => models.indexOf(model) === index);
     const balancerKey = mapping.role === "chat" ? undefined : `${claimsWorkspace}:${runId}`;
-    const balancerTokens = inputTokensEstimate + Math.min(Number(body.max_tokens) || 0, 4_096);
+    // Tokens this call is expected to use, for per-minute token budgets (Groq free tier: 8k/min per model).
+    // Chat answers are short (about 250 tokens), so reserving the full output cap would rule Groq out.
+    const balancerTokens =
+      inputTokensEstimate + Math.min(Number(body.max_tokens) || 0, mapping.role === "chat" ? 400 : 4_096);
     const routable = (model: string) => {
       const provider = parseModelRef(model).provider;
       return providerConfigured(provider) && spendGuard.allows(provider);

@@ -1276,6 +1276,8 @@ export function registerChatStreamHandlers() {
 
       // Process attachments if any
       let attachmentInfo = "";
+      // Text extracted from Office documents and ZIP inventories, for the agent prompt.
+      let extractedDocumentContext = "";
       // Display-only attachment info uses <dyad-attachment> tags for inline rendering
       let displayAttachmentInfo = "";
       let storedAttachments: StoredChatAttachment[] = [];
@@ -1339,9 +1341,11 @@ export function registerChatStreamHandlers() {
           if (officeDocument) {
             try {
               const text = await extractOfficeText(fileBuffer, officeDocument);
-              attachmentInfo += `
+              const documentText = `
 ${officeTextForModel(attachment.name, officeDocument, text)}
 `;
+              attachmentInfo += documentText;
+              extractedDocumentContext += documentText;
             } catch (error) {
               throw new DyadError(
                 `"${attachment.name}" could not be read: ${error instanceof Error ? error.message : "the document is damaged."}`,
@@ -1368,6 +1372,7 @@ ${officeTextForModel(attachment.name, officeDocument, text)}
                   ? summary
                   : `ZIP ${escapeXmlAttr(attachment.name)} was validated, but its inventory and excerpts were omitted because the combined archive context budget was reached.`;
               attachmentInfo += `\n${archiveContext}\n`;
+              extractedDocumentContext += `\n${archiveContext}\n`;
               zipAttachmentContextRemaining = Math.max(
                 0,
                 zipAttachmentContextRemaining - archiveContext.length - 2,
@@ -1944,7 +1949,9 @@ ${componentSnippet}
         buildLocalAgentAttachmentInfo(
           storedAttachments,
           attachmentDeliveryConfig,
-        );
+        ) +
+        // The on-disk block lists files only; add the text Seltra extracted from them.
+        extractedDocumentContext;
       sendChatChunk(event.sender, {
         chatId: req.chatId,
         invocationRef: req.invocationRef,
