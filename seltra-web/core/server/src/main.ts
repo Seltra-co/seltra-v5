@@ -34,6 +34,17 @@ import { isWebChannelAllowed } from "../../src/web/channel_policy.js";
 import { rewritePreviewUrls } from "../../src/web/preview_urls.js";
 import { renderLoginPage } from "./login_page.js";
 import {
+  ChatRateLimiter,
+  ProviderSpendGuard,
+  affordableFallbacks,
+  callCostUsd,
+  estimatePromptTokens,
+  modelInfo,
+  parseModelRef,
+  type ProviderId,
+} from "./model_catalog.js";
+import { ModelBalancer, parsePool, type PoolMember } from "./model_balancer.js";
+import {
   parseFigmaFileUrl,
   retrieveFigmaReference,
 } from "../../src/web/figma_reference.js";
@@ -277,14 +288,10 @@ function tokenCount(value: unknown): number {
   }
 }
 
+/** The configured window, never more than the provider model really accepts. */
 function modelContextWindow(model: string, configured: number): number {
-  const known: Record<string, number> = {
-    "@cf/moonshotai/kimi-k2.7-code": 262_144,
-    "@cf/qwen/qwen2.5-coder-32b-instruct": 32_768,
-    "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b": 80_000,
-    "alibaba/qwen3.5-397b-a17b": 262_144,
-  };
-  return known[model] ?? configured;
+  const known = modelInfo(model)?.contextWindow;
+  return known ? Math.min(known, configured) : configured;
 }
 
 function providerErrorDetails(body: string): {
@@ -363,6 +370,13 @@ function roleForAlias(
       setting: "AI_MODEL_DEFAULT",
       contextWindow: config.SELTRA_BUILDER_CONTEXT_WINDOW,
       maxOutputTokens: config.SELTRA_BUILDER_MAX_OUTPUT_TOKENS,
+    },
+    "seltra-chat": {
+      role: "chat",
+      model: config.AI_MODEL_CHAT,
+      setting: "AI_MODEL_CHAT",
+      contextWindow: config.SELTRA_CHAT_CONTEXT_WINDOW,
+      maxOutputTokens: config.SELTRA_CHAT_MAX_OUTPUT_TOKENS,
     },
     "seltra-planner": {
       role: "planner",
@@ -637,6 +651,71 @@ async function main(): Promise<void> {
     cooldownMs: 15_000,
     halfOpenMaxProbes: 1,
   });
+  // Workers AI and Groq are separate billing boundaries with their own hard monthly ceilings.
+  const spendGuard = new ProviderSpendGuard({
+    budgets: {
+      cloudflare: config.WORKERS_AI_MONTHLY_BUDGET_USD,
+      groq: config.GROQ_MONTHLY_BUDGET_USD,
+    },
+    alertRatios: config.PROVIDER_BUDGET_ALERT_RATIOS.split(",")
+      .map((value) => Number(value.trim()))
+      .filter((value) => value > 0 && value < 1),
+    loadMonthToDate: store.usageCostSince
+      ? async (since) => {
+          const rows = await store.usageCostSince!(since);
+          return rows.map((row) => ({
+            provider: parseModelRef(row.model).provider,
+            usd: callCostUsd(row.model, row.inputTokens, row.cachedInputTokens, row.outputTokens),
+          }));
+        }
+      : undefined,
+    alert: (record) => {
+      console.warn(JSON.stringify(record));
+      if (config.SPEND_ALERT_WEBHOOK_URL)
+        void fetch(config.SPEND_ALERT_WEBHOOK_URL, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ text: `Seltra ${record.event}: ${record.provider} ${record.spentUsd} / ${record.budgetUsd} USD (${record.month})`, ...record }),
+          signal: AbortSignal.timeout(5_000),
+        }).catch(() => undefined);
+    },
+  });
+  await spendGuard.refresh().catch((error) =>
+    console.warn(JSON.stringify({ event: "provider_spend_refresh_failed", message: String((error as Error)?.message ?? error).slice(0, 160) })),
+  );
+  setInterval(() => void spendGuard.refresh().catch(() => undefined), 5 * 60_000).unref();
+  const chatLimiter = new ChatRateLimiter({
+    perMinute: config.CHAT_MAX_REQUESTS_PER_MINUTE,
+    perDay: config.CHAT_MAX_REQUESTS_PER_DAY,
+  });
+  const providerEndpoint = (provider: ProviderId): { base: string; key: string | undefined; label: string } =>
+    provider === "groq"
+      ? { base: config.GROQ_BASE_URL, key: config.GROQ_API_KEY, label: "Groq" }
+      : provider === "gemini"
+        ? { base: config.GEMINI_BASE_URL, key: config.GEMINI_API_KEY, label: "Gemini" }
+        : provider === "openrouter"
+          ? { base: config.OPENROUTER_BASE_URL, key: config.OPENROUTER_API_KEY, label: "OpenRouter" }
+          : { base: config.modelBaseUrl, key: config.MODEL_API_KEY, label: "Cloudflare" };
+  const providerConfigured = (provider: ProviderId) => {
+    const endpoint = providerEndpoint(provider);
+    return Boolean(endpoint.key && endpoint.base);
+  };
+  // Spreads builds and Chat over several models so one model's rate limit does not cap concurrency.
+  const balancer = new ModelBalancer();
+  const builderPool = parsePool(config.AI_BUILDER_POOL);
+  const chatPool = parsePool(config.AI_CHAT_POOL);
+  console.log(JSON.stringify({ event: "model_pools", builder: builderPool.map((m) => m.ref), chat: chatPool.map((m) => m.ref) }));
+  for (const [setting, ref] of Object.entries({
+    AI_MODEL_DEFAULT: config.AI_MODEL_DEFAULT,
+    AI_MODEL_REASONING: config.AI_MODEL_REASONING,
+    AI_MODEL_FAST: config.AI_MODEL_FAST,
+    AI_MODEL_VISION: config.AI_MODEL_VISION,
+    AI_MODEL_IMAGE: config.AI_MODEL_IMAGE,
+    AI_MODEL_CHAT: config.AI_MODEL_CHAT,
+  })) {
+    const retiredOn = ref ? modelInfo(ref)?.retiredOn : undefined;
+    if (retiredOn) console.error(JSON.stringify({ event: "model_retired_configured", setting, model: ref, retiredOn }));
+  }
   const previewProxy = httpProxy.createProxyServer({
     ws: true,
     // Preserve the public per-app hostname for the runtime's local proxy,
@@ -1448,7 +1527,7 @@ async function main(): Promise<void> {
       return;
     }
 
-    const inputTokensEstimate = tokenCount(body.messages);
+    const inputTokensEstimate = estimatePromptTokens(body.messages, body.tools);
     const contextSafetyMargin = 512;
     const availableOutputTokens = Math.min(
       mapping.maxOutputTokens,
@@ -1479,7 +1558,23 @@ async function main(): Promise<void> {
     const runId = explicitRunId ?? claimsWorkspace + "-" + utcDay();
     const state = budgetState(claimsWorkspace);
     const bucket = budgetBucket(state, runId);
-    const requestTokens = tokenCount(body.messages);
+    const requestTokens = inputTokensEstimate;
+    const isChat = mapping.role === "chat";
+    if (isChat && modelClaims.authType === "seltra") {
+      // Chat mode is free to the merchant, so it is bounded per user instead of by credits.
+      const limited = chatLimiter.take(modelClaims.sub);
+      if (limited) {
+        openAiError(
+          response,
+          429,
+          "chat_rate_limited",
+          limited === "per_day"
+            ? "You've reached today's Chat limit. It resets at midnight UTC; Build and Plan are still available."
+            : "You're sending messages quickly. Please wait a few seconds and try again.",
+        );
+        return;
+      }
+    }
     if (state.inFlight >= config.MODEL_MAX_CONCURRENT_REQUESTS) {
       openAiError(
         response,
@@ -1551,7 +1646,9 @@ async function main(): Promise<void> {
         }
       | undefined;
     let budgetTicket: Ticket | undefined;
-    if (modelClaims.authType === "seltra" && seltraBackend && runBudgets) {
+    if (isChat) {
+      // Free to the merchant: no credit hold. True cost is still recorded below.
+    } else if (modelClaims.authType === "seltra" && seltraBackend && runBudgets) {
       try {
         budgetTicket = await runBudgets.begin(
           {
@@ -1580,7 +1677,10 @@ async function main(): Promise<void> {
           status,
           code,
           status === 402
-            ? "Your Seltra account has insufficient credits for this request."
+            ? // The Backend explains how many credits the build needs and what to do next.
+              (error instanceof SeltraBackendError && /credits/i.test(error.message)
+                ? error.message
+                : "Your Seltra account has insufficient credits for this request.")
             : "Usage could not be reserved, so the model request was not sent. Please retry.",
         );
         return;
@@ -1672,23 +1772,81 @@ async function main(): Promise<void> {
     let errorClass: string | undefined;
     let upstreamResponse: Response | undefined;
     let usedModel = mapping.model;
-    const fallbacks =
-      mapping.role === "builder" && config.AI_PROVIDER === "cloudflare"
-        ? config.AI_MODEL_FALLBACKS.split(",")
-            .map((model) => model.trim())
-            .filter((model) => model && model !== mapping.model)
-        : [];
+    const configuredFallbacks = (
+      mapping.role === "builder"
+        ? config.AI_MODEL_FALLBACKS
+        : mapping.role === "chat"
+          ? config.AI_MODEL_CHAT_FALLBACKS
+          : ""
+    )
+      .split(",")
+      .map((model) => model.trim())
+      .filter((model) => model && model !== mapping.model);
     const toolFallbacks = new Set(
-      config.AI_MODEL_TOOL_FALLBACKS.split(",")
+      (mapping.role === "chat" ? config.AI_MODEL_CHAT_FALLBACKS : config.AI_MODEL_TOOL_FALLBACKS)
+        .split(",")
         .map((model) => model.trim())
         .filter(Boolean),
     );
-    const compatibleFallbacks = Array.isArray(body.tools) && body.tools.length
-      ? fallbacks.filter((model) => toolFallbacks.has(model))
-      : fallbacks;
-    const candidateModels = [mapping.model, ...compatibleFallbacks].filter(
-      (model, index, models) => models.indexOf(model) === index,
+    const toolCompatible = Array.isArray(body.tools) && body.tools.length
+      ? configuredFallbacks.filter((model) => toolFallbacks.has(model))
+      : configuredFallbacks;
+    // Builds (and planner/fast calls that run on the builder model) and Chat are load balanced over a
+    // pool; the pool's other members act as the first fallbacks, then the configured fallback list.
+    const pool: PoolMember[] =
+      mapping.role === "chat"
+        ? chatPool
+        : mapping.model === config.AI_MODEL_DEFAULT && ["builder", "planner", "fast"].includes(mapping.role)
+          ? builderPool
+          : [];
+    const poolRefs = pool.map((member) => member.ref);
+    const balanced = pool.length > 0 && poolRefs.includes(mapping.model);
+    // Never silently fall back to a dearer model (MODEL_FALLBACK_MAX_PRICE_RATIO, default 1).
+    const priced = affordableFallbacks(
+      mapping.model,
+      [...(balanced ? poolRefs : []), ...toolCompatible].filter((model) => model !== mapping.model),
+      config.MODEL_FALLBACK_MAX_PRICE_RATIO,
     );
+    const compatibleFallbacks = priced.allowed.filter((model, index, models) => models.indexOf(model) === index);
+    const balancerKey = mapping.role === "chat" ? undefined : `${claimsWorkspace}:${runId}`;
+    const balancerTokens = inputTokensEstimate + Math.min(Number(body.max_tokens) || 0, 4_096);
+    const routable = (model: string) => {
+      const provider = parseModelRef(model).provider;
+      return providerConfigured(provider) && spendGuard.allows(provider);
+    };
+    let candidateModels = [mapping.model, ...compatibleFallbacks]
+      .filter((model, index, models) => models.indexOf(model) === index)
+      .filter(routable);
+    if (balanced) {
+      // Every candidate (pool members and fallbacks) gets its own limits, so a model whose per-minute
+      // token budget or context cannot hold this prompt is never chosen.
+      const members = candidateModels.map(
+        (model) => pool.find((member) => member.ref === model) ?? parsePool(model)[0],
+      );
+      const ordered = balancer.order(members, {
+        stickyKey: balancerKey,
+        tokens: balancerTokens,
+        contextNeeded: inputTokensEstimate + contextSafetyMargin,
+      });
+      candidateModels = ordered;
+    }
+    if (!candidateModels.length) {
+      state.inFlight = Math.max(0, state.inFlight - 1);
+      if (budgetTicket && runBudgets)
+        runBudgets.end(budgetTicket, { tokensIn: 0, tokensOut: 0, cachedTokensIn: 0, ok: false });
+      if (usageReservation && seltraBackend)
+        await seltraBackend
+          .settleUsage({ reservationId: usageReservation.reservationId, tenantId: usageReservation.tenantId, workspaceId: usageReservation.workspaceId, userId: usageReservation.userId, role: usageReservation.role, tokensIn: 0, tokensOut: 0, ok: false })
+          .catch(() => undefined);
+      console.error(JSON.stringify({ event: "model_route_unavailable", role: mapping.role, model: mapping.model, spend: spendGuard.snapshot() }));
+      openAiError(
+        response,
+        503,
+        "ai_capacity_paused",
+        "Seltra AI is temporarily paused for maintenance. Your credits were not used; please try again later.",
+      );
+      return;
+    }
     try {
       let lastError: unknown;
       for (const [candidateIndex, candidateModel] of candidateModels.entries()) {
@@ -1706,14 +1864,17 @@ async function main(): Promise<void> {
               ),
         );
         if (candidateOutput <= 0) continue;
+        const candidateRef = parseModelRef(candidateModel);
         const candidateBody = {
           ...upstreamBody,
-          model: candidateModel,
+          model: candidateRef.model,
           max_tokens: Math.min(requestedOutputCap, candidateOutput),
         };
-        const breaker = breakerRegistry.get(
-          config.AI_PROVIDER + ":" + candidateModel,
-        );
+        const endpoint = providerEndpoint(candidateRef.provider);
+        const upstreamBase = endpoint.base;
+        const upstreamKey = endpoint.key;
+        if (balanced) balancer.record(candidateModel, balancerTokens, balancerKey);
+        const breaker = breakerRegistry.get(candidateRef.key);
         let candidateError: unknown;
         const maxAttempts =
           candidateIndex === 0 && compatibleFallbacks.length > 0 ? 1 : 3;
@@ -1731,12 +1892,11 @@ async function main(): Promise<void> {
                 let result: Response;
                 try {
                   result = await fetch(
-                    config.modelBaseUrl.replace(/\/+$/, "") +
-                      "/chat/completions",
+                    upstreamBase.replace(/\/+$/, "") + "/chat/completions",
                     {
                       method: "POST",
                       headers: {
-                        authorization: "Bearer " + config.MODEL_API_KEY,
+                        authorization: "Bearer " + upstreamKey,
                         "content-type": "application/json",
                         accept: streaming
                           ? "text/event-stream"
@@ -1750,11 +1910,12 @@ async function main(): Promise<void> {
                   clearTimeout(firstByteTimer);
                 }
                 if (!result.ok) {
+                  if (result.status === 429) balancer.cooldown(candidateModel, result.headers.get("retry-after"));
                   const providerBody = await result.text().catch(() => "");
                   const details = providerErrorDetails(providerBody);
                   const detail =
                     details.code || details.message
-                      ? ` Cloudflare${details.code ? ` ${details.code}` : ""}: ${details.message ?? "request rejected"}`
+                      ? ` ${endpoint.label}${details.code ? ` ${details.code}` : ""}: ${details.message ?? "request rejected"}`
                       : "";
                   const failure = new Error(
                     statusMessage(result.status, mapping.role, candidateModel) +
@@ -1989,6 +2150,23 @@ async function main(): Promise<void> {
         estimated,
         createdAt: new Date().toISOString(),
       };
+      // True provider cost at list price, recorded even for free Chat and fallbacks.
+      const callUsd = callCostUsd(usedModel, inputTokens, cachedInputTokens, outputTokens);
+      spendGuard.record(parseModelRef(usedModel).provider, callUsd);
+      console.info(
+        JSON.stringify({
+          event: "model_call_cost",
+          role: mapping.role,
+          model: usedModel,
+          fallback: usedModel !== mapping.model,
+          ok: succeeded,
+          inputTokens,
+          cachedInputTokens,
+          outputTokens,
+          usd: Number(callUsd.toFixed(6)),
+          latencyMs: usage.latencyMs,
+        }),
+      );
       if (budgetTicket && runBudgets) {
         runBudgets.end(budgetTicket, {
           tokensIn: inputTokens,

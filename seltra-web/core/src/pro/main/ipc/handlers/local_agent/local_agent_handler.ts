@@ -64,6 +64,7 @@ import {
 } from "@/ipc/utils/stream_text_utils";
 import {
   estimateToolResultTokens,
+  getContextWindow,
   getMaxTokens,
   getTemperature,
 } from "@/ipc/utils/token_utils";
@@ -139,7 +140,11 @@ import {
   sanitizeStepMessages,
   type InjectedMessage,
 } from "./prepare_step_utils";
-import { ContextSlimmer, slimOptionsFromEnv } from "./context_slimming";
+import {
+  ContextSlimmer,
+  hardTokensForContextWindow,
+  slimOptionsFromEnv,
+} from "./context_slimming";
 import { deleteTodos, loadTodos, saveTodos } from "./todo_persistence";
 import { ensureDyadGitignored } from "@/ipc/handlers/gitignoreUtils";
 import { createExperimentResearchWriter } from "@/ipc/services/experiment_research";
@@ -1438,6 +1443,14 @@ ${buildSizing.prompt}`;
     let compactionFailedMidTurn = false;
 
     const maxOutputTokens = await getMaxTokens(settings.selectedModel);
+    // Hard per-step ceiling: a long build trims old context instead of failing with "Prompt too long".
+    const slimOptions = slimOptionsFromEnv();
+    if (!slimOptions.hardTokens) {
+      slimOptions.hardTokens = hardTokensForContextWindow(
+        await getContextWindow(settings.selectedModel),
+        maxOutputTokens ?? 16_384,
+      );
+    }
     const temperature = await getTemperature(settings.selectedModel);
 
     // Run one or more generation passes. If the model emits a chat message while
@@ -1542,7 +1555,7 @@ ${buildSizing.prompt}`;
         let compactedBaseMessages: ModelMessage[] | undefined;
         // Trims old file bodies and large tool results from what is re-sent each step, in occasional
         // large steps so the model's prompt cache stays valid in between (see context_slimming.ts).
-        const contextSlimmer = new ContextSlimmer(slimOptionsFromEnv());
+        const contextSlimmer = new ContextSlimmer(slimOptions);
         // Step numbers restart on a retry; prior replay is already in the base.
         postMidTurnCompactionStartStep = null;
         const attemptToolInputIds = new Set<string>();

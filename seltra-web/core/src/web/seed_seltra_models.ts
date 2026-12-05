@@ -9,6 +9,7 @@ const modelDefinitions = [
   ["PLANNER", "Seltra Planner", "AI_MODEL_REASONING", 16_384, 24_000],
   ["FAST", "Seltra Fast", "AI_MODEL_FAST", 8_192, 64_000],
   ["VISION", "Seltra Vision", "AI_MODEL_VISION", 8_192, 64_000],
+  ["CHAT", "Seltra Chat", "AI_MODEL_CHAT", 1_024, 65_536],
 ] as const;
 
 function positiveInteger(name: string, fallback: number): number {
@@ -123,6 +124,7 @@ export function seedSeltraModels(firstRun: boolean): void {
         "seltra-planner",
         "seltra-fast",
         "seltra-vision",
+        "seltra-chat",
       ].includes(currentSelection.name))
       ? {
           selectedModel: {
@@ -139,4 +141,24 @@ export function seedSeltraModels(firstRun: boolean): void {
       },
     },
   });
+}
+
+/**
+ * Chat mode ("ask") is free to merchants, so it runs on the low-cost Seltra Chat route instead of the
+ * builder model. A turn with image attachments keeps the selected model, because the chat model has no
+ * vision. Models from other providers are left unchanged.
+ */
+/** Models served by the Seltra gateway (Workers AI / Groq), which take no PDF file parts. */
+export function isSeltraModel(model: { provider: string } | undefined | null): boolean {
+  return model?.provider === providerId;
+}
+
+export function modelForChatMode<T extends { provider: string; name: string }>(
+  model: T,
+  chatMode: string | undefined,
+  options: { hasImageAttachments?: boolean } = {},
+): T {
+  if (chatMode !== "ask" || options.hasImageAttachments || model.provider !== providerId) return model;
+  const chat = getSeltraModelDefinitions().find((definition) => definition.alias === "seltra-chat");
+  return chat ? { ...model, name: chat.apiName } : model;
 }

@@ -50,15 +50,49 @@ const schema = z.object({
     .regex(/^[a-z0-9-]{1,32}$/)
     .optional(),
   AI_PROVIDER: z.string().default("cloudflare"),
-  AI_MODEL_DEFAULT: z.string().default("@cf/moonshotai/kimi-k2.7-code"),
-  AI_MODEL_FALLBACKS: z
-    .string()
-    .default(
-      "alibaba/qwen3.5-397b-a17b,@cf/qwen/qwen2.5-coder-32b-instruct,@cf/deepseek-ai/deepseek-r1-distill-qwen-32b",
-    ),
+  // Defaults track models Cloudflare still serves: kimi-k2.7-code, glm-5.3-flash and
+  // deepseek-r1-distill-qwen-32b were retired on 2026-11-20 and now return 410.
+  AI_MODEL_DEFAULT: z.string().default("@cf/deepseek-ai/deepseek-v4.1-flash-1017"),
+  // A fallback is used only if its typical call costs at most MODEL_FALLBACK_MAX_PRICE_RATIO x the
+  // primary's (see model_catalog.ts). Values may be bare Workers AI ids or "groq:<model>".
+  AI_MODEL_FALLBACKS: z.string().default("groq:openai/gpt-oss-120b,@cf/zai-org/glm-5.3"),
   AI_MODEL_TOOL_FALLBACKS: z
     .string()
-    .default("alibaba/qwen3.5-397b-a17b"),
+    .default("groq:openai/gpt-oss-120b,@cf/zai-org/glm-5.3"),
+  MODEL_FALLBACK_MAX_PRICE_RATIO: z.coerce.number().positive().default(1),
+  // Free Chat mode route: a fast, low-cost model with strict output and per-user limits.
+  AI_MODEL_CHAT: z.string().default("groq:openai/gpt-oss-20b"),
+  AI_MODEL_CHAT_FALLBACKS: z
+    .string()
+    .default("@cf/zai-org/glm-4.7-flash,@cf/openai/gpt-oss-20b"),
+  // Load-balanced pools (model_balancer.ts): comma-separated `ref|rpm|rpd|tpm|tpd`, limits optional.
+  // Builder: Workers AI Paid-plan models get 20 RPM each, so builds are spread over several models.
+  AI_BUILDER_POOL: z
+    .string()
+    .default("@cf/deepseek-ai/deepseek-v4.1-flash-1017,@cf/thinkingmachines/inkling-2-small,@cf/zai-org/glm-4.7-flash"),
+  // Chat: Groq free-tier models first (each has its own daily allowance), then low-cost Workers AI.
+  AI_CHAT_POOL: z
+    .string()
+    .default("groq:openai/gpt-oss-20b,groq:openai/gpt-oss-120b,groq:qwen/qwen3.8-27b,@cf/zai-org/glm-4.7-flash,@cf/openai/gpt-oss-20b"),
+  GROQ_TIER: z.enum(["free", "paid"]).default("free"),
+  // Optional extra Chat providers (OpenAI-compatible). Off unless a key is set; see
+  // docs/AI/MODEL-ROUTING-AND-COST-CONTROLS.md for their data-use terms before enabling.
+  GEMINI_API_KEY: z.string().optional(),
+  GEMINI_BASE_URL: z.string().url().default("https://generativelanguage.googleapis.com/v1beta/openai"),
+  GEMINI_TIER: z.enum(["free", "paid"]).default("free"),
+  OPENROUTER_API_KEY: z.string().optional(),
+  OPENROUTER_BASE_URL: z.string().url().default("https://openrouter.ai/api/v1"),
+  SELTRA_CHAT_CONTEXT_WINDOW: z.coerce.number().int().positive().default(65_536),
+  SELTRA_CHAT_MAX_OUTPUT_TOKENS: z.coerce.number().int().positive().default(1_024),
+  CHAT_MAX_REQUESTS_PER_MINUTE: z.coerce.number().int().positive().default(20),
+  CHAT_MAX_REQUESTS_PER_DAY: z.coerce.number().int().positive().default(300),
+  GROQ_API_KEY: z.string().optional(),
+  GROQ_BASE_URL: z.string().url().default("https://api.groq.com/openai/v1"),
+  // Hard month-to-date spend ceilings per provider at list price (USD). 0 disables a ceiling.
+  WORKERS_AI_MONTHLY_BUDGET_USD: z.coerce.number().min(0).default(250),
+  GROQ_MONTHLY_BUDGET_USD: z.coerce.number().min(0).default(100),
+  PROVIDER_BUDGET_ALERT_RATIOS: z.string().default("0.5,0.8,0.95"),
+  SPEND_ALERT_WEBHOOK_URL: z.string().url().optional(),
   AI_MODEL_REASONING: z.string().optional(),
   AI_MODEL_FAST: z.string().optional(),
   AI_MODEL_VISION: z.string().optional(),

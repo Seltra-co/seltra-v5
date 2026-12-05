@@ -39,6 +39,20 @@ export class PrismaControlStore implements ControlStore {
     });
   }
 
+  async usageCostSince(since: Date) {
+    const rows = await this.prisma.usageEvent.groupBy({
+      by: ["model"],
+      where: { createdAt: { gte: since } },
+      _sum: { inputTokens: true, cachedInputTokens: true, outputTokens: true },
+    });
+    return rows.map((row) => ({
+      model: row.model,
+      inputTokens: row._sum.inputTokens ?? 0,
+      cachedInputTokens: row._sum.cachedInputTokens ?? 0,
+      outputTokens: row._sum.outputTokens ?? 0,
+    }));
+  }
+
   async listUsage(workspaceId: string): Promise<UsageEvent[]> {
     return (await this.prisma.usageEvent.findMany({ where: { workspaceId }, orderBy: { createdAt: "asc" } })).map((row) => ({
       workspaceId: row.workspaceId,

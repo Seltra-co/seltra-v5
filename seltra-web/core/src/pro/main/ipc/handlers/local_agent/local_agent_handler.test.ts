@@ -303,6 +303,7 @@ vi.mock("@/ipc/utils/model_effort", () => ({
 vi.mock("@/ipc/utils/token_utils", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/ipc/utils/token_utils")>()),
   getMaxTokens: vi.fn(async () => 4096),
+  getContextWindow: vi.fn(async () => 128_000),
   getTemperature: vi.fn(async () => 0.7),
 }));
 

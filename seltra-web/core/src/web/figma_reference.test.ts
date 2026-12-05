@@ -77,7 +77,7 @@ describe("Figma reference retrieval", () => {
       new Response(
         JSON.stringify({
           name: "Figma project",
-          document: { children: [{ name: "Page 1", children: [] }] },
+          nodes: { "1:2": { document: { id: "1:2", name: "Page 1", type: "CANVAS", children: [] } } },
         }),
         { status: 200, headers: { "content-type": "application/json" } },
       ),
@@ -88,7 +88,7 @@ describe("Figma reference retrieval", () => {
       fetcher,
     );
     expect(fetcher).toHaveBeenCalledWith(
-      "https://api.figma.com/v1/files/AbcD12345?depth=3",
+      "https://api.figma.com/v1/files/AbcD12345/nodes?ids=1%3A2&depth=8",
       expect.objectContaining({
         headers: { "X-Figma-Token": "private-token" },
       }),
@@ -156,5 +156,81 @@ describe("Figma reference retrieval", () => {
         fetcher,
       ),
     ).rejects.toThrow("Figma could not find a file this token can access.");
+  });
+});
+
+describe("Figma fidelity", () => {
+  const styled = {
+    name: "Kente Store",
+    styles: { "S:1": { name: "Brand/Green", styleType: "FILL" }, "S:2": { name: "Heading/H1", styleType: "TEXT" } },
+    document: {
+      children: [
+        {
+          id: "0:1",
+          name: "Home",
+          type: "CANVAS",
+          children: [
+            {
+              id: "10:1",
+              name: "Desktop",
+              type: "FRAME",
+              absoluteBoundingBox: { width: 1440, height: 900 },
+              layoutMode: "VERTICAL" as const,
+              itemSpacing: 24,
+              paddingTop: 64,
+              paddingRight: 80,
+              paddingBottom: 64,
+              paddingLeft: 80,
+              fills: [{ type: "SOLID", color: { r: 1, g: 1, b: 1 } }],
+              children: [
+                { name: "Title", type: "TEXT", characters: "Akwaaba", styles: { text: "S:2", fill: "S:1" }, style: { fontFamily: "Inter", fontWeight: 700, fontSize: 48, lineHeightPx: 56 }, fills: [{ type: "SOLID", color: { r: 0, g: 0.6, b: 0.3 } }] },
+                { name: "Button", type: "FRAME", cornerRadius: 12, layoutMode: "HORIZONTAL" as const, itemSpacing: 8, fills: [{ type: "SOLID", color: { r: 0, g: 0.6, b: 0.3 } }], effects: [{ type: "DROP_SHADOW", radius: 8, offset: { x: 0, y: 4 } }] },
+                { name: "Hidden", type: "TEXT", visible: false, characters: "secret draft" },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+  };
+
+  it("extracts named colors, typography, spacing, radius, effects and frame layout", () => {
+    const result = summarizeFigmaFile(styled, "https://www.figma.com/design/AbcD12345", "2026-12-05T00:00:00.000Z");
+    expect(result.tokens[0]).toEqual({ name: "Brand/Green", value: "#00994D", category: "color" });
+    expect(result.tokens).toContainEqual({ name: "Heading/H1", value: "Inter 700 48px/56px", category: "typography" });
+    expect(result.tokens).toContainEqual({ name: "space-24", value: "24px", category: "spacing" });
+    expect(result.tokens).toContainEqual({ name: "radius-12", value: "radius 12px", category: "spacing" });
+    expect(result.tokens.some((token) => token.category === "effect" && token.value.startsWith("drop shadow"))).toBe(true);
+    expect(result.pages[0]?.summary).toContain("Desktop (1440x900, vertical auto-layout, gap 24, padding 64/80/64/80)");
+    expect(result.pages[0]?.summary).not.toContain("secret draft");
+  });
+
+  it("keeps the selected node from share links", () => {
+    expect(parseFigmaFileUrl("https://www.figma.com/design/AbcD12345/x?node-id=12-34").nodeId).toBe("12:34");
+    expect(parseFigmaFileUrl("https://www.figma.com/design/AbcD12345/x?node-id=evil").nodeId).toBeUndefined();
+  });
+
+  it("adds rendered frame previews, and still imports when rendering fails", async () => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(JSON.stringify(styled), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ images: { "10:1": "https://figma-alpha-api.s3.us-west-2.amazonaws.com/images/abc" } }), { status: 200 }));
+    const result = await retrieveFigmaReference("https://www.figma.com/design/AbcD12345/file", "token", fetcher);
+    expect(fetcher.mock.calls[1]?.[0]).toBe("https://api.figma.com/v1/images/AbcD12345?ids=10%3A1&format=png&scale=1");
+    expect(result.assets).toEqual([{ name: "Preview: Desktop", mimeType: "image/png", sourceUrl: "https://figma-alpha-api.s3.us-west-2.amazonaws.com/images/abc" }]);
+
+    const failing = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(JSON.stringify(styled), { status: 200 }))
+      .mockResolvedValueOnce(new Response("", { status: 500 }));
+    await expect(retrieveFigmaReference("https://www.figma.com/design/AbcD12345/file", "token", failing)).resolves.toMatchObject({ assets: [] });
+  });
+
+  it("drops preview URLs outside Figma's image hosts", async () => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(JSON.stringify(styled), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ images: { "10:1": "https://evil.test/x.png" } }), { status: 200 }));
+    expect((await retrieveFigmaReference("https://www.figma.com/design/AbcD12345/file", "token", fetcher)).assets).toEqual([]);
   });
 });

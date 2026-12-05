@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import type { FilePart, ModelMessage } from "ai";
+import type { FilePart, ModelMessage, TextPart } from "ai";
 
 import {
   isLocalAgentBackedMode,
@@ -11,6 +11,7 @@ import { DyadError, DyadErrorKind } from "@/errors/dyad_error";
 import { MAX_AI_MESSAGES_SIZE } from "@/ipc/utils/ai_messages_utils";
 import { isSandboxSupportedPlatform } from "@/ipc/utils/sandbox/runner";
 import { isSandboxScriptExecutionEnabled } from "@/pro/main/ipc/handlers/local_agent/tools/execute_sandbox_script";
+import { extractPdfText, pdfTextForModel } from "@/ipc/utils/pdf_text_extract";
 import {
   toAttachmentLogicalPath,
   type StoredAttachmentInfo,
@@ -99,11 +100,18 @@ export async function buildInlinePdfFileParts(
     StoredChatAttachment,
     "filePath" | "attachmentType" | "originalName"
   >[],
-): Promise<FilePart[]> {
-  const parts: FilePart[] = [];
+  { asText = false }: { asText?: boolean } = {},
+): Promise<(FilePart | TextPart)[]> {
+  const parts: (FilePart | TextPart)[] = [];
   for (const attachment of attachments) {
     if (!isInlinePdfAttachment(attachment)) continue;
     const data = await readFile(attachment.filePath);
+    if (asText) {
+      // For providers that reject PDF file parts (Workers AI behind the Seltra gateway):
+      // bounded, labelled text extracted on our side.
+      parts.push({ type: "text", text: pdfTextForModel(attachment.originalName, extractPdfText(data)) });
+      continue;
+    }
     parts.push({
       type: "file",
       data: data.toString("base64"),
@@ -112,6 +120,19 @@ export async function buildInlinePdfFileParts(
     });
   }
   return parts;
+}
+
+/**
+ * Most files one prompt may carry (Seltra v5 brief: 3). The dashboard enforces
+ * it too; this is the server-side check. SELTRA_MAX_PROMPT_ATTACHMENTS=0 lifts it.
+ */
+export function maxPromptAttachments(env: NodeJS.ProcessEnv = process.env): number {
+  const value = Number(env.SELTRA_MAX_PROMPT_ATTACHMENTS ?? 3);
+  return Number.isFinite(value) && value >= 0 ? Math.floor(value) : 3;
+}
+
+export function tooManyAttachmentsMessage(limit: number) {
+  return `You can attach up to ${limit} files to one message. Remove some and try again.`;
 }
 
 export const PDF_INPUT_UNSUPPORTED_MESSAGE =
