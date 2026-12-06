@@ -64,3 +64,36 @@ export async function connectFigma(
     const timeout = window.setTimeout(() => finish('cancelled'), options.timeoutMs ?? 180_000)
   })
 }
+
+/** An imported Figma design waiting in the composer: shown as a card, sent as hidden design context. */
+export type FigmaImportItem = { fileName: string; sourceUrl: string; previewUrl?: string; context: string; file?: File }
+
+/** What the builder is asked to do when the merchant sends a Figma design without typing anything. */
+export const FIGMA_DEFAULT_REQUEST = 'Rebuild this Figma design as a working site, as close to the design as possible: the same sections in the same order, the same layout, colours, fonts, spacing and wording.'
+
+export const FIGMA_CONTEXT_MARKER = 'Figma design reference imported by Seltra.'
+
+/** The words the merchant typed, without the design data Seltra attached for the builder. */
+export function stripFigmaContext(content: string): string {
+  const at = content.indexOf(FIGMA_CONTEXT_MARKER)
+  return at < 0 ? content : content.slice(0, at).trimEnd()
+}
+
+/** Puts the hidden design data after the merchant's words (or a default request when they typed none). */
+export function withFigmaContext(text: string, item: FigmaImportItem | null): string {
+  if (!item) return text
+  return `${text.trim() || FIGMA_DEFAULT_REQUEST}\n\n${item.context}`
+}
+
+/** The render Core downloaded, as a file the builder receives like any attached image. */
+export function previewFile(image: { name?: string; mimeType?: string; base64?: string } | undefined): File | undefined {
+  if (!image?.base64 || !image.mimeType || !/^image\/(png|jpeg)$/.test(image.mimeType)) return undefined
+  try {
+    const binary = atob(image.base64)
+    const bytes = new Uint8Array(binary.length)
+    for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index)
+    return new File([bytes], image.name || 'figma-design.png', { type: image.mimeType })
+  } catch {
+    return undefined
+  }
+}

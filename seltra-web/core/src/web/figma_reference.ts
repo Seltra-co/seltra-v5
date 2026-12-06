@@ -379,3 +379,37 @@ export async function retrieveFigmaReference(
   const previews = await framePreviews(fileKey, topFrames(data.document), accessToken, fetcher);
   return summarizeFigmaFile(data, sourceUrl, undefined, { selectedNodeId: nodeId, previews });
 }
+
+const MAX_PREVIEW_IMAGE_BYTES = 4 * 1024 * 1024;
+
+/**
+ * Downloads the first rendered frame so the builder can see the design itself, not only its tokens. Only Figma's
+ * own render hosts are fetched; anything unexpected, too large or not an image is skipped (import still works).
+ */
+export async function downloadFigmaPreview(
+  reference: FigmaReference,
+  fetcher: typeof fetch = fetch,
+): Promise<{ name: string; mimeType: string; base64: string } | undefined> {
+  const preview = reference.assets.find((asset) => asset.name.startsWith("Preview") && asset.sourceUrl);
+  if (!preview?.sourceUrl) return undefined;
+  let url: URL;
+  try {
+    url = new URL(preview.sourceUrl);
+  } catch {
+    return undefined;
+  }
+  const trustedHost = url.hostname.endsWith(".amazonaws.com") || url.hostname.endsWith(".figma.com");
+  if (url.protocol !== "https:" || !trustedHost) return undefined;
+  try {
+    const response = await fetcher(url.toString(), { signal: AbortSignal.timeout(20_000) });
+    const mimeType = (response.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+    if (!response.ok || !["image/png", "image/jpeg"].includes(mimeType)) return undefined;
+    if (Number(response.headers.get("content-length") ?? 0) > MAX_PREVIEW_IMAGE_BYTES) return undefined;
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (bytes.byteLength === 0 || bytes.byteLength > MAX_PREVIEW_IMAGE_BYTES) return undefined;
+    const safeName = (reference.fileName || "figma-design").replace(/[^\w.-]+/g, "-").slice(0, 60) || "figma-design";
+    return { name: `${safeName}.${mimeType === "image/png" ? "png" : "jpg"}`, mimeType, base64: bytes.toString("base64") };
+  } catch {
+    return undefined;
+  }
+}

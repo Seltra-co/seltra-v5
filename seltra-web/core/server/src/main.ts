@@ -40,6 +40,8 @@ import {
   callCostUsd,
   estimatePromptTokens,
   messagesForProvider,
+  acceptsImages,
+  hasImageInput,
   modelInfo,
   parseModelRef,
   type ProviderId,
@@ -47,6 +49,7 @@ import {
 import { ModelBalancer, parsePool, type PoolMember } from "./model_balancer.js";
 import {
   FIGMA_RECONNECT_MESSAGE,
+  downloadFigmaPreview,
   type FigmaCredential,
   parseFigmaFileUrl,
   retrieveFigmaReference,
@@ -1836,8 +1839,12 @@ async function main(): Promise<void> {
       const provider = parseModelRef(model).provider;
       return providerConfigured(provider) && spendGuard.allows(provider);
     };
-    let candidateModels = [mapping.model, ...compatibleFallbacks]
+    // A request with an image (an attached screenshot or an imported Figma render) only goes to models that read
+    // images; the vision model is the last resort so it is never refused outright.
+    const imageInput = hasImageInput((body as { messages?: unknown }).messages);
+    let candidateModels = [mapping.model, ...compatibleFallbacks, ...(imageInput && config.AI_MODEL_VISION ? [config.AI_MODEL_VISION] : [])]
       .filter((model, index, models) => models.indexOf(model) === index)
+      .filter((model) => !imageInput || acceptsImages(model))
       .filter(routable);
     if (balanced) {
       // Every candidate (pool members and fallbacks) gets its own limits, so a model whose per-minute
@@ -2767,7 +2774,8 @@ async function main(): Promise<void> {
         try {
           parseFigmaFileUrl(body.url);
           const reference = await retrieveFigmaReference(body.url, credential);
-          sendJson(response, 200, { reference });
+          const previewImage = await downloadFigmaPreview(reference);
+          sendJson(response, 200, { reference, ...(previewImage ? { previewImage } : {}) });
         } catch (error) {
           const message =
             error instanceof Error ? error.message : "Figma import failed.";

@@ -183,3 +183,19 @@ describe("messagesForProvider", () => {
     expect(messagesForProvider("cloudflare", messages)).toBe(messages);
   });
 });
+
+describe("image input routing", () => {
+  it("detects image parts anywhere in the conversation", async () => {
+    const { hasImageInput } = await import("./model_catalog.js");
+    expect(hasImageInput([{ role: "user", content: "hi" }])).toBe(false);
+    expect(hasImageInput([{ role: "user", content: [{ type: "text", text: "x" }, { type: "image_url", image_url: { url: "data:" } }] }])).toBe(true);
+  });
+
+  it("only lets models that read images take an image request", async () => {
+    const { acceptsImages } = await import("./model_catalog.js");
+    expect(acceptsImages("@cf/deepseek-ai/deepseek-v4.1-flash-1017", "")).toBe(true);
+    expect(acceptsImages("@cf/zai-org/glm-4.7-flash", "")).toBe(false);
+    expect(acceptsImages("@cf/thinkingmachines/inkling-2-small", "")).toBe(false);
+    expect(acceptsImages("@cf/zai-org/glm-4.7-flash", "@cf/zai-org/glm-4.7-flash")).toBe(true);
+  });
+});

@@ -182,6 +182,29 @@ export function estimatePromptTokens(messages: unknown, tools?: unknown): number
   return Math.ceil(chars / 3.5) + fixed;
 }
 
+/**
+ * Models checked on 2026-12-06 to read image input on Workers AI (asked the colour of a test image). GLM 4.7
+ * Flash refuses images (400 "not a multimodal model") and Inkling 2 Small answers without seeing them, so a
+ * request that carries an image is never sent to either. Extend with MODEL_IMAGE_INPUT_EXTRA (comma list).
+ */
+const IMAGE_INPUT_MODELS = new Set([
+  "@cf/deepseek-ai/deepseek-v4.1-flash-1017",
+  "@cf/meta/llama-4-scout-17b-16e-instruct",
+]);
+
+export function acceptsImages(model: string, extra = process.env.MODEL_IMAGE_INPUT_EXTRA ?? ""): boolean {
+  return IMAGE_INPUT_MODELS.has(model) || extra.split(",").map((item) => item.trim()).includes(model);
+}
+
+/** True when any message carries an image part. */
+export function hasImageInput(messages: unknown): boolean {
+  if (Array.isArray(messages)) return messages.some(hasImageInput);
+  if (!messages || typeof messages !== "object") return false;
+  const record = messages as Record<string, unknown>;
+  if (record.type === "image_url" || record.type === "image" || record.type === "input_image") return true;
+  return Array.isArray(record.content) ? record.content.some(hasImageInput) : false;
+}
+
 export type SpendRecord = { provider: ProviderId; usd: number };
 
 /**

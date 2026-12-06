@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   parseFigmaFileUrl,
   FIGMA_RECONNECT_MESSAGE,
+  downloadFigmaPreview,
   retrieveFigmaReference,
   summarizeFigmaFile,
 } from "./figma_reference";
@@ -244,5 +245,31 @@ describe("Figma fidelity", () => {
       expect.stringContaining("https://api.figma.com/v1/files/AbcD12345"),
       expect.objectContaining({ headers: { Authorization: "Bearer figu_merchant" } }),
     );
+  });
+});
+
+describe("downloadFigmaPreview", () => {
+  const reference = {
+    fileName: "Landing page",
+    sourceUrl: "https://www.figma.com/design/AbcD12345",
+    retrievedAt: "2026-12-06T00:00:00.000Z",
+    pages: [],
+    tokens: [],
+    components: [],
+    assets: [{ name: "Preview: home", mimeType: "image/png", sourceUrl: "https://figma-alpha-api.s3.us-west-2.amazonaws.com/images/x" }],
+    limitations: [],
+  } as unknown as Parameters<typeof downloadFigmaPreview>[0];
+
+  it("downloads the first frame render from Figma's image host as base64", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(new Uint8Array([137, 80, 78, 71]), { status: 200, headers: { "content-type": "image/png" } }));
+    const image = await downloadFigmaPreview(reference, fetcher);
+    expect(image).toEqual({ name: "Landing-page.png", mimeType: "image/png", base64: "iVBORw==" });
+  });
+
+  it("skips untrusted hosts and non-images", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response("<html>", { status: 200, headers: { "content-type": "text/html" } }));
+    expect(await downloadFigmaPreview({ ...reference, assets: [{ name: "Preview: x", sourceUrl: "https://evil.example/x.png" }] } as typeof reference, fetcher)).toBeUndefined();
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(await downloadFigmaPreview(reference, fetcher)).toBeUndefined();
   });
 });
