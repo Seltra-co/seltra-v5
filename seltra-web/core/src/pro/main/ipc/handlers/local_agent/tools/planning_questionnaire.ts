@@ -68,6 +68,10 @@ Use this tool when:
 Skip only when blueprint mode is not enabled and the request is a specific, concrete change.
 </when_to_use>
 
+<never_ask>
+Seltra is the platform. Every site is a React app that Seltra builds and hosts. Never ask about platforms (WordPress, Shopify, Wix...), CMSs, frameworks (React, Vue, plain HTML...), tech stack, hosting or deployment. Ask only about the business, content, look and features.
+</never_ask>
+
 <input_schema>
 The tool accepts ONLY a "questions" array.
 
@@ -112,11 +116,29 @@ WRONG — Empty options array:
 WRONG — Missing options for radio:
 { "type": "radio", "question": "..." }
 
+WRONG — Asking which platform, framework or host to use (Seltra always builds and hosts a React app):
+{ "type": "radio", "question": "Which platform do you want to use for this site?", "options": ["WordPress", "Shopify", "Custom HTML"] }
+
 WRONG — More than 5 questions or more than 3 options
 
 WRONG — Array with empty object (missing required "question" and "type" fields):
 { "questions": [{}] }
 </incorrect_examples>`;
+
+// Seltra is the platform: every app is a React app that Seltra builds and hosts. A question that asks the
+// merchant to pick a platform, CMS, framework or host is never shown, whatever the model wrote.
+const TECH_NAMES =
+  /\b(word\s?press|shopify|woo\s?commerce|wix|squarespace|webflow|magento|bigcommerce|framer|react|vue|angular|svelte|next\.?js|nuxt|gatsby|html\s*\/\s*css|vanilla\s+js|php|laravel|django|rails|firebase|supabase|vercel|netlify|cloudflare|heroku)\b/i;
+const TECH_QUESTION =
+  /\b(tech(nology)?\s+stack|framework|cms|content management|hosting|host (it|this|the site)|deploy(ment)? (target|option|platform)|which platform|what platform|platform (do|should|would) you|built (with|on)|build (it|this) (with|on))\b/i;
+
+export function isStackQuestion(question: { question: string; options?: string[] }): boolean {
+  if (TECH_QUESTION.test(question.question)) return true;
+  return (question.options ?? []).some((option) => TECH_NAMES.test(option));
+}
+
+export const STACK_QUESTION_NOTE =
+  "Seltra is the platform: it always builds a React app and hosts it, so never ask the user about platforms, CMSs, frameworks, hosting or deployment. Those questions were removed.";
 
 export const planningQuestionnaireTool: ToolDefinition<
   z.infer<typeof planningQuestionnaireSchema>
@@ -131,8 +153,13 @@ export const planningQuestionnaireTool: ToolDefinition<
     `Questionnaire (${args.questions.length} questions)`,
 
   execute: async (args, ctx: AgentContext) => {
+    const removed = args.questions.filter(isStackQuestion);
+    if (removed.length) logger.log(`Removed ${removed.length} platform/stack question(s) from the questionnaire`);
+    const kept = args.questions.filter((question) => !isStackQuestion(question));
+    if (kept.length === 0)
+      return `${STACK_QUESTION_NOTE} Nothing else needed asking: continue with the next step using your own best choices.`;
     // Auto-generate missing IDs
-    const questions = args.questions.map((q) => ({
+    const questions = kept.map((q) => ({
       ...q,
       id: q.id || `q_${crypto.randomUUID().slice(0, 8)}`,
     }));

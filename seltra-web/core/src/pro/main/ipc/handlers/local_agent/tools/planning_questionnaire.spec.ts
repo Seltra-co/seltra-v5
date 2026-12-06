@@ -99,3 +99,14 @@ describe("planningQuestionnaireTool", () => {
     expect(ctx.appBlueprintQuestionnaireCompleted).not.toBe(true);
   });
 });
+
+describe("platform and stack questions", () => {
+  it("drops questions that ask the merchant to pick a platform, framework or host", async () => {
+    const { isStackQuestion } = await import("./planning_questionnaire");
+    expect(isStackQuestion({ question: "Which platform do you want to use for this site?", options: ["WordPress", "Shopify", "Custom HTML/CSS/JS"] })).toBe(true);
+    expect(isStackQuestion({ question: "How should it be built?", options: ["React/Vue SPA", "Static"] })).toBe(true);
+    expect(isStackQuestion({ question: "Where should we host it?" })).toBe(true);
+    expect(isStackQuestion({ question: "What visual style do you prefer?", options: ["Minimal", "Playful", "Dark"] })).toBe(false);
+    expect(isStackQuestion({ question: "Which social platforms should the footer link to?", options: ["Instagram", "TikTok", "WhatsApp"] })).toBe(false);
+  });
+});

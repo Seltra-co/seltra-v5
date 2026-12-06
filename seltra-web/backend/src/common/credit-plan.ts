@@ -73,6 +73,12 @@ export function utcMonthStart(from = new Date()) {
   return new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), 1))
 }
 
+/** Start of the current credit period: midnight UTC today, or the 1st of the month for monthly plans. */
+export function currentUtcCreditPeriodStart(from = new Date(), period: CreditPeriod = 'day') {
+  if (period === 'month') return utcMonthStart(from)
+  return new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), from.getUTCDate()))
+}
+
 export function nextUtcCreditReset(from = new Date(), period: CreditPeriod = 'day') {
   if (period === 'month') return new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth() + 1, 1))
   return new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), from.getUTCDate() + 1))
@@ -85,9 +91,15 @@ export function isCreditWindowExpired(startedAt: Date, now = new Date(), period:
 }
 
 /** The credit numbers the merchant UI shows, all in merchant credits. */
-export function creditSummary(account: { balance: number; windowAllowance: number; plan: string }, monthGrantedUnits?: number) {
+/**
+ * `periodUsedUnits` is what the ledger says was spent this period. Without it, "used" is inferred from the balance,
+ * which reads 0 whenever a top-up has lifted the balance above the period's allowance.
+ */
+export function creditSummary(account: { balance: number; windowAllowance: number; plan: string }, monthGrantedUnits?: number, periodUsedUnits?: number) {
   const policy = creditPolicyForPlan(account.plan)
-  const usedUnits = Math.max(0, account.windowAllowance - Math.min(account.balance, account.windowAllowance))
+  const usedUnits = periodUsedUnits !== undefined
+    ? Math.max(0, periodUsedUnits)
+    : Math.max(0, account.windowAllowance - Math.min(account.balance, account.windowAllowance))
   return {
     used: toUserCredits(usedUnits),
     limit: toUserCredits(account.windowAllowance),

@@ -25,6 +25,7 @@ import { cn, formatAmount } from '@/lib/utils'
 import { setDashboardLanguage, translateDashboardText, useDashboardLanguage } from '@/lib/dashboard-locale'
 import { ThinkingOrb } from 'thinking-orbs'
 import { Button } from '@/components/ui/button'
+import { CreditsLimitCard } from '@/components/dashboard/CreditsLimitCard'
 import { CommunityCard, CommunityModal } from '@/components/dashboard/CommunityCard'
 import { Skel, SkelGroup } from '@/components/ui/skeleton'
 import { LogoutConfirm } from '@/components/dashboard/LogoutConfirm'
@@ -2706,6 +2707,8 @@ export default function DashboardPage() {
   const pendingAttachmentRef = useRef<PendingAttachment | null>(null)
   const [credits, setCredits] = useState<{ used: number; limit: number; balance?: number; resetsAt: string; period?: 'day' | 'month'; monthlyCap?: number; monthlyRemaining?: number; estimates?: { firstBuild: number; edit: number } } | null>(null)
   const [billingPlansOpen, setBillingPlansOpen] = useState(false)
+  // Set while a send is being checked, so a double press cannot slip a second prompt through.
+  const sendGateRef = useRef(false)
   const [buildConversationId, setBuildConversationId] = useState<string | undefined>()
 
   // ── Business Planner Agent state — an inline chat thread that asks one
@@ -5417,10 +5420,55 @@ export default function DashboardPage() {
     }
   }
 
+/**
+ * Refuses a send that we already know cannot run (project limit reached, credits used up) before the message
+ * joins the chat or anything is created: the prompt stays in the composer and the right dialog opens at once.
+ * Blocks only on a fresh answer from the Backend, never on a cached figure alone.
+ */
+const blockedBeforeSend = async (): Promise<boolean> => {
+  if (!activeStore) {
+    const premium = user?.plan === 'premium'
+    if (stores.length >= (premium ? 3 : 1)) {
+      const limitCheck = await apiFetch<{ allowed: boolean; currentStoreCount?: number; maxStores?: number; plan?: 'free' | 'premium' }>('/api/v5/seltra/store/check-limit')
+      if (limitCheck.data && !limitCheck.data.allowed) {
+        setProjectLimitInfo(limitCheck.data)
+        setProjectLimitOpen(true)
+        return true
+      }
+    }
+  }
+  // Chat is free, so it is never held back by credits.
+  if (builderMode === 'chat' || !credits) return false
+  const firstBuild = builderMode === 'build' && !coreAppRef.current && !activeStore?.dashboardApp
+  const balanceOf = (value: NonNullable<typeof credits>) => value.balance ?? Math.max(0, value.limit - value.used)
+  const neededOf = (value: NonNullable<typeof credits>) => value.estimates ? (firstBuild ? value.estimates.firstBuild : value.estimates.edit) : 0
+  const short = (value: NonNullable<typeof credits>) => balanceOf(value) <= 0 || balanceOf(value) < neededOf(value)
+  if (!short(credits)) return false
+  const fresh = await apiFetch<NonNullable<typeof credits>>('/api/v5/builder/credits', { cache: 'no-store' })
+  if (!fresh.data) return false
+  setCredits(fresh.data)
+  writeCache(cacheKey('credits', user?.id), fresh.data)
+  if (!short(fresh.data)) return false
+  const resets = fresh.data.period === 'month' ? 'on the 1st of next month (UTC)' : 'at midnight UTC'
+  const balance = balanceOf(fresh.data)
+  toast.error(balance <= 0
+    ? `You have used ${fresh.data.period === 'month' ? 'this month’s' : 'today’s'} credits. They reset ${resets}${user?.plan === 'premium' ? '' : ', or upgrade to keep building now'}. Chat is still free.`
+    : `${firstBuild ? 'A complete first build' : 'This change'} needs about ${neededOf(fresh.data)} credits and you have ${balance}. Credits reset ${resets}.`)
+  setBillingPlansOpen(true)
+  return true
+}
+
 const send = async () => {
   const text = input.trim()
   const figma = figmaImport
   if ((!text && !pendingAttachment && coreFiles.length === 0 && !figma) || sending) return
+  if (sendGateRef.current) return
+  sendGateRef.current = true
+  try {
+    if (await blockedBeforeSend()) return
+  } finally {
+    sendGateRef.current = false
+  }
   // An obvious bad file is refused here, before any "On it" reply or run starts. The typed message stays.
   const quickRefusal = coreFiles.length ? await quickAttachmentRefusal(coreFiles) : undefined
   if (quickRefusal) {
@@ -7246,22 +7294,9 @@ function SidebarDesktop({
         )}
       </div>
 
-      {open && (
-        <div
-          className={cn(
-            'mx-2.5 overflow-hidden transition-[max-height,opacity,transform,margin] duration-500 ease-out motion-reduce:transition-none',
-            creditsLow ? 'mb-2.5 max-h-28 translate-y-0 opacity-100' : 'mb-0 max-h-0 translate-y-3 opacity-0 pointer-events-none',
-          )}
-          aria-hidden={!creditsLow}
-        >
-          <div className="rounded-xl border border-emerald-400/25 bg-[#07150e]/95 p-3 shadow-[0_0_16px_rgba(16,185,129,0.12)] transition-all duration-300 hover:border-emerald-300/55 hover:shadow-[0_0_28px_rgba(16,185,129,0.3)]">
-            <div className="flex items-center justify-between gap-2 text-[11px]">
-              <span className="text-white/60">{tx('Seltra credits')}</span>
-              <span className="font-medium text-white/90">{credits ? `${creditBalance.toLocaleString()} ${tx('left')}` : tx('Loading…')}</span>
-            </div>
-            <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/10"><div className="h-full bg-gradient-to-r from-emerald-500 to-teal-300 transition-[width] duration-500" style={{ width: `${credits ? Math.max(0, Math.min(100, (creditBalance / Math.max(credits.limit, 1)) * 100)) : 0}%` }} /></div>
-            <div className="mt-1.5 flex items-center justify-between gap-2"><span className="text-[10px] text-emerald-100/65">{tx(credits?.period === 'month' ? (creditBalance === 0 ? 'Monthly credits used; resets on the 1st (UTC)' : 'Credits reset on the 1st of each month (UTC)') : credits && creditBalance === 0 ? 'Daily credits used; resets at midnight UTC' : 'Credits reset at midnight UTC')}</span><button type="button" tabIndex={creditsLow ? 0 : -1} onClick={onUpgrade} className="shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-semibold text-emerald-200 transition-colors hover:bg-emerald-300/10 hover:text-white">{tx(user?.plan === 'premium' ? 'Manage Pro' : 'Upgrade to Pro')}</button></div>
-          </div>
+      {open && credits && creditsLow && (
+        <div className="credits-card-in flex-shrink-0 px-2.5 pb-2">
+          <CreditsLimitCard credits={credits} isPro={isPro} onUpgrade={onUpgrade} tx={tx} />
         </div>
       )}
       {open && (
@@ -11109,7 +11144,7 @@ function ProfileCenterTab({ mode, activeStore: activeStoreProp, user, stores, cr
   activeStore: StoreData | null
   user: { id?: string; email: string; name: string; joinedAt?: string; plan?: 'free' | 'premium'; preferences?: Record<string, unknown> } | null
   stores: StoreData[]
-  credits: { used: number; limit: number; resetsAt: string; period?: 'day' | 'month'; monthlyCap?: number; monthlyRemaining?: number } | null
+  credits: { used: number; limit: number; balance?: number; resetsAt: string; period?: 'day' | 'month'; monthlyCap?: number; monthlyRemaining?: number } | null
   merchantProfile?: { businessType?: string; businessName?: string; storeName?: string; whatYouSell?: string; basedIn?: string } | null
   coreSettingsApi: CoreSettingsApi
   onStoreUpdated: (s: StoreData) => void
@@ -11931,7 +11966,8 @@ function ProfileCenterTab({ mode, activeStore: activeStoreProp, user, stores, cr
               <div className="mt-4 grid grid-cols-2 gap-2.5 lg:grid-cols-3">
                 {([
                   ['Used', credits ? credits.used.toLocaleString() : '—'],
-                  ['Limit', credits ? credits.limit.toLocaleString() : '—'],
+                  // What can still be spent (a top-up can lift it above the daily or monthly limit shown above).
+                  ['Left', credits ? (credits.balance ?? Math.max(0, credits.limit - credits.used)).toLocaleString() : '—'],
                   ['Resets', credits ? new Date(credits.resetsAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '—'],
                 ] as const).map(([label, value]) => (
                   <div key={label} className={cn('settings-billing-card rounded-lg border border-white/10 bg-[#202120] px-3.5 py-3', label === 'Resets' && 'col-span-2 lg:col-span-1')}>

@@ -102,4 +102,10 @@ describe('credit policy', () => {
     const summary = creditSummary({ balance: 650, windowAllowance: 1000, plan: 'free' }, 3000)
     expect(summary).toMatchObject({ used: 1.8, limit: 5, balance: 3.3, period: 'day', monthlyCap: 30, monthlyRemaining: 15, estimates: { firstBuild: 4, edit: 0.5 } })
   })
+
+  it('reports what was really spent when a top-up lifted the balance above the daily allowance', () => {
+    // 5-credit day, 0.8 spent, then a 5-credit top-up: the balance (9.2) is above the allowance, but "used" is 0.8.
+    expect(creditSummary({ balance: 1840, windowAllowance: 1000, plan: 'free' }, 3000, 160)).toMatchObject({ used: 0.8, limit: 5, balance: 9.2 })
+    expect(creditSummary({ balance: 1840, windowAllowance: 1000, plan: 'free' }, 3000)).toMatchObject({ used: 0 })
+  })
 })

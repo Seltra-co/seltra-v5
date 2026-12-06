@@ -2,7 +2,7 @@
 import { HttpException, Injectable } from '@nestjs/common'
 import { randomUUID } from 'node:crypto'
 import { prisma } from '../db'
-import { creditPolicyForPlan, isCreditWindowExpired, runStartMinimumUnits, toUserCredits, utcMonthStart } from '../common/credit-plan'
+import { type CreditPeriod, creditPolicyForPlan, currentUtcCreditPeriodStart, isCreditWindowExpired, runStartMinimumUnits, toUserCredits, utcMonthStart } from '../common/credit-plan'
 import { billableInputTokens, cachedInputCreditRate, creditCost, roleTokenWeight, type ModelRole } from '../ai/model-router'
 import { mirrorWorkspaceCredit } from './workspace_credit_mirror'
 
@@ -130,7 +130,17 @@ export class CreditsService {
     const account = await this.getAccountSnapshot(userId, plan)
     const policy = creditPolicyForPlan(account.plan)
     const monthGranted = policy.monthlyCapUnits !== undefined ? await this.monthGrantedUnits(userId) : undefined
-    return { account, monthGranted }
+    const periodUsed = await this.periodUsedUnits(userId, policy.period)
+    return { account, monthGranted, periodUsed }
+  }
+
+  /** Units actually spent since the current period began (settled usage only; holds in flight are not counted). */
+  async periodUsedUnits(userId: string, period: CreditPeriod, now = new Date()) {
+    const spent = await prisma.userCreditLedger.aggregate({
+      where: { userId, kind: 'usage', createdAt: { gte: currentUtcCreditPeriodStart(now, period) } },
+      _sum: { delta: true },
+    })
+    return Math.max(0, -(spent._sum.delta ?? 0))
   }
 
   async commitUsage(input: { userId: string; runId?: string; projectId?: string; role: ModelRole; tokensIn: number; tokensOut: number; reason?: string }) {

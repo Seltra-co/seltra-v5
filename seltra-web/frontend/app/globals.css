@@ -2552,6 +2552,39 @@ html.light .tile-shimmer {
 .community-card:hover .community-avatar { transform: translateX(-3px) scale(1.06); }
 .community-card:hover .community-avatar:last-child { transform: translateX(0) scale(1.1); }
 
+/* Sidebar credits card: the community card's glass, green while low, a breathing amber glow once used up. */
+.credits-card {
+  background-color: rgba(255, 255, 255, 0.035);
+  background-image: radial-gradient(140px 70px at 100% 0%, rgba(34, 197, 94, 0.16), rgba(0, 0, 0, 0) 70%);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.09), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.35s ease, background-color 0.35s ease;
+}
+.credits-card:hover {
+  transform: translateY(-2px);
+  background-color: rgba(255, 255, 255, 0.055);
+  box-shadow: inset 0 0 0 1px rgba(74, 222, 128, 0.35), 0 14px 28px -14px rgba(0, 0, 0, 0.7), 0 0 24px -6px rgba(34, 197, 94, 0.3);
+}
+.credits-card.is-empty {
+  background-color: rgba(251, 191, 36, 0.06);
+  background-image: radial-gradient(160px 80px at 100% 0%, rgba(251, 146, 60, 0.3), rgba(0, 0, 0, 0) 72%), radial-gradient(120px 60px at 0% 100%, rgba(251, 191, 36, 0.14), rgba(0, 0, 0, 0) 70%);
+  animation: credits-glow 2.6s ease-in-out infinite;
+}
+.credits-card.is-empty:hover { box-shadow: inset 0 0 0 1px rgba(252, 211, 77, 0.6), 0 14px 28px -14px rgba(0, 0, 0, 0.7), 0 0 30px -4px rgba(251, 146, 60, 0.45); }
+.credits-card:active { transform: translateY(0) scale(0.985); }
+.credits-card:focus-visible { outline: 2px solid rgba(251, 191, 36, 0.8); outline-offset: 2px; }
+@keyframes credits-glow {
+  0%, 100% { box-shadow: inset 0 0 0 1px rgba(252, 211, 77, 0.32), 0 0 14px -6px rgba(251, 146, 60, 0.25); }
+  50% { box-shadow: inset 0 0 0 1px rgba(252, 211, 77, 0.62), 0 0 26px -4px rgba(251, 146, 60, 0.5); }
+}
+.credits-bar-full { background-size: 200% 100%; animation: credits-bar-sheen 2.4s linear infinite; }
+@keyframes credits-bar-sheen { from { background-position: 0% 0; } to { background-position: -200% 0; } }
+@keyframes credits-card-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+.credits-card-in { animation: credits-card-in 0.45s cubic-bezier(0.16, 1, 0.3, 1) both; }
+@media (prefers-reduced-motion: reduce) {
+  .credits-card, .credits-card:hover, .credits-card.is-empty { transition: none; transform: none; animation: none; }
+  .credits-bar-full, .credits-card-in { animation: none; }
+}
+
 /* Community modal */
 @keyframes community-backdrop-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes community-panel-in {
