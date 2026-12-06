@@ -2,13 +2,11 @@
 // node chat-flow harness to the HYBRID harness (real <ChatPanel> over the real
 // IPC stack).
 //
-// Ask mode for Pro users routes through the local agent in read-only mode.
-// Part 1: the ask-read-file fixture runs a read-only sandbox script
-// (execute_sandbox_script) that reads src/App.tsx; the completed <dyad-script>
-// card renders in the DOM (data-testid="dyad-script-card") and the XML lands
-// in the assistant message. Part 2: a fresh chat sends [dump] and the request
-// payload must contain ONLY the read-only toolset and preserve the engine auth
-// header through the hybrid harness's Node fetch seam.
+// Ask mode (Seltra Chat) routes through the local agent in read-only mode.
+// Part 1: the ask-read-file fixture reads src/App.tsx with read_file and the
+// <dyad-read> tag lands in the assistant message. Part 2: a fresh chat sends
+// [dump] and the request payload must contain ONLY Chat's three read tools and
+// preserve the engine auth header through the hybrid harness's Node fetch seam.
 //
 // Dyad Pro engine/gateway calls are routed to the harness fake server via
 // `engine: true`.
@@ -52,7 +50,7 @@ describe("local-agent ask mode (integration)", () => {
     await harness?.dispose();
   });
 
-  it("runs read-only tools (sandbox read of App.tsx)", async () => {
+  it("runs read-only tools (read_file of App.tsx)", async () => {
     harness.mount();
     await waitFor(
       () => {
@@ -72,18 +70,7 @@ describe("local-agent ask mode (integration)", () => {
     const { send } = await harness.typeInChat("tc=local-agent/ask-read-file");
     send();
 
-    // The execute_sandbox_script tool call renders its dyad-script card in the
-    // DOM — the same surface the e2e asserted.
-    await waitFor(
-      () => expect(screen.getByTestId("dyad-script-card")).toBeTruthy(),
-      { timeout: 20_000 },
-    );
-    // The card header shows the script description, and the agent's final
-    // narration renders as message text.
-    await waitFor(
-      () => expect(screen.getByText("Check App.tsx length")).toBeTruthy(),
-      { timeout: 20_000 },
-    );
+    // The agent's final narration renders as message text.
     await waitFor(
       () =>
         expect(
@@ -110,27 +97,16 @@ describe("local-agent ask mode (integration)", () => {
     expect(assistant.role).toBe("assistant");
     const content = assistant.content;
 
-    expect(content).toContain(
-      "Let me inspect the file in a read-only sandbox.",
-    );
+    expect(content).toContain("Let me look at that file.");
     expect(content).toContain(
       "This is a simple React component that renders a div with the text 'Minimal imported app'. The component is exported as the default export.",
     );
 
-    // Completed sandbox-script XML (duration varies, so match loosely).
-    expect(content).toMatch(
-      /<dyad-script description="Check App\.tsx length" state="finished" truncated="false" execution-ms="\d+">/,
-    );
-    // The script output is App.tsx's length — verify against the real file.
-    const appTsxLength = fs.readFileSync(
-      path.join(harness.appDir, "src/App.tsx"),
-      "utf8",
-    ).length;
-    const payloadMatch = content.match(
-      /<dyad-script [^>]*>([\s\S]*?)<\/dyad-script>/,
-    );
-    expect(payloadMatch).not.toBeNull();
-    expect(payloadMatch![1]).toContain(String(appTsxLength));
+    // The read_file call is recorded, and the file is unchanged (Chat cannot edit).
+    expect(content).toMatch(/<dyad-read [^>]*path="src\/App\.tsx"/);
+    expect(
+      fs.readFileSync(path.join(harness.appDir, "src/App.tsx"), "utf8"),
+    ).toContain("Minimal imported app");
 
     // Every channel the UI invoked had a real handler.
     expect([...harness.bridge.missingChannels]).toEqual([]);
@@ -182,33 +158,9 @@ describe("local-agent ask mode (integration)", () => {
       name?: string;
     }>;
     const toolNames = tools.map((t) => t.function?.name ?? t.name).sort();
-    // The exact read-only toolset the e2e request snapshot asserted.
-    expect(toolNames).toEqual([
-      "execute_sandbox_script",
-      "explore_chat_history",
-      "git_diff",
-      "git_log",
-      "git_show_commit",
-      "git_show_file",
-      "git_status",
-      "grep",
-      "list_files",
-      "read_chat",
-      "read_file",
-      "read_guide",
-      "read_logs",
-      "run_type_checks",
-      "set_chat_summary",
-      "spawn_agent",
-      "web_crawl",
-      "web_fetch",
-      "web_search",
-    ]);
-    const spawnAgent = tools.find(
-      (tool) => (tool.function?.name ?? tool.name) === "spawn_agent",
-    );
-    expect(JSON.stringify(spawnAgent)).toContain('"explorer"');
-    expect(JSON.stringify(spawnAgent)).not.toContain('"implementer"');
+    // Seltra Chat keeps the three read tools and set_chat_summary (CHAT_TOOL_NAMES in chat_context.ts):
+    // the other read-only tools cost ~6k tokens of schemas per call and pushed Chat past Groq's free limit.
+    expect(toolNames).toEqual(["grep", "list_files", "read_file", "set_chat_summary"]);
     // Tool descriptions are masked by the harness, keeping the payload
     // snapshot-stable.
     for (const t of tools) {

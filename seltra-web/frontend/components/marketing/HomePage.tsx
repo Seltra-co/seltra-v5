@@ -97,6 +97,12 @@ const logos: BrandLogo[] = [
 
 const showcaseStores = [
   {
+    name: 'Sweet Crumb Bakehouse',
+    category: 'Bakery',
+    image: '/seltra/showcase-sweet-crumb-bakehouse.webp',
+    url: 'https://sweet-crumb-bakehouse.seltra.co/',
+  },
+  {
     name: 'LORAE Beauty',
     category: 'Hair & Wigs',
     image: '/seltra/showcase-lorae-beauty.webp',

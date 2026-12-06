@@ -1,17 +1,17 @@
 import type { LocalAgentFixture } from "../../../../testing/fake-llm-server/localAgentTypes";
 
+// Seltra Chat keeps only read_file, grep and list_files (chat_context.ts), so the ask fixture
+// looks a file up with read_file instead of a sandbox script.
 export const fixture: LocalAgentFixture = {
-  description: "Inspect a file through the sandbox in ask mode (read-only)",
+  description: "Read a file in ask mode (read-only)",
   turns: [
     {
-      text: "Let me inspect the file in a read-only sandbox.",
+      text: "Let me look at that file.",
       toolCalls: [
         {
-          name: "execute_sandbox_script",
+          name: "read_file",
           args: {
-            script:
-              'const text = await read_file("src/App.tsx"); text.length;',
-            description: "Check App.tsx length",
+            path: "src/App.tsx",
           },
         },
       ],

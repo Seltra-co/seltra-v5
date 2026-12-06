@@ -17,6 +17,7 @@ const transactionClient = {
   },
   userCreditLedger: {
     findUnique: jest.fn(async ({ where }: any) => ledger.get(where.id) ?? null),
+    findFirst: jest.fn(async ({ where }: any) => [...ledger.values()].find((row) => Object.entries(where).every(([key, value]) => row[key] === value)) ?? null),
     findMany: jest.fn(async ({ where }: any) => [...ledger.values()].filter((row) => row.kind === where.kind && row.userId === where.userId && row.createdAt < where.createdAt.lt)),
     create: jest.fn(async ({ data }: any) => {
       if (ledger.has(data.id)) throw Object.assign(new Error('duplicate key'), { code: 'P2002' })
@@ -55,6 +56,10 @@ describe('run credit budget', () => {
     process.env.CREDITS_MIN_CHARGE_PER_CALL = '1'
     for (const role of ['REASONING', 'DEFAULT', 'FAST', 'VISION', 'IMAGE']) process.env[`CREDIT_WEIGHT_${role}`] = '1'
     process.env.CACHED_INPUT_CREDIT_RATE = '0.1'
+    // Keep the original hold tests independent of the run-start minimums (tested separately below).
+    process.env.SELTRA_UNITS_PER_CREDIT = '200'
+    process.env.FIRST_BUILD_MIN_CREDITS = '0.1'
+    process.env.RUN_MIN_CREDITS = '0.1'
   })
 
   it('holds one budget up front and refunds what the run did not use', async () => {
@@ -119,5 +124,46 @@ describe('run credit budget', () => {
     await credits.reserveRunBudget({ ...base, reservationId: 'a4f87309-cadc-41d9-b123-123456789abc', requestedCredits: 100 })
     expect(ledger.get(id)).toMatchObject({ kind: 'usage_reservation_released' })
     expect(account.balance).toBe(900)
+  })
+
+  describe('run-start minimum (never start a build that cannot finish)', () => {
+    beforeEach(() => {
+      process.env.FIRST_BUILD_MIN_CREDITS = '4'
+      process.env.RUN_MIN_CREDITS = '0.5'
+    })
+
+    it('refuses to start a first build below the first-build minimum, with a clear reason', async () => {
+      const credits = new CreditsService()
+      account.balance = 700
+      await expect(credits.reserveRunBudget({ ...base, requestedCredits: 2500 })).rejects.toMatchObject({
+        status: 402,
+        message: expect.stringContaining('needs about 4 credits and you have 3.5'),
+      })
+      expect(account.balance).toBe(700)
+    })
+
+    it('starts a first build when the balance covers a complete build', async () => {
+      const credits = new CreditsService()
+      account.balance = 1000
+      expect(await credits.reserveRunBudget({ ...base, requestedCredits: 2500 })).toMatchObject({ held: 1000, balance: 0 })
+    })
+
+    it('only needs the edit minimum once the project has been built', async () => {
+      const credits = new CreditsService()
+      ledger.set('earlier', { id: 'earlier', userId: 'user-1', projectId: 'tenant-1', runId: 'run-0', kind: 'usage', delta: -300, createdAt: new Date() })
+      account.balance = 150
+      expect(await credits.reserveRunBudget({ ...base, requestedCredits: 2500 })).toMatchObject({ held: 150 })
+      ledger.delete(id)
+      account.balance = 90
+      await expect(credits.reserveRunBudget({ ...base, runId: 'run-2', requestedCredits: 2500 })).rejects.toMatchObject({ status: 402, message: expect.stringContaining('This change needs at least 0.5 credits') })
+    })
+
+    it('lets a run that already started take a further hold with the small per-call minimum', async () => {
+      const credits = new CreditsService()
+      account.balance = 1000
+      await credits.reserveRunBudget({ ...base, requestedCredits: 900 })
+      expect(account.balance).toBe(100)
+      expect(await credits.reserveRunBudget({ ...base, reservationId: 'b4f87309-cadc-41d9-b123-123456789abc', requestedCredits: 900 })).toMatchObject({ held: 100 })
+    })
   })
 })

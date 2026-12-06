@@ -2,7 +2,7 @@
 import { HttpException, Injectable } from '@nestjs/common'
 import { randomUUID } from 'node:crypto'
 import { prisma } from '../db'
-import { creditAllowanceForPlan, isCreditWindowExpired } from '../common/credit-plan'
+import { creditPolicyForPlan, isCreditWindowExpired, runStartMinimumUnits, toUserCredits, utcMonthStart } from '../common/credit-plan'
 import { billableInputTokens, cachedInputCreditRate, creditCost, roleTokenWeight, type ModelRole } from '../ai/model-router'
 import { mirrorWorkspaceCredit } from './workspace_credit_mirror'
 
@@ -12,7 +12,7 @@ function canonicalPlan(plan?: string | null) {
 
 const CREDIT_TRANSACTION_OPTIONS = { maxWait: 10_000, timeout: 20_000 }
 
-/** Credits a run budget must be able to hold before a build is allowed to start. */
+/** Units a run budget must still be able to hold to continue a run that already started. */
 const MIN_RUN_HOLD = 20
 /** A run budget still held after this long belongs to a gateway that died mid-run; it is released. */
 const STALE_RUN_BUDGET_MS = 45 * 60_000
@@ -52,13 +52,14 @@ export class CreditsService {
 
   async ensureAccount(userId: string, plan?: string | null) {
     const normalizedPlan = canonicalPlan(plan)
-    const allowance = creditAllowanceForPlan(normalizedPlan)
+    const policy = creditPolicyForPlan(normalizedPlan)
     let account = await prisma.userCredit.findUnique({ where: { userId } })
     if (!account) {
+      const allowance = policy.allowance
       try {
         account = await prisma.$transaction(async (tx) => {
           const created = await tx.userCredit.create({ data: { userId, balance: allowance, lifetimeGranted: allowance, windowAllowance: allowance, plan: normalizedPlan } })
-          await tx.userCreditLedger.create({ data: { id: randomUUID(), userId, kind: 'grant', delta: allowance, balanceAfter: allowance, meta: { reason: 'initial_user_plan_allowance', tokensPerCredit: 1000 } } })
+          await tx.userCreditLedger.create({ data: { id: randomUUID(), userId, kind: 'grant', delta: allowance, balanceAfter: allowance, meta: { reason: 'initial_user_plan_allowance', granted: allowance, plan: normalizedPlan, period: policy.period } } })
           await mirrorWorkspaceCredit(tx, created)
           return created
         })
@@ -69,10 +70,9 @@ export class CreditsService {
     }
     if (!account) throw new Error('Could not initialize the user credit account.')
 
-    const expired = isCreditWindowExpired(account.windowStartedAt)
-    const planChanged = account.plan !== normalizedPlan || account.windowAllowance !== allowance
-    if (expired || planChanged) {
-      account = await this.grant(userId, allowance, expired ? 'daily_utc_reset' : 'plan_allowance_changed', 'reset', normalizedPlan)
+    const reset = this.resetReason(account, normalizedPlan)
+    if (reset) {
+      account = await this.grant(userId, await this.periodGrant(userId, normalizedPlan), reset, 'reset', normalizedPlan)
     } else {
       await prisma.$transaction((tx) => mirrorWorkspaceCredit(tx, account!))
     }
@@ -81,15 +81,56 @@ export class CreditsService {
 
   async getAccountSnapshot(userId: string, plan?: string | null) {
     const normalizedPlan = canonicalPlan(plan)
-    const allowance = creditAllowanceForPlan(normalizedPlan)
     const account = await prisma.userCredit.findUnique({ where: { userId } })
     if (!account) return this.ensureAccount(userId, normalizedPlan)
-    if (isCreditWindowExpired(account.windowStartedAt) || account.plan !== normalizedPlan || account.windowAllowance !== allowance) {
-      return this.grant(userId, allowance, isCreditWindowExpired(account.windowStartedAt) ? 'daily_utc_reset' : 'plan_allowance_changed', 'reset', normalizedPlan)
-    }
+    const reset = this.resetReason(account, normalizedPlan)
+    if (reset) return this.grant(userId, await this.periodGrant(userId, normalizedPlan), reset, 'reset', normalizedPlan)
     // Reads for the session/credits UI do not need to rewrite the legacy
     // workspace mirror. Usage commits and plan grants keep that mirror fresh.
     return account
+  }
+
+  /**
+   * Why the account needs a fresh grant now, or null. A lowered allowance applies at once (this is how
+   * accounts created under the old token allowance move to the merchant-credit scale); a raised one
+   * applies at the next period.
+   */
+  private resetReason(account: { windowStartedAt: Date; plan: string; windowAllowance: number }, plan: 'free' | 'premium') {
+    const policy = creditPolicyForPlan(plan)
+    if (account.plan !== plan) return 'plan_allowance_changed'
+    if (isCreditWindowExpired(account.windowStartedAt, new Date(), policy.period)) return policy.period === 'month' ? 'monthly_utc_reset' : 'daily_utc_reset'
+    if (account.windowAllowance > policy.allowance) return 'plan_allowance_changed'
+    return null
+  }
+
+  /** Units the next period grants: the nominal allowance, limited by the Free monthly cap. */
+  private async periodGrant(userId: string, plan: 'free' | 'premium') {
+    const policy = creditPolicyForPlan(plan)
+    if (policy.monthlyCapUnits === undefined) return policy.allowance
+    const granted = await this.monthGrantedUnits(userId)
+    return Math.max(0, Math.min(policy.allowance, policy.monthlyCapUnits - granted))
+  }
+
+  /** Free-plan units granted so far this UTC calendar month (daily resets and the sign-up grant). */
+  async monthGrantedUnits(userId: string, now = new Date()) {
+    const rows = await prisma.userCreditLedger.findMany({
+      where: { userId, kind: { in: ['grant', 'reset'] }, createdAt: { gte: utcMonthStart(now) } },
+      select: { meta: true },
+    })
+    let total = 0
+    for (const row of rows) {
+      const meta = row.meta as { granted?: unknown; plan?: unknown } | null
+      if (meta?.plan === 'free' && typeof meta.granted === 'number' && meta.granted > 0) total += meta.granted
+    }
+    return total
+  }
+
+  /** The merchant-facing credit view, including the Free monthly allowance still to come. */
+  async userFacingSummary(userId: string, plan?: string | null) {
+    const account = await this.getAccountSnapshot(userId, plan)
+    const policy = creditPolicyForPlan(account.plan)
+    const monthGranted = policy.monthlyCapUnits !== undefined ? await this.monthGrantedUnits(userId) : undefined
+    return { account, monthGranted }
   }
 
   async commitUsage(input: { userId: string; runId?: string; projectId?: string; role: ModelRole; tokensIn: number; tokensOut: number; reason?: string }) {
@@ -315,8 +356,25 @@ export class CreditsService {
     const result = await prisma.$transaction(async (tx) => {
       await this.releaseStaleRunBudgets(tx, input.userId)
       const account = await tx.userCredit.findUniqueOrThrow({ where: { userId: input.userId } })
+      // Never knowingly start a build that cannot finish: a run's first hold needs the measured cost of a
+      // complete first build (or of an edit, once the project has been built). Later holds of a run
+      // that already started only need the per-call minimum.
+      const runStarted = await tx.userCreditLedger.findFirst({ where: { userId: input.userId, runId: input.runId }, select: { id: true } })
+      let required = MIN_RUN_HOLD
+      if (!runStarted) {
+        const built = await tx.userCreditLedger.findFirst({ where: { userId: input.userId, projectId: input.projectId, kind: 'usage' }, select: { id: true } })
+        required = Math.max(MIN_RUN_HOLD, runStartMinimumUnits(built ? 'edit' : 'first_build'))
+        if (account.balance < required) {
+          throw new HttpException(
+            built
+              ? `This change needs at least ${toUserCredits(required)} credits and you have ${toUserCredits(account.balance)}. Your credits reset soon, or upgrade to Pro for a larger shared allowance.`
+              : `A complete first build needs about ${toUserCredits(required)} credits and you have ${toUserCredits(account.balance)}, so it was not started (it would stop halfway). Try again after your credits reset, describe a smaller first version, or upgrade to Pro.`,
+            402,
+          )
+        }
+      }
       const held = Math.min(input.requestedCredits, account.balance)
-      if (held < MIN_RUN_HOLD) throw new HttpException('Your Seltra account has insufficient credits for this request.', 402)
+      if (held < required) throw new HttpException('Your Seltra account has insufficient credits for this request.', 402)
       const changed = await tx.userCredit.updateMany({ where: { userId: input.userId, balance: { gte: held } }, data: { balance: { decrement: held } } })
       if (changed.count !== 1) throw new HttpException('Your Seltra account has insufficient credits for this request.', 402)
       const updated = await tx.userCredit.findUniqueOrThrow({ where: { userId: input.userId } })
@@ -422,7 +480,8 @@ export class CreditsService {
         data: {
           id: randomUUID(), userId, kind,
           delta: kind === 'reset' ? amount - (previous?.balance ?? 0) : amount,
-          balanceAfter: current.balance, meta: { reason },
+          balanceAfter: current.balance,
+          meta: kind === 'reset' ? { reason, granted: amount, plan: normalizedPlan, period: creditPolicyForPlan(normalizedPlan).period } : { reason },
         },
       })
       await mirrorWorkspaceCredit(tx, current)

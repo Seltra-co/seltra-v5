@@ -125,7 +125,7 @@ export class AuthService {
         const created = await tx.user.create({ data: { email, name, passwordHash } })
         const freeAllowance = creditAllowanceForPlan('free')
         const creditAccount = await tx.userCredit.create({ data: { userId: created.id, balance: freeAllowance, lifetimeGranted: freeAllowance, windowAllowance: freeAllowance, plan: 'free' } })
-        await tx.userCreditLedger.create({ data: { id: randomUUID(), userId: created.id, kind: 'grant', delta: freeAllowance, balanceAfter: freeAllowance, meta: { reason: 'new_free_user_allowance', tokensPerCredit: 1000 } } })
+        await tx.userCreditLedger.create({ data: { id: randomUUID(), userId: created.id, kind: 'grant', delta: freeAllowance, balanceAfter: freeAllowance, meta: { reason: 'new_free_user_allowance', granted: freeAllowance, plan: 'free', period: 'day' } } })
         await mirrorWorkspaceCredit(tx, creditAccount)
         const applicationData = { ...normalized, status: 'approved' as const, merchantId, userId: created.id, reviewedAt: new Date(), credentialsGeneratedAt: new Date() }
         if (existing) {

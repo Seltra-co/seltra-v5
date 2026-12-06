@@ -1,14 +1,21 @@
 import { Body, Controller, Get, Headers, Param, Post, Query, UseGuards } from '@nestjs/common'
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger'
-import { BuilderIntentDto, BuilderSessionDto, SyncCoreAppStateDto, SyncTenantAppDto } from './builder.dto'
+import { BuilderIntentDto, BuilderSessionDto, SyncCoreAppStateDto, SyncTenantAppDto, TranscribeDto } from './builder.dto'
 import { BuilderService } from './builder.service'
+import { TranscribeService } from './transcribe.service'
 import { CoreServiceGuard } from '../core-internal/core-service.guard'
 
 @ApiTags('builder')
 @ApiBearerAuth()
 @Controller('builder')
 export class BuilderController {
-  constructor(private readonly builder: BuilderService) {}
+  constructor(private readonly builder: BuilderService, private readonly transcriber: TranscribeService) {}
+
+  /** Voice input for browsers without speech recognition. Audio is transcribed and discarded. */
+  @Post('transcribe')
+  transcribe(@Headers('authorization') authorization: string | undefined, @Body() body: TranscribeDto) {
+    return this.transcriber.transcribe(authorization, body)
+  }
 
   @Post('session')
   createSession(@Headers('authorization') authorization: string | undefined, @Body() body: BuilderSessionDto) {

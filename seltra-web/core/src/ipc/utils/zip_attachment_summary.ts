@@ -89,7 +89,7 @@ function safeZipError(error: unknown): Error {
   return new Error("The ZIP archive is invalid or unsupported.");
 }
 
-function openZip(buffer: Buffer): Promise<ZipFile> {
+export function openZip(buffer: Buffer): Promise<ZipFile> {
   return new Promise((resolve, reject) => {
     yauzl.fromBuffer(
       buffer,
@@ -111,7 +111,7 @@ function openZip(buffer: Buffer): Promise<ZipFile> {
   });
 }
 
-function normalizeEntryName(name: string): string {
+export function normalizeEntryName(name: string): string {
   const normalized = name.replaceAll("\\", "/");
   const segments = normalized.split("/");
   if (
@@ -127,7 +127,7 @@ function normalizeEntryName(name: string): string {
   return normalized;
 }
 
-function isSymlink(entry: Entry): boolean {
+export function isSymlink(entry: Entry): boolean {
   const hostPlatform = entry.versionMadeBy >>> 8;
   const unixMode = (entry.externalFileAttributes >>> 16) & 0xffff;
   return hostPlatform === 3 && (unixMode & 0xf000) === 0xa000;

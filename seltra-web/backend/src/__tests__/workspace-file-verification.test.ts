@@ -46,7 +46,7 @@ jest.mock('../db', () => ({
 }))
 jest.mock('../auth/resolve-user', () => ({ resolveUserIdFromAuthorization: jest.fn().mockResolvedValue('user-1') }))
 
-import { RunService } from '../build/run.service'
+import { isChatCompletion, RunService } from '../build/run.service'
 import { BuilderService } from '../builder/builder.service'
 
 const contentHash = (content: string) => require('node:crypto').createHash('sha256').update(content).digest('hex') as string
@@ -208,6 +208,25 @@ describe('workspace file keys and verification evidence', () => {
     const clientClaim = { ...events[1], payload: { ...events[1].payload, source: undefined } }
     tx.runEvent.findMany.mockResolvedValue([events[0], clientClaim, events[2], events[3]])
     expect(await (run as any).completionFailures(tx, 'run-1', 'tenant-1') as string[]).toContain('browser.qa must record a clean browser result and a saved screenshot')
+  })
+
+  it('needs no build evidence for a Chat turn that wrote nothing, but checks one that wrote files', async () => {
+    const run = new RunService({} as never)
+    const chatTx = {
+      runEvent: { findMany: jest.fn().mockResolvedValue([{ type: 'run.started', payload: {} }]) },
+      tenantApp: { findMany: jest.fn().mockResolvedValue([]) },
+      // The end-of-turn sync tags every workspace file with the run, so rows exist even for Chat.
+      projectFile: { count: jest.fn().mockResolvedValue(109) },
+      projectAsset: { findMany: jest.fn().mockResolvedValue([]) },
+    }
+    expect(isChatCompletion({ chatId: 3, outcome: 'completed', mode: 'chat' })).toBe(true)
+    expect(isChatCompletion({ chatId: 3, outcome: 'completed' })).toBe(false)
+    await expect((run as any).completionFailures(chatTx, 'run-1', 'tenant-1', false, true)).resolves.toEqual([])
+    // Without the Chat flag the same empty run fails the gate, as before.
+    expect(await (run as any).completionFailures(chatTx, 'run-1', 'tenant-1') as string[]).toContain('build.result must record an executed build with exitCode 0')
+    // A run that wrote a file cannot skip the gate by calling itself Chat.
+    const wroteTx = { ...chatTx, runEvent: { findMany: jest.fn().mockResolvedValue([{ type: 'file.written', payload: { path: 'src/App.tsx' } }]) } }
+    expect(await (run as any).completionFailures(wroteTx, 'run-1', 'tenant-1', false, true) as string[]).toContain('build.result must record an executed build with exitCode 0')
   })
 
   it('allows degraded completion only with preview/build proof and a documented image fallback', async () => {

@@ -1,5 +1,6 @@
 'use client'
 
+import { attachmentRefusalText } from '@/lib/builder/attachment-refusal'
 import { useEffect, useMemo, useState } from 'react'
 import { AlertTriangle } from 'lucide-react'
 import type { WorkflowEvent } from '@/lib/builder/run-events'
@@ -70,10 +71,12 @@ export function useRunMeta({ events, active, appName }: { events: WorkflowEvent[
 }
 
 function Failure({ title, payload, code, onRetry, onOpenLogs }: { title: string; payload: Record<string, unknown>; code?: string; onRetry?: () => void; onOpenLogs?: () => void }) {
-  const technical = failureText(payload)
+  const human = humanErrorMessage(payload)
+  // Details that only repeat the sentence above add nothing.
+  const technical = failureText(payload) === human ? '' : failureText(payload)
   return <div role="alert" className="rounded-xl border border-rose-300/20 bg-rose-300/[0.05] px-3.5 py-3">
     <p className="flex items-center gap-2 text-sm font-medium text-rose-100"><AlertTriangle className="h-4 w-4 shrink-0 text-rose-300" />{title}</p>
-    <p className="mt-1 text-[13px] leading-5 text-white/70">{humanErrorMessage(payload)}</p>
+    <p className="mt-1 text-[13px] leading-5 text-white/70">{human}</p>
     {(technical || code) && <details className="mt-1.5 text-xs text-white/45"><summary className="w-fit cursor-pointer hover:text-white/70">Technical details</summary><pre className="mt-1.5 max-h-48 overflow-y-auto overflow-x-hidden whitespace-pre-wrap break-words font-mono text-[11px] text-white/45">{[code, technical].filter(Boolean).join('\n')}</pre></details>}
     {(onRetry || onOpenLogs) && <div className="mt-2.5 flex gap-2">{onRetry && <button type="button" onClick={onRetry} className="rounded-md bg-emerald-400 px-3 py-1.5 text-xs font-semibold text-[#082012]">Retry</button>}{onOpenLogs && <button type="button" onClick={onOpenLogs} className="rounded-md border border-white/15 px-3 py-1.5 text-xs">Open logs</button>}</div>}
   </div>
@@ -84,7 +87,9 @@ export function RunNotices({ meta, active, onRetry, onOpenLogs, onContinue }: { 
   const stalled = active && meta.silentSeconds >= 360
   if (!meta.failure && !meta.previewFailure && !meta.interrupted && !stalled) return null
   return <div className="w-full max-w-[788px] space-y-2" aria-live="polite">
-    {meta.failure && <Failure title="The build stopped" payload={meta.failure} code={asText(meta.failure.code)} onRetry={onRetry} onOpenLogs={onOpenLogs} />}
+    {meta.failure && (asText(meta.failure.code) === 'ATTACHMENT_REFUSED' || attachmentRefusalText(meta.failure)
+      ? <Failure title="A file wasn’t attached" payload={{ message: attachmentRefusalText(meta.failure) ?? meta.failure.message }} />
+      : <Failure title="The build stopped" payload={meta.failure} code={asText(meta.failure.code)} onRetry={onRetry} onOpenLogs={onOpenLogs} />)}
     {meta.previewFailure && <Failure title="The preview didn’t start" payload={meta.previewFailure} code={`${String(meta.previewFailure.attempts ?? '?')} attempts`} onRetry={onRetry} onOpenLogs={onOpenLogs} />}
     {meta.interrupted && onContinue && <button type="button" onClick={onContinue} className="w-fit rounded-lg bg-emerald-400 px-3 py-2 text-xs font-semibold text-[#082012]">Tap to continue</button>}
     {stalled && <p role="status" className="rounded-lg border border-amber-300/15 bg-amber-300/[0.06] px-3 py-2 text-xs text-amber-100/75">No new activity for {Math.floor(meta.silentSeconds / 60)} min · Seltra is still connected.</p>}

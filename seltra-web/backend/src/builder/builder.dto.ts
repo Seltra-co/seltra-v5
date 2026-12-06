@@ -103,3 +103,19 @@ export class SyncCoreAppStateDto {
   @IsBoolean()
   approved?: boolean
 }
+
+export class TranscribeDto {
+  /** Base64 audio, at most 4 MB decoded (about 5.6 MB encoded). */
+  @IsString()
+  @MaxLength(5_600_000)
+  audio!: string
+
+  @IsString()
+  @MaxLength(100)
+  mimeType!: string
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(8)
+  language?: string
+}

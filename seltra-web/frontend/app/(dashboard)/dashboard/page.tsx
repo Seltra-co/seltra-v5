@@ -49,6 +49,7 @@ import { CORE_NO_RESPONSE_DEFAULT_HARD_CAP_MS, CORE_NO_RESPONSE_IDLE_MS, getCore
 import { enqueueBrowserQaEvent, previewOverlayTransition, takePendingBrowserQaEvents } from '@/lib/core/preview-qa'
 import { hasUnfinishedRunTodos, latestRunTodoSnapshot, projectTodoStatuses, runTodoOutcome, type CoreTodoRunOutcome, type CoreTodoStatus, type PersistedRunEvent } from '@/lib/builder/core-todos'
 import { takePendingBuild } from '@/lib/builder/pending'
+import { ATTACHMENT_REFUSED_REPLY, attachmentRefusalText, quickAttachmentRefusal } from '@/lib/builder/attachment-refusal'
 import { isRunSilent } from '@/lib/builder/run-silence'
 import { decideRunCompletion } from '@/lib/core/run-completion.mjs'
 import { CREDITS_TTL_MS, NOTIFICATIONS_TTL_MS, STORE_LIST_TTL_MS, cacheKey, clearDashboardCache, dedupe, readCache, writeCache } from '@/lib/dashboard-cache'
@@ -115,6 +116,46 @@ const DEV_PREVIEW_STORES: StoreData[] = [
   { id: 'preview-deyogo', name: 'De-Yogo Bar Boost', slug: 'de-yogo-bar-boost', heroSource: '/seltra/deyogo-bar.jpg' },
   { id: 'preview-deyogo-2', name: 'De-Yogo Bar Boost', slug: 'de-yogo-bar', heroSource: '/seltra/deyogo-bar.jpg' },
 ]
+
+/** Most files one prompt may carry (brief: max 3 at this stage). Core enforces it too (SELTRA_MAX_PROMPT_ATTACHMENTS). */
+const MAX_PROMPT_ATTACHMENTS = 3
+
+const promptFileKey = (file: File) => `${file.name}:${file.size}:${file.lastModified}`
+
+/** Adds files to the prompt, skipping duplicates and keeping at most MAX_PROMPT_ATTACHMENTS. */
+// Refused up front for a fast answer; Core re-checks every file's real contents (attachment_safety.ts).
+const BLOCKED_PROMPT_FILE = /\.(exe|dll|com|scr|msi|bat|cmd|ps1|vbs|vbe|wsf|hta|jar|apk|dmg|pkg|lnk|reg|iso|docm|xlsm|pptm|doc|xls|ppt|rar|7z)$/i
+
+function mergePromptFiles(current: File[], incoming: File[]): File[] {
+  const blocked = incoming.filter((file) => BLOCKED_PROMPT_FILE.test(file.name))
+  if (blocked.length) {
+    toast.error(/\.(doc|xls|ppt)$/i.test(blocked[0].name)
+      ? `${blocked[0].name}: old Office formats can hide macros. Save it as .docx, .xlsx or .pptx (or PDF) and attach it again.`
+      : `${blocked[0].name} can't be attached: programs, scripts, macro files and .rar/.7z archives aren't allowed.`)
+    incoming = incoming.filter((file) => !blocked.includes(file))
+  }
+  const seen = new Set(current.map(promptFileKey))
+  const added = incoming.filter((file) => { const key = promptFileKey(file); if (seen.has(key)) return false; seen.add(key); return true })
+  const room = Math.max(0, MAX_PROMPT_ATTACHMENTS - current.length)
+  if (added.length > room) toast.message(`You can attach up to ${MAX_PROMPT_ATTACHMENTS} files to one message.${room ? ` Only the first ${room} ${room === 1 ? 'was' : 'were'} added.` : ' Remove one to add another.'}`)
+  return room && added.length ? [...current, ...added.slice(0, room)] : current
+}
+
+/** Files from a paste or drop event; text-only pastes return none so normal typing is untouched. */
+function filesFromTransfer(data: DataTransfer | null): File[] {
+  if (!data) return []
+  const files = Array.from(data.files ?? [])
+  if (files.length) return files
+  return Array.from(data.items ?? []).filter((item) => item.kind === 'file').map((item) => item.getAsFile()).filter((file): file is File => !!file)
+}
+
+/** Hands pasted or dropped files to the Core composer, which applies the attachment limit. */
+function stagePromptFiles(files: File[], open?: (mode: 'files') => void) {
+  if (!files.length || !open) return false
+  ;(window as Window & { __seltraBuilderFiles?: File[] }).__seltraBuilderFiles = files
+  open('files')
+  return true
+}
 
 function getToken()  { return typeof window !== 'undefined' ? localStorage.getItem('seltra:token') : null }
 function getUser()   { try { const r = localStorage.getItem('seltra:user'); return r ? JSON.parse(r) : null } catch { return null } }
@@ -509,6 +550,92 @@ type VoiceRecognitionLike = {
   start: () => void; stop: () => void
 }
 type VoiceRecognitionConstructor = new () => VoiceRecognitionLike
+
+const VOICE_RECORDING_MAX_MS = 115_000
+
+/**
+ * Voice input where the browser has no SpeechRecognition (Firefox, iOS Safari, in-app browsers):
+ * records with MediaRecorder and transcribes on the server (POST /api/v5/builder/transcribe).
+ * It implements the same interface as SpeechRecognition, so the composer code drives both alike.
+ * There are no interim results; the transcript arrives as one final result after stop().
+ */
+class RecordedVoiceRecognition implements VoiceRecognitionLike {
+  lang = 'en-US'; interimResults = false; continuous = true
+  onresult: ((event: VoiceRecognitionEvent) => void) | null = null
+  onerror: ((event: { error?: string }) => void) | null = null
+  onend: (() => void) | null = null
+  /** Settles once the recording has been transcribed (or failed, or was aborted). */
+  done: Promise<void> = Promise.resolve()
+  private recorder: MediaRecorder | null = null
+  private stream: MediaStream | null = null
+  private aborted = false
+  private timer: ReturnType<typeof setTimeout> | null = null
+
+  static supported() {
+    return typeof window !== 'undefined' && typeof MediaRecorder !== 'undefined' && !!navigator.mediaDevices?.getUserMedia
+  }
+
+  start() {
+    let settle: () => void = () => undefined
+    this.done = new Promise<void>((resolve) => { settle = resolve })
+    void (async () => {
+      try {
+        this.stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      } catch {
+        this.onerror?.({ error: 'Allow microphone access to use voice input.' }); this.onend?.(); settle(); return
+      }
+      const mimeType = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'].find((type) => MediaRecorder.isTypeSupported?.(type))
+      const recorder = new MediaRecorder(this.stream, mimeType ? { mimeType, audioBitsPerSecond: 32_000 } : undefined)
+      const chunks: Blob[] = []
+      recorder.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data) }
+      recorder.onstop = async () => {
+        if (this.timer) clearTimeout(this.timer)
+        this.stream?.getTracks().forEach((track) => track.stop()); this.stream = null; this.recorder = null
+        if (this.aborted || !chunks.length) { this.onend?.(); settle(); return }
+        const blob = new Blob(chunks, { type: recorder.mimeType || mimeType || 'audio/webm' })
+        try {
+          const audio = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader()
+            reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '')
+            reader.onerror = () => reject(reader.error)
+            reader.readAsDataURL(blob)
+          })
+          const language = (this.lang || navigator.language || 'en').slice(0, 2).toLowerCase()
+          const { data, error } = await apiFetch<{ text: string }>('/api/v5/builder/transcribe', { method: 'POST', body: JSON.stringify({ audio, mimeType: blob.type, language }) })
+          if (data?.text) this.onresult?.({ resultIndex: 0, results: [{ isFinal: true, 0: { transcript: data.text } }] })
+          else if (error) this.onerror?.({ error })
+        } catch {
+          this.onerror?.({ error: 'We could not transcribe that recording. Try again, or type your message.' })
+        }
+        this.onend?.(); settle()
+      }
+      this.recorder = recorder
+      recorder.start()
+      this.timer = setTimeout(() => this.stop(), VOICE_RECORDING_MAX_MS)
+    })()
+  }
+
+  stop() { if (this.recorder?.state === 'recording') this.recorder.stop() }
+
+  /** Stops without transcribing (discard). */
+  abort() { this.aborted = true; if (this.recorder?.state === 'recording') this.recorder.stop(); else this.stream?.getTracks().forEach((track) => track.stop()) }
+}
+
+/** The browser's speech recognition, or the record-and-transcribe fallback. */
+function voiceRecognitionConstructor(): VoiceRecognitionConstructor | null {
+  const speechWindow = window as Window & { SpeechRecognition?: VoiceRecognitionConstructor; webkitSpeechRecognition?: VoiceRecognitionConstructor }
+  return speechWindow.SpeechRecognition || speechWindow.webkitSpeechRecognition || (RecordedVoiceRecognition.supported() ? RecordedVoiceRecognition : null)
+}
+
+/** Waits for a recorded clip's transcript before the composer reads it. */
+async function settleVoice(recognition: VoiceRecognitionLike | null, commit: boolean) {
+  if (!(recognition instanceof RecordedVoiceRecognition)) { recognition?.stop(); return }
+  if (!commit) { recognition.abort(); return }
+  const id = toast.loading('Transcribing your voice note...')
+  recognition.stop()
+  await recognition.done
+  toast.dismiss(id)
+}
 
 function revokeAttachmentPreview(attachment?: PendingAttachment | null) {
   if (attachment?.previewUrl?.startsWith('blob:')) URL.revokeObjectURL(attachment.previewUrl)
@@ -1013,7 +1140,7 @@ function mergeAnswersIntoPrompt(originalPrompt: string, answers: Record<string, 
 
 type SidebarSharedProps = {
   user: { id?: string; email: string; name: string; joinedAt?: string; plan?: 'free' | 'premium' } | null
-  credits: { used: number; limit: number; balance?: number; resetsAt: string } | null
+  credits: { used: number; limit: number; balance?: number; resetsAt: string; period?: 'day' | 'month'; monthlyCap?: number; monthlyRemaining?: number; estimates?: { firstBuild: number; edit: number } } | null
   onUpgrade: () => void
   tab: string
   setTab: (t: string) => void
@@ -2086,7 +2213,7 @@ export default function DashboardPage() {
       drawStrokes(context, strokes, canvas.width, canvas.height)
       canvas.toBlob((blob) => {
         if (!blob) return
-        setCoreFiles((current) => [...current, new File([blob], `annotated-preview-${Date.now()}.png`, { type: 'image/png' })])
+        setCoreFiles((current) => mergePromptFiles(current, [new File([blob], `annotated-preview-${Date.now()}.png`, { type: 'image/png' })]))
         stopPreviewTools()
         window.setTimeout(() => document.querySelector<HTMLTextAreaElement>('textarea')?.focus(), 50)
         toast.success('Your drawing is attached. Say what to change and send.')
@@ -2558,7 +2685,7 @@ export default function DashboardPage() {
   const [announcementVisible, setAnnouncementVisible] = useState(false)
   const [pendingAttachment, setPendingAttachment] = useState<PendingAttachment | null>(null)
   const pendingAttachmentRef = useRef<PendingAttachment | null>(null)
-  const [credits, setCredits] = useState<{ used: number; limit: number; balance?: number; resetsAt: string } | null>(null)
+  const [credits, setCredits] = useState<{ used: number; limit: number; balance?: number; resetsAt: string; period?: 'day' | 'month'; monthlyCap?: number; monthlyRemaining?: number; estimates?: { firstBuild: number; edit: number } } | null>(null)
   const [billingPlansOpen, setBillingPlansOpen] = useState(false)
   const [buildConversationId, setBuildConversationId] = useState<string | undefined>()
 
@@ -2993,6 +3120,8 @@ export default function DashboardPage() {
             await persistRunEvent('run.completed', 'verify', 'completed', {
               chatId: coreChatRef.current,
               outcome: 'completed',
+              // A Chat turn changes nothing, so the backend does not ask it for build evidence.
+              ...(coreLastPromptRef.current?.mode === 'chat' ? { mode: 'chat' } : {}),
               ...(imageFallbacks.length ? {
                 status: 'degraded',
                 reasons: imageFallbacks.map((slot) => `Generated image "${slot}" is pending regeneration.`),
@@ -3526,7 +3655,8 @@ export default function DashboardPage() {
       if (frame.channel === 'chat:response:error') {
         const payload = frame.payload as { chatId?: number; error?: string; message?: string }
         if (payload.chatId === coreChatRef.current) {
-          setCoreFrameError(payload.message || payload.error || 'Core reported an unspecified response error.')
+          // A refused file is shown once, as the merchant's fix (RunNotices), not as a Core error.
+          if (!attachmentRefusalText(payload.message || payload.error)) setCoreFrameError(payload.message || payload.error || 'Core reported an unspecified response error.')
           setSending(false)
           setCoreStartupStatus('')
           coreCompletedIntentRef.current = coreIntentRef.current
@@ -3540,10 +3670,11 @@ export default function DashboardPage() {
             setResumeProjectAvailable(true)
             const questionnaireFailed = payload.error === 'QUESTIONNAIRE_GENERATION_FAILED'
             const coreReason = payload.message || payload.error || 'Core reported a response error.'
+            const fileRefusal = attachmentRefusalText(coreReason)
             persistRunEvent('run.failed', 'build', 'failed', {
-              ...(questionnaireFailed ? { code: 'QUESTIONNAIRE_GENERATION_FAILED' } : {}),
-              reason: 'core_response_error',
-              message: coreReason,
+              ...(questionnaireFailed ? { code: 'QUESTIONNAIRE_GENERATION_FAILED' } : fileRefusal ? { code: 'ATTACHMENT_REFUSED' } : {}),
+              reason: fileRefusal ? 'attachment_refused' : 'core_response_error',
+              message: fileRefusal ?? coreReason,
             })
             if (questionnaireFailed) {
               const questionnaire = {
@@ -3556,8 +3687,12 @@ export default function DashboardPage() {
               setCoreQuestionnaire(questionnaire)
             }
           }
-          dispatchWorkbench({ type: 'failed', friendlyMessage: 'Something went wrong on our side. Try again.' })
-          captureWorkbenchEvent({ type: 'failed', friendlyMessage: 'Something went wrong on our side. Try again.' })
+          const refusalMessage = attachmentRefusalText(payload.message || payload.error || '')
+          // The opening line ("On it…", "Let me think about that.") promised work that never started: replace it.
+          if (refusalMessage) { coreReplyShownOffsetRef.current = 0; updateCoreAssistantMessage(ATTACHMENT_REFUSED_REPLY) }
+          const friendlyMessage = refusalMessage ?? 'Something went wrong on our side. Try again.'
+          dispatchWorkbench({ type: 'failed', friendlyMessage })
+          captureWorkbenchEvent({ type: 'failed', friendlyMessage })
           setAgentStreamPhase('error')
           console.warn('[agent-stream] Core response failed; technical details are in Core logs.')
         }
@@ -3615,7 +3750,8 @@ export default function DashboardPage() {
           })
           if (terminalFailure) previewProbeGenerationRef.current += 1
           if (completion.outcome === 'completed' && !awaitingUser && !terminalFailure) setAgentStreamPhase(corePreviewUrl ? 'ready' : 'planReady')
-          if (terminalFailure) setCoreFrameError(terminalFailure.reason)
+          // A refused file already has its own card; it is not a Core fault.
+          if (terminalFailure && !attachmentRefusalText(terminalFailure.reason)) setCoreFrameError(terminalFailure.reason)
           coreBuildActiveRef.current = false
           if (completedRun) {
             if (awaitingUser) {
@@ -3653,21 +3789,26 @@ export default function DashboardPage() {
                 })
               }
               if (completion.outcome === 'completed' && !terminalFailure) {
-                setPreviewOpen(true)
-                if (!corePreviewUrlRef.current) void recoverMissedPreview()
-                else {
-                  // The preview has been live during the build; show the finished app, not a mid-build error.
-                  setCorePreviewError('')
-                  setCoreConnectionError('')
-                  setPreviewReloadKey((key) => key + 1)
+                // A Chat turn changes nothing: the preview stays as it is (no reload, no restart) and there is no
+                // build sound, "build finished" notice or build summary.
+                const chatTurn = coreLastPromptRef.current?.mode === 'chat'
+                if (!chatTurn) {
+                  setPreviewOpen(true)
+                  if (!corePreviewUrlRef.current) void recoverMissedPreview()
+                  else {
+                    // The preview has been live during the build; show the finished app, not a mid-build error.
+                    setCorePreviewError('')
+                    setCoreConnectionError('')
+                    setPreviewReloadKey((key) => key + 1)
+                  }
                 }
                 const toneKey = `${coreChatRef.current ?? 'chat'}:${coreRuntimeRef.current ?? 'runtime'}`
-                if (completionTonePlayedForRef.current !== toneKey) {
+                if (!chatTurn && completionTonePlayedForRef.current !== toneKey) {
                   completionTonePlayedForRef.current = toneKey
                   playCompletionTone()
                 }
                 // Tell the merchant when the tab is in the background (opt-in; once per finished turn).
-                if (finishNotifiedRef.current !== toneKey) {
+                if (!chatTurn && finishNotifiedRef.current !== toneKey) {
                   finishNotifiedRef.current = toneKey
                   const doneName = coreBlueprintRef.current?.appName || ''
                   if (coreSourceEditsRef.current > 0 || coreAppSourceWrittenRef.current || corePreviewUrlRef.current) notifyBuildFinished(localStorage, getUser()?.id, doneName)
@@ -3694,7 +3835,7 @@ export default function DashboardPage() {
                 console.info('[builder] run completion', { state: decision.state, reason: decision.reason, unfinishedTodos: remainingTodos.length, agentSummarised })
                 // The agent's last turn sometimes ends on tool calls, so the build used to finish in silence. Close it with
                 // what was built (the checklist it completed) and what to do next, once per finished turn.
-                if (buildDone && !agentSummarised && finishSummaryRef.current !== toneKey) {
+                if (!chatTurn && buildDone && !agentSummarised && finishSummaryRef.current !== toneKey) {
                   finishSummaryRef.current = toneKey
                   const completed = (currentTodos && currentTodos.chatId === coreChatRef.current ? currentTodos.todos : [])
                     .filter((todo) => todo.status === 'completed')
@@ -3761,7 +3902,7 @@ export default function DashboardPage() {
             updateCoreAssistantMessage(fallback)
             void saveMessage(coreDashboardConversationRef.current, 'assistant', fallback)
           }
-          if (completion.outcome === 'completed' && !terminalFailure && completion.targetAppId && coreBlueprintRef.current?.chatId !== value.encodedKey?.chatId) {
+          if (completion.outcome === 'completed' && !terminalFailure && completion.targetAppId && coreLastPromptRef.current?.mode !== 'chat' && coreBlueprintRef.current?.chatId !== value.encodedKey?.chatId) {
             const appId = completion.targetAppId
             coreAppRef.current = appId
             void (async () => {
@@ -4065,7 +4206,7 @@ export default function DashboardPage() {
   useEffect(() => {
     let cancelled = false
     let inFlight = false
-    type CreditsData = { used: number; limit: number; balance: number; resetsAt: string }
+    type CreditsData = { used: number; limit: number; balance: number; resetsAt: string; period?: 'day' | 'month'; monthlyCap?: number; monthlyRemaining?: number; estimates?: { firstBuild: number; edit: number } }
     const key = cacheKey('credits', user?.id)
     const loadCredits = async () => {
       if (cancelled || inFlight || sending || buildId) return
@@ -4141,7 +4282,7 @@ export default function DashboardPage() {
         setSending(false)
         setCoreStartupStatus('')
         if (data.state === 'failed' && data.events?.some((event) => event.type === 'run.failed')) {
-          const message = 'Seltra could not complete this request. Review the run details and retry to continue.'
+          const message = attachmentRefusalText(data.events?.findLast((event) => event.type === 'run.failed')?.payload) ?? 'Seltra could not complete this request. Review the run details and retry to continue.'
           dispatchWorkbench({ type: 'failed', friendlyMessage: message })
           captureWorkbenchEvent({ type: 'failed', friendlyMessage: message })
           setAgentStreamPhase('error')
@@ -4193,6 +4334,15 @@ export default function DashboardPage() {
     let cancelled = false
     let checking = false
     const runId = coreRunRef.current.id
+    // Sending a new message turns `sending` on while coreRunRef can still name the previous run until the
+    // new one is created. A run that had already ended before this watch began is that previous run: its
+    // failure belongs to an earlier message, so it must not show a failure card or a "build failed" toast.
+    const watchStartedAt = Date.now()
+    const endedBeforeWatch = (events?: PersistedRunEvent[]) => {
+      const end = events?.findLast((event) => ['run.failed', 'run.stopped', 'run.cancelled', 'run.interrupted'].includes(event.type))
+      const endedAt = end ? Date.parse(end.ts) : NaN
+      return Number.isFinite(endedAt) && endedAt < watchStartedAt - 5_000
+    }
     const inspectRun = async () => {
       if (cancelled || checking) return
       checking = true
@@ -4208,13 +4358,14 @@ export default function DashboardPage() {
           return
         }
         if (!data?.state) return
+        if (['interrupted', 'failed', 'stopped'].includes(data.state) && endedBeforeWatch(data.events)) return
         if (['interrupted', 'failed', 'stopped', 'paused_no_credits'].includes(data.state)) {
           if (coreRunHeartbeatRef.current) window.clearInterval(coreRunHeartbeatRef.current)
           coreRunHeartbeatRef.current = undefined
           setSending(false)
           setCoreStartupStatus('')
           if (data.state === 'failed' && data.events?.some((event) => event.type === 'run.failed')) {
-            const message = 'Seltra could not complete this request. Review the run details and retry to continue.'
+            const message = attachmentRefusalText(data.events?.findLast((event) => event.type === 'run.failed')?.payload) ?? 'Seltra could not complete this request. Review the run details and retry to continue.'
             dispatchWorkbench({ type: 'failed', friendlyMessage: message })
             captureWorkbenchEvent({ type: 'failed', friendlyMessage: message })
             setAgentStreamPhase('error')
@@ -4227,7 +4378,8 @@ export default function DashboardPage() {
             setCoreTodos(restored)
           }
           setResumeProjectAvailable(true)
-          if (data.state !== 'interrupted') {
+          const refusedFile = data.state === 'failed' && attachmentRefusalText(data.events?.findLast((event) => event.type === 'run.failed')?.payload)
+          if (data.state !== 'interrupted' && !refusedFile) {
             toast.error(data.state === 'paused_no_credits'
               ? 'The build paused when credits ran out. Send another prompt when you’re ready to continue.'
               : `The build ${data.state}. Send another prompt when you’re ready to continue.`)
@@ -4633,11 +4785,11 @@ export default function DashboardPage() {
     const client = existingClient ?? new CoreClient(getSession, refreshSession)
     coreClientRef.current = client
     const files = [...coreFiles, ...stagedFiles]
-    if (files.length > 10) {
+    if (files.length > MAX_PROMPT_ATTACHMENTS) {
       corePromptInFlightRef.current = false
       setSending(false)
       setCoreStartupStatus('')
-      toast.message('You can attach up to 10 files at a time. Remove a few and try again.')
+      toast.message(`You can attach up to ${MAX_PROMPT_ATTACHMENTS} files to one message. Remove ${files.length - MAX_PROMPT_ATTACHMENTS} and try again.`)
       return
     }
     const oversizedFile = files.find((file) =>
@@ -4656,6 +4808,24 @@ export default function DashboardPage() {
       setSending(false)
       setCoreStartupStatus('')
       toast.message('Those files are a little too large together. Try fewer images or smaller files (25 MiB total).')
+      return
+    }
+    // Never start a build the merchant cannot finish: the Backend refuses it too, but saying so before
+    // anything starts keeps the prompt in the composer and explains what to do.
+    const firstBuildLikely = requestedMode === 'build' && !resumeExistingChat && !coreAppRef.current && !store.dashboardApp
+    const creditBalanceNow = credits ? (credits.balance ?? Math.max(0, credits.limit - credits.used)) : undefined
+    const creditsNeeded = credits?.estimates && requestedMode !== 'chat' ? (firstBuildLikely ? credits.estimates.firstBuild : credits.estimates.edit) : 0
+    if (creditBalanceNow !== undefined && creditsNeeded > 0 && creditBalanceNow < creditsNeeded) {
+      corePromptInFlightRef.current = false
+      setSending(false)
+      setCoreStartupStatus('')
+      const resets = credits?.period === 'month' ? 'on the 1st of next month' : 'at midnight UTC'
+      toast.error(
+        firstBuildLikely
+          ? `A complete first build needs about ${creditsNeeded} credits and you have ${creditBalanceNow}. Your credits reset ${resets}. Chat is still free in the meantime.`
+          : `This change needs at least ${creditsNeeded} credits and you have ${creditBalanceNow}. Your credits reset ${resets}.`,
+        user?.plan === 'premium' ? undefined : { action: { label: 'Upgrade', onClick: () => setBillingPlansOpen(true) } },
+      )
       return
     }
     shouldFollowStreamRef.current = true
@@ -5053,7 +5223,6 @@ export default function DashboardPage() {
       setCoreStartupStatus('')
       setCoreSelectedComponents([])
       if (requestedMode === 'plan') toast.success('Plan request sent to Seltra.')
-      else if (requestedMode === 'chat') toast.success('Message sent to Seltra.')
       void appName
     } catch (error) {
       corePromptInFlightRef.current = false
@@ -5195,7 +5364,7 @@ export default function DashboardPage() {
     }
     const staged = (window as Window & { __seltraBuilderFiles?: File[] }).__seltraBuilderFiles ?? []
     delete (window as Window & { __seltraBuilderFiles?: File[] }).__seltraBuilderFiles
-    if (staged.length) setCoreFiles((current) => [...current, ...staged])
+    if (staged.length) setCoreFiles((current) => mergePromptFiles(current, staged))
     if (options.autoSubmit && prompt) {
       setInput('')
       clearPendingAttachment()
@@ -5206,6 +5375,12 @@ export default function DashboardPage() {
 const send = async () => {
   const text = input.trim()
   if ((!text && !pendingAttachment && coreFiles.length === 0) || sending) return
+  // An obvious bad file is refused here, before any "On it" reply or run starts. The typed message stays.
+  const quickRefusal = coreFiles.length ? await quickAttachmentRefusal(coreFiles) : undefined
+  if (quickRefusal) {
+    toast.error(quickRefusal)
+    return
+  }
   completionTonePlayedForRef.current = ''
   unlockCompletionTone()
   if (pendingAttachment?.uploading) {
@@ -5268,7 +5443,11 @@ const send = async () => {
   // A short, complete first reply that never quotes (and so never truncates) the user's own prompt.
   // On a project that already exists it is a plain edit: keep the project's name and say so.
   const existingProject = Boolean(coreAppRef.current || activeStore?.dashboardApp)
-  const fallbackIntent = () => existingProject
+  const fallbackIntent = () => builderMode === 'chat'
+    ? 'Let me think about that.'
+    : builderMode === 'plan'
+    ? 'I’ll put a plan together before changing anything.'
+    : existingProject
     ? 'On it. I’ll make that change now.'
     : 'Got it. I’m getting your workspace ready, then I’ll ask a couple of quick questions so I build exactly what you need.'
   const intent = { name: existingProject && activeStore?.name ? activeStore.name : deterministicProjectName(corePrompt), intent: fallbackIntent() }
@@ -6083,7 +6262,7 @@ const handleAgentAttach = async (f: File) => {
               if (option === 'files') {
                 const staged = (window as Window & { __seltraBuilderFiles?: File[] }).__seltraBuilderFiles ?? []
                 delete (window as Window & { __seltraBuilderFiles?: File[] }).__seltraBuilderFiles
-                if (staged.length) setCoreFiles((current) => [...current, ...staged])
+                if (staged.length) setCoreFiles((current) => mergePromptFiles(current, staged))
                 return
               }
               if (option === 'figma') { setFigmaUrl(''); setFigmaDialogOpen(true); return }
@@ -6213,10 +6392,10 @@ const handleAgentAttach = async (f: File) => {
                           loadAsset={loadCoreGeneratedAsset}
                           blueprintApproved={Boolean(workflowBlueprint && !coreBlueprint)}
                           onOpenPreview={() => { setPreviewOpen(true); setMobileView('store') }}
-                          onAddImageToChat={(file) => setCoreFiles((current) => [...current, file])}
+                          onAddImageToChat={(file) => setCoreFiles((current) => mergePromptFiles(current, [file]))}
                           rating={ratings[messageKey] ?? null}
                           onRate={(value) => rateMessage(messageKey, value)}
-                          onUndo={isLatestAssistant && index !== firstAssistantIndex && !sending && activeStore ? () => { void runCorePrompt('Undo the last change you made and put the store back exactly as it was before it. Then tell me in one sentence what you reverted.', 'build', activeStore, [], false, false) } : undefined}
+                          onUndo={isLatestAssistant && index !== firstAssistantIndex && !sending && activeStore && message.content !== ATTACHMENT_REFUSED_REPLY && coreLastPromptRef.current?.mode !== 'chat' ? () => { void runCorePrompt('Undo the last change you made and put the store back exactly as it was before it. Then tell me in one sentence what you reverted.', 'build', activeStore, [], false, false) } : undefined}
                           planNote={isLatestAssistant && workflowBlueprint ? [workflowBlueprint.designDirection, workflowBlueprint.primaryColor ? `Brand colour ${workflowBlueprint.primaryColor}` : ''].filter(Boolean).join(' · ') : undefined}
                         />
                         {isLatestAssistant && coreFrameError && <section className="my-3 rounded-xl border border-red-400/25 bg-red-400/[0.06] px-3.5 py-3" role="alert"><p className="text-sm font-medium text-red-100">Core error</p><details className="mt-1 text-[13px] text-white/65"><summary className="w-fit cursor-pointer text-xs text-white/50">Show error details</summary><pre className="mt-2 max-h-64 overflow-y-auto overflow-x-hidden whitespace-pre-wrap break-words">{coreFrameError}</pre></details></section>}
@@ -6305,7 +6484,7 @@ const handleAgentAttach = async (f: File) => {
                   <RunNotices meta={runMeta} active={sending} onRetry={retryCoreTodoRun} onOpenLogs={() => { setPreviewOpen(true); setCorePreviewConsoleOpen(true) }} onContinue={() => { const last = coreLastPromptRef.current; if (last?.store) void runCorePrompt(last.text, last.mode, last.store, [], true, true) }} />
                   {coreQuestionnaire && coreQuestionnaire.questions.length > 0 && <button type="button" onClick={() => document.querySelector("[aria-label='Build questionnaire']")?.scrollIntoView({ block: "nearest", behavior: "smooth" })} className="flex w-fit items-center gap-1 rounded-md px-1 py-0.5 text-[13px] text-white/55 hover:text-white/85" aria-label="Waiting for answers">Waiting for answers<ChevronRight className="h-3.5 w-3.5" /></button>}
                   {coreQuestionnaireSummary?.length && !structuredWorkflow ? <section className="w-full max-w-[680px] rounded-xl border border-white/[0.08] bg-[#171b19] p-3" aria-label="Answered questions"><p className="mb-2 text-xs font-medium text-white/55">Your answers</p>{coreQuestionnaireSummary.map((item) => <p key={item.question} className="py-1 text-sm text-white/75"><span className="text-white/45">{item.question} </span>{item.answer}</p>)}</section> : null}
-        {workbench.phase === 'error' && <section className="w-full max-w-[680px] rounded-xl border border-rose-300/15 bg-[#171b19] p-3" role="alert"><p className="text-sm text-white/75">{workbench.error || 'Seltra couldn’t finish this request. Retry to continue.'}</p><button type="button" className="mt-2 rounded-lg bg-emerald-400 px-3 py-1.5 text-sm font-semibold text-[#082012]" onClick={() => { const last = coreLastPromptRef.current; if (last?.store) { dispatchWorkbench({ type: 'send', keepSplit: Boolean(corePreviewUrl) }); void runCorePrompt(last.text, last.mode, last.store, [], false, true) } }}>Retry</button></section>}
+        {workbench.phase === 'error' && !attachmentRefusalText(workbench.error) && <section className="w-full max-w-[680px] rounded-xl border border-rose-300/15 bg-[#171b19] p-3" role="alert"><p className="text-sm text-white/75">{workbench.error || 'Seltra couldn’t finish this request. Retry to continue.'}</p><button type="button" className="mt-2 rounded-lg bg-emerald-400 px-3 py-1.5 text-sm font-semibold text-[#082012]" onClick={() => { const last = coreLastPromptRef.current; if (last?.store) { dispatchWorkbench({ type: 'send', keepSplit: Boolean(corePreviewUrl) }); void runCorePrompt(last.text, last.mode, last.store, [], false, true) } }}>Retry</button></section>}
                   {!structuredWorkflow && workbench.phase === 'planReady' && !coreBlueprint && <section className="w-full max-w-[680px] rounded-2xl border border-emerald-400/20 bg-[#171b19] p-4" aria-label="App plan"><p className="font-semibold text-white">Your app plan is ready</p><p className="mt-1 text-sm text-white/55">A focused services catalog with clear tiers and contact details.</p><button type="button" onClick={() => { setAgentStreamPhase('building'); setPreviewOpen(true); setSidebarOpen(false); replayApprovalResolveRef.current?.(); replayApprovalResolveRef.current = null }} className="mt-3 rounded-xl bg-emerald-400 px-4 py-2.5 text-sm font-semibold text-[#082012]">Approve and build</button></section>}
                   {!structuredWorkflow && (buildProgress && (buildId || buildProgress.phase === 'ready' || buildProgress.phase === 'error')) && (
                     <BuildFlow
@@ -6352,7 +6531,7 @@ const handleAgentAttach = async (f: File) => {
                       if (option === 'files') {
                         const staged = (window as Window & { __seltraBuilderFiles?: File[] }).__seltraBuilderFiles ?? []
                         delete (window as Window & { __seltraBuilderFiles?: File[] }).__seltraBuilderFiles
-                        if (staged.length) setCoreFiles((current) => [...current, ...staged])
+                        if (staged.length) setCoreFiles((current) => mergePromptFiles(current, staged))
                         return
                       }
                       if (option === 'figma') { setFigmaUrl(''); setFigmaDialogOpen(true); return }
@@ -6493,16 +6672,17 @@ const handleAgentAttach = async (f: File) => {
 
 function BillingPlansModal({ plan, credits, onClose }: {
   plan: 'free' | 'premium'
-  credits: { used: number; limit: number; resetsAt: string } | null
+  credits: { used: number; limit: number; resetsAt: string; period?: 'day' | 'month'; monthlyCap?: number; monthlyRemaining?: number } | null
   onClose: () => void
 }) {
   const [period, setPeriod] = useState<'monthly' | 'yearly'>('monthly')
   const [review, setReview] = useState<'monthly' | 'yearly' | null>(null)
   const freeFeatures = ['1 store or project', '5 AI credits daily, resetting at 12am UTC', 'Conversation agent with commerce tools', 'Edit your store through chat', 'Seltra subdomain (shop.seltra.co)', '“Powered by Seltra” badge', 'Customer and store data opted in to internal model training', '2% per transaction']
-  const proFeatures = ['3 stores or projects', 'Capped shared AI credits sized for all your projects', 'Pro Design Intelligence: chat, component edits, and annotator', 'Custom domain search with managed purchase and store setup', 'Conversation agents with commerce tools', 'Advanced SEO and AEO for search and AI recommendations', 'Tier 2 support with priority', 'Remove the Seltra badge', 'Opt out of internal model training at any time']
+  const proFeatures = ['3 stores or projects', 'Capped shared AI credits sized for all your projects', 'Pro Design Intelligence: chat, component edits, and annotator', 'Custom domain search with managed purchase and store setup', 'Conversation agents with commerce tools', 'Advanced SEO, GEO and AEO for search and AI recommendations', 'Tier 2 support with priority', 'Remove the Seltra badge', 'Opt out of internal model training at any time']
   const creditUsage = credits ? Math.min(100, Math.round((credits.used / Math.max(credits.limit, 1)) * 100)) : 0
 
-  const mobileUnlocks = ['3 stores', '100 product upgrades for each store', 'User roles and permissions', 'Custom domains', 'Remove the Seltra badge', 'ChatBot on stores', 'Instant and priority support', 'Unused credits rollover', 'On-demand credit top-ups']
+  // Same approved Pro benefits as desktop; no rollover, top-up or other unapproved promises.
+  const mobileUnlocks = proFeatures
   return (
     <>
     {review && <ProCheckoutReview api={apiFetch} period={review} onBack={() => setReview(null)} />}
@@ -6996,7 +7176,7 @@ function SidebarDesktop({
               <span className="font-medium text-white/90">{credits ? `${creditBalance.toLocaleString()} ${tx('left')}` : tx('Loading…')}</span>
             </div>
             <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/10"><div className="h-full bg-gradient-to-r from-emerald-500 to-teal-300 transition-[width] duration-500" style={{ width: `${credits ? Math.max(0, Math.min(100, (creditBalance / Math.max(credits.limit, 1)) * 100)) : 0}%` }} /></div>
-            <div className="mt-1.5 flex items-center justify-between gap-2"><span className="text-[10px] text-emerald-100/65">{tx(credits && creditBalance === 0 ? 'Daily credits used; resets at midnight UTC' : 'Credits reset at midnight UTC')}</span><button type="button" tabIndex={creditsLow ? 0 : -1} onClick={onUpgrade} className="shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-semibold text-emerald-200 transition-colors hover:bg-emerald-300/10 hover:text-white">{tx(user?.plan === 'premium' ? 'Manage Pro' : 'Upgrade to Pro')}</button></div>
+            <div className="mt-1.5 flex items-center justify-between gap-2"><span className="text-[10px] text-emerald-100/65">{tx(credits?.period === 'month' ? (creditBalance === 0 ? 'Monthly credits used; resets on the 1st (UTC)' : 'Credits reset on the 1st of each month (UTC)') : credits && creditBalance === 0 ? 'Daily credits used; resets at midnight UTC' : 'Credits reset at midnight UTC')}</span><button type="button" tabIndex={creditsLow ? 0 : -1} onClick={onUpgrade} className="shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-semibold text-emerald-200 transition-colors hover:bg-emerald-300/10 hover:text-white">{tx(user?.plan === 'premium' ? 'Manage Pro' : 'Upgrade to Pro')}</button></div>
           </div>
         </div>
       )}
@@ -7755,8 +7935,7 @@ function EmptyState({
     if (context && context.state !== 'closed') void context.close()
   }, [])
   const startVoiceRecognition = () => {
-    const speechWindow = window as Window & { SpeechRecognition?: VoiceRecognitionConstructor; webkitSpeechRecognition?: VoiceRecognitionConstructor }
-    const SpeechRecognition = speechWindow.SpeechRecognition || speechWindow.webkitSpeechRecognition
+    const SpeechRecognition = voiceRecognitionConstructor()
     if (!SpeechRecognition) { setRecording(false); setVoicePaused(false); toast.error('Voice input is not available in this browser.'); return }
     const recognition = new SpeechRecognition()
     recognition.lang = navigator.language || 'en-US'; recognition.interimResults = true; recognition.continuous = true
@@ -7776,13 +7955,15 @@ function EmptyState({
     try { recognition.start(); setRecording(true); voicePausedRef.current = false; setVoicePaused(false); void startWaveform() } catch { setRecording(false); toast.error('Could not start voice input.') }
   }
   const toggleVoice = () => {
-    if (recording) { recognitionRef.current?.stop(); stopWaveform(); setRecording(false); voicePausedRef.current = false; setVoicePaused(false); return }
+    if (recording) { void settleVoice(recognitionRef.current, true); stopWaveform(); setRecording(false); voicePausedRef.current = false; setVoicePaused(false); return }
     voiceBaseRef.current = input.trim(); voiceFinalRef.current = ''; setVoiceTranscript(''); setVoiceInterim(''); startVoiceRecognition()
   }
   const pauseVoice = () => { voicePausedRef.current = true; setVoicePaused(true); recognitionRef.current?.stop(); stopWaveform() }
   const resumeVoice = () => { voicePausedRef.current = false; setVoicePaused(false); startVoiceRecognition() }
-  const cancelVoice = () => { voicePausedRef.current = false; recognitionRef.current?.stop(); recognitionRef.current = null; stopWaveform(); setRecording(false); setVoicePaused(false); setVoiceTranscript(''); setVoiceInterim(''); voiceFinalRef.current = '' }
-  const sendVoice = () => {
+  const cancelVoice = () => { voicePausedRef.current = false; void settleVoice(recognitionRef.current, false); recognitionRef.current = null; stopWaveform(); setRecording(false); setVoicePaused(false); setVoiceTranscript(''); setVoiceInterim(''); voiceFinalRef.current = '' }
+  const sendVoice = async () => {
+    const active = recognitionRef.current
+    if (active instanceof RecordedVoiceRecognition) { recognitionRef.current = null; stopWaveform(); await settleVoice(active, true) }
     const next = [voiceBaseRef.current, voiceFinalRef.current, voiceInterim].filter(Boolean).join(' ').trim()
     if (next) setInput(next)
     cancelVoice()
@@ -7889,6 +8070,9 @@ function EmptyState({
                   <textarea
                     ref={composerRef}
                     value={input}
+                    onPaste={(e) => { const files = filesFromTransfer(e.clipboardData); if (stagePromptFiles(files, onOpenCoreComposer)) e.preventDefault() }}
+                    onDragOver={(e) => { if (Array.from(e.dataTransfer.types).includes('Files')) e.preventDefault() }}
+                    onDrop={(e) => { const files = filesFromTransfer(e.dataTransfer); if (stagePromptFiles(files, onOpenCoreComposer)) e.preventDefault() }}
                     onChange={(e) => setInput(e.target.value)}
                     onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() } }}
                     rows={1}
@@ -8174,8 +8358,7 @@ function ChatInput({ input, setInput, send, sending, onAttach, compact = false, 
   }
 
   const startVoiceRecognition = () => {
-    const speechWindow = window as Window & { SpeechRecognition?: VoiceRecognitionConstructor; webkitSpeechRecognition?: VoiceRecognitionConstructor }
-    const SpeechRecognition = speechWindow.SpeechRecognition || speechWindow.webkitSpeechRecognition
+    const SpeechRecognition = voiceRecognitionConstructor()
     if (!SpeechRecognition) { toast.error('Voice input is not available in this browser.'); return }
     const recognition = new SpeechRecognition()
     recognition.lang = navigator.language || 'en-US'; recognition.interimResults = true; recognition.continuous = true
@@ -8195,9 +8378,11 @@ function ChatInput({ input, setInput, send, sending, onAttach, compact = false, 
     try { recognition.start(); setRecording(true); voicePausedRef.current = false; setVoicePaused(false); void startVoiceMeter() } catch { setRecording(false); toast.error('Could not start voice input.') }
   }
 
-  const finishVoice = (commit: boolean) => {
+  const finishVoice = async (commit: boolean) => {
     voicePausedRef.current = false
-    recognitionRef.current?.stop(); recognitionRef.current = null; stopVoiceMeter(); setRecording(false); setVoicePaused(false)
+    const active = recognitionRef.current
+    recognitionRef.current = null; stopVoiceMeter(); setRecording(false); setVoicePaused(false)
+    await settleVoice(active, commit)
     if (commit) {
       const transcript = [voiceBaseRef.current, voiceFinalRef.current, voiceInterim].filter(Boolean).join(' ').trim()
       setInput(transcript)
@@ -8206,7 +8391,7 @@ function ChatInput({ input, setInput, send, sending, onAttach, compact = false, 
   }
 
   const toggleVoice = () => {
-    if (recording) { finishVoice(true); return }
+    if (recording) { void finishVoice(true); return }
     voiceBaseRef.current = input.trim(); voiceFinalRef.current = ''; setVoiceFinal(''); setVoiceInterim(''); startVoiceRecognition()
   }
 
@@ -8252,6 +8437,9 @@ function ChatInput({ input, setInput, send, sending, onAttach, compact = false, 
         <textarea
           ref={textareaRef}
           value={input}
+          onPaste={(e) => { const files = filesFromTransfer(e.clipboardData); if (stagePromptFiles(files, onOpenCoreComposer)) e.preventDefault() }}
+                    onDragOver={(e) => { if (Array.from(e.dataTransfer.types).includes('Files')) e.preventDefault() }}
+                    onDrop={(e) => { const files = filesFromTransfer(e.dataTransfer); if (stagePromptFiles(files, onOpenCoreComposer)) e.preventDefault() }}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() } }}
           rows={1}
@@ -8289,7 +8477,7 @@ function TabContent({
   deleteStoreAppsFromCore: (tenantId: string) => Promise<string>
   onStoreUpdated: (s: StoreData) => void; reloadStores: () => Promise<void>
   user: { id?: string; email: string; name: string; joinedAt?: string; preferences?: Record<string, unknown> } | null
-  credits: { used: number; limit: number; resetsAt: string } | null
+  credits: { used: number; limit: number; resetsAt: string; period?: 'day' | 'month'; monthlyCap?: number; monthlyRemaining?: number } | null
   merchantProfile?: { businessType?: string; businessName?: string; storeName?: string; whatYouSell?: string; basedIn?: string } | null
   coreSettingsApi: CoreSettingsApi
   onProfileUpdated: (name: string) => void
@@ -10832,7 +11020,7 @@ function ProfileCenterTab({ mode, activeStore: activeStoreProp, user, stores, cr
   activeStore: StoreData | null
   user: { id?: string; email: string; name: string; joinedAt?: string; plan?: 'free' | 'premium'; preferences?: Record<string, unknown> } | null
   stores: StoreData[]
-  credits: { used: number; limit: number; resetsAt: string } | null
+  credits: { used: number; limit: number; resetsAt: string; period?: 'day' | 'month'; monthlyCap?: number; monthlyRemaining?: number } | null
   merchantProfile?: { businessType?: string; businessName?: string; storeName?: string; whatYouSell?: string; basedIn?: string } | null
   coreSettingsApi: CoreSettingsApi
   onStoreUpdated: (s: StoreData) => void
@@ -11649,7 +11837,7 @@ function ProfileCenterTab({ mode, activeStore: activeStoreProp, user, stores, cr
                 </div>
               </div>
               <div className="mt-3 inline-flex rounded-full border border-[#1f8f4a]/40 bg-[#14532d]/30 px-2.5 py-1 text-[12px] font-medium text-[#86efac]">
-                {credits ? `${credits.limit.toLocaleString()} ${tx('credits / day')}` : tx('Credit allowance unavailable')}
+                {credits ? `${credits.limit.toLocaleString()} ${tx(credits.period === 'month' ? 'credits / month' : 'credits / day')}${credits.monthlyCap ? ` · ${credits.monthlyRemaining ?? credits.monthlyCap} ${tx('of')} ${credits.monthlyCap} ${tx('left this month')}` : ''}` : tx('Credit allowance unavailable')}
               </div>
               <div className="mt-4 grid grid-cols-2 gap-2.5 lg:grid-cols-3">
                 {([

@@ -2,13 +2,15 @@ import type { ModelMessage } from "ai";
 import { describe, expect, it } from "vitest";
 import {
   ContextSlimmer,
+  IMAGE_PART_TOKENS,
   estimateTokens,
+  hardTokensForContextWindow,
   slimMessage,
   slimOptionsFromEnv,
   type SlimOptions,
 } from "./context_slimming";
 
-const OPTIONS: SlimOptions = { enabled: true, highTokens: 6_000, keepRecentMessages: 6, minChars: 600, minSavingTokens: 0 };
+const OPTIONS: SlimOptions = { enabled: true, highTokens: 6_000, keepRecentMessages: 6, minChars: 600, minSavingTokens: 0, hardTokens: 0, hardKeepRecentMessages: 4 };
 const BIG = "x".repeat(4_000);
 
 const user = (text: string): ModelMessage => ({ role: "user", content: text });
@@ -229,11 +231,54 @@ describe("ContextSlimmer", () => {
 
 describe("slimOptionsFromEnv", () => {
   it("is on by default with sensible thresholds, and can be turned off or tuned", () => {
-    expect(slimOptionsFromEnv({} as NodeJS.ProcessEnv)).toEqual({ enabled: true, highTokens: 64_000, keepRecentMessages: 14, minChars: 600, minSavingTokens: 24_000 });
+    expect(slimOptionsFromEnv({} as NodeJS.ProcessEnv)).toEqual({ enabled: true, highTokens: 64_000, keepRecentMessages: 14, minChars: 600, minSavingTokens: 24_000, hardTokens: 0, hardKeepRecentMessages: 4 });
     expect(slimOptionsFromEnv({ AGENT_CONTEXT_SLIMMING: "0" } as NodeJS.ProcessEnv).enabled).toBe(false);
     expect(
       slimOptionsFromEnv({ AGENT_SLIM_HIGH_TOKENS: "9000", AGENT_SLIM_KEEP_RECENT_MESSAGES: "8", AGENT_SLIM_MIN_CHARS: "100" } as NodeJS.ProcessEnv),
     ).toMatchObject({ highTokens: 9_000, keepRecentMessages: 8, minChars: 100 });
     expect(slimOptionsFromEnv({ AGENT_SLIM_HIGH_TOKENS: "junk" } as NodeJS.ProcessEnv).highTokens).toBe(64_000);
+  });
+});
+
+describe("hard context ceiling", () => {
+  const screenshot = (n: number): ModelMessage => ({
+    role: "user",
+    content: [{ type: "text", text: `screenshot ${n}` }, { type: "image", image: "data:image/png;base64," + "A".repeat(200_000) }] as never,
+  });
+
+  it("counts images at their billed size, not their base64 size", () => {
+    expect(estimateTokens([screenshot(1)])).toBeLessThan(IMAGE_PART_TOKENS + 50);
+    expect(estimateTokens([screenshot(1)])).toBeGreaterThanOrEqual(IMAGE_PART_TOKENS);
+  });
+
+  it("derives a ceiling below the context window with room for output", () => {
+    expect(hardTokensForContextWindow(262_144, 16_384)).toBe(Math.floor(262_144 * 0.8) - 16_384);
+    expect(hardTokensForContextWindow(0)).toBe(0);
+  });
+
+  it("trims beyond the cache-friendly rules when a step would exceed the ceiling", () => {
+    // Cache rule alone would refuse to jump (minSavingTokens is huge), so only the ceiling can act.
+    const slimmer = new ContextSlimmer({ ...OPTIONS, highTokens: 1_000_000, minSavingTokens: 1_000_000, hardTokens: 6_000 });
+    const messages = history(20);
+    expect(estimateTokens(messages)).toBeGreaterThan(6_000);
+    const out = slimmer.apply(messages);
+    expect(estimateTokens(out)).toBeLessThanOrEqual(6_000);
+    expect(out).toHaveLength(messages.length);
+    expect(out[out.length - 1]).toBe(messages[messages.length - 1]);
+  });
+
+  it("removes old screenshots before failing, but keeps the newest one", () => {
+    const slimmer = new ContextSlimmer({ ...OPTIONS, highTokens: 1_000_000, minSavingTokens: 1_000_000, hardTokens: 5_000, hardKeepRecentMessages: 6 });
+    const messages: ModelMessage[] = [user("Build"), screenshot(1), screenshot(2), screenshot(3), screenshot(4)];
+    const out = slimmer.apply(messages);
+    expect(estimateTokens(out)).toBeLessThanOrEqual(5_000);
+    expect(JSON.stringify(out[out.length - 1])).toContain("base64");
+    expect(JSON.stringify(out[1])).not.toContain("base64");
+  });
+
+  it("does nothing while under the ceiling", () => {
+    const slimmer = new ContextSlimmer({ ...OPTIONS, highTokens: 1_000_000, hardTokens: 1_000_000 });
+    const messages = history(3);
+    expect(slimmer.apply(messages)).toBe(messages);
   });
 });

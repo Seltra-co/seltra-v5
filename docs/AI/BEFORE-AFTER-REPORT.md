@@ -1,0 +1,114 @@
+# Seltra v5: before/after report (multimodal, AI economics, credits)
+
+Date: 2026-12-05. "Before" is the current main branch and the production ledger (dev and prod share one ledger). "After" is the change set merged to main on 2026-12-06 (owner decisions in DECISIONS.md). The after numbers come from tests, live provider probes and local runs. **Production after-metrics are not measured yet**: re-run section 4 one week after deploy.
+
+## 1. Results
+
+| Area | Before | After | Evidence |
+|---|---|---|---|
+| "Prompt too long (309714 > 261632)" | One screenshot (about 1.2 MB base64) was estimated at over 261,632 tokens and rejected. | Estimated at about 1,600 tokens. Core also enforces a hard ceiling of 80% of context minus output before each call. | `model_catalog.test.ts` reproduces both; `context_slimming.test.ts` has 5 ceiling tests |
+| Model defaults | Retired models (HTTP 410 since 2026-11-20) in code and examples. Prod vision and image settings use retired models. | Live models; startup warning if a retired model is configured. | `model_catalog.ts`; prod env needs updating (DECISIONS.md, item 8) |
+| Builder fallback cost | Could move to glm-5.3, about 4.7 times the cost per call, unseen. | Only fallbacks no dearer than the primary (ratio configurable). | `affordableFallbacks` tests |
+| Chat | Ran on the builder model, charged credits, sent about 35k input tokens, and reloaded the preview with a build-failure card. | Groq gpt-oss-20b (free tier) with a balanced fallback pool, 8/8 eval, about 1 s first token locally, 4 to 6k input tokens, Chat-only toolset, no preview reload or failure card. | `chat-eval-2026-12-05.json`; local runs 2026-12-06 |
+| Workers AI spend | No ceiling (billed separately since 2026-12-01). | Monthly ceiling per provider, alerts at 50%, 80% and 95%, a clean `ai_capacity_paused` at 100%. | `ProviderSpendGuard` tests |
+| Credits shown to merchants | The UI promised "5 credits daily" while the backend granted 20,000 units. No monthly cap. | 5 credits a day = 1,000 units, a 30-credit monthly Free cap, a 100-credit Pro pool shared by all projects, 1-decimal display, reset dates, preflight. | `credits-policy.test.ts` (8), `credits-run-budget.test.ts` (11) |
+| Build start | Could start with too little balance and stop partway. | Refused before start (402 with a merchant message); dashboard preflight offers Upgrade. | run-start minimum tests |
+| PDF on Seltra models | HTTP 400 from Workers AI. | Bounded, labelled text extraction. | `pdf_text_extract.test.ts` (9); live probe |
+| Files per prompt | Up to 10 in the UI; no server limit. | 3, enforced in the browser and in Core. | Typecheck; Core check |
+| Paste and drop | Not supported in the dashboard composers. | Ctrl/Cmd+V and drag-and-drop in the dashboard and marketing composers. | Typecheck and lint, 0 errors; **not run in a browser** |
+| Voice without SpeechRecognition | "Voice input is not available in this browser" (Firefox, iOS). | Record, then server Whisper (Workers AI, Groq fallback), with a Ghanaian vocabulary prompt. | `transcribe.test.ts` (7); live probes 200; voice eval |
+| Voice accuracy (commerce terms) | No prompt: "sadis" for cedis, "TELUSL" for Telecel. | With the prompt: cedis, Telecel, AirtelTigo and waakye correct. | `voice-eval-2026-12-05.md` |
+| Figma import | Whole file at depth 3; colours by node name; no typography or spacing; node-id ignored. | Selected frame at depth 8; named styles; type, spacing, effects and layout; frame previews. | `figma_reference.test.ts` (14); **no live import (no token)** |
+| Mobile upgrade modal | Listed v4 leftovers (rollover, top-ups, 100 product upgrades, roles, ChatBot). | Same list as desktop Pro features. | `page.tsx` |
+
+## 2. Measured baseline (before)
+
+| Metric | Value | Source |
+|---|---|---|
+| First build cost (n=66) | p50 $0.012, p90 $0.151, p95 $0.171, max $0.209 | ledger |
+| Edit cost (n=23) | p50 $0.035, p90 $0.209, max $0.243 | ledger |
+| Completed build time | **p50 819 s, p90 1,014 s** | ledger |
+| Model calls per build | p90 39 | ledger |
+| Cached input share | 93.5% | ledger |
+| Workers AI usage, 8 to 30 Nov | about 1.50M neurons (DeepSeek v4.1 3,594 requests, about 216M input tokens, average about 60k input tokens per call) | Cloudflare GraphQL analytics |
+| Workers AI usage, 1 to 5 Dec | about 208k neurons (DeepSeek 577 requests) | same |
+| Spend, Nov 2026 | $25.81 | ledger at list prices |
+| Lovable first build / edit | about 2 to 3 min, 2.97 credits / under 20 s, 0.80 credits | LOVABLE_BENCHMARK.md |
+
+**The main remaining gap against the "about 5 minutes to live" goal is build time** (Seltra about 14 to 17 minutes against Lovable's 2 to 3). This change set does not fix it. It removes failure modes (false prompt-too-long errors, 410s from retired models, PDF 400s) that turned slow builds into failed ones. Making builds faster needs:
+- fewer calls per build (p90 39);
+- concurrency headroom (20 RPM on Workers AI paid-only models);
+- parallel image generation.
+
+See DECISIONS.md, items 4 and 6.
+
+## 3. Acceptance matrix (brief section 14)
+
+| Case | Status |
+|---|---|
+| Paste a screenshot and reproduce it | Code done; **browser run not done** |
+| Several ordered images | Up to 3 work; **reordering not built** |
+| PDF brief to app | Text PDFs work (unit and probe); scanned PDFs show a clear "unreadable" note |
+| Spreadsheet or catalogue import | **Not supported** (needs a parser; blocked) |
+| Unsupported, oversized, malformed or malicious files | Limits and bomb tests pass; **no magic-byte or malware scan** |
+| Voice on desktop and mobile in all three modes | Server path tested live; **device runs not done** |
+| Permission denied, silence, network loss | Handled in code (messages); **not run on devices** |
+| Figma simple, complex and image-heavy files; visual diff | **Not run** (no token); visual diff not built |
+| First build with insufficient balance | Refused before start (tested) |
+| Small edit after build | Ledger baseline; after not measured |
+| Cache reuse | 93.5% cached (ledger) |
+| Long conversation compaction | Hard-ceiling tests pass |
+| Concurrent requests, no overspend | Conditional decrement and idempotent settle (tested) |
+| Provider failure, no dearer fallback | Tested |
+| Daily reset at 00:00 UTC, monthly cap | Tested |
+| Free and Pro across projects | Shared per-user pool (tested) |
+| Failed Seltra operation refund | Charged as used by owner decision (item 7); review Q1 2027 |
+| Dashboard cost by user, project, mode, model, provider | `model_call_cost` logs per call; **no dashboard view built** |
+
+Test suites run on 2026-12-05:
+- **Backend:** 332 pass, 61 skipped, 0 failed (includes the new transcribe suite).
+- **Core gateway:** 176 pass.
+- **Core app:** 1,720 pass. 7 Windows-only failures (symlinks, git hooks) are pre-existing in files not touched.
+- **Frontend:** typecheck clean.
+
+Additional runs on 2026-12-06: Core gateway 192 pass; backend run-service 26 and workspace-file-verification 11 pass; frontend typecheck, lint and build pass; Chat-related Core tests 24 pass.
+
+## 4. Deploy and Render env
+
+No database migration is needed. Backend and Core auto-deploy from main; the sandbox Worker is deployed by the `deploy-core-sandbox-gateway` workflow; the frontend by `deploy-vercel`.
+
+### Render Core (set or replace)
+
+| Variable | Value |
+|---|---|
+| `AI_MODEL_FALLBACKS` | `@cf/thinkingmachines/inkling-2-small,@cf/zai-org/glm-4.7-flash` |
+| `AI_MODEL_TOOL_FALLBACKS` | same as `AI_MODEL_FALLBACKS` |
+| `AI_BUILDER_POOL` | `@cf/deepseek-ai/deepseek-v4.1-flash-1017,@cf/thinkingmachines/inkling-2-small,@cf/zai-org/glm-4.7-flash` |
+| `MODEL_FALLBACK_MAX_PRICE_RATIO` | `4` |
+| `AI_MODEL_REASONING` | blank (remove glm-5.3) |
+| `AI_MODEL_FAST` | `@cf/zai-org/glm-4.7-flash` |
+| `AI_MODEL_VISION` | `@cf/meta/llama-4-scout-17b-16e-instruct` (replaces retired glm-5.3-flash) |
+| `AI_MODEL_IMAGE` | `@cf/black-forest-labs/flux-2-klein-4b` (replaces retired SDXL) |
+| `AI_MODEL_CHAT` | `groq:openai/gpt-oss-20b` |
+| `AI_MODEL_CHAT_FALLBACKS` | `@cf/zai-org/glm-4.7-flash,@cf/openai/gpt-oss-20b` |
+| `AI_CHAT_POOL` | `groq:openai/gpt-oss-20b,groq:openai/gpt-oss-120b,groq:qwen/qwen3.8-27b,@cf/openai/gpt-oss-20b,@cf/zai-org/glm-4.7-flash` |
+| `GROQ_API_KEY` | secret (same key as local) |
+| `GROQ_TIER` | `free` |
+| `CHAT_MAX_REQUESTS_PER_MINUTE` / `CHAT_MAX_REQUESTS_PER_DAY` | `20` / `300` |
+| `WORKERS_AI_MONTHLY_BUDGET_USD` | `250` |
+| `GROQ_MONTHLY_BUDGET_USD` | `0` (no ceiling) |
+| `PROVIDER_BUDGET_ALERT_RATIOS` | `0.5,0.8,0.95` |
+| `FIGMA_ACCESS_TOKEN` | secret (same token as the backend) |
+| `SELTRA_MAX_PROMPT_ATTACHMENTS` | `3` |
+| `SPEND_ALERT_WEBHOOK_URL` | optional |
+
+### Render backend
+
+| Variable | Value |
+|---|---|
+| `CLOUDFLARE_ACCOUNT_ID` | the Workers AI account |
+| `CLOUDFLARE_API_TOKEN` | token with Workers AI permission (voice transcription) |
+| `GROQ_API_KEY` | secret (transcription fallback) |
+| `SELTRA_UNITS_PER_CREDIT`, `FREE_DAILY_CREDITS`, `FREE_MONTHLY_CREDIT_CAP`, `PRO_MONTHLY_CREDITS`, `FIRST_BUILD_MIN_CREDITS`, `RUN_MIN_CREDITS`, `VOICE_TRANSCRIBE_ORDER` | optional; code defaults match the approved plan (200, 5, 30, 100, then the run minimums, `workers-ai,groq`) |
+
+On each user's first credit read, accounts on the old 20,000-unit window move to the new allowance (`plan_allowance_changed`). After one week, re-run `bench/ai-routing/model-eval.mjs` and the ledger percentile queries, then fill in production after-metrics.

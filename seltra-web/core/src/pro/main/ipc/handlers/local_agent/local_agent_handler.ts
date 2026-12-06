@@ -45,6 +45,12 @@ import type { SqlConsentMetadata } from "@/shared/sqlConsentMetadata";
 import { isFreeProModel } from "@/lib/freeProModel";
 import { readSettings } from "@/main/settings";
 import { getDyadAppPath } from "@/paths/paths";
+import {
+  CHAT_MAX_STEPS,
+  CHAT_TOOL_NAMES,
+  chatContextNote,
+  compactChatHistory,
+} from "./chat_context";
 import { detectFrameworkType } from "@/ipc/utils/framework_utils";
 import {
   getModelClient,
@@ -64,6 +70,7 @@ import {
 } from "@/ipc/utils/stream_text_utils";
 import {
   estimateToolResultTokens,
+  getContextWindow,
   getMaxTokens,
   getTemperature,
 } from "@/ipc/utils/token_utils";
@@ -139,7 +146,11 @@ import {
   sanitizeStepMessages,
   type InjectedMessage,
 } from "./prepare_step_utils";
-import { ContextSlimmer, slimOptionsFromEnv } from "./context_slimming";
+import {
+  ContextSlimmer,
+  hardTokensForContextWindow,
+  slimOptionsFromEnv,
+} from "./context_slimming";
 import { deleteTodos, loadTodos, saveTodos } from "./todo_persistence";
 import { ensureDyadGitignored } from "@/ipc/handlers/gitignoreUtils";
 import { createExperimentResearchWriter } from "@/ipc/services/experiment_research";
@@ -557,6 +568,21 @@ function injectReferencedAppsReminder(
   }
 }
 
+function appendToLatestUserMessage(
+  messageHistory: ModelMessage[],
+  text: string,
+): void {
+  for (let i = messageHistory.length - 1; i >= 0; i--) {
+    const msg = messageHistory[i];
+    if (msg.role !== "user") continue;
+    messageHistory[i] =
+      typeof msg.content === "string"
+        ? { ...msg, content: msg.content + text }
+        : { ...msg, content: [...msg.content, { type: "text", text }] };
+    return;
+  }
+}
+
 function getMessageText(message: ModelMessage): string {
   if (typeof message.content === "string") {
     return message.content;
@@ -626,6 +652,7 @@ export async function handleLocalAgentStream(
     systemPrompt,
     dyadRequestId,
     readOnly = false,
+    chatTurn = false,
     planModeOnly = false,
     messageOverride,
     settingsOverride,
@@ -650,6 +677,11 @@ export async function handleLocalAgentStream(
      * State-modifying tools are disabled, and no commits/deploys are made.
      */
     readOnly?: boolean;
+    /**
+     * A merchant's Chat message (read-only, not a /security-review or summary): the turn gets the
+     * three read tools, a 4-step cap, compacted history and retrieved store context (chat_context.ts).
+     */
+    chatTurn?: boolean;
     /**
      * If true, only include tools allowed in plan mode.
      * This includes read-only exploration tools and planning-specific tools.
@@ -697,10 +729,16 @@ export async function handleLocalAgentStream(
   const buildSizing = buildMode
     ? buildSizingFor(getAppBlueprintForChat(req.chatId))
     : undefined;
-  const maxToolCallSteps = effectiveStepLimit(
+  const configuredStepLimit = effectiveStepLimit(
     settings.maxToolCallSteps ?? DEFAULT_MAX_TOOL_CALL_STEPS,
     buildSizing,
   );
+  // Chat answers from retrieved store context; a couple of look-ups is plenty, and a cap stops a weak
+  // model from looping on an edit it cannot make.
+  const chatContextTurn = readOnly && chatTurn && !messageOverride;
+  const maxToolCallSteps = chatContextTurn
+    ? Math.min(configuredStepLimit, CHAT_MAX_STEPS)
+    : configuredStepLimit;
   let fullResponse = "";
   let streamingPreview = ""; // Temporary preview for current tool, not persisted
   let streamingPreviewToolCallId: string | null = null;
@@ -1330,6 +1368,12 @@ export async function handleLocalAgentStream(
       estimateMcpInlineTokens(mcpDefs) > getMcpInlineTokenThreshold();
 
     const agentTools = buildAgentToolSet(ctx, buildOptions);
+    if (chatContextTurn) {
+      // Chat keeps three small read tools; the other read-only schemas cost ~6k tokens a call.
+      for (const name of Object.keys(agentTools)) {
+        if (!CHAT_TOOL_NAMES.has(name)) delete (agentTools as Record<string, unknown>)[name];
+      }
+    }
     if (buildSizing) {
       systemPrompt += `
 
@@ -1413,6 +1457,18 @@ ${buildSizing.prompt}`;
         DyadErrorKind.Validation,
       );
     }
+    if (chatContextTurn) {
+      // Chat sends recent conversation text plus the store snippets this question is about, instead of
+      // every earlier build turn's tool calls and file contents (35k+ tokens on a built store).
+      const compacted = compactChatHistory(messageHistory);
+      const question = [...compacted].reverse().find((message) => message.role === "user");
+      const context = chatContextNote(appPath, question ? getMessageText(question) : "");
+      messageHistory.splice(0, messageHistory.length, ...compacted);
+      appendToLatestUserMessage(messageHistory, context.note);
+      logger.log(
+        `Chat context: ${context.snippets} snippets, ${context.reread} files re-read, ${messageHistory.length} messages`,
+      );
+    }
     const latestUserMessage = [...messageHistory]
       .reverse()
       .find((message) => message.role === "user");
@@ -1438,6 +1494,14 @@ ${buildSizing.prompt}`;
     let compactionFailedMidTurn = false;
 
     const maxOutputTokens = await getMaxTokens(settings.selectedModel);
+    // Hard per-step ceiling: a long build trims old context instead of failing with "Prompt too long".
+    const slimOptions = slimOptionsFromEnv();
+    if (!slimOptions.hardTokens) {
+      slimOptions.hardTokens = hardTokensForContextWindow(
+        await getContextWindow(settings.selectedModel),
+        maxOutputTokens ?? 16_384,
+      );
+    }
     const temperature = await getTemperature(settings.selectedModel);
 
     // Run one or more generation passes. If the model emits a chat message while
@@ -1542,7 +1606,7 @@ ${buildSizing.prompt}`;
         let compactedBaseMessages: ModelMessage[] | undefined;
         // Trims old file bodies and large tool results from what is re-sent each step, in occasional
         // large steps so the model's prompt cache stays valid in between (see context_slimming.ts).
-        const contextSlimmer = new ContextSlimmer(slimOptionsFromEnv());
+        const contextSlimmer = new ContextSlimmer(slimOptions);
         // Step numbers restart on a retry; prior replay is already in the base.
         postMidTurnCompactionStartStep = null;
         const attemptToolInputIds = new Set<string>();

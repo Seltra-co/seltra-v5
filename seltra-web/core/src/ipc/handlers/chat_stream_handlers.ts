@@ -1,4 +1,5 @@
 import { SubscriptionBillingError } from "@/shared/subscription_billing_error";
+import { isSeltraModel, modelForChatMode } from "@/web/seed_seltra_models";
 import { modelForChatBackend } from "@/shared/execution_backend";
 import { isDotenvFilePath } from "@/utils/dotenv_redaction";
 import type { ExternalModelAdmission } from "../services/external_model_admission";
@@ -197,6 +198,8 @@ import {
   buildLocalAgentAttachmentInfo,
   assertInlineAttachmentsFit,
   buildInlinePdfFileParts,
+  maxPromptAttachments,
+  tooManyAttachmentsMessage,
   getInlineImageMimeType,
   hasInlineMediaParts,
   INLINE_ATTACHMENTS_TOO_LARGE_MESSAGE,
@@ -212,6 +215,12 @@ import {
   shouldSummarizeZipAttachment,
   summarizeZipAttachment,
 } from "../utils/zip_attachment_summary";
+import { checkAttachmentSafety } from "../utils/attachment_safety";
+import {
+  extractOfficeText,
+  officeKind,
+  officeTextForModel,
+} from "../utils/office_text_extract";
 
 type AsyncIterableStream<T> = AsyncIterable<T> & ReadableStream<T>;
 
@@ -1267,6 +1276,8 @@ export function registerChatStreamHandlers() {
 
       // Process attachments if any
       let attachmentInfo = "";
+      // Text extracted from Office documents and ZIP inventories, for the agent prompt.
+      let extractedDocumentContext = "";
       // Display-only attachment info uses <dyad-attachment> tags for inline rendering
       let displayAttachmentInfo = "";
       let storedAttachments: StoredChatAttachment[] = [];
@@ -1281,6 +1292,16 @@ export function registerChatStreamHandlers() {
       // reachable for the entire LLM turn and duplicates later disk reads.
       let incomingAttachments = req.attachments;
       req.attachments = undefined;
+      const attachmentLimit = maxPromptAttachments();
+      if (
+        attachmentLimit > 0 &&
+        (incomingAttachments?.length ?? 0) > attachmentLimit
+      ) {
+        throw new DyadError(
+          tooManyAttachmentsMessage(attachmentLimit),
+          DyadErrorKind.Validation,
+        );
+      }
       if (incomingAttachments && incomingAttachments.length > 0) {
         attachmentInfo = "\n\nAttachments:\n";
 
@@ -1310,6 +1331,28 @@ export function registerChatStreamHandlers() {
           }
           const base64Data = attachment.data.slice(inspection.payloadStart);
           const fileBuffer = Buffer.from(base64Data, "base64");
+          // Real type from the file's bytes, malware screening, optional clamd scan.
+          const safety = await checkAttachmentSafety(attachment.name, fileBuffer);
+          if (!safety.ok) {
+            logger.warn(`attachment refused: ${safety.code} (${safety.kind}, ${fileBuffer.byteLength} bytes)`);
+            throw new DyadError(safety.message, DyadErrorKind.Validation);
+          }
+          const officeDocument = officeKind(attachment.name);
+          if (officeDocument) {
+            try {
+              const text = await extractOfficeText(fileBuffer, officeDocument);
+              const documentText = `
+${officeTextForModel(attachment.name, officeDocument, text)}
+`;
+              attachmentInfo += documentText;
+              extractedDocumentContext += documentText;
+            } catch (error) {
+              throw new DyadError(
+                `"${attachment.name}" could not be read: ${error instanceof Error ? error.message : "the document is damaged."}`,
+                DyadErrorKind.Validation,
+              );
+            }
+          }
           if (
             shouldSummarizeZipAttachment(
               process.env.SELTRA_MULTIMODAL_INPUT_ENABLED === "1",
@@ -1329,6 +1372,7 @@ export function registerChatStreamHandlers() {
                   ? summary
                   : `ZIP ${escapeXmlAttr(attachment.name)} was validated, but its inventory and excerpts were omitted because the combined archive context budget was reached.`;
               attachmentInfo += `\n${archiveContext}\n`;
+              extractedDocumentContext += `\n${archiveContext}\n`;
               zipAttachmentContextRemaining = Math.max(
                 0,
                 zipAttachmentContextRemaining - archiveContext.length - 2,
@@ -1888,6 +1932,12 @@ ${componentSnippet}
       const hasUploadedAttachments = storedAttachments.some(
         (attachment) => attachment.attachmentType === "upload-to-codebase",
       );
+      // Chat mode runs on the free low-cost Seltra Chat route (see seed_seltra_models.ts).
+      const chatRouteModel = modelForChatMode(selectedModel, selectedChatMode, { hasImageAttachments });
+      if (chatRouteModel !== selectedModel) {
+        selectedModel = chatRouteModel;
+        settings.selectedModel = modelForChatMode(settings.selectedModel, selectedChatMode, { hasImageAttachments });
+      }
       const attachmentDeliveryConfig = resolveAttachmentDeliveryConfig({
         mode: selectedChatMode,
         settings,
@@ -1899,7 +1949,9 @@ ${componentSnippet}
         buildLocalAgentAttachmentInfo(
           storedAttachments,
           attachmentDeliveryConfig,
-        );
+        ) +
+        // The on-disk block lists files only; add the text Seltra extracted from them.
+        extractedDocumentContext;
       sendChatChunk(event.sender, {
         chatId: req.chatId,
         invocationRef: req.invocationRef,
@@ -2578,8 +2630,10 @@ This conversation includes one or more image attachments. When the user uploads 
                     attachmentDeliveryConfig.includeImageParts,
                   inlineTextAttachments:
                     attachmentDeliveryConfig.inlineTextAttachments,
-                  pdfFileParts:
-                    await buildInlinePdfFileParts(storedAttachments),
+                  pdfFileParts: await buildInlinePdfFileParts(
+                    storedAttachments,
+                    { asText: isSeltraModel(selectedModel) },
+                  ),
                 },
               );
             }
@@ -2851,6 +2905,8 @@ This conversation includes one or more image attachments. When the user uploads 
               systemPrompt: readOnlySystemPrompt,
               dyadRequestId: dyadRequestId ?? "[no-request-id]",
               readOnly: true,
+              // Store context, three read tools and the step cap are for a merchant's Chat message only.
+              chatTurn: !isSecurityReviewIntent && !isSummarizeIntent,
               messageOverride: isSummarizeIntent ? chatMessages : undefined,
               settingsOverride: settings,
               modelSelectionOverride: selectedModel,
@@ -3487,7 +3543,7 @@ async function prepareMessageWithAttachments(
   }: {
     includeImageAttachments?: boolean;
     inlineTextAttachments?: boolean;
-    pdfFileParts?: FilePart[];
+    pdfFileParts?: (FilePart | TextPart)[];
   } = {},
 ): Promise<ModelMessage> {
   let textContent = message.content;

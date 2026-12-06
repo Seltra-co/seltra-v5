@@ -9,7 +9,7 @@ import { Prisma } from '@prisma/client'
 import { resolveUserIdFromAuthorization } from '../auth/resolve-user'
 import { planLimits } from '../common/plan-limits'
 import { CreditsService } from '../credits/credits.service'
-import { creditAllowanceForPlan, nextUtcCreditReset } from '../common/credit-plan'
+import { creditSummary, nextUtcCreditReset } from '../common/credit-plan'
 import type { ModelRole } from '../ai/model-router'
 import { provisionEngineKey } from '../engine/engine-key'
 import { deterministicPromptIntent, resolvePromptIntent } from './prompt-intent'
@@ -136,7 +136,6 @@ export class BuilderService {
       }),
     ])
 
-    const used = Math.max(0, creditAccount.windowAllowance - Math.min(creditAccount.balance, creditAccount.windowAllowance))
     const coreToken = await this.measureSessionStage(tenantId, requestId, 'core token signing', () => this.jwt.signAsync(
       { workspaceId: tenant.id, creditWorkspaceId: userId, coreWorkspaceKey, storeSlug: tenant.slug, plan, email: tenant.owner?.email ?? '', jti: randomUUID() },
       { secret: this.coreSecret(), algorithm: 'HS256', issuer: 'seltra-api', audience: 'seltra-core', subject: userId!, expiresIn: '10m' },
@@ -149,7 +148,7 @@ export class BuilderService {
       coreWorkspaceKey,
       storeSlug: tenant.slug,
       plan,
-      limits: { ...planLimits(plan), aiCredits: { used, limit: creditAccount.windowAllowance, balance: creditAccount.balance, resetsAt: nextUtcCreditReset().toISOString() } },
+      limits: { ...planLimits(plan), aiCredits: creditSummary(creditAccount) },
     }
     this.logger.log(JSON.stringify({ event: 'core_project_phase', requestId, projectId: tenantId, phase: 'project session response', at: new Date().toISOString(), durationMs: Date.now() - requestStartedAt }))
     return response
@@ -183,9 +182,9 @@ export class BuilderService {
       if (!user) throw new ForbiddenException('User account was not found.')
       plan = user.plan
     }
-    const account = await this.credits.getAccountSnapshot(userId, plan ?? 'free')
-    const used = Math.max(0, account.windowAllowance - Math.min(account.balance, account.windowAllowance))
-    return { used, limit: account.windowAllowance, balance: account.balance, resetsAt: nextUtcCreditReset().toISOString(), plan: account.plan }
+    // Merchant credits (one decimal), with the Free monthly cap and pre-build estimates.
+    const { account, monthGranted } = await this.credits.userFacingSummary(userId, plan ?? 'free')
+    return creditSummary(account, monthGranted)
   }
 
   async listApps(authorization: string | undefined, tenantId: string) {

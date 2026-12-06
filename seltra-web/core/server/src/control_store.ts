@@ -22,6 +22,8 @@ export interface ControlStore {
   getOrCreateWorkspace(userId: string, requestedId?: string, email?: string): Promise<WorkspaceRecord>;
   appendUsage(event: UsageEvent): Promise<void>;
   listUsage(workspaceId: string): Promise<UsageEvent[]>;
+  /** Token totals per model since a date, for month-to-date provider spend. */
+  usageCostSince?(since: Date): Promise<Array<{ model: string; inputTokens: number; cachedInputTokens: number; outputTokens: number }>>;
 }
 
 export class FileControlStore implements ControlStore {
@@ -62,6 +64,21 @@ export class FileControlStore implements ControlStore {
 
   async appendUsage(event: UsageEvent): Promise<void> {
     await this.append({ kind: "usage", value: event });
+  }
+
+  async usageCostSince(since: Date) {
+    const totals = new Map<string, { model: string; inputTokens: number; cachedInputTokens: number; outputTokens: number }>();
+    for (const row of await this.readRows()) {
+      if (row.kind !== "usage") continue;
+      const event = row.value as UsageEvent;
+      if (Date.parse(event.createdAt) < since.getTime()) continue;
+      const total = totals.get(event.model) ?? { model: event.model, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 };
+      total.inputTokens += event.inputTokens;
+      total.cachedInputTokens += event.cachedInputTokens ?? 0;
+      total.outputTokens += event.outputTokens;
+      totals.set(event.model, total);
+    }
+    return [...totals.values()];
   }
 
   async listUsage(workspaceId: string): Promise<UsageEvent[]> {

@@ -642,6 +642,32 @@ try {
     "R2_S3_API_ENDPOINT",
     "R2_BUCKET_WORKSPACES",
     "R2_BUCKET_NAME",
+    // v5 model routing and spend controls. Without these the local gateway saw no Groq key, the default
+    // Chat model and a fallback price ratio of 1, so Chat skipped Groq and went straight to Workers AI.
+    "AI_MODEL_CHAT",
+    "AI_MODEL_CHAT_FALLBACKS",
+    "AI_BUILDER_POOL",
+    "AI_CHAT_POOL",
+    "MODEL_FALLBACK_MAX_PRICE_RATIO",
+    "SELTRA_CHAT_CONTEXT_WINDOW",
+    "SELTRA_CHAT_MAX_OUTPUT_TOKENS",
+    "CHAT_MAX_REQUESTS_PER_MINUTE",
+    "CHAT_MAX_REQUESTS_PER_DAY",
+    "GROQ_API_KEY",
+    "GROQ_BASE_URL",
+    "GROQ_TIER",
+    "GEMINI_API_KEY",
+    "GEMINI_BASE_URL",
+    "GEMINI_TIER",
+    "OPENROUTER_API_KEY",
+    "OPENROUTER_BASE_URL",
+    "WORKERS_AI_MONTHLY_BUDGET_USD",
+    "GROQ_MONTHLY_BUDGET_USD",
+    "PROVIDER_BUDGET_ALERT_RATIOS",
+    "SPEND_ALERT_WEBHOOK_URL",
+    "MODEL_PRICE_OVERRIDES",
+    "PREVIEW_TOKEN_TTL",
+    "PREVIEW_SESSION_TTL_SECONDS",
   ]) {
     if (config[name]?.trim()) gatewayEnv[name] = config[name].trim();
   }

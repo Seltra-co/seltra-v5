@@ -1,5 +1,6 @@
 //build/run.service.ts
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit } from '@nestjs/common'
+import { toUserCredits } from '../common/credit-plan'
 import type { MessageEvent } from '@nestjs/common'
 import { JwtService } from '@nestjs/jwt'
 import { prisma } from '../db'
@@ -27,6 +28,11 @@ export function canAppendToTerminalRun(state: string, type: string) {
 /** Plain events only add a run_events row; the rest need append()'s evidence, asset, heartbeat or terminal handling. */
 export function isBulkInsertableEvent(type: string) {
   return type !== 'run.heartbeat' && type !== 'file.written' && !type.startsWith('asset.') && !terminalRunState(type)
+}
+
+/** A run.completed sent for a Chat turn (`mode: 'chat'`), which writes nothing and needs no build evidence. */
+export function isChatCompletion(payload: unknown): boolean {
+  return Boolean(payload && typeof payload === 'object' && !Array.isArray(payload) && (payload as Record<string, unknown>).mode === 'chat')
 }
 
 export function terminalRunState(type: string): PersistedRunState | undefined {
@@ -527,7 +533,7 @@ export class RunService implements OnModuleInit, OnModuleDestroy {
         ? String((event.payload as Record<string, unknown>).status ?? '').toLowerCase()
         : ''
       const degradedCompletion = event.type === 'run.completed' && completionStatus === 'degraded'
-      const failures = event.type === 'run.completed' ? await this.completionFailures(tx, runId, run.projectId, degradedCompletion) : []
+      const failures = event.type === 'run.completed' ? await this.completionFailures(tx, runId, run.projectId, degradedCompletion, isChatCompletion(event.payload)) : []
       const storedType = failures.length ? 'run.failed' : event.type
       const storedState = failures.length
         ? 'failed'
@@ -672,7 +678,7 @@ export class RunService implements OnModuleInit, OnModuleDestroy {
         ? String((event.payload as Record<string, unknown>).status ?? '').toLowerCase()
         : ''
       const degradedCompletion = event.type === 'run.completed' && completionStatus === 'degraded'
-      const failures = event.type === 'run.completed' ? await this.completionFailures(tx, runId, run.projectId, degradedCompletion) : []
+      const failures = event.type === 'run.completed' ? await this.completionFailures(tx, runId, run.projectId, degradedCompletion, isChatCompletion(event.payload)) : []
       const storedType = failures.length ? 'run.failed' : event.type
       const storedState = failures.length
         ? 'failed'
@@ -724,13 +730,17 @@ export class RunService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private async completionFailures(tx: Prisma.TransactionClient, runId: string, projectId: string, allowDegraded = false): Promise<string[]> {
+  private async completionFailures(tx: Prisma.TransactionClient, runId: string, projectId: string, allowDegraded = false, chatTurn = false): Promise<string[]> {
     const [events, apps, fileCount, assets] = await Promise.all([
       tx.runEvent.findMany({ where: { runId }, orderBy: { seq: 'asc' }, select: { type: true, payload: true } }),
       tx.tenantApp.findMany({ where: { tenantId: projectId, lastRunId: runId }, select: { status: true, previewUrl: true } }),
       tx.projectFile.count({ where: { projectId, lastRunId: runId } }),
       tx.projectAsset.findMany({ where: { projectId, kind: 'generated_image' }, select: { status: true, sourceUrl: true } }),
     ])
+    // A Chat turn is a conversation: it changes nothing, so there is no build to prove. The claim only
+    // holds while the agent wrote nothing (no file.written event); a run that wrote files is checked like
+    // any build. File rows are not the test: the end-of-turn workspace sync tags every file with the run.
+    if (chatTurn && !events.some((item) => item.type === 'file.written')) return []
     const payload = (type: string) => {
       const event = [...events].reverse().find((item) => item.type === type)
       return event?.payload && typeof event.payload === 'object' && !Array.isArray(event.payload)
@@ -1068,7 +1078,8 @@ export class RunService implements OnModuleInit, OnModuleDestroy {
       if (!Array.isArray(items)) continue
       for (const item of items) if (item.role === 'image') imageCredits += runItemCost(item as Parameters<typeof runItemCost>[0])
     }
-    return { credits, imageCredits, state: run.state, startedAt: run.startedAt, endedAt: run.endedAt }
+    // Merchant credits, one decimal, matching the balance the merchant sees.
+    return { credits: toUserCredits(credits), imageCredits: toUserCredits(imageCredits), state: run.state, startedAt: run.startedAt, endedAt: run.endedAt }
   }
 
   /** A thumbs up or down on one agent message. Stored as a run event (replacing an earlier rating), so no table is needed. */
