@@ -1528,6 +1528,22 @@ async function main(): Promise<void> {
     }
 
     const inputTokensEstimate = estimatePromptTokens(body.messages, body.tools);
+    if (mapping.role === "chat" && Array.isArray(body.messages)) {
+      // Sizes only, never content: where a Chat call's tokens go (system prompt, tools, history, tool results).
+      const messages = body.messages as Array<{ role?: string }>;
+      const part = (role: string) => estimatePromptTokens(messages.filter((m) => m.role === role));
+      console.log(JSON.stringify({
+        event: "chat_request_shape",
+        total: inputTokensEstimate,
+        system: part("system"),
+        tools: body.tools ? estimatePromptTokens([], body.tools) : 0,
+        toolCount: Array.isArray(body.tools) ? body.tools.length : 0,
+        user: part("user"),
+        assistant: part("assistant"),
+        toolResults: part("tool"),
+        messages: messages.length,
+      }));
+    }
     const contextSafetyMargin = 512;
     const availableOutputTokens = Math.min(
       mapping.maxOutputTokens,
@@ -1809,10 +1825,10 @@ async function main(): Promise<void> {
     );
     const compatibleFallbacks = priced.allowed.filter((model, index, models) => models.indexOf(model) === index);
     const balancerKey = mapping.role === "chat" ? undefined : `${claimsWorkspace}:${runId}`;
-    // Tokens this call is expected to use, for per-minute token budgets (Groq free tier: 8k/min per model).
-    // Chat answers are short (about 250 tokens), so reserving the full output cap would rule Groq out.
-    const balancerTokens =
-      inputTokensEstimate + Math.min(Number(body.max_tokens) || 0, mapping.role === "chat" ? 400 : 4_096);
+    // Tokens this call may use, for per-minute token budgets (Groq free tier: 8k/min per model). Groq
+    // checks input plus the output allowance before running a request, so the whole allowance is
+    // reserved (Chat's is 1,024); the real count replaces it once the call returns.
+    const balancerTokens = inputTokensEstimate + Math.min(Number(body.max_tokens) || 0, 4_096);
     const routable = (model: string) => {
       const provider = parseModelRef(model).provider;
       return providerConfigured(provider) && spendGuard.allows(provider);
@@ -2156,6 +2172,16 @@ async function main(): Promise<void> {
       // True provider cost at list price, recorded even for free Chat and fallbacks.
       const callUsd = callCostUsd(usedModel, inputTokens, cachedInputTokens, outputTokens);
       spendGuard.record(parseModelRef(usedModel).provider, callUsd);
+      if (balanced && succeeded && !estimated && inputTokens + outputTokens > 0) {
+        // Replace the up-front estimate with what the provider counted. Groq does not count cached input
+        // against its per-minute budget, so a follow-up Chat step that reuses the prompt costs little.
+        const countsCached = parseModelRef(usedModel).provider !== "groq";
+        balancer.adjustTokens(
+          usedModel,
+          balancerTokens,
+          inputTokens - (countsCached ? 0 : cachedInputTokens) + outputTokens,
+        );
+      }
       console.info(
         JSON.stringify({
           event: "model_call_cost",

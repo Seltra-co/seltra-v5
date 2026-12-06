@@ -7,7 +7,13 @@ message: [[SYSTEM_MESSAGE]]
 
 ===
 role: user
-message: [dump] hi"
+message: [dump] hi
+
+<system-reminder>
+This is Chat, a conversation: you cannot change the store in this turn. Answer from the store context below. Read a file only if the answer is not in it. If the merchant wants a change, say in plain words what would change and tell them to switch to Build.
+
+[[STORE_CONTEXT]]
+</system-reminder>"
 `;
 
 exports[`chat mode (integration) > default build mode sends the curated agentic request > chat-mode-build-all-messages 1`] = `

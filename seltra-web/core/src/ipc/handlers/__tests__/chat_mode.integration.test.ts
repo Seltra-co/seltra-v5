@@ -113,7 +113,6 @@ describe("chat mode (integration)", () => {
           "delete_file",
           "rename_file",
           "add_dependency",
-          "add_integration",
           "enable_nitro",
           "set_chat_summary",
           "planning_questionnaire",
@@ -203,8 +202,20 @@ describe("chat mode (integration)", () => {
     expect(dump.text).toContain("message: [[SYSTEM_MESSAGE]]");
     // Ask mode does NOT include the codebase-priming user turn.
     expect(dump.text).not.toContain("This is my codebase.");
-    expect(dump.text.trimEnd()).toMatch(/role: user\nmessage: \[dump\] hi$/);
-    expect(dump.text).toMatchSnapshot("chat-mode-ask-all-messages");
+    // Chat sends the merchant's words plus retrieved store context (chat_context.ts); the stored
+    // message stays exactly what the merchant typed (asserted below).
+    expect(dump.text).toMatch(
+      /role: user\nmessage: \[dump\] hi\n\n<system-reminder>\nThis is Chat, a conversation/,
+    );
+    expect(dump.text).toContain("<store_files>src/App.tsx");
+    expect(dump.text.trimEnd()).toMatch(/<\/system-reminder>$/);
+    // The file list and snippets depend on files earlier tests wrote, so they are masked here.
+    expect(
+      dump.text.replace(
+        /<store_files>[\s\S]*<\/store_context>/,
+        "[[STORE_CONTEXT]]",
+      ),
+    ).toMatchSnapshot("chat-mode-ask-all-messages");
 
     // The response is recorded on the ask chat but nothing is committed.
     const dbMessages = await harness.db.query.messages.findMany();

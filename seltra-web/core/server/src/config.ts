@@ -73,7 +73,7 @@ const schema = z.object({
   // Chat: Groq free-tier models first (each has its own daily allowance), then low-cost Workers AI.
   AI_CHAT_POOL: z
     .string()
-    .default("groq:openai/gpt-oss-20b,groq:openai/gpt-oss-120b,groq:qwen/qwen3.8-27b,@cf/zai-org/glm-4.7-flash,@cf/openai/gpt-oss-20b"),
+    .default("groq:openai/gpt-oss-20b,groq:openai/gpt-oss-120b,groq:qwen/qwen3.8-27b,@cf/openai/gpt-oss-20b,@cf/zai-org/glm-4.7-flash"),
   GROQ_TIER: z.enum(["free", "paid"]).default("free"),
   // Optional extra Chat providers (OpenAI-compatible). Off unless a key is set; see
   // docs/AI/MODEL-ROUTING-AND-COST-CONTROLS.md for their data-use terms before enabling.

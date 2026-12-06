@@ -96,4 +96,16 @@ describe("ModelBalancer", () => {
     time.advance(120_000);
     expect(balancer.order(chat, { tokens: 100, contextNeeded: 100 })[0]).toBe("@cf/openai/gpt-oss-20b");
   });
+
+  it("frees Groq budget for cached input once the real usage is known", () => {
+    const balancer = new ModelBalancer(clock().now);
+    const groq = parsePool("groq:openai/gpt-oss-20b");
+    const request = { tokens: 6_000, contextNeeded: 5_000 };
+    balancer.record("groq:openai/gpt-oss-20b", 6_000);
+    // Without the correction a second 6k request in the same minute would be over the 8k budget.
+    expect(balancer.headroom(groq[0], request.tokens)).toBeLessThan(0);
+    // The provider reported 5k input of which 4.5k was cached, plus 200 output: 700 counted.
+    balancer.adjustTokens("groq:openai/gpt-oss-20b", 6_000, 700);
+    expect(balancer.headroom(groq[0], request.tokens)).toBeGreaterThanOrEqual(0);
+  });
 });

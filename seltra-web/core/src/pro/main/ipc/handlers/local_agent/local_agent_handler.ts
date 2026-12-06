@@ -45,6 +45,12 @@ import type { SqlConsentMetadata } from "@/shared/sqlConsentMetadata";
 import { isFreeProModel } from "@/lib/freeProModel";
 import { readSettings } from "@/main/settings";
 import { getDyadAppPath } from "@/paths/paths";
+import {
+  CHAT_MAX_STEPS,
+  CHAT_TOOL_NAMES,
+  chatContextNote,
+  compactChatHistory,
+} from "./chat_context";
 import { detectFrameworkType } from "@/ipc/utils/framework_utils";
 import {
   getModelClient,
@@ -562,6 +568,21 @@ function injectReferencedAppsReminder(
   }
 }
 
+function appendToLatestUserMessage(
+  messageHistory: ModelMessage[],
+  text: string,
+): void {
+  for (let i = messageHistory.length - 1; i >= 0; i--) {
+    const msg = messageHistory[i];
+    if (msg.role !== "user") continue;
+    messageHistory[i] =
+      typeof msg.content === "string"
+        ? { ...msg, content: msg.content + text }
+        : { ...msg, content: [...msg.content, { type: "text", text }] };
+    return;
+  }
+}
+
 function getMessageText(message: ModelMessage): string {
   if (typeof message.content === "string") {
     return message.content;
@@ -702,10 +723,15 @@ export async function handleLocalAgentStream(
   const buildSizing = buildMode
     ? buildSizingFor(getAppBlueprintForChat(req.chatId))
     : undefined;
-  const maxToolCallSteps = effectiveStepLimit(
+  const configuredStepLimit = effectiveStepLimit(
     settings.maxToolCallSteps ?? DEFAULT_MAX_TOOL_CALL_STEPS,
     buildSizing,
   );
+  // Chat answers from retrieved store context; a couple of look-ups is plenty, and a cap stops a weak
+  // model from looping on an edit it cannot make.
+  const maxToolCallSteps = readOnly
+    ? Math.min(configuredStepLimit, CHAT_MAX_STEPS)
+    : configuredStepLimit;
   let fullResponse = "";
   let streamingPreview = ""; // Temporary preview for current tool, not persisted
   let streamingPreviewToolCallId: string | null = null;
@@ -1335,6 +1361,12 @@ export async function handleLocalAgentStream(
       estimateMcpInlineTokens(mcpDefs) > getMcpInlineTokenThreshold();
 
     const agentTools = buildAgentToolSet(ctx, buildOptions);
+    if (readOnly) {
+      // Chat keeps three small read tools; the other read-only schemas cost ~6k tokens a call.
+      for (const name of Object.keys(agentTools)) {
+        if (!CHAT_TOOL_NAMES.has(name)) delete (agentTools as Record<string, unknown>)[name];
+      }
+    }
     if (buildSizing) {
       systemPrompt += `
 
@@ -1416,6 +1448,18 @@ ${buildSizing.prompt}`;
       throw new DyadError(
         PDF_INPUT_UNSUPPORTED_MESSAGE,
         DyadErrorKind.Validation,
+      );
+    }
+    if (readOnly && !messageOverride) {
+      // Chat sends recent conversation text plus the store snippets this question is about, instead of
+      // every earlier build turn's tool calls and file contents (35k+ tokens on a built store).
+      const compacted = compactChatHistory(messageHistory);
+      const question = [...compacted].reverse().find((message) => message.role === "user");
+      const context = chatContextNote(appPath, question ? getMessageText(question) : "");
+      messageHistory.splice(0, messageHistory.length, ...compacted);
+      appendToLatestUserMessage(messageHistory, context.note);
+      logger.log(
+        `Chat context: ${context.snippets} snippets, ${context.reread} files re-read, ${messageHistory.length} messages`,
       );
     }
     const latestUserMessage = [...messageHistory]
