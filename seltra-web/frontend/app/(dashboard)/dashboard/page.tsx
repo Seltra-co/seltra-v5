@@ -4832,13 +4832,26 @@ export default function DashboardPage() {
     // Never start a build the merchant cannot finish: the Backend refuses it too, but saying so before
     // anything starts keeps the prompt in the composer and explains what to do.
     const firstBuildLikely = requestedMode === 'build' && !resumeExistingChat && !coreAppRef.current && !store.dashboardApp
-    const creditBalanceNow = credits ? (credits.balance ?? Math.max(0, credits.limit - credits.used)) : undefined
-    const creditsNeeded = credits?.estimates && requestedMode !== 'chat' ? (firstBuildLikely ? credits.estimates.firstBuild : credits.estimates.edit) : 0
+    const balanceOf = (value: typeof credits) => value ? (value.balance ?? Math.max(0, value.limit - value.used)) : undefined
+    const neededOf = (value: typeof credits) => value?.estimates && requestedMode !== 'chat' ? (firstBuildLikely ? value.estimates.firstBuild : value.estimates.edit) : 0
+    let creditsNow = credits
+    // The saved figure can be from while an earlier build was still holding the balance (it reads 0 then), so
+    // never refuse on it: ask the Backend for the balance as it is now first.
+    if ((balanceOf(creditsNow) ?? Infinity) < neededOf(creditsNow)) {
+      const fresh = await apiFetch<NonNullable<typeof credits>>('/api/v5/builder/credits', { cache: 'no-store' })
+      if (fresh.data) {
+        creditsNow = fresh.data
+        setCredits(fresh.data)
+        writeCache(cacheKey('credits', user?.id), fresh.data)
+      }
+    }
+    const creditBalanceNow = balanceOf(creditsNow)
+    const creditsNeeded = neededOf(creditsNow)
     if (creditBalanceNow !== undefined && creditsNeeded > 0 && creditBalanceNow < creditsNeeded) {
       corePromptInFlightRef.current = false
       setSending(false)
       setCoreStartupStatus('')
-      const resets = credits?.period === 'month' ? 'on the 1st of next month' : 'at midnight UTC'
+      const resets = creditsNow?.period === 'month' ? 'on the 1st of next month' : 'at midnight UTC'
       toast.error(
         firstBuildLikely
           ? `A complete first build needs about ${creditsNeeded} credits and you have ${creditBalanceNow}. Your credits reset ${resets}. Chat is still free in the meantime.`

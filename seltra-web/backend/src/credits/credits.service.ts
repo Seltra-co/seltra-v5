@@ -365,6 +365,12 @@ export class CreditsService {
         const built = await tx.userCreditLedger.findFirst({ where: { userId: input.userId, projectId: input.projectId, kind: 'usage' }, select: { id: true } })
         required = Math.max(MIN_RUN_HOLD, runStartMinimumUnits(built ? 'edit' : 'first_build'))
         if (account.balance < required) {
+          // Credits held by a build that is still finishing come back when it settles: say so instead of "you have 0".
+          const holds = await tx.userCreditLedger.aggregate({ where: { userId: input.userId, kind: 'core_run_budget' }, _sum: { delta: true } })
+          const heldElsewhere = -(holds._sum.delta ?? 0)
+          if (heldElsewhere > 0 && account.balance + heldElsewhere >= required) {
+            throw new HttpException('Your last change is still finishing. Send this again in a moment, once it is done.', 409)
+          }
           throw new HttpException(
             built
               ? `This change needs at least ${toUserCredits(required)} credits and you have ${toUserCredits(account.balance)}. Your credits reset soon, or upgrade to Pro for a larger shared allowance.`

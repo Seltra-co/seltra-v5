@@ -109,6 +109,12 @@ const showcaseStores = [
     url: 'https://lorae-beauty.seltra.co/',
   },
   {
+    name: 'Sika Botanics',
+    category: 'Skincare',
+    image: '/seltra/showcase-sika-botanics.webp',
+    url: 'https://sika-botanics.seltra.co/',
+  },
+  {
     name: 'Naya Skin',
     category: 'Skincare',
     image: '/seltra/showcase-naya-skin.webp',

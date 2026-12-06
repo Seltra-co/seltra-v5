@@ -19,6 +19,7 @@ const transactionClient = {
     findUnique: jest.fn(async ({ where }: any) => ledger.get(where.id) ?? null),
     findFirst: jest.fn(async ({ where }: any) => [...ledger.values()].find((row) => Object.entries(where).every(([key, value]) => row[key] === value)) ?? null),
     findMany: jest.fn(async ({ where }: any) => [...ledger.values()].filter((row) => row.kind === where.kind && row.userId === where.userId && row.createdAt < where.createdAt.lt)),
+    aggregate: jest.fn(async ({ where }: any) => ({ _sum: { delta: [...ledger.values()].filter((row) => row.kind === where.kind && row.userId === where.userId).reduce((sum, row) => sum + row.delta, 0) || null } })),
     create: jest.fn(async ({ data }: any) => {
       if (ledger.has(data.id)) throw Object.assign(new Error('duplicate key'), { code: 'P2002' })
       ledger.set(data.id, { createdAt: new Date(), ...data })
@@ -156,6 +157,15 @@ describe('run credit budget', () => {
       ledger.delete(id)
       account.balance = 90
       await expect(credits.reserveRunBudget({ ...base, runId: 'run-2', requestedCredits: 2500 })).rejects.toMatchObject({ status: 402, message: expect.stringContaining('This change needs at least 0.5 credits') })
+    })
+
+    it('says a change is still finishing, not "you have 0", while an earlier build holds the balance', async () => {
+      const credits = new CreditsService()
+      ledger.set('earlier', { id: 'earlier', userId: 'user-1', projectId: 'tenant-1', runId: 'run-0', kind: 'usage', delta: -300, createdAt: new Date() })
+      account.balance = 850
+      await credits.reserveRunBudget({ ...base, requestedCredits: 2500 })
+      expect(account.balance).toBe(0)
+      await expect(credits.reserveRunBudget({ ...base, reservationId: 'c4f87309-cadc-41d9-b123-123456789abc', runId: 'run-2', requestedCredits: 2500 })).rejects.toMatchObject({ status: 409, message: expect.stringContaining('still finishing') })
     })
 
     it('lets a run that already started take a further hold with the small per-call minimum', async () => {
