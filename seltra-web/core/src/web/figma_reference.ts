@@ -256,12 +256,23 @@ export function summarizeFigmaFile(
   };
 }
 
-async function figmaGet(path: string, accessToken: string, fetcher: typeof fetch): Promise<unknown> {
+/** A merchant's own Figma sign-in (OAuth, Bearer) or Seltra's personal access token (local and fallback). */
+export type FigmaCredential = string | { oauth: string };
+
+export const FIGMA_RECONNECT_MESSAGE = "Figma needs to be connected again.";
+
+function figmaHeaders(credential: FigmaCredential): Record<string, string> {
+  return typeof credential === "string"
+    ? { "X-Figma-Token": credential }
+    : { Authorization: `Bearer ${credential.oauth}` };
+}
+
+async function figmaGet(path: string, accessToken: FigmaCredential, fetcher: typeof fetch): Promise<unknown> {
   let response: Response;
   for (let attempt = 0; ; attempt += 1) {
     try {
       response = await fetcher(`https://api.figma.com${path}`, {
-        headers: { "X-Figma-Token": accessToken },
+        headers: figmaHeaders(accessToken),
         signal: AbortSignal.timeout(20_000),
       });
     } catch {
@@ -280,9 +291,9 @@ async function figmaGet(path: string, accessToken: string, fetcher: typeof fetch
     if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
   }
   if (!response.ok) {
-    if (response.status === 401) throw new Error("Figma rejected the configured read token.");
-    if (response.status === 403) throw new Error("This Figma token cannot read the selected file.");
-    if (response.status === 404) throw new Error("Figma could not find a file this token can access.");
+    if (response.status === 401) throw new Error(FIGMA_RECONNECT_MESSAGE);
+    if (response.status === 403) throw new Error("Your Figma account cannot open this file. Ask its owner to share it with you, then import again.");
+    if (response.status === 404) throw new Error("Figma could not find this file. Check the link, or ask its owner to share it with you.");
     if (response.status === 429) throw new Error("Figma rate-limited the import. Try again shortly.");
     throw new Error(`Figma import failed (HTTP ${response.status}).`);
   }
@@ -302,7 +313,7 @@ async function figmaGet(path: string, accessToken: string, fetcher: typeof fetch
 async function framePreviews(
   fileKey: string,
   frames: { id: string; name: string }[],
-  accessToken: string,
+  accessToken: FigmaCredential,
   fetcher: typeof fetch,
 ): Promise<FigmaReference["assets"]> {
   const chosen = frames.filter((frame) => /^\d{1,10}:\d{1,10}$/.test(frame.id)).slice(0, MAX_PREVIEWS);
@@ -337,11 +348,11 @@ function topFrames(document: FigmaFileResponse["document"]): { id: string; name:
 
 export async function retrieveFigmaReference(
   rawUrl: string,
-  accessToken: string,
+  accessToken: FigmaCredential,
   fetcher: typeof fetch = fetch,
 ): Promise<FigmaReference> {
   const { fileKey, sourceUrl, nodeId } = parseFigmaFileUrl(rawUrl);
-  if (!accessToken.trim()) throw new Error("Figma import is not configured.");
+  if (!(typeof accessToken === "string" ? accessToken : accessToken.oauth).trim()) throw new Error("Figma import is not configured.");
   let data: FigmaFileResponse;
   if (nodeId) {
     // The link points at one frame: read just that subtree, deeper, instead of the whole file.

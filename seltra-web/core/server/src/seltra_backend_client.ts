@@ -495,6 +495,22 @@ export class SeltraBackendClient {
     if (!response.ok) throw new SeltraBackendError(response.status, "RUN_EVENT_REJECTED", "Backend rejected the run event.");
   }
 
+  /** The merchant's own Figma access token, renewed by the backend when needed; null when they have not connected. */
+  async figmaAccessToken(userId: string): Promise<string | null> {
+    try {
+      const result = await this.request<{ accessToken?: string }>("figma/token", { method: "POST", body: JSON.stringify({ userId }) });
+      return typeof result.accessToken === "string" && result.accessToken ? result.accessToken : null;
+    } catch (error) {
+      if (error instanceof SeltraBackendError && error.status === 404) return null;
+      throw error;
+    }
+  }
+
+  /** Figma refused the merchant's token (revoked in Figma): forget it so the next import asks to connect. */
+  async forgetFigma(userId: string): Promise<void> {
+    await this.request("figma/forget", { method: "POST", body: JSON.stringify({ userId }) });
+  }
+
   /** Publish bookkeeping routes (begin, progress, finish, status, history...). Same secret and retry rules. */
   async publishCall<T = Record<string, unknown>>(route: string, payload: Record<string, unknown>): Promise<T> {
     return this.request<T>(`publish/${route}`, { method: "POST", body: JSON.stringify(payload) });

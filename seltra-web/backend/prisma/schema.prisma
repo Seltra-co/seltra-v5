@@ -90,6 +90,7 @@ model User {
   creditAccount                UserCredit?
   completedTours               String[]             @default([])
   dismissedAnnouncements       String[]             @default([])
+  figmaConnection              FigmaConnection?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -1282,4 +1283,20 @@ model SavedPaymentMethod {
   createdAt          DateTime  @default(now())
 
   @@index([userId, revokedAt])
+}
+
+/// A merchant's own Figma sign-in, used only to read designs they import. Tokens are sealed (AES-256-GCM).
+model FigmaConnection {
+  id                   String   @id @default(uuid())
+  userId               String   @unique
+  figmaUserId          String
+  handle               String?
+  accessTokenSealed    String
+  refreshTokenSealed   String
+  accessTokenExpiresAt DateTime
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+  user                 User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("figma_connections")
 }

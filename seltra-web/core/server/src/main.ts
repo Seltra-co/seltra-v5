@@ -46,6 +46,8 @@ import {
 } from "./model_catalog.js";
 import { ModelBalancer, parsePool, type PoolMember } from "./model_balancer.js";
 import {
+  FIGMA_RECONNECT_MESSAGE,
+  type FigmaCredential,
   parseFigmaFileUrl,
   retrieveFigmaReference,
 } from "../../src/web/figma_reference.js";
@@ -2728,11 +2730,20 @@ async function main(): Promise<void> {
         throw new HttpError(404, "NOT_FOUND", "Not found.");
       }
       if (url.pathname === "/api/figma/import" && request.method === "POST") {
-        if (!config.FIGMA_ACCESS_TOKEN?.trim())
+        // The merchant's own Figma sign-in comes first; Seltra's token (if set) only covers local and fallback use.
+        const merchantToken = seltraBackend
+          ? await seltraBackend.figmaAccessToken(claims.sub).catch(() => {
+              throw new HttpError(503, "FIGMA_UNAVAILABLE", "Figma import is not available right now. Try again.");
+            })
+          : null;
+        const credential: FigmaCredential | null = merchantToken
+          ? { oauth: merchantToken }
+          : config.FIGMA_ACCESS_TOKEN?.trim() || null;
+        if (!credential)
           throw new HttpError(
-            503,
-            "FIGMA_NOT_CONFIGURED",
-            "Figma import is not configured on this Seltra gateway.",
+            seltraBackend ? 409 : 503,
+            seltraBackend ? "FIGMA_NOT_CONNECTED" : "FIGMA_NOT_CONFIGURED",
+            seltraBackend ? "Connect Figma to import this design." : "Figma import is not configured on this Seltra gateway.",
           );
         let body: { url?: unknown };
         try {
@@ -2755,14 +2766,15 @@ async function main(): Promise<void> {
           );
         try {
           parseFigmaFileUrl(body.url);
-          const reference = await retrieveFigmaReference(
-            body.url,
-            config.FIGMA_ACCESS_TOKEN,
-          );
+          const reference = await retrieveFigmaReference(body.url, credential);
           sendJson(response, 200, { reference });
         } catch (error) {
           const message =
             error instanceof Error ? error.message : "Figma import failed.";
+          if (message === FIGMA_RECONNECT_MESSAGE && merchantToken && seltraBackend) {
+            await seltraBackend.forgetFigma(claims.sub).catch(() => undefined);
+            throw new HttpError(409, "FIGMA_NOT_CONNECTED", "Connect Figma again to import this design.");
+          }
           const status =
             message === "Figma import is not configured."
               ? 503

@@ -2,6 +2,8 @@
 
 Status: the existing importer was improved (no parallel importer added). Code and unit tests are done. **A live import against a real Figma file was not run**: The owner put `FIGMA_ACCESS_TOKEN` in the backend env (decision 9, 2026-12-06); it must also be set on the Render Core service. A live import through the UI is still **not verified**.
 
+**Update 2026-12-06: per-merchant Figma sign-in.** Merchants paste a link; the first time, "Connect Figma & import" opens Figma's Allow screen in a popup and the import continues. Tokens are stored sealed per user (`figma_connections`), renewed by the backend a day before expiry, and only Core receives them (internal service channel). Backend env: `FIGMA_CLIENT_ID`, `FIGMA_CLIENT_SECRET`, `FIGMA_REDIRECT_URI` (`https://<backend>/api/v5/integrations/figma/callback`). Scopes: `file_content:read`, `current_user:read`. `FIGMA_ACCESS_TOKEN` on Core is now only a local fallback. Other merchants can connect only after Figma approves the public app.
+
 ## 1. Current flow
 
 1. The merchant pastes a figma.com `design/` or `file/` link, or picks "Import from Figma" in either composer.

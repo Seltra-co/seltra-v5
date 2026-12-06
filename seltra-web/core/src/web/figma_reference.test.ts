@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   parseFigmaFileUrl,
+  FIGMA_RECONNECT_MESSAGE,
   retrieveFigmaReference,
   summarizeFigmaFile,
 } from "./figma_reference";
@@ -155,7 +156,7 @@ describe("Figma reference retrieval", () => {
         "private-token",
         fetcher,
       ),
-    ).rejects.toThrow("Figma could not find a file this token can access.");
+    ).rejects.toThrow("Figma could not find this file. Check the link, or ask its owner to share it with you.");
   });
 });
 
@@ -232,5 +233,16 @@ describe("Figma fidelity", () => {
       .mockResolvedValueOnce(new Response(JSON.stringify(styled), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ images: { "10:1": "https://evil.test/x.png" } }), { status: 200 }));
     expect((await retrieveFigmaReference("https://www.figma.com/design/AbcD12345/file", "token", fetcher)).assets).toEqual([]);
+  });
+
+  it("sends a merchant's own Figma sign-in as a Bearer token, and asks to reconnect when Figma refuses it", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response("", { status: 401 }));
+    await expect(
+      retrieveFigmaReference("https://www.figma.com/design/AbcD12345/file", { oauth: "figu_merchant" }, fetcher),
+    ).rejects.toThrow(FIGMA_RECONNECT_MESSAGE);
+    expect(fetcher).toHaveBeenCalledWith(
+      expect.stringContaining("https://api.figma.com/v1/files/AbcD12345"),
+      expect.objectContaining({ headers: { Authorization: "Bearer figu_merchant" } }),
+    );
   });
 });

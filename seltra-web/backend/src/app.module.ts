@@ -27,6 +27,7 @@ import { CareersModule } from './careers/careers.module'
 import { ProjectServicesModule } from './project-services/project-services.module'
 import { BillingModule } from './billing/billing.module'
 
+import { IntegrationsModule } from './integrations/integrations.module'
 @Module({
   imports: [
     ConfigModule.forRoot({
@@ -55,6 +56,7 @@ import { BillingModule } from './billing/billing.module'
     CareersModule,
     ProjectServicesModule,
     BillingModule,
+    IntegrationsModule,
   ],
   controllers: [AppController],
   providers: [AppService, ResendService],
