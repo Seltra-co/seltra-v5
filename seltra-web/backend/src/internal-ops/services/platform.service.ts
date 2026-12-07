@@ -16,8 +16,13 @@ export function opsOrderStatus(status: string | null | undefined): 'paid' | 'pen
   return 'pending'
 }
 
-type HealthSample = { service: string; status: string; latency_ms: number; error_rate: number; checked_at: string }
+type HealthSample = { service: string; status: string; latency_ms: number; error_rate: number; note: string | null; checked_at: string }
 const HISTORY_LIMIT = 600
+const NOTES: Record<string, string> = {
+  agent: 'No AI activity in 15 minutes',
+  payments: 'No payments in 24 hours',
+  storefront: 'Storefront check not set up',
+}
 const SAMPLE_EVERY_MS = 60_000
 
 @Injectable()
@@ -196,12 +201,15 @@ export class PlatformService implements OnModuleInit, OnModuleDestroy {
 
   private async sample() {
     try {
-      const status = (await this.dashboard.systemStatus()) as Record<string, { status: string; latencyMs?: number }>
+      const status = (await this.dashboard.systemStatus()) as Record<string, { status: string; latencyMs?: number; reason?: string }>
       const checked = new Date().toISOString()
       for (const service of ['api', 'agent', 'storefront', 'payments', 'db']) {
         const s = status[service]
         if (!s) continue
-        this.history.push({ service, status: s.status, latency_ms: s.latencyMs ?? 0, error_rate: s.status === 'healthy' ? 0 : 100, checked_at: checked })
+        // A quiet service (no recent AI call or payment, or no URL to check) is idle, not broken.
+        const idle = s.status !== 'healthy' && /^no |not configured/.test(s.reason ?? '')
+        const state = idle ? 'idle' : s.status
+        this.history.push({ service, status: state, latency_ms: s.latencyMs ?? 0, error_rate: state === 'degraded' ? 100 : 0, note: idle ? NOTES[service] ?? 'No recent traffic' : s.reason ?? null, checked_at: checked })
       }
       if (this.history.length > HISTORY_LIMIT) this.history.splice(0, this.history.length - HISTORY_LIMIT)
     } catch {
