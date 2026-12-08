@@ -59,7 +59,7 @@ export function parseMessage(rawSource: string): MessageBlock[] {
     // parser token; remove that orphan so it never leaks into the transcript.
     const visible = content.replace(/<\/(?:dyad|seltra)-[a-z-]+\s*>/gi, '')
     const toolFailure = visible.trim().match(/^Tool ['"][^'"]+['"] failed:[\s\S]*/i)
-    if (toolFailure) blocks.push({ kind: 'error', title: 'Core tool failed', content: toolFailure[0] })
+    if (toolFailure) blocks.push({ kind: 'error', title: 'One step did not finish', content: toolFailure[0] })
     else if (visible) blocks.push({ kind: 'text', content: visible })
   }
   let cursor = 0

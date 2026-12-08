@@ -394,3 +394,20 @@ describe("lean Figma import", () => {
     expect(readFrameLayout({ ...home, children: [bad] }).icons[0].svg).toBeUndefined();
   });
 });
+
+describe("cropped photos", () => {
+  const area = { x: 0, y: 0, width: 576, height: 1117 };
+  const photo = (fill: Record<string, unknown>) => ({
+    id: "1:1", type: "FRAME", name: "Home", absoluteBoundingBox: area,
+    children: [{ id: "1:2", type: "RECTANGLE", absoluteBoundingBox: area, fills: [{ type: "IMAGE", imageRef: "a", ...fill }] }],
+  });
+
+  it("says which part of the upload the design shows", () => {
+    const cropped = photo({ scaleMode: "STRETCH", imageTransform: [[0.282, 0, 0.236], [0, 1, 0]] });
+    expect(readFrameLayout(cropped).text).toContain("picture p01 (crop: object-fit cover, object-position 33% 50%)");
+  });
+
+  it("says nothing about a centred photo", () => {
+    expect(readFrameLayout(photo({ scaleMode: "FILL" })).text).not.toContain("crop:");
+  });
+});

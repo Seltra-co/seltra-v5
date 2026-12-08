@@ -43,13 +43,14 @@ describe("figma assets", () => {
     expect(imageExtension(Buffer.from("<html>"))).toBeNull();
   });
 
-  it("compares with the design at most twice, and only after an import", async () => {
+  it("compares with the design once, and only after an import", async () => {
     expect(takeFigmaComparison(app)).toBeNull();
     await saveFigmaAssets(prompt([]), app);
     fs.mkdirSync(path.join(app, ".dyad", "qa"), { recursive: true });
     fs.writeFileSync(path.join(app, ".dyad", "qa", "desktop-home.jpg"), "jpg");
-    expect(takeFigmaComparison(app)?.[1]).toMatchObject({ type: "image-url" });
-    expect(takeFigmaComparison(app)?.[0]).toMatchObject({ text: expect.stringContaining("final comparison") });
+    const comparison = takeFigmaComparison(app);
+    expect(comparison?.[0]).toMatchObject({ text: expect.stringContaining("final comparison") });
+    expect(comparison?.[1]).toMatchObject({ type: "image-url" });
     expect(takeFigmaComparison(app)).toBeNull();
   });
 });

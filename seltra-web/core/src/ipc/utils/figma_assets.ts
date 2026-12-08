@@ -13,7 +13,8 @@ const MAX_FILE_BYTES = 4 * 1024 * 1024;
 const MAX_TOTAL_BYTES = 40 * 1024 * 1024;
 // A full landing page easily has 20 photos plus logos and icons.
 const MAX_FILES = 48;
-export const MAX_FIGMA_COMPARISONS = 2;
+// One look at the finished page: a second round added about two minutes to a build.
+export const MAX_FIGMA_COMPARISONS = 1;
 const COMPARISON_WINDOW_MS = 45 * 60_000;
 
 const ASSET = /\{\s*"name":\s*"((?:Image|Icon): (?:[^"\\]|\\.)*)",(?:\s*"mimeType":\s*"[^"]*",)?\s*"sourceUrl":\s*"((?:https:|data:image\/svg\+xml;base64,)[^"\\\s]+)"\s*\}/g;
@@ -85,7 +86,7 @@ export function isRebuildingFigmaDesign(appPath: string): boolean {
   }
 }
 
-/** The desktop screenshot to compare with the design, at most twice per import. */
+/** The desktop screenshot to compare with the design, once per import. */
 export function takeFigmaComparison(appPath: string): Array<{ type: "text"; text: string } | { type: "image-url"; url: string }> | null {
   const marker = path.join(appPath, ".dyad", "figma-target.json");
   try {

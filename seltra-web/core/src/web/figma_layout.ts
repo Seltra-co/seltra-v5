@@ -10,6 +10,9 @@ type Paint = {
   color?: LayoutColor;
   opacity?: number;
   imageRef?: string;
+  /** How a cropped photo is placed: which part of the original fills the layer. */
+  scaleMode?: string;
+  imageTransform?: number[][];
   gradientStops?: { color?: LayoutColor }[];
 };
 export type LayoutNode = {
@@ -123,13 +126,38 @@ function isPicture(node: LayoutNode, visible: Rect): boolean {
 const round = (value: number) => Math.round(value);
 
 /** The photo that is actually seen in a layer: the one drawn last. */
-function topImage(node: LayoutNode): string | undefined {
+function topImage(node: LayoutNode): LayoutNode | undefined {
   if (!shown(node)) return undefined;
   for (const child of [...(node.children ?? [])].reverse()) {
     const found = topImage(child);
     if (found) return found;
   }
-  return imageFill(node)?.imageRef;
+  return imageFill(node) ? node : undefined;
+}
+
+/**
+ * Where the visible part of a photo sits within the original upload, as CSS. Figma crops two ways: a transform on
+ * the fill, and a photo layer larger than the box that clips it. Nothing is said when the photo is simply centred.
+ */
+function cropCss(layer: LayoutNode, visible: Rect): string {
+  const own = rectOf(layer.absoluteBoundingBox);
+  const paint = imageFill(layer);
+  if (!own || !paint) return "";
+  const [[a = 1, , x = 0] = [], [, d = 1, y = 0] = []] = paint.scaleMode === "STRETCH" ? (paint.imageTransform ?? []) : [];
+  const axis = (start: number, size: number, from: number, length: number, scale: number, offset: number) => {
+    const shownFrom = offset + ((from - start) / size) * scale;
+    const shownSize = Math.min(1, (length / size) * scale);
+    const position = shownSize < 0.995 ? Math.min(1, Math.max(0, shownFrom / (1 - shownSize))) : 0.5;
+    return { shownSize, position: Math.round(position * 100) };
+  };
+  const across = axis(own.x, own.w, visible.x, visible.w, a, x);
+  const down = axis(own.y, own.h, visible.y, visible.h, d, y);
+  const zoom = 1 / Math.max(across.shownSize, down.shownSize);
+  const moved = Math.abs(across.position - 50) > 2 || Math.abs(down.position - 50) > 2;
+  if (!moved && zoom <= 1.02) return "";
+  const position = `${across.position}% ${down.position}%`;
+  const zoomed = zoom > 1.02 ? `, zoomed with transform: scale(${Math.round(zoom * 100) / 100}) from transform-origin ${position} inside an overflow-hidden box` : "";
+  return ` (crop: object-fit cover, object-position ${position}${zoomed})`;
 }
 
 /**
@@ -191,12 +219,13 @@ export function readFrameLayout(frame: LayoutNode): FrameLayout {
   let visited = 0;
 
   const place = (rect: Rect) => `[${round(rect.x - origin.x)},${round(rect.y - origin.y)} ${round(rect.w)}x${round(rect.h)}]`;
-  const addPicture = (node: LayoutNode, rect: Rect, depth: number, label: string, imageRef: string | undefined) => {
-    if (!imageRef || pictures.length >= MAX_PICTURES) return;
+  const addPicture = (node: LayoutNode, rect: Rect, depth: number, label: string, layer: LayoutNode | undefined) => {
+    const imageRef = layer && imageFill(layer)?.imageRef;
+    if (!layer || !imageRef || pictures.length >= MAX_PICTURES) return;
     const key = `p${String(pictures.length + 1).padStart(2, "0")}`;
     const radius = node.cornerRadius ? ` radius ${round(node.cornerRadius)}` : "";
     pictures.push({ key, imageRef, rect, line: lines.length });
-    lines.push(`${"  ".repeat(depth)}${place(rect)} ${label} ${key}${radius}`);
+    lines.push(`${"  ".repeat(depth)}${place(rect)} ${label} ${key}${radius}${cropCss(layer, rect)}`);
   };
 
   const visit = (node: LayoutNode, clip: Rect, depth: number) => {
@@ -259,7 +288,7 @@ export function readFrameLayout(frame: LayoutNode): FrameLayout {
       inner = depth + 1;
     }
     const background_ = imageFill(node);
-    if (background_) addPicture(node, area, inner, "background picture", background_.imageRef);
+    if (background_) addPicture(node, area, inner, "background picture", node);
     const nextClip = node.clipsContent && own ? area : clip;
     // Top to bottom, then left to right; layers at the same place keep their draw order.
     for (const child of [...children].sort((a, b) => {

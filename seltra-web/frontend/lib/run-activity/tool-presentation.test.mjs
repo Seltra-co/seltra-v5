@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { decodeEntities, humanErrorMessage, isToolCallRunning, readableDiff, toolLabel } from './tool-presentation.mjs'
+import { decodeEntities, humanErrorMessage, isToolCallRunning, plainFailureMessage, readableDiff, toolLabel } from './tool-presentation.mjs'
 
 test('tool names and dyad tags get human labels', () => {
   assert.equal(toolLabel('read_file'), 'Read file')
@@ -34,4 +34,14 @@ test('an unfinished tool call stops spinning after a later run boundary', () => 
   assert.equal(isToolCallRunning(call, [{ seq: 16, type: 'tool.started' }, { seq: 18, type: 'run.waiting_for_user' }], true), false)
   assert.equal(isToolCallRunning(call, [{ seq: 16, type: 'tool.started' }], false), false)
   assert.equal(isToolCallRunning({ started: false, event: { seq: 3 } }, [], true), false)
+})
+
+test('a failed build never shows internal error text', () => {
+  const raw = 'Error: AI_RetryError: Failed after 3 attempts. Last error: Seltra Backend could not be reached.'
+  assert.equal(plainFailureMessage({ error: raw }), 'Seltra lost its connection for a moment, so the build stopped. Press Retry.')
+  assert.match(plainFailureMessage({ error: 'AI_APICallError: Too Many Requests' }), /busy right now/)
+  assert.equal(plainFailureMessage({ error: "TypeError: Cannot read properties of undefined" }), 'Something went wrong on our side. Press Retry.')
+  // A sentence already written for the merchant is kept.
+  const plain = 'The build stopped before any app code was written. Nothing was built, so please try again.'
+  assert.equal(plainFailureMessage({ error: plain }), plain)
 })

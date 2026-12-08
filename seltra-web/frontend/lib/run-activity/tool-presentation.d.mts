@@ -7,3 +7,4 @@ export declare function isToolCallRunning(
   records: ReadonlyArray<{ seq: number | string; type: string }>,
   active: boolean,
 ): boolean
+export function plainFailureMessage(payload: unknown): string

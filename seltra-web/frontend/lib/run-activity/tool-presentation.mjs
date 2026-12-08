@@ -86,6 +86,23 @@ export function humanErrorMessage(payload) {
   return text.length > 220 ? `${text.slice(0, 217)}…` : text
 }
 
+const CONNECTION = /could not be reached|fetch failed|ECONN|ETIMEDOUT|EAI_AGAIN|socket hang up|network error|\b50[234]\b/i
+const BUSY = /rate.?limit|\b429\b|overloaded|capacity|AI_(?:RetryError|APICallError)/i
+const INTERNAL = /(?:^|\s)(?:[A-Za-z_]*Error|DyadError)\s*(?:\[[^\]]*\])?:|\bAI_[A-Za-z]+|\bE[A-Z]{4,}\b|\bHTTP \d{3}\b|\n\s+at |^\s*[{[]/
+
+/** A failed build in the merchant's words: never provider names, error classes or stack traces. */
+export function plainFailureMessage(payload) {
+  const source = payload && typeof payload === 'object' ? payload : { error: payload }
+  const raw = ['message', 'error', 'reason', 'user_message']
+    .map((key) => (typeof source[key] === 'string' ? source[key] : source[key]?.message))
+    .find((value) => typeof value === 'string' && value.trim())?.trim() ?? ''
+  if (!raw) return 'Something went wrong on our side. Press Retry.'
+  if (CONNECTION.test(raw)) return 'Seltra lost its connection for a moment, so the build stopped. Press Retry.'
+  if (BUSY.test(raw)) return 'Our AI service is busy right now. Wait a minute, then press Retry.'
+  if (INTERNAL.test(raw)) return 'Something went wrong on our side. Press Retry.'
+  return humanErrorMessage(source)
+}
+
 const RUN_BOUNDARIES = new Set([
   'blueprint.ready',
   'run.waiting_for_user',
