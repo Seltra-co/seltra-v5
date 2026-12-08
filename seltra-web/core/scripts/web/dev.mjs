@@ -311,6 +311,7 @@ try {
         "MODEL_ACCOUNT_ID",
         "MODEL_BASE_URL",
         "AI_MODEL_DEFAULT",
+        "AI_MODEL_FALLBACKS",
         "AI_MODEL_REASONING",
         "AI_MODEL_FAST",
       ]

@@ -3,6 +3,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseDotenv } from "dotenv";
 import { cloudflareRunProbeRequest } from "./cloudflare-run-probe.mjs";
+import {
+  classifyProbe,
+  isPermanentStatus,
+  retryTemporary,
+} from "./probe-policy.mjs";
 
 const root = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -30,28 +35,40 @@ const headers = {
   "content-type": "application/json",
   accept: "application/json",
 };
-let catalogResponse;
-try {
-  catalogResponse = await fetch(
-    `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/ai/models/search?task=${encodeURIComponent("Text Generation")}&per_page=100`,
-    {
-      headers: {
-        authorization: `Bearer ${apiKey}`,
-        accept: "application/json",
+// The list of models is only used for diagnostics, so a catalog that is briefly down does not stop the start.
+// A rejected key or account does: waiting will not fix it.
+async function readCatalog() {
+  try {
+    const response = await fetch(
+      `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/ai/models/search?task=${encodeURIComponent("Text Generation")}&per_page=100`,
+      {
+        headers: {
+          authorization: `Bearer ${apiKey}`,
+          accept: "application/json",
+        },
+        signal: AbortSignal.timeout(20_000),
       },
-      signal: AbortSignal.timeout(20_000),
-    },
-  );
-} catch {
-  throw new Error(
-    "Cloudflare model catalog is unreachable. Check network access, MODEL_API_KEY, and MODEL_ACCOUNT_ID.",
-  );
+    );
+    return response.ok
+      ? { status: response.status, payload: await response.json() }
+      : { status: response.status };
+  } catch {
+    return { status: "ERROR" };
+  }
 }
-if (!catalogResponse.ok)
+const catalog = await retryTemporary(
+  readCatalog,
+  (result) => !result.payload && !isPermanentStatus(result.status),
+);
+if (isPermanentStatus(catalog.status))
   throw new Error(
-    `Cloudflare catalog returned HTTP ${catalogResponse.status}; verify MODEL_API_KEY and MODEL_ACCOUNT_ID.`,
+    `Cloudflare catalog returned HTTP ${catalog.status}; verify MODEL_API_KEY and MODEL_ACCOUNT_ID.`,
   );
-const catalogPayload = await catalogResponse.json();
+if (!catalog.payload)
+  console.warn(
+    `Cloudflare model catalog is unavailable (${catalog.status}); continuing without it.`,
+  );
+const catalogPayload = catalog.payload ?? {};
 const models = (
   Array.isArray(catalogPayload.result) ? catalogPayload.result : []
 )
@@ -102,7 +119,11 @@ async function probe(url, body, timeoutMs = 45_000) {
         providerError = { message: text.slice(0, 220) };
       }
     }
-    return { status: response.status, streams, ...(providerError ? { providerError } : {}) };
+    return {
+      status: response.status,
+      streams,
+      ...(providerError ? { providerError } : {}),
+    };
   } catch (error) {
     return {
       status: error?.name === "TimeoutError" ? "TIMEOUT" : "ERROR",
@@ -150,7 +171,11 @@ async function probeToolCalling(slug) {
     if (!response.ok) {
       const responseError = await response.text().catch(() => "");
       const error = providerErrorDetails(responseError);
-      return { status: response.status, supported: false, providerError: error };
+      return {
+        status: response.status,
+        supported: false,
+        providerError: error,
+      };
     }
     const payload = await response.json();
     return {
@@ -173,7 +198,9 @@ function providerErrorDetails(body) {
       code: error?.code,
       message:
         typeof error?.message === "string"
-          ? error.message.replace(/Bearer\s+\S+/gi, "Bearer [redacted]").slice(0, 220)
+          ? error.message
+              .replace(/Bearer\s+\S+/gi, "Bearer [redacted]")
+              .slice(0, 220)
           : undefined,
     };
   } catch {
@@ -228,19 +255,31 @@ const probeModel = async (slug) => {
   };
 };
 const configuredModels = [...new Set(configured)];
-const modelsToProbe = requestedModels.length ? requestedModels : configuredModels;
-const rows = await Promise.all(modelsToProbe.map(probeModel));
-const configuredPasses = (row) =>
-  row.compat.status >= 200 &&
-  row.compat.status < 300 &&
-  (row.run.status === "N/A" ||
-    (row.run.status >= 200 && row.run.status < 300)) &&
-  row.compat.streams &&
-  row.run.streams;
+const modelsToProbe = requestedModels.length
+  ? requestedModels
+  : configuredModels;
+const rows = await Promise.all(
+  modelsToProbe.map((slug) =>
+    retryTemporary(
+      () => probeModel(slug),
+      (row) => classifyProbe(row) === "temporary",
+      {
+        onRetry: (_row, delay) =>
+          console.log(
+            `${slug} did not answer properly; checking again in ${delay / 1000}s.`,
+          ),
+      },
+    ),
+  ),
+);
+const configuredPasses = (row) => classifyProbe(row) === "ok";
+const broken = new Set(
+  rows.filter((row) => classifyProbe(row) === "broken").map((row) => row.slug),
+);
 // Avoid making inference requests to the whole model catalog at every app
 // launch. Only probe alternatives when a configured Builder/Planner/Fast model
-// fails, so the diagnostics can still name working replacements.
-if (!requestedModels.length && rows.some((row) => !configuredPasses(row))) {
+// is misconfigured, so the diagnostics can still name working replacements.
+if (!requestedModels.length && broken.size) {
   const alternatives = uniqueModels.filter(
     (slug) => !configuredModels.includes(slug),
   );
@@ -261,7 +300,7 @@ console.log(
 );
 for (const row of rows)
   console.log(
-    `${row.slug} | ${row.catalog} | chat ${formatProbe(row.compat)} | run ${formatProbe(row.run)} | tools ${row.toolCall.status}/${row.toolCall.supported ? "yes" : row.toolCall.providerError?.code ?? "no"}`,
+    `${row.slug} | ${row.catalog} | chat ${formatProbe(row.compat)} | run ${formatProbe(row.run)} | tools ${row.toolCall.status}/${row.toolCall.supported ? "yes" : (row.toolCall.providerError?.code ?? "no")}`,
   );
 
 function formatProbe(result) {
@@ -273,9 +312,9 @@ function formatProbe(result) {
 
 const working = rows.filter(configuredPasses).map((row) => row.slug);
 const unusable = modelsToProbe.filter((slug) => !working.includes(slug));
-// The Builder model keeps its place when it is briefly over capacity: at runtime the gateway tries it first and
-// moves to AI_MODEL_FALLBACKS on a 429 or 5xx (server/src/main.ts). So a failed Builder model is only fatal when
-// none of its fallbacks passed the probe. Planner and Fast models have no fallback and stay fatal.
+// A temporary failure only warns: the gateway tries the model first and falls back at runtime
+// (server/src/main.ts). A misconfigured model stops the start, unless it is the Builder model and one of its
+// fallbacks works.
 const builderModel = (env.AI_MODEL_DEFAULT || "").trim();
 const builderFallbacks = (env.AI_MODEL_FALLBACKS || "")
   .split(",")
@@ -286,14 +325,18 @@ const workingFallback = builderFallbacks.find(
 );
 const coveredByFallback = (slug) =>
   slug === builderModel && workingFallback !== undefined;
-const fatal = unusable.filter((slug) => !coveredByFallback(slug));
+// Asked for by name (--models) means a person is testing those models, so any failure is reported as one.
+const fatal = unusable.filter(
+  (slug) =>
+    requestedModels.length || (broken.has(slug) && !coveredByFallback(slug)),
+);
 if (fatal.length)
   throw new Error(
     `Requested text models failed the dual-path streaming probe: ${fatal.join(", ")}. Working alternatives: ${working.slice(0, 10).join(", ") || "none"}.`,
   );
 if (unusable.length) {
   console.warn(
-    `Builder model ${unusable.join(", ")} failed the probe (often temporary provider capacity). It stays configured; requests fall back to ${workingFallback} until it recovers.`,
+    `${unusable.join(", ")} did not pass the model check. Starting anyway; if it keeps failing, check the model settings.`,
   );
 } else {
   console.log(
