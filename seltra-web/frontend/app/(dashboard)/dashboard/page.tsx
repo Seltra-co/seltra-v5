@@ -69,6 +69,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/comp
 import { PreviewDock } from '@/components/dashboard/PreviewDock'
 import { AnnotationLayer, drawStrokes, type AnnotationStroke } from '@/components/dashboard/AnnotationLayer'
 import { PublishPanel } from '@/components/dashboard/PublishPanel'
+import { hasPublishableVersion } from '@/lib/builder/publishable'
 import { OtpInput, type OtpResult } from '@/components/ui/otp-input'
 import { CoreAgentMessage, CoreQuestionnaireCard, CoreTodoProgress, FinishedBuildingCard, type CoreBlueprint, type CoreQuestion, type CoreQuestionnaire, type CoreTodo } from '@/components/dashboard/CoreAgentMessage'
 import { AdvancedBuildSettingsPanel, BuildAgentPermissionsPanel, CORE_ADVANCED_SETTINGS_KEY, CORE_AGENT_CONSENTS_KEY, CORE_AGENT_TOOLS_CACHE_KEY, type CoreAgentTool, type CoreSettingsApi, type AgentToolConsent, type WebAdvancedSettings } from '@/components/dashboard/CoreSettingsPanels'
@@ -6391,6 +6392,15 @@ const handleAgentAttach = async (f: File) => {
   // Settled with files actually written: from now on this project has an app, whatever its saved version says.
   // (Questions and restores alone do not count, so a real first build still shows its tips.)
   if (projectKey && !sending && (firstVersionWritten || runMeta.complete || /<dyad-(?:write|search-replace|edit)\s/.test(latestAssistantText))) appBuiltRef.current.add(projectKey)
+  // Publish stays off until there is something of the merchant's own to put live.
+  const canPublish = hasPublishableVersion({
+    version: projectApp?.version,
+    publishedUrl: projectApp?.publishedUrl,
+    runComplete: runMeta.complete,
+    building: sending,
+    replies: msgs.filter((message) => message.role === 'assistant').map((message) => message.content),
+  })
+  const publishBlockedTitle = canPublish ? undefined : 'Publish is available once your first version is built'
   const holdForFirstVersion = Boolean(sending && coreLastPromptRef.current?.mode === 'build' && projectKey && !firstVersionSeenRef.current.has(projectKey))
   const previewPaneOpen = previewOpen && !holdForFirstVersion
   const previewRevealed = corePreviewLoaded && !firstBuildHold
@@ -6748,7 +6758,7 @@ const handleAgentAttach = async (f: File) => {
                         <button type="button" onClick={() => setRouteMenuOpen((open) => !open)} className="grid h-10 w-10 place-items-center rounded-full border border-white/15 text-white/80" aria-label="Preview actions" aria-expanded={routeMenuOpen}>
                           <MoreHorizontal className="h-4 w-4" />
                         </button>
-                        <button type="button" onClick={() => setPublishPanelOpen((open) => !open)} className="inline-flex h-9 items-center rounded-full bg-[#1f9d55] px-4 text-[14px] font-medium text-white" aria-label="Publish project">
+                        <button type="button" disabled={!canPublish} title={publishBlockedTitle} onClick={() => setPublishPanelOpen((open) => !open)} className="inline-flex h-9 items-center rounded-full bg-[#1f9d55] px-4 text-[14px] font-medium text-white disabled:cursor-not-allowed disabled:opacity-40" aria-label="Publish project">
                           Publish
                         </button>
                       </div>
@@ -6785,7 +6795,7 @@ const handleAgentAttach = async (f: File) => {
                         )}
                       </div>
                       <div className="flex items-center gap-2">
-                        <button type="button" onClick={() => setPublishPanelOpen((open) => !open)} className={cn('globe-host inline-flex h-8 items-center gap-1.5 rounded-full bg-[#1f9d55] pl-3 pr-3.5 text-[14px] font-medium text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.32),inset_0_0_0_1px_rgba(255,255,255,0.14)] transition-colors hover:bg-[#23ad5e]', publishPanelOpen && 'bg-[#23ad5e]')} aria-label="Publish project" aria-expanded={publishPanelOpen} title="Publish project">
+                        <button type="button" disabled={!canPublish} title={publishBlockedTitle ?? 'Publish project'} onClick={() => setPublishPanelOpen((open) => !open)} className={cn('globe-host disabled:cursor-not-allowed disabled:opacity-40 inline-flex h-8 items-center gap-1.5 rounded-full bg-[#1f9d55] pl-3 pr-3.5 text-[14px] font-medium text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.32),inset_0_0_0_1px_rgba(255,255,255,0.14)] transition-colors hover:bg-[#23ad5e]', publishPanelOpen && 'bg-[#23ad5e]')} aria-label="Publish project" aria-expanded={publishPanelOpen}>
                           <LottieIcon name="globe" fallback={AnimatedGlobe} className="h-4 w-4" />
                           Publish
                         </button>
