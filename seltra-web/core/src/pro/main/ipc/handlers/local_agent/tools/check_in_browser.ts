@@ -9,6 +9,7 @@ import {
   escapeXmlAttr,
   escapeXmlContent,
 } from "./types";
+import { takeFigmaComparison } from "@/ipc/utils/figma_assets";
 
 /**
  * check_in_browser: the agent's own way to see its app the way a visitor does.
@@ -152,7 +153,12 @@ It reports build errors and what the browser found: blank or not-found pages, si
         const result = await run("node", [QA_SCRIPT, appPath, path.join(appPath, ".dyad", "qa")], appPath, QA_TIMEOUT_MS);
         qa = parseQaResult(result.output);
       }
-      const text = formatCheckResult(build, qa);
+      let text = formatCheckResult(build, qa);
+      const comparison = qa && qa.status !== "unavailable" ? takeFigmaComparison(appPath) : null;
+      if (comparison) {
+        ctx.appendUserMessage(comparison);
+        text += "\nThis app is rebuilding a Figma design: compare the screenshot that follows with the design render before finishing.";
+      }
       const failed = build.exitCode !== 0 || build.timedOut || qa?.status === "issues";
       ctx.onXmlComplete(
         `<dyad-status title="${escapeXmlAttr(failed ? "Checked the app in a browser and found problems" : qa?.status === "passed" ? "Checked the app in a browser" : "Built the app")}" state="${failed ? "warning" : "finished"}">${escapeXmlContent(text)}</dyad-status>`,

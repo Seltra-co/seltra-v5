@@ -73,8 +73,34 @@ export const FIGMA_DEFAULT_REQUEST = 'Rebuild this Figma design as a working sit
 
 export const FIGMA_CONTEXT_MARKER = 'Figma design reference imported by Seltra.'
 
-/** The words the merchant typed, without the design data Seltra attached for the builder. */
+/** The Figma file's name, read back from the design data attached to a prompt. */
+export function figmaDesignName(content: string): string {
+  const at = content.indexOf(FIGMA_CONTEXT_MARKER)
+  if (at < 0) return ''
+  const found = /"fileName"\s*:\s*("(?:[^"\\]|\\.)*")/.exec(content.slice(at))
+  if (!found) return ''
+  try {
+    return String(JSON.parse(found[1])).trim().slice(0, 60)
+  } catch {
+    return ''
+  }
+}
+
+/** True when the merchant sent a design without typing, so the only words are Seltra's own instruction. */
+export function isFigmaOnlyPrompt(content: string): boolean {
+  const typed = content.split(FIGMA_CONTEXT_MARKER)[0].trim()
+  return typed === FIGMA_DEFAULT_REQUEST || (!typed && content.includes(FIGMA_CONTEXT_MARKER))
+}
+
+/**
+ * What the merchant sees for a prompt: their own words, never the design data or the builder instruction.
+ * A design sent without any words reads as one short line naming it.
+ */
 export function stripFigmaContext(content: string): string {
+  if (isFigmaOnlyPrompt(content)) {
+    const name = figmaDesignName(content)
+    return name ? `Build my “${name}” design from Figma` : 'Build my design from Figma'
+  }
   const at = content.indexOf(FIGMA_CONTEXT_MARKER)
   return at < 0 ? content : content.slice(0, at).trimEnd()
 }

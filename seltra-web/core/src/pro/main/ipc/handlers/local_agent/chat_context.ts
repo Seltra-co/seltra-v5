@@ -230,3 +230,14 @@ ${snippets || "(no matching code; answer from general knowledge or read a file i
 export function resetChatIndexes(): void {
   indexes.clear();
 }
+
+/** Shown when a Chat model finishes without writing anything (reasoning only, or only look-ups). */
+export const CHAT_NO_ANSWER = "I looked at your project but didn't get a written answer back. Please ask again, or ask about one page or section at a time.";
+
+/** True when a response holds only tool and thinking blocks, so the merchant would see no reply. */
+export function hasNoVisibleAnswer(response: string): boolean {
+  return !response
+    .replace(/<think>[\s\S]*?(<\/think>|$)/g, "")
+    .replace(/<(dyad-[a-z-]+)\b[^>]*?(?:\/>|>[\s\S]*?(<\/\1>|$))/g, "")
+    .trim();
+}

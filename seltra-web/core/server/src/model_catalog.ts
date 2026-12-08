@@ -39,6 +39,7 @@ const CATALOG: Record<string, ModelInfo> = {
   "cloudflare:@cf/thinkingmachines/inkling-2-small": { price: { in: 0.3, cachedIn: 0.1, out: 1.0 }, contextWindow: 1_048_576, paidOnly: true },
   "cloudflare:@cf/zai-org/glm-4.7-flash": { price: { in: 0.0605, out: 0.4 }, contextWindow: 131_072 },
   "cloudflare:@cf/google/gemma-4-26b-a4b-it": { price: { in: 0.1, cachedIn: 0.05, out: 0.3 }, contextWindow: 256_000 },
+  "cloudflare:@cf/mistralai/mistral-small-3.1-24b-instruct": { price: { in: 0.351, out: 0.555 }, contextWindow: 128_000 },
   "cloudflare:@cf/qwen/qwen3.8-27b": { price: { in: 0.45, cachedIn: 0.05, out: 3.2 }, contextWindow: 262_144 },
   "cloudflare:@cf/meta/llama-4-scout-17b-16e-instruct": { price: { in: 0.27, out: 0.85 } },
   "cloudflare:@cf/openai/gpt-oss-120b": { price: { in: 0.35, out: 0.75 }, contextWindow: 128_000 },
@@ -190,6 +191,10 @@ export function estimatePromptTokens(messages: unknown, tools?: unknown): number
 const IMAGE_INPUT_MODELS = new Set([
   "@cf/deepseek-ai/deepseek-v4.1-flash-1017",
   "@cf/meta/llama-4-scout-17b-16e-instruct",
+  // Probed 2026-12-07 (two colour images and a tool call each): all three see and call tools.
+  "@cf/google/gemma-4-26b-a4b-it",
+  "@cf/qwen/qwen3.8-27b",
+  "@cf/mistralai/mistral-small-3.1-24b-instruct",
 ]);
 
 export function acceptsImages(model: string, extra = process.env.MODEL_IMAGE_INPUT_EXTRA ?? ""): boolean {
@@ -308,12 +313,23 @@ export class ChatRateLimiter {
 
   constructor(private readonly limits: { perMinute: number; perDay: number }, private readonly now: () => number = Date.now) {}
 
+  /** Today's calls per workspace before this process started, so a restart does not hand out a new day. */
+  private seeded: { day: string; counts: Map<string, number> } = { day: "", counts: new Map() };
+
+  seed(rows: Array<{ workspaceId: string; count: number }>): void {
+    this.seeded = {
+      day: new Date(this.now()).toISOString().slice(0, 10),
+      counts: new Map(rows.map((row) => [row.workspaceId, row.count])),
+    };
+  }
+
   /** Returns null when allowed (and counts the request), or the reason it was refused. */
-  take(userId: string): "per_minute" | "per_day" | null {
+  take(userId: string, workspaceId?: string): "per_minute" | "per_day" | null {
     const now = this.now();
     const today = new Date(now).toISOString().slice(0, 10);
     const daily = this.day.get(userId);
-    const dayCount = daily && daily.day === today ? daily.count : 0;
+    const carried = workspaceId && this.seeded.day === today ? (this.seeded.counts.get(workspaceId) ?? 0) : 0;
+    const dayCount = daily && daily.day === today ? daily.count : carried;
     if (dayCount >= this.limits.perDay) return "per_day";
     const recent = (this.minute.get(userId) ?? []).filter((at) => now - at < 60_000);
     if (recent.length >= this.limits.perMinute) {

@@ -69,11 +69,11 @@ const schema = z.object({
   // Builder: Workers AI Paid-plan models get 20 RPM each, so builds are spread over several models.
   AI_BUILDER_POOL: z
     .string()
-    .default("@cf/deepseek-ai/deepseek-v4.1-flash-1017,@cf/thinkingmachines/inkling-2-small,@cf/zai-org/glm-4.7-flash"),
+    .default("@cf/deepseek-ai/deepseek-v4.1-flash-1017,@cf/thinkingmachines/inkling-2-small,@cf/zai-org/glm-4.7-flash,@cf/google/gemma-4-26b-a4b-it,@cf/qwen/qwen3.8-27b"),
   // Chat: Groq free-tier models first (each has its own daily allowance), then low-cost Workers AI.
   AI_CHAT_POOL: z
     .string()
-    .default("groq:openai/gpt-oss-20b,groq:openai/gpt-oss-120b,groq:qwen/qwen3.8-27b,@cf/openai/gpt-oss-20b,@cf/zai-org/glm-4.7-flash"),
+    .default("groq:openai/gpt-oss-20b,groq:openai/gpt-oss-120b,groq:qwen/qwen3.8-27b,@cf/zai-org/glm-4.7-flash,@cf/openai/gpt-oss-20b"),
   GROQ_TIER: z.enum(["free", "paid"]).default("free"),
   // Optional extra Chat providers (OpenAI-compatible). Off unless a key is set; see
   // docs/AI/MODEL-ROUTING-AND-COST-CONTROLS.md for their data-use terms before enabling.
@@ -171,6 +171,13 @@ const schema = z.object({
     .positive()
     .default(3600),
   MODEL_MAX_CONCURRENT_REQUESTS: z.coerce.number().int().positive().default(4),
+  // Model calls running at once across all merchants; more than this wait in line.
+  MODEL_GLOBAL_MAX_CONCURRENT: z.coerce.number().int().positive().default(40),
+  // How long a call may wait for a busy model before the merchant is asked to resend.
+  MODEL_QUEUE_MAX_WAIT_MS: z.coerce.number().int().positive().default(900_000),
+  // Per user per UTC day, on top of the per-message limits.
+  UPLOAD_MAX_FILES_PER_DAY: z.coerce.number().int().positive().default(60),
+  UPLOAD_MAX_MB_PER_DAY: z.coerce.number().int().positive().default(200),
   GATEWAY_WS_BUFFER_LIMIT: z.coerce.number().int().positive().default(4194304),
   NODE_ENV: z.string().optional(),
   WEB_DIST_DIR: z.string().optional(),

@@ -24,6 +24,10 @@ export interface ControlStore {
   listUsage(workspaceId: string): Promise<UsageEvent[]>;
   /** Token totals per model since a date, for month-to-date provider spend. */
   usageCostSince?(since: Date): Promise<Array<{ model: string; inputTokens: number; cachedInputTokens: number; outputTokens: number }>>;
+  /** Free Chat calls per workspace, used to restore the daily Chat limit after a restart. */
+  chatCallsSince?(since: Date): Promise<Array<{ workspaceId: string; count: number }>>;
+  /** Every usage record since a date, with its owner, for the operator cost report. */
+  usageSince?(since: Date): Promise<Array<UsageEvent & { userId: string }>>;
 }
 
 export class FileControlStore implements ControlStore {
@@ -64,6 +68,32 @@ export class FileControlStore implements ControlStore {
 
   async appendUsage(event: UsageEvent): Promise<void> {
     await this.append({ kind: "usage", value: event });
+  }
+
+  async usageSince(since: Date) {
+    const owners = new Map<string, string>();
+    const events: UsageEvent[] = [];
+    for (const row of await this.readRows()) {
+      if (row.kind === "workspace") {
+        const record = row.value as WorkspaceRecord;
+        owners.set(record.workspaceId, record.userId);
+      } else if (row.kind === "usage") {
+        const event = row.value as UsageEvent;
+        if (new Date(event.createdAt) >= since) events.push(event);
+      }
+    }
+    return events.map((event) => ({ ...event, userId: owners.get(event.workspaceId) ?? "unknown" }));
+  }
+
+  async chatCallsSince(since: Date) {
+    const counts = new Map<string, number>();
+    for (const row of await this.readRows()) {
+      if (row.kind !== "usage") continue;
+      const event = row.value as UsageEvent;
+      if (event.role !== "chat" || new Date(event.createdAt) < since) continue;
+      counts.set(event.workspaceId, (counts.get(event.workspaceId) ?? 0) + 1);
+    }
+    return [...counts.entries()].map(([workspaceId, count]) => ({ workspaceId, count }));
   }
 
   async usageCostSince(since: Date) {

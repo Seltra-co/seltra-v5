@@ -47,6 +47,8 @@ import { readSettings } from "@/main/settings";
 import { getDyadAppPath } from "@/paths/paths";
 import {
   CHAT_MAX_STEPS,
+  CHAT_NO_ANSWER,
+  hasNoVisibleAnswer,
   CHAT_TOOL_NAMES,
   chatContextNote,
   compactChatHistory,
@@ -151,6 +153,13 @@ import {
   hardTokensForContextWindow,
   slimOptionsFromEnv,
 } from "./context_slimming";
+import { stepNote } from "./step_budget";
+import {
+  currentProjectState,
+  projectContextFor,
+  writeProjectState,
+} from "@/ipc/utils/project_context";
+import { getGitUncommittedFiles } from "@/ipc/utils/git_utils";
 import { deleteTodos, loadTodos, saveTodos } from "./todo_persistence";
 import { ensureDyadGitignored } from "@/ipc/handlers/gitignoreUtils";
 import { createExperimentResearchWriter } from "@/ipc/services/experiment_research";
@@ -1489,6 +1498,28 @@ ${buildSizing.prompt}`;
       });
     }
 
+    // Project facts and the code most related to this request, so the agent does not spend steps (and
+    // time) rediscovering the app. On the user turn, not the system prompt, which stays cacheable.
+    const seltraBuild = settings.selectedModel.provider === "custom::seltra";
+    const projectContext = messageOverride || !seltraBuild
+      ? ""
+      : await projectContextFor(appPath, req.prompt).catch((err: unknown) => {
+          logger.warn("Could not build project context:", err);
+          return "";
+        });
+    if (projectContext) appendToLatestUserMessage(messageHistory, `
+
+${projectContext}`);
+
+    // Seltra builds are held to their step budget with a note at fixed points (see step_budget.ts).
+    const stepBudgetKind =
+      !readOnly && !planModeOnly && settings.selectedModel.provider === "custom::seltra"
+        ? chat.messages.some((m) => m.role === "assistant" && m.commitHash)
+          ? ("edit" as const)
+          : ("first_build" as const)
+        : undefined;
+    let turnStep = 0;
+
     let compactBeforeNextStep = false;
     let compactedMidTurn = false;
     let compactionFailedMidTurn = false;
@@ -1721,6 +1752,9 @@ ${buildSizing.prompt}`;
                       },
                     );
                   }
+                  if (projectContext) appendToLatestUserMessage(compactedMessageHistory, `
+
+${projectContext}`);
                   if (persistedTodoNotice && hasIncompleteTodos(ctx.todos)) {
                     const userIndex = compactedMessageHistory.findIndex(
                       (message) => message.role === "user",
@@ -1770,6 +1804,11 @@ ${buildSizing.prompt}`;
                     ...options.messages.slice(attemptBaseMessageCount),
                   ],
                 };
+              }
+
+              if (stepBudgetKind) {
+                const note = stepNote(turnStep++, stepBudgetKind);
+                if (note) pendingUserMessages.push([{ type: "text", text: note }]);
               }
 
               const previousInjectionCount = allInjectedMessages.length;
@@ -2588,6 +2627,13 @@ ${buildSizing.prompt}`;
       sendChunk(fullResponse);
     }
 
+    // A Chat model can finish with reasoning or look-ups only; never leave the merchant with silence.
+    if (chatContextTurn && !abortController.signal.aborted && hasNoVisibleAnswer(fullResponse)) {
+      fullResponse = [fullResponse, CHAT_NO_ANSWER].filter(Boolean).join("\n\n");
+      await updateResponseInDb(placeholderMessageId, fullResponse);
+      sendChunk(fullResponse);
+    }
+
     // Check if we hit the step limit and append a notice to the response
     if (totalStepsExecuted >= maxToolCallSteps) {
       hitStepLimit = true;
@@ -2669,6 +2715,12 @@ ${buildSizing.prompt}`;
 
     // In read-only and plan mode, skip commits
     if (!readOnly && !planModeOnly) {
+      // Keep the project state with the code it describes: written only when this turn changed something.
+      if (settings.selectedModel.provider === "custom::seltra" && (await getGitUncommittedFiles({ path: appPath }).catch(() => [])).length > 0) {
+        await currentProjectState(appPath, { goal: req.prompt })
+          .then((state) => writeProjectState(appPath, state))
+          .catch((err: unknown) => logger.warn("Could not save project state:", err));
+      }
       // Commit all changes
       const commitResult = await commitAllChanges(ctx, ctx.chatSummary);
 

@@ -18,6 +18,13 @@
 | 12 | The 5-minute target is required now. | Chat moved off the build path; build-speed work continues. Build time after deploy is **not measured**. |
 | 13 | Approved. | `CHAT_MAX_REQUESTS_PER_MINUTE=20`, `CHAT_MAX_REQUESTS_PER_DAY=300`. |
 
+## Owner answers (2026-12-07)
+
+- Queue requests when models are full; no call should fail for that reason.
+- Groq free tier stays, provided overflow goes to the cheapest Workers AI model.
+- A higher Workers AI rate limit is acceptable.
+- No refunds on failed builds for now.
+
 ## Original questions (2026-12-05)
 
 Each item needed a yes, a no or a value.

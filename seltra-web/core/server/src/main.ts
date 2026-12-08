@@ -47,6 +47,10 @@ import {
   type ProviderId,
 } from "./model_catalog.js";
 import { ModelBalancer, parsePool, type PoolMember } from "./model_balancer.js";
+import { ModelQueue, QueueTimeoutError } from "./model_queue.js";
+import { usageReport, usageReportHtml } from "./usage_report.js";
+import { UploadQuota, measureAttachments } from "./upload_quota.js";
+import { CHAT_MESSAGE_MAX_CHARS, latestUserText, prepareMessages } from "./prompt_hygiene.js";
 import {
   FIGMA_RECONNECT_MESSAGE,
   downloadFigmaPreview,
@@ -417,8 +421,18 @@ function roleForAlias(
       maxOutputTokens: config.SELTRA_VISION_MAX_OUTPUT_TOKENS,
     },
   };
+  // A session opened before a setting change still asks for the old model by name; if that model is still in a
+  // pool or fallback list, serve the request in that list's role instead of failing it.
+  const listed = (...lists: Array<string | undefined>) =>
+    lists.some((list) => list?.split(",").some((item) => item.split("|")[0].trim() === model));
   const entry =
-    roles[model] ?? Object.values(roles).find((item) => item.model === model);
+    roles[model] ??
+    Object.values(roles).find((item) => item.model === model) ??
+    (listed(config.AI_CHAT_POOL, config.AI_MODEL_CHAT_FALLBACKS)
+      ? roles["seltra-chat"]
+      : listed(config.AI_BUILDER_POOL)
+        ? roles["seltra-builder"]
+        : undefined);
   if (!entry)
     throw new HttpError(
       400,
@@ -694,6 +708,12 @@ async function main(): Promise<void> {
     perMinute: config.CHAT_MAX_REQUESTS_PER_MINUTE,
     perDay: config.CHAT_MAX_REQUESTS_PER_DAY,
   });
+  if (store.chatCallsSince) {
+    const dayStart = new Date(new Date().toISOString().slice(0, 10) + "T00:00:00.000Z");
+    await store.chatCallsSince(dayStart).then((rows) => chatLimiter.seed(rows)).catch((error) =>
+      console.warn(JSON.stringify({ event: "chat_limit_restore_failed", message: String((error as Error)?.message ?? error).slice(0, 160) })),
+    );
+  }
   const providerEndpoint = (provider: ProviderId): { base: string; key: string | undefined; label: string } =>
     provider === "groq"
       ? { base: config.GROQ_BASE_URL, key: config.GROQ_API_KEY, label: "Groq" }
@@ -707,7 +727,15 @@ async function main(): Promise<void> {
     return Boolean(endpoint.key && endpoint.base);
   };
   // Spreads builds and Chat over several models so one model's rate limit does not cap concurrency.
+  const uploadQuota = new UploadQuota({
+    files: config.UPLOAD_MAX_FILES_PER_DAY,
+    bytes: config.UPLOAD_MAX_MB_PER_DAY * 1_048_576,
+  });
   const balancer = new ModelBalancer();
+  const modelQueue = new ModelQueue({
+    maxActive: config.MODEL_GLOBAL_MAX_CONCURRENT,
+    maxPerKey: config.MODEL_MAX_CONCURRENT_REQUESTS,
+  });
   const builderPool = parsePool(config.AI_BUILDER_POOL);
   const chatPool = parsePool(config.AI_CHAT_POOL);
   console.log(JSON.stringify({ event: "model_pools", builder: builderPool.map((m) => m.ref), chat: chatPool.map((m) => m.ref) }));
@@ -1533,6 +1561,13 @@ async function main(): Promise<void> {
       return;
     }
 
+    // Mode limit: Chat is free and runs on a small model, so a very long turn belongs in Build or Plan.
+    if (mapping.role === "chat" && latestUserText(body.messages).length > CHAT_MESSAGE_MAX_CHARS) {
+      openAiError(response, 400, "chat_message_too_long", "That message is too long for Chat. Shorten it, or send it in Plan or Build.");
+      return;
+    }
+    // Tidy the model payload and flag instructions hidden in files, designs and tool results.
+    body.messages = prepareMessages(body.messages);
     const inputTokensEstimate = estimatePromptTokens(body.messages, body.tools);
     if (mapping.role === "chat" && Array.isArray(body.messages)) {
       // Sizes only, never content: where a Chat call's tokens go (system prompt, tools, history, tool results).
@@ -1584,7 +1619,7 @@ async function main(): Promise<void> {
     const isChat = mapping.role === "chat";
     if (isChat && modelClaims.authType === "seltra") {
       // Chat mode is free to the merchant, so it is bounded per user instead of by credits.
-      const limited = chatLimiter.take(modelClaims.sub);
+      const limited = chatLimiter.take(modelClaims.sub, claimsWorkspace);
       if (limited) {
         openAiError(
           response,
@@ -1597,15 +1632,8 @@ async function main(): Promise<void> {
         return;
       }
     }
-    if (state.inFlight >= config.MODEL_MAX_CONCURRENT_REQUESTS) {
-      openAiError(
-        response,
-        429,
-        "budget_exceeded",
-        "Seltra request limit reached: maximum concurrent requests.",
-      );
-      return;
-    }
+    // Too many calls at once (this workspace's share, or the gateway's total) is not refused: the call waits
+    // its turn in modelQueue below.
     if (
       (explicitRunId !== undefined &&
         bucket.requests >= config.MODEL_MAX_REQUESTS_PER_RUN) ||
@@ -1846,19 +1874,23 @@ async function main(): Promise<void> {
       .filter((model, index, models) => models.indexOf(model) === index)
       .filter((model) => !imageInput || acceptsImages(model))
       .filter(routable);
-    if (balanced) {
-      // Every candidate (pool members and fallbacks) gets its own limits, so a model whose per-minute
-      // token budget or context cannot hold this prompt is never chosen.
-      const members = candidateModels.map(
-        (model) => pool.find((member) => member.ref === model) ?? parsePool(model)[0],
-      );
+    // Every candidate (pool members and fallbacks) gets its own limits, so a model whose per-minute token
+    // budget or context cannot hold this prompt is never chosen.
+    const usableModels = candidateModels;
+    const members = usableModels.map(
+      (model) => pool.find((member) => member.ref === model) ?? parsePool(model)[0],
+    );
+    const orderByHeadroom = () => {
+      if (!balanced) return usableModels;
       const ordered = balancer.order(members, {
         stickyKey: balancerKey,
         tokens: balancerTokens,
         contextNeeded: inputTokensEstimate + contextSafetyMargin,
       });
-      candidateModels = ordered;
-    }
+      // Every configured limit says the prompt is too big: still send it and let the provider decide.
+      return ordered.length ? ordered : usableModels;
+    };
+    candidateModels = orderByHeadroom();
     if (mapping.role === "chat") {
       // Model names and counts only: why a Chat call went where it did.
       console.log(JSON.stringify({
@@ -1886,8 +1918,40 @@ async function main(): Promise<void> {
       );
       return;
     }
+    // While a call waits, a streaming caller is kept connected with SSE comments, which parsers ignore.
+    let heartbeat: ReturnType<typeof setInterval> | undefined;
+    const keepWaitingCallerConnected = () => {
+      if (!streaming || heartbeat) return;
+      heartbeat = setInterval(() => {
+        if (response.destroyed || response.writableEnded) return;
+        if (!response.headersSent)
+          response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
+        response.write(": queued\n\n");
+      }, 5_000);
+    };
+    const stopHeartbeat = () => {
+      if (heartbeat) clearInterval(heartbeat);
+      heartbeat = undefined;
+    };
+    let releaseSlot: (() => void) | undefined;
+    let endStall: (() => void) | undefined;
     try {
       let lastError: unknown;
+      const waitingSince = Date.now();
+      releaseSlot = await modelQueue.acquire({
+        key: claimsWorkspace,
+        signal: controller.signal,
+        maxWaitMs: config.MODEL_QUEUE_MAX_WAIT_MS,
+        ready: balanced
+          ? () => members.some((member) => (!member.tpm || balancerTokens <= member.tpm) && balancer.headroom(member, balancerTokens) >= 0)
+            // Nothing can ever hold this prompt by the configured limits: let the provider decide.
+            || members.every((member) => member.tpm !== undefined && balancerTokens > member.tpm)
+          : undefined,
+        onWait: keepWaitingCallerConnected,
+      });
+      for (let round = 0; ; round++) {
+      try {
+      candidateModels = orderByHeadroom();
       for (const [candidateIndex, candidateModel] of candidateModels.entries()) {
         const candidateContext = modelContextWindow(
           candidateModel,
@@ -2001,8 +2065,10 @@ async function main(): Promise<void> {
           }
         }
         if (upstreamResponse) break;
-        const status = (candidateError as { status?: number } | undefined)
-          ?.status;
+        // A tripped circuit and a network failure carry no HTTP status: both must move to the next model.
+        const status = candidateError instanceof CircuitOpenError
+          ? 503
+          : ((candidateError as { status?: number } | undefined)?.status ?? 0);
         const canFailOver =
           status === 429 ||
           status === 400 ||
@@ -2033,6 +2099,29 @@ async function main(): Promise<void> {
       }
       if (!upstreamResponse)
         throw lastError ?? new Error("Model provider did not respond.");
+      break;
+      } catch (error) {
+        // Every model refused. Busy (429, 503, tripped circuit) waits as long as the queue allows; other
+        // server and network faults get a few more rounds; a rejected request is not worth repeating.
+        const status = error instanceof CircuitOpenError ? 503 : ((error as { status?: number }).status ?? 0);
+        const busy = status === 429 || status === 503;
+        const transient = (status === 0 || status >= 500) && round < 2;
+        if ((!busy && !transient) || controller.signal.aborted) throw error;
+        if (Date.now() - waitingSince >= config.MODEL_QUEUE_MAX_WAIT_MS) throw new QueueTimeoutError();
+        endStall ??= modelQueue.stall(claimsWorkspace);
+        keepWaitingCallerConnected();
+        const delayMs = Math.min(20_000, 2_000 * 2 ** Math.min(round, 4));
+        console.warn(JSON.stringify({ event: "model_queue_retry", role: mapping.role, round: round + 1, status, delayMs, ...modelQueue.snapshot() }));
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, delayMs);
+          controller.signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
+        });
+        if (controller.signal.aborted) throw error;
+      }
+      }
+      stopHeartbeat();
+      endStall?.();
+      endStall = undefined;
       const upstreamUsage = (value: unknown) => {
         if (!value || typeof value !== "object") return;
         const usage = (value as { usage?: Record<string, unknown> }).usage;
@@ -2055,12 +2144,14 @@ async function main(): Promise<void> {
         }
       };
       if (streaming) {
-        response.writeHead(upstreamResponse.status, {
-          "content-type":
-            upstreamResponse.headers.get("content-type") ?? "text/event-stream",
-          "cache-control": "no-cache",
-          connection: "keep-alive",
-        });
+        // Already sent when the caller waited in the queue.
+        if (!response.headersSent)
+          response.writeHead(upstreamResponse.status, {
+            "content-type":
+              upstreamResponse.headers.get("content-type") ?? "text/event-stream",
+            "cache-control": "no-cache",
+            connection: "keep-alive",
+          });
         const reader = upstreamResponse.body?.getReader();
         if (!reader) throw new Error("Provider stream was empty.");
         const decoder = new TextDecoder();
@@ -2124,7 +2215,7 @@ async function main(): Promise<void> {
       succeeded = true;
     } catch (error) {
       const status =
-        error instanceof CircuitOpenError
+        error instanceof CircuitOpenError || error instanceof QueueTimeoutError
           ? 503
           : ((error as { status?: number }).status ?? 502);
       const retryAfter = Number((error as { retryAfter?: string }).retryAfter);
@@ -2170,6 +2261,9 @@ async function main(): Promise<void> {
           message,
         );
     } finally {
+      stopHeartbeat();
+      endStall?.();
+      releaseSlot?.();
       state.inFlight = Math.max(0, state.inFlight - 1);
       const reportedInput = (
         statefulBucket as UsageBucket & { reportedInput?: number }
@@ -2470,6 +2564,19 @@ async function main(): Promise<void> {
       }
       throw new HttpError(404, "NOT_FOUND", "Not found.");
     }
+    if (url.pathname === "/ops/usage" && request.method === "GET") {
+      // Operator-only cost and speed report. Same secret as the other ops routes, never a merchant session.
+      const secret = request.headers["x-seltra-ops-secret"];
+      if (!config.CORE_SERVICE_SECRET || typeof secret !== "string" || !safeEqual(secret, config.CORE_SERVICE_SECRET) || !store.usageSince)
+        throw new HttpError(404, "NOT_FOUND", "Not found.");
+      const days = Math.min(90, Math.max(1, Number(url.searchParams.get("days")) || 7));
+      const report = usageReport(await store.usageSince(new Date(Date.now() - days * 86_400_000)));
+      if (url.searchParams.get("format") === "html") {
+        response.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+        response.end(usageReportHtml(report, days));
+      } else sendJson(response, 200, report);
+      return;
+    }
     if (url.pathname.startsWith("/ops/publish/")) {
       // Operator-only: moves live Vercel-hosted sites to Cloudflare hosting, one address at a time. Authenticated
       // with the core service secret (never a merchant session) and disabled unless Cloudflare hosting is active.
@@ -2736,6 +2843,11 @@ async function main(): Promise<void> {
         }
         throw new HttpError(404, "NOT_FOUND", "Not found.");
       }
+      if (url.pathname === "/api/queue/status" && request.method === "GET") {
+        // Is this merchant's build waiting for a model? The dashboard says so instead of looking stuck.
+        sendJson(response, 200, modelQueue.status(claims.workspaceId));
+        return;
+      }
       if (url.pathname === "/api/figma/import" && request.method === "POST") {
         // The merchant's own Figma sign-in comes first; Seltra's token (if set) only covers local and fallback use.
         const merchantToken = seltraBackend
@@ -2842,6 +2954,8 @@ async function main(): Promise<void> {
             "Runtime session does not belong to this user.",
           );
         const body = await readBody(request, MAX_RPC_BODY_BYTES);
+        const uploadRefusal = uploadQuota.take(claims.sub, measureAttachments(body));
+        if (uploadRefusal) throw new HttpError(429, "UPLOAD_LIMIT", uploadRefusal);
         const runtimeTarget = await runtimeFor(claims);
         const abort = new AbortController();
         request.once("aborted", () => abort.abort());

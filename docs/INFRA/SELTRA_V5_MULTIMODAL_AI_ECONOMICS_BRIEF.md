@@ -5,7 +5,7 @@
 **Scope:** Seltra V5 desktop (web) and mobile experience, AI inference, attachments, Figma import, credits and billing  
 **Non-negotiable:** Preserve Seltra's current business offerings and pricing. Optimize implementation and usage economics; do not silently redesign the commercial model.
 
-> **Status (2026-12-05):** research, benchmark, design and implementation are done; the code is tested but **not deployed**. Launch waits for the owner decisions in [docs/AI/DECISIONS.md](../AI/DECISIONS.md) (items 1, 2, 5 and 8 block launch). Deliverables:
+> **Status (2026-12-08):** every item in this brief is built. Some are **not verified** on real traffic, devices or a deployed sandbox; the list is in [BEFORE-AFTER-REPORT.md](../AI/BEFORE-AFTER-REPORT.md), section 5, with the speed targets and the Render values. Owner decisions are in [docs/AI/DECISIONS.md](../AI/DECISIONS.md). Deliverables:
 > 1. [docs/research/LOVABLE_BENCHMARK.md](../research/LOVABLE_BENCHMARK.md)
 > 2. [docs/AI/SELTRA-CREDIT-ECONOMICS.md](../AI/SELTRA-CREDIT-ECONOMICS.md)
 > 3. [docs/AI/MODEL-ROUTING-AND-COST-CONTROLS.md](../AI/MODEL-ROUTING-AND-COST-CONTROLS.md)
@@ -15,7 +15,7 @@
 > 7. Before/after report: [docs/AI/BEFORE-AFTER-REPORT.md](../AI/BEFORE-AFTER-REPORT.md)
 > 8. Owner decisions: [docs/AI/DECISIONS.md](../AI/DECISIONS.md)
 >
-> Open items are listed honestly in those documents as "not done" or "not verified". The main ones are build speed (p50 about 14 min against the 5-minute goal), the Workers AI 20 RPM limit, Office and spreadsheet parsing, Figma visual diff, a live Figma import, and device runs for voice and paste.
+> **Owner decision:** failed builds are **not refunded** for now; usage is charged as used. Review in Q1 2027. This replaces the refund requirement in this brief wherever it appears.
 
 ---
 
@@ -568,7 +568,7 @@ Create a repeatable benchmark suite. Do not declare success based only on unit t
 - Provider failure and fallback to verify no unexpected higher-cost route.
 - Daily reset at 00:00 UTC and monthly cap enforcement.
 - Free and Pro users across multiple projects.
-- Failed Seltra operation and refund/release handling.
+- Failed Seltra operation and release handling: unused reserved budget is released; used amounts are **not refunded** for now (owner decision, review Q1 2027).
 
 ### Quality gates
 - No regression to existing agent workflow or publish flow.

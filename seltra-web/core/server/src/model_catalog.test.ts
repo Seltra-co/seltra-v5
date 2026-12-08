@@ -199,3 +199,16 @@ describe("image input routing", () => {
     expect(acceptsImages("@cf/zai-org/glm-4.7-flash", "@cf/zai-org/glm-4.7-flash")).toBe(true);
   });
 });
+
+describe("Chat daily limit across restarts", () => {
+  it("counts today's stored calls so a restarted gateway does not hand out a new day", () => {
+    let now = Date.parse("2026-12-07T10:00:00Z");
+    const limiter = new ChatRateLimiter({ perMinute: 100, perDay: 3 }, () => now);
+    limiter.seed([{ workspaceId: "w1", count: 2 }]);
+    expect(limiter.take("u1", "w1")).toBeNull();
+    expect(limiter.take("u1", "w1")).toBe("per_day");
+    expect(limiter.take("u2", "w2")).toBeNull();
+    now = Date.parse("2026-12-08T00:00:01Z");
+    expect(limiter.take("u1", "w1")).toBeNull();
+  });
+});

@@ -74,7 +74,7 @@ Chat limits: `CHAT_MAX_REQUESTS_PER_MINUTE=20` and `CHAT_MAX_REQUESTS_PER_DAY=30
 - **Prompt caching:** builds are about 93% cached input by token count (ledger, Nov 2026). The system prompt stays static. Referenced-app manifests and Figma references go into the user turn as reminders, so the prefix stays cacheable. Cached input is billed at a 0.1 credit weight.
 - **Compaction:** Core already compacts using real provider token counts. The new hard ceiling `hardTokensForContextWindow(cw) = max(8000, floor(cw × 0.8) − maxOutput)` (`context_slimming.ts`) runs before every call. It keeps the newest 4 messages, strips images from older turns first, then slims older tool output. `AGENT_CONTEXT_HARD_TOKENS` overrides it.
 - **Gateway estimate:** images count as 1,600 tokens, not their base64 length, so a screenshot no longer causes a false "prompt too long".
-- **RAG:** the backend already has `ai/retrieval` and `context-engine.service.ts`. No change was made for v5. Contextual retrieval for large PDFs is a follow-up (not verified).
+- **RAG:** the agent attaches the project facts and the code most related to the request, ranked by keywords (BM25, `project_context.ts`). No embeddings.
 
 ## 6. Capacity for 1,000 users
 
@@ -114,3 +114,11 @@ These are the largest risk to "1,000 users" and "time to live about 5 minutes". 
 - Chat gets only `read_file`, `grep`, `list_files` and `set_chat_summary` (Groq rejects calls to tools not in the request), and a step cap. Security review and summarize keep the full read-only toolset.
 - Groq rejects `reasoning_content` in messages; `messagesForProvider()` strips it before a Groq fallback.
 - A Chat turn that writes no files completes without build evidence (`isChatCompletion` in the backend) and does not reload the preview.
+
+## 10. Queue, hygiene and report (2026-12-08)
+
+- **Queue** (`model_queue.ts`): at most `MODEL_GLOBAL_MAX_CONCURRENT` model calls at once; a call waits while no model has headroom, and 429/503 are retried until `MODEL_QUEUE_MAX_WAIT_MS`. `GET /api/queue/status` drives the builder notice.
+- **Builder pool:** now also `gemma-4-26b` and `qwen3.8-27b`, which read images. Their build quality is **not verified**.
+- **Chat overflow order:** Groq (free), then `glm-4.7-flash`, then `gpt-oss-20b`.
+- **Prompt hygiene** (`prompt_hygiene.ts`): deterministic, so prompt caching still works.
+- **Report:** `GET /ops/usage` (see BEFORE-AFTER-REPORT.md section 5).

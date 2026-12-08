@@ -273,3 +273,41 @@ describe("downloadFigmaPreview", () => {
     expect(await downloadFigmaPreview(reference, fetcher)).toBeUndefined();
   });
 });
+
+describe("figma artwork", () => {
+  it("lists the design's photos and icons with download links", async () => {
+    const host = "https://figma-alpha-api.s3.us-west-2.amazonaws.com";
+    const file = {
+      name: "Shop",
+      document: {
+        children: [
+          {
+            name: "Page",
+            children: [
+              {
+                id: "1:2",
+                type: "FRAME",
+                name: "Home",
+                children: [
+                  { id: "1:3", type: "RECTANGLE", name: "Hero", fills: [{ type: "IMAGE", imageRef: "abc" }] },
+                  { id: "1:4", type: "VECTOR", name: "Cart", absoluteBoundingBox: { width: 24, height: 24 } },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    };
+    const fetcher = (async (url: string) => {
+      if (url.endsWith("/images")) return Response.json({ meta: { images: { abc: `${host}/hero` } } });
+      if (url.includes("format=svg")) return Response.json({ images: { "1:4": `${host}/cart` } });
+      if (url.includes("format=png")) return Response.json({ images: {} });
+      return Response.json(file);
+    }) as unknown as typeof fetch;
+    const result = await retrieveFigmaReference("https://www.figma.com/design/AbcD12345/file", "token", fetcher);
+    expect(result.assets).toEqual([
+      { name: "Image: Hero", sourceUrl: `${host}/hero` },
+      { name: "Icon: Cart", mimeType: "image/svg+xml", sourceUrl: `${host}/cart` },
+    ]);
+  });
+});

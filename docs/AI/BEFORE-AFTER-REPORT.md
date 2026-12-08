@@ -46,24 +46,24 @@ See DECISIONS.md, items 4 and 6.
 
 | Case | Status |
 |---|---|
-| Paste a screenshot and reproduce it | Code done; **browser run not done** |
-| Several ordered images | Up to 3 work; **reordering not built** |
+| Paste a screenshot and reproduce it | Paste and drag-drop run in the browser (2026-12-08); reproducing it in a build **not verified** |
+| Several ordered images | Up to 3, with reordering (run in the browser) |
 | PDF brief to app | Text PDFs work (unit and probe); scanned PDFs show a clear "unreadable" note |
-| Spreadsheet or catalogue import | **Not supported** (needs a parser; blocked) |
-| Unsupported, oversized, malformed or malicious files | Limits and bomb tests pass; **no magic-byte or malware scan** |
+| Spreadsheet or catalogue import | `.xlsx` and `.csv` product lists become structured products (unit tests); **no build run**, needs the sandbox deploy |
+| Unsupported, oversized, malformed or malicious files | Type checks from file bytes, malware screening and size limits (tests); program and oversized refusals run in the browser |
 | Voice on desktop and mobile in all three modes | Server path tested live; **device runs not done** |
-| Permission denied, silence, network loss | Handled in code (messages); **not run on devices** |
-| Figma simple, complex and image-heavy files; visual diff | **Not run** (no token); visual diff not built |
+| Permission denied, silence, network loss | Plain messages for each (unit test); **not run on devices** |
+| Figma simple, complex and image-heavy files; visual diff | Images and icons are downloaded and the built page is compared with the design, at most twice (unit tests); **no live image-heavy run**, no numeric difference score |
 | First build with insufficient balance | Refused before start (tested) |
 | Small edit after build | Ledger baseline; after not measured |
 | Cache reuse | 93.5% cached (ledger) |
-| Long conversation compaction | Hard-ceiling tests pass |
+| Long conversation compaction | Compaction integration tests pass |
 | Concurrent requests, no overspend | Conditional decrement and idempotent settle (tested) |
 | Provider failure, no dearer fallback | Tested |
 | Daily reset at 00:00 UTC, monthly cap | Tested |
 | Free and Pro across projects | Shared per-user pool (tested) |
 | Failed Seltra operation refund | Charged as used by owner decision (item 7); review Q1 2027 |
-| Dashboard cost by user, project, mode, model, provider | `model_call_cost` logs per call; **no dashboard view built** |
+| Dashboard cost by user, project, mode, model, provider | Operator report at `GET /ops/usage` (section 5) |
 
 Test suites run on 2026-12-05:
 - **Backend:** 332 pass, 61 skipped, 0 failed (includes the new transcribe suite).
@@ -83,7 +83,7 @@ No database migration is needed. Backend and Core auto-deploy from main; the san
 |---|---|
 | `AI_MODEL_FALLBACKS` | `@cf/thinkingmachines/inkling-2-small,@cf/zai-org/glm-4.7-flash` |
 | `AI_MODEL_TOOL_FALLBACKS` | same as `AI_MODEL_FALLBACKS` |
-| `AI_BUILDER_POOL` | `@cf/deepseek-ai/deepseek-v4.1-flash-1017,@cf/thinkingmachines/inkling-2-small,@cf/zai-org/glm-4.7-flash` |
+| `AI_BUILDER_POOL` | `@cf/deepseek-ai/deepseek-v4.1-flash-1017,@cf/thinkingmachines/inkling-2-small,@cf/zai-org/glm-4.7-flash,@cf/google/gemma-4-26b-a4b-it,@cf/qwen/qwen3.8-27b` |
 | `MODEL_FALLBACK_MAX_PRICE_RATIO` | `4` |
 | `AI_MODEL_REASONING` | blank (remove glm-5.3) |
 | `AI_MODEL_FAST` | `@cf/zai-org/glm-4.7-flash` |
@@ -91,7 +91,7 @@ No database migration is needed. Backend and Core auto-deploy from main; the san
 | `AI_MODEL_IMAGE` | `@cf/black-forest-labs/flux-2-klein-4b` (replaces retired SDXL) |
 | `AI_MODEL_CHAT` | `groq:openai/gpt-oss-20b` |
 | `AI_MODEL_CHAT_FALLBACKS` | `@cf/zai-org/glm-4.7-flash,@cf/openai/gpt-oss-20b` |
-| `AI_CHAT_POOL` | `groq:openai/gpt-oss-20b,groq:openai/gpt-oss-120b,groq:qwen/qwen3.8-27b,@cf/openai/gpt-oss-20b,@cf/zai-org/glm-4.7-flash` |
+| `AI_CHAT_POOL` | `groq:openai/gpt-oss-20b,groq:openai/gpt-oss-120b,groq:qwen/qwen3.8-27b,@cf/zai-org/glm-4.7-flash,@cf/openai/gpt-oss-20b` |
 | `GROQ_API_KEY` | secret (same key as local) |
 | `GROQ_TIER` | `free` |
 | `CHAT_MAX_REQUESTS_PER_MINUTE` / `CHAT_MAX_REQUESTS_PER_DAY` | `20` / `300` |
@@ -101,6 +101,8 @@ No database migration is needed. Backend and Core auto-deploy from main; the san
 | `FIGMA_ACCESS_TOKEN` | secret (same token as the backend) |
 | `SELTRA_MAX_PROMPT_ATTACHMENTS` | `3` |
 | `SPEND_ALERT_WEBHOOK_URL` | optional |
+| `MODEL_GLOBAL_MAX_CONCURRENT`, `MODEL_QUEUE_MAX_WAIT_MS` | optional; defaults `40` and `900000` (15 min) |
+| `UPLOAD_MAX_FILES_PER_DAY`, `UPLOAD_MAX_MB_PER_DAY` | optional; defaults `60` and `200` |
 
 ### Render backend
 
@@ -112,3 +114,42 @@ No database migration is needed. Backend and Core auto-deploy from main; the san
 | `SELTRA_UNITS_PER_CREDIT`, `FREE_DAILY_CREDITS`, `FREE_MONTHLY_CREDIT_CAP`, `PRO_MONTHLY_CREDITS`, `FIRST_BUILD_MIN_CREDITS`, `RUN_MIN_CREDITS`, `VOICE_TRANSCRIBE_ORDER` | optional; code defaults match the approved plan (200, 5, 30, 100, then the run minimums, `workers-ai,groq`) |
 
 On each user's first credit read, accounts on the old 20,000-unit window move to the new allowance (`plan_allowance_changed`). After one week, re-run `bench/ai-routing/model-eval.mjs` and the ledger percentile queries, then fill in production after-metrics.
+
+## 5. Completion round (2026-12-08)
+
+### Added
+- **Queue:** when every model is full, the request waits and the builder shows a notice; it continues on its own. It fails only after 15 minutes of waiting.
+- **Restarts:** credits, files and usage records are stored durably and survive. In memory, and reset by a restart: per-minute model counters and the daily upload count. The daily Chat count is rebuilt from usage records.
+- **Context:** durable project state (`.seltra/project-state.json`), keyword retrieval (BM25, no embeddings), prompt cleaning and warnings beside instructions found in files, designs and tool output.
+- **Files:** product-list import, image resizing, reordering, daily upload limits, unsent message restored after a failed send.
+- **Figma:** photo and icon download, screenshot comparison with the design.
+- **Chat:** a turn can no longer end with no reply.
+
+### Speed targets and baseline
+| Measure | Target | Local baseline (builds since 2026-11-23, before this round) |
+|---|---|---|
+| First build, p50 / p90 | 300 s / 600 s | 712 s / 6,344 s (42 runs) |
+| Edit, p50 | 120 s | 77 s (3 runs, too few to judge) |
+
+The report counts a run with 12 or more model calls as a first build. **The 5-minute goal is not met and the effect of the step budget is not measured**; read `/ops/usage` after the sandbox deploy. p90 includes time a run sat waiting.
+
+Same period: 1,713 calls, $6.25 at list price, $29.21 saved by prompt caching.
+
+### Operator report
+`GET /ops/usage?days=7` (add `&format=html` for a page) with header `x-seltra-ops-secret: <CORE_SERVICE_SECRET>`.
+
+### Not built
+- A separate background worker for file processing. Parsing runs inside the request, bounded by 3 files and the parser limits.
+- Estimates learned from past runs.
+
+### Not verified
+- Anything in the agent (project state, step budget, product import, Figma assets and comparison, Chat fallback reply) in a live build: it runs in the sandbox, which has not been redeployed.
+- Build quality on `gemma-4-26b` and `qwen3.8-27b`, and their real rate limits.
+- Capacity at 100 or 1,000 users (no load test).
+- Voice, paste and drag-drop on phones and other browsers.
+
+### Tests (2026-12-08, Windows)
+Core app suites touched by this round: 297 pass. Core gateway: 207 pass, 3 fail in `sandbox_git.test.ts` (Windows file locks, file untouched). Backend credit suites: 31 pass. Frontend: 18 pass, typecheck clean. A full core app run did not finish within 10 minutes; its failures seen were in shell, build and git tools that this round did not change.
+
+### Browser checks (local, 2026-12-08)
+Paste, drag-drop, reorder, refusing a program and an oversized PDF, a Chat message end to end, Groq limit spilling to Workers AI, the queue notice and the queued request completing. Chat on `glm-4.7-flash` twice gave a wrong button colour: it is the cheapest route, not the most accurate.

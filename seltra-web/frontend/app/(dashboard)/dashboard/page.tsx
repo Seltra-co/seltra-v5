@@ -26,6 +26,9 @@ import { setDashboardLanguage, translateDashboardText, useDashboardLanguage } fr
 import { ThinkingOrb } from 'thinking-orbs'
 import { Button } from '@/components/ui/button'
 import { CreditsLimitCard } from '@/components/dashboard/CreditsLimitCard'
+import { ModelQueueNotice } from '@/components/dashboard/ModelQueueNotice'
+import { shrinkImage } from '@/lib/builder/image-resize'
+import { voiceErrorMessage } from '@/lib/builder/voice-errors'
 import { CommunityCard, CommunityModal } from '@/components/dashboard/CommunityCard'
 import { Skel, SkelGroup } from '@/components/ui/skeleton'
 import { LogoutConfirm } from '@/components/dashboard/LogoutConfirm'
@@ -51,7 +54,7 @@ import { enqueueBrowserQaEvent, previewOverlayTransition, takePendingBrowserQaEv
 import { hasUnfinishedRunTodos, latestRunTodoSnapshot, projectTodoStatuses, runTodoOutcome, type CoreTodoRunOutcome, type CoreTodoStatus, type PersistedRunEvent } from '@/lib/builder/core-todos'
 import { takePendingBuild } from '@/lib/builder/pending'
 import { ATTACHMENT_REFUSED_REPLY, attachmentRefusalText, quickAttachmentRefusal } from '@/lib/builder/attachment-refusal'
-import { FIGMA_DEFAULT_REQUEST, FIGMA_STATUS_PATH, connectFigma, openFigmaPopup, previewFile, stripFigmaContext, withFigmaContext, type FigmaImportItem, type FigmaStatus } from '@/lib/builder/figma-connect'
+import { FIGMA_CONTEXT_MARKER, FIGMA_STATUS_PATH, connectFigma, figmaDesignName, isFigmaOnlyPrompt, openFigmaPopup, previewFile, stripFigmaContext, withFigmaContext, type FigmaImportItem, type FigmaStatus } from '@/lib/builder/figma-connect'
 import { FigmaImportCard } from '@/components/dashboard/FigmaImportCard'
 import { isRunSilent } from '@/lib/builder/run-silence'
 import { decideRunCompletion } from '@/lib/core/run-completion.mjs'
@@ -136,6 +139,12 @@ function mergePromptFiles(current: File[], incoming: File[]): File[] {
       ? `${blocked[0].name}: old Office formats can hide macros. Save it as .docx, .xlsx or .pptx (or PDF) and attach it again.`
       : `${blocked[0].name} can't be attached: programs, scripts, macro files and .rar/.7z archives aren't allowed.`)
     incoming = incoming.filter((file) => !blocked.includes(file))
+  }
+  // Say so on attach, not after pressing send. Images are shrunk before sending, so they are not judged here.
+  const tooBig = incoming.find((file) => !file.type.startsWith('image/') && file.size > (/[.]pdf$/i.test(file.name) ? 5 : 6) * 1024 * 1024)
+  if (tooBig) {
+    toast.error(`${tooBig.name} is too large to attach. Use a PDF under 5 MB or another file under 6 MB.`)
+    incoming = incoming.filter((file) => file !== tooBig)
   }
   const seen = new Set(current.map(promptFileKey))
   const added = incoming.filter((file) => { const key = promptFileKey(file); if (seen.has(key)) return false; seen.add(key); return true })
@@ -330,7 +339,10 @@ function routeLabel(path: string): string {
   return words ? words.replace(/\b\w/g, (char) => char.toUpperCase()) : 'Homepage'
 }
 
-function deterministicProjectName(prompt: string): string {
+function deterministicProjectName(input: string): string {
+  // A design sent without words is named after the Figma file, never after Seltra's own instruction.
+  if (isFigmaOnlyPrompt(input)) return figmaDesignName(input) || 'Figma Design Project'
+  const prompt = input.split(FIGMA_CONTEXT_MARKER)[0].trim()
   // Prefer the business name the merchant wrote: "called X", "named X", or the capitalised words after "for".
   const word = String.raw`[A-Z][\p{L}\p{N}'’-]*`
   const phrase = String.raw`${word}(?:\s+(?:&|and|of|the)\s+${word}|\s+${word}){0,3}`
@@ -606,7 +618,7 @@ class RecordedVoiceRecognition implements VoiceRecognitionLike {
           const language = (this.lang || navigator.language || 'en').slice(0, 2).toLowerCase()
           const { data, error } = await apiFetch<{ text: string }>('/api/v5/builder/transcribe', { method: 'POST', body: JSON.stringify({ audio, mimeType: blob.type, language }) })
           if (data?.text) this.onresult?.({ resultIndex: 0, results: [{ isFinal: true, 0: { transcript: data.text } }] })
-          else if (error) this.onerror?.({ error })
+          else this.onerror?.({ error: error || 'no-speech' })
         } catch {
           this.onerror?.({ error: 'We could not transcribe that recording. Try again, or type your message.' })
         }
@@ -699,7 +711,15 @@ function UserPromptBubble({ content, attachments, createdAt, onEdit }: { content
   )
 }
 
-function CoreAttachmentChip({ file, onRemove, tone = 'light' }: { file: File; onRemove?: () => void; tone?: 'light' | 'dark' }) {
+/** Swaps a file with the one before it; the model reads attachments in this order. */
+function moveEarlier(files: File[], index: number) {
+  if (index < 1 || index >= files.length) return files
+  const next = [...files]
+  ;[next[index - 1], next[index]] = [next[index], next[index - 1]]
+  return next
+}
+
+function CoreAttachmentChip({ file, onRemove, onMoveEarlier, tone = 'light' }: { file: File; onRemove?: () => void; onMoveEarlier?: () => void; tone?: 'light' | 'dark' }) {
   const [previewUrl, setPreviewUrl] = useState('')
   useEffect(() => {
     if (!file.type.startsWith('image/')) return
@@ -711,6 +731,7 @@ function CoreAttachmentChip({ file, onRemove, tone = 'light' }: { file: File; on
   return (
     <div className={cn('group relative flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl border', tone === 'dark' ? 'border-white/10 bg-white/5' : 'border-black/10 bg-black/[0.04]')}>
       {previewUrl ? <img src={previewUrl} alt="Attached image preview" className="h-full w-full object-cover" /> : <Paperclip className={cn('h-5 w-5', tone === 'dark' ? 'text-emerald-300' : 'text-emerald-700')} />}
+      {onMoveEarlier && <button type="button" onClick={onMoveEarlier} aria-label={`Move ${file.name} earlier`} title="Move earlier" className="absolute bottom-0.5 left-0.5 grid h-5 w-5 place-items-center rounded-full bg-black/65 text-[11px] leading-none text-white opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100">←</button>}
       {onRemove && <button type="button" onClick={onRemove} aria-label="Remove attachment" className="absolute right-0.5 top-0.5 grid h-5 w-5 place-items-center rounded-full bg-black/65 text-white opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100"><X className="h-3 w-3" /></button>}
     </div>
   )
@@ -1366,6 +1387,16 @@ export default function DashboardPage() {
   const [coreQuestionnaireSummary, setCoreQuestionnaireSummary] = useState<Array<{ question: string; answer: string }> | null>(null)
   const coreQuestionnaireRef = useRef<CoreQuestionnaire | null>(null)
   const coreQuestionnaireInFlightRef = useRef<Set<string>>(new Set())
+  // Whether the running request is waiting for a free model (asked only while something runs).
+  const checkModelQueue = async () => {
+    const tenantId = activeStore?.id ?? coreTenantRef.current
+    const coreUrl = process.env.NEXT_PUBLIC_CORE_URL?.replace(/\/$/, '')
+    if (!tenantId || !coreUrl) return null
+    const session = await getCoreSession(tenantId)
+    const response = await fetch(`${coreUrl}/api/queue/status`, { headers: { authorization: `Bearer ${session.coreToken}` }, cache: 'no-store' })
+    return response.ok ? (await response.json() as { queued: boolean; waitingMs: number }) : null
+  }
+
   const logCorePhase = useCallback((phase: string) => {
     const projectId = activeStore?.id ?? coreTenantRef.current
     if (!projectId) return
@@ -4719,7 +4750,7 @@ export default function DashboardPage() {
     }
 
     setSending(true)
-    const { data: conversation, aborted } = await createConversation(prompt, signal)
+    const { data: conversation, aborted } = await createConversation(stripFigmaContext(prompt), signal)
     if (aborted || signal?.aborted || stoppedRef.current) return
     if (conversation) { setConvId(conversation.id); setConversations((c) => [conversation, ...c]) }
     setMsgs([{ role: 'user', content: prompt, createdAt: new Date().toISOString() }])
@@ -4806,7 +4837,8 @@ export default function DashboardPage() {
     const refreshSession = () => getCoreSession(tenantId, true)
     const client = existingClient ?? new CoreClient(getSession, refreshSession)
     coreClientRef.current = client
-    const files = [...coreFiles, ...stagedFiles]
+    // Very large photos are scaled down first, so they upload quickly and fit the size limits.
+    const files = await Promise.all([...coreFiles, ...stagedFiles].map(shrinkImage))
     if (files.length > MAX_PROMPT_ATTACHMENTS) {
       corePromptInFlightRef.current = false
       setSending(false)
@@ -4815,21 +4847,21 @@ export default function DashboardPage() {
       return
     }
     const oversizedFile = files.find((file) =>
-      file.size > (file.name.toLowerCase().endsWith('.pdf') ? 5 : 10) * 1024 * 1024,
+      file.size > (file.name.toLowerCase().endsWith('.pdf') ? 5 : 6) * 1024 * 1024,
     )
     if (oversizedFile) {
       corePromptInFlightRef.current = false
       setSending(false)
       setCoreStartupStatus('')
-      const limit = oversizedFile.name.toLowerCase().endsWith('.pdf') ? '5 MiB' : '10 MiB'
+      const limit = oversizedFile.name.toLowerCase().endsWith('.pdf') ? '5 MiB' : '6 MiB'
       toast.message(`${oversizedFile.name} is over ${limit}. Choose a smaller file and try again.`)
       return
     }
-    if (files.reduce((total, file) => total + file.size, 0) > 25 * 1024 * 1024) {
+    if (files.reduce((total, file) => total + file.size, 0) > 6 * 1024 * 1024) {
       corePromptInFlightRef.current = false
       setSending(false)
       setCoreStartupStatus('')
-      toast.message('Those files are a little too large together. Try fewer images or smaller files (25 MiB total).')
+      toast.message('Those files are a little too large together. Try fewer or smaller files (6 MB total).')
       return
     }
     // Never start a build the merchant cannot finish: the Backend refuses it too, but saying so before
@@ -4951,6 +4983,7 @@ export default function DashboardPage() {
       coreMessageRef.current = current.length + 1
       return [...current, row, { role: 'assistant', content: '' }]
     })
+    const unsentFiles = coreFiles
     setCoreFiles([])
     let dispatchRunIdForCatch: string | undefined
     let coreDispatchAccepted = false
@@ -4995,7 +5028,7 @@ export default function DashboardPage() {
     let dashboardConversationId = coreDashboardConversationRef.current
     const dashboardConversationPromise = (async () => {
       if (dashboardConversationId) return dashboardConversationId
-      const createdConversation = await createConversation(text || store.name)
+      const createdConversation = await createConversation(stripFigmaContext(text) || store.name)
       if (createdConversation.error || !createdConversation.data) throw new Error(createdConversation.error || 'Could not save this conversation.')
       dashboardConversationId = createdConversation.data.id
       logCorePhase('dashboard conversation ready')
@@ -5309,7 +5342,13 @@ export default function DashboardPage() {
         operationId: client.traceId,
         ...safeError,
       })
-      const message = 'Something went wrong on our side. Try again.'
+      if (!coreDispatchAccepted) {
+        setInput((current) => current || stripFigmaContext(text))
+        setCoreFiles((current) => (current.length ? current : unsentFiles))
+      }
+      // Upload and file-check refusals say what to change; anything else stays generic.
+      const explained = safeError.errorCode === 'UPLOAD_LIMIT' || safeError.errorKind === 'validation' || safeError.errorMessage?.startsWith("You've reached today")
+      const message = explained && safeError.errorMessage ? safeError.errorMessage : 'Something went wrong on our side. Your message is back in the box; try again.'
       dispatchWorkbench({ type: 'failed', friendlyMessage: message })
       captureWorkbenchEvent({ type: 'failed', friendlyMessage: message })
       setAgentStreamPhase('error')
@@ -5537,7 +5576,7 @@ const send = async () => {
   coreReplyRef.current = ''; coreReplyShownOffsetRef.current = 0
   flushSync(() => setMsgs((current) => {
     coreMessageRef.current = current.length + 1
-    return [...current, { role: 'user', content: text || (figma ? FIGMA_DEFAULT_REQUEST : 'Use the attached files as context for my app.'), attachments, createdAt }, { role: 'assistant', content: '' }]
+    return [...current, { role: 'user', content: text || (figma ? withFigmaContext('', figma) : 'Use the attached files as context for my app.'), attachments, createdAt }, { role: 'assistant', content: '' }]
   }))
   requestAnimationFrame(() => logAgentTiming('assistant_skeleton_visible'))
   // A short, complete first reply that never quotes (and so never truncates) the user's own prompt.
@@ -6363,6 +6402,7 @@ const handleAgentAttach = async (f: File) => {
             onClearAttachment={clearPendingAttachment}
             coreFiles={coreFiles}
             onRemoveCoreFile={(name) => setCoreFiles((current) => { const index = current.findIndex((file) => file.name === name); return index < 0 ? current : current.filter((_, fileIndex) => fileIndex !== index) })}
+            onMoveCoreFile={(index) => setCoreFiles((current) => moveEarlier(current, index))}
             figmaImport={figmaImport}
             onRemoveFigma={() => setFigmaImport(null)}
             stores={stores}
@@ -6624,6 +6664,7 @@ const handleAgentAttach = async (f: File) => {
                 {scrolledUp && <button type="button" aria-label="Scroll to the latest message" onClick={() => { const viewport = scrollRef.current; if (viewport) viewport.scrollTo({ top: viewport.scrollHeight, behavior: 'smooth' }); shouldFollowStreamRef.current = true; setScrolledUp(false); setHasNewActivity(false) }} className={cn('absolute left-1/2 z-20 grid h-9 w-9 -translate-x-1/2 place-items-center rounded-full border border-white/15 bg-[#252925] text-white shadow-lg hover:bg-[#303530]', liveStatus ? 'bottom-10' : 'bottom-3')}><ChevronDown className="h-4 w-4" /></button>}
                 </div>
                 <div className="workbench-composer mx-auto w-full min-w-0 shrink-0 px-2 pb-2 pt-1">
+                  <ModelQueueNotice active={sending && Boolean(activeStore)} check={checkModelQueue} />
                   {coreQuestionnaire && <div className="mb-3" aria-label="Questionnaire"><CoreQuestionnaireCard questionnaire={coreQuestionnaire} onSubmit={respondToCoreQuestionnaire} onRetry={() => {
                     const last = coreLastPromptRef.current
                     if (last?.store) {
@@ -6649,6 +6690,7 @@ const handleAgentAttach = async (f: File) => {
                     pendingAttachment={pendingAttachment}
                     coreFiles={coreFiles}
                     onRemoveCoreFile={(name) => setCoreFiles((current) => { const index = current.findIndex((file) => file.name === name); return index < 0 ? current : current.filter((_, fileIndex) => fileIndex !== index) })}
+                    onMoveCoreFile={(index) => setCoreFiles((current) => moveEarlier(current, index))}
                     figmaImport={figmaImport}
                     onRemoveFigma={() => setFigmaImport(null)}
                     onClearAttachment={clearPendingAttachment}
@@ -7865,7 +7907,7 @@ function ProjectCardPreview({ store, cover }: {
 }
 
 function EmptyState({
-  input, setInput, send, sending, name, email = '', userId, merchantProfile, onAttach, pendingAttachment, onClearAttachment, coreFiles = [], onRemoveCoreFile, figmaImport = null, onRemoveFigma, onMobileNav,
+  input, setInput, send, sending, name, email = '', userId, merchantProfile, onAttach, pendingAttachment, onClearAttachment, coreFiles = [], onRemoveCoreFile, onMoveCoreFile, figmaImport = null, onRemoveFigma, onMobileNav,
   builderMode = 'build', onBuilderModeChange, onOpenCoreComposer,
   stores, storesLoading = false, sidebarOpen, onToggleSidebar, onMenu, onUpgrade, onOpenBilling, showUpgrade, onOpenSettings, onOpenHelp, onSignOut, activeStore, onOpenStore, onWarmStore, onSeeAllStores,
   announcementVisible, onDismissAnnouncement, runActive = false,
@@ -7877,7 +7919,7 @@ function EmptyState({
   merchantProfile?: { businessType?: string; businessName?: string; storeName?: string; whatYouSell?: string; basedIn?: string } | null
   sending: boolean; name: string; onAttach: (f: File) => void
   pendingAttachment?: PendingAttachment | null; onClearAttachment?: () => void
-  coreFiles?: File[]; onRemoveCoreFile?: (name: string) => void
+  coreFiles?: File[]; onRemoveCoreFile?: (name: string) => void; onMoveCoreFile?: (index: number) => void
   figmaImport?: FigmaImportItem | null; onRemoveFigma?: () => void
   builderMode?: 'build' | 'plan' | 'chat'; onBuilderModeChange?: (mode: 'build' | 'plan' | 'chat') => void
   onOpenCoreComposer?: (option?: 'files' | 'figma') => void
@@ -8069,7 +8111,7 @@ function EmptyState({
       if (finalParts.length) { voiceFinalRef.current = [voiceFinalRef.current, ...finalParts].filter(Boolean).join(' '); setVoiceTranscript(voiceFinalRef.current) }
       setVoiceInterim(interimParts.join(' '))
     }
-    recognition.onerror = (event) => { if (event.error !== 'no-speech' && event.error !== 'aborted') toast.error(`Voice input failed: ${event.error || 'unknown error'}`) }
+    recognition.onerror = (event) => { const reason = voiceErrorMessage(event.error); if (reason) toast.error(reason) }
     recognition.onend = () => { recognitionRef.current = null; if (recording && !voicePausedRef.current) { setRecording(false); stopWaveform() } }
     recognitionRef.current = recognition
     try { recognition.start(); setRecording(true); voicePausedRef.current = false; setVoicePaused(false); void startWaveform() } catch { setRecording(false); toast.error('Could not start voice input.') }
@@ -8185,7 +8227,7 @@ function EmptyState({
               <div className="landing-prompt group relative flex min-h-[96px] w-full flex-col overflow-visible px-4 pb-3 pt-4 text-left">
                 {pendingAttachment && <div className="relative z-10 mb-3"><PendingImageChip attachment={pendingAttachment} onRemove={onClearAttachment} /></div>}
                 {figmaImport && <div className="relative z-10 mb-3 flex w-full"><FigmaImportCard item={figmaImport} onRemove={onRemoveFigma} /></div>}
-                {coreFiles.length > 0 && <div className="relative z-10 mb-3 flex w-full flex-wrap gap-2">{coreFiles.map((file, index) => <CoreAttachmentChip key={`${file.name}-${index}`} file={file} onRemove={() => onRemoveCoreFile?.(file.name)} />)}</div>}
+                {coreFiles.length > 0 && <div className="relative z-10 mb-3 flex w-full flex-wrap gap-2">{coreFiles.map((file, index) => <CoreAttachmentChip key={`${file.name}-${index}`} file={file} onRemove={() => onRemoveCoreFile?.(file.name)} onMoveEarlier={index > 0 && onMoveCoreFile ? () => onMoveCoreFile(index) : undefined} />)}</div>}
                 {!recording && <div className="relative z-10 w-full">
                   {!input && !hasProjects && <TypewriterPlaceholder prompts={NEW_USER_PLACEHOLDERS.map(tx)} typingSpeed={35} deleteSpeed={18} pauseDuration={1600} active className="pointer-events-none absolute inset-x-0 top-0 z-0 text-[15px] leading-[22px] text-neutral-400" />}
                   <textarea
@@ -8345,7 +8387,7 @@ function ProPlanBadge({ className, onClick }: { className?: string; onClick?: ()
 }
 
 // ── Chat input ─────────────────────────────────────────────────────────────────
-function ChatInput({ input, setInput, send, sending, onAttach, compact = false, pendingAttachment, onClearAttachment, coreFiles = [], onRemoveCoreFile, figmaImport = null, onRemoveFigma, selectionChips = [], onClearSelection, variant = 'default', placeholder, busy = false, onStop, builderMode = 'build', onBuilderModeChange, onOpenCoreComposer }: {
+function ChatInput({ input, setInput, send, sending, onAttach, compact = false, pendingAttachment, onClearAttachment, coreFiles = [], onRemoveCoreFile, onMoveCoreFile, figmaImport = null, onRemoveFigma, selectionChips = [], onClearSelection, variant = 'default', placeholder, busy = false, onStop, builderMode = 'build', onBuilderModeChange, onOpenCoreComposer }: {
   input: string; setInput: (v: string) => void; send: () => void
   sending: boolean; onAttach: (f: File) => void; compact?: boolean
   pendingAttachment?: PendingAttachment | null
@@ -8354,6 +8396,7 @@ function ChatInput({ input, setInput, send, sending, onAttach, compact = false, 
   onRemoveFigma?: () => void
   coreFiles?: File[]
   onRemoveCoreFile?: (name: string) => void
+  onMoveCoreFile?: (index: number) => void
   selectionChips?: Array<{ key: string; label: string }>
   onClearSelection?: () => void
   variant?: 'default' | 'chat'
@@ -8495,7 +8538,7 @@ function ChatInput({ input, setInput, send, sending, onAttach, compact = false, 
       if (finalParts.length) { voiceFinalRef.current = [voiceFinalRef.current, ...finalParts].filter(Boolean).join(' '); setVoiceFinal(voiceFinalRef.current) }
       setVoiceInterim(interimParts.join(' '))
     }
-    recognition.onerror = () => { setRecording(false); stopVoiceMeter(); toast.error('Voice transcription stopped. Try again.') }
+    recognition.onerror = (event) => { setRecording(false); stopVoiceMeter(); const reason = voiceErrorMessage(event.error); if (reason) toast.error(reason) }
     recognition.onend = () => { recognitionRef.current = null; if (!voicePausedRef.current) { setRecording(false); stopVoiceMeter() } }
     recognitionRef.current = recognition
     try { recognition.start(); setRecording(true); voicePausedRef.current = false; setVoicePaused(false); void startVoiceMeter() } catch { setRecording(false); toast.error('Could not start voice input.') }
@@ -8539,7 +8582,7 @@ function ChatInput({ input, setInput, send, sending, onAttach, compact = false, 
       {pendingAttachment && <div className="mb-3 flex px-1"><PendingImageChip attachment={pendingAttachment} onRemove={onClearAttachment} tone="dark" /></div>}
       {selectionChips.length > 0 && <div className="mb-2 flex flex-wrap gap-1.5 px-1" data-testid="selected-element-chip">{selectionChips.map((chip) => <span key={chip.key} className="inline-flex items-center gap-1 rounded-md border border-[#22c55e]/40 bg-[#16a34a]/15 py-0.5 pl-1.5 pr-0.5 text-[12px] font-medium text-[#4ade80]"><MousePointer2 className="h-3 w-3" />{chip.label}<button type="button" aria-label="Remove selection" onClick={onClearSelection} className="grid h-4 w-4 place-items-center rounded hover:bg-white/10"><X className="h-3 w-3" /></button></span>)}</div>}
       {figmaImport && <div className="mb-3 flex px-1"><FigmaImportCard item={figmaImport} tone="dark" onRemove={onRemoveFigma} /></div>}
-      {coreFiles.length > 0 && <div className="mb-3 flex flex-wrap gap-2 px-1">{coreFiles.map((file, index) => <CoreAttachmentChip key={`${file.name}-${index}`} file={file} tone="dark" onRemove={() => onRemoveCoreFile?.(file.name)} />)}</div>}
+      {coreFiles.length > 0 && <div className="mb-3 flex flex-wrap gap-2 px-1">{coreFiles.map((file, index) => <CoreAttachmentChip key={`${file.name}-${index}`} file={file} tone="dark" onRemove={() => onRemoveCoreFile?.(file.name)} onMoveEarlier={index > 0 && onMoveCoreFile ? () => onMoveCoreFile(index) : undefined} />)}</div>}
       <div className={cn(
         'px-3 py-2',
         variant === 'chat'

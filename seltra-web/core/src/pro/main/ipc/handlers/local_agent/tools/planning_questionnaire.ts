@@ -8,6 +8,7 @@ import {
   escapeXmlAttr,
   escapeXmlContent,
 } from "../../../../../../../shared/xmlEscape";
+import { currentProjectState, writeProjectState } from "@/ipc/utils/project_context";
 
 const logger = log.scope("planning_questionnaire");
 
@@ -69,7 +70,7 @@ Skip only when blueprint mode is not enabled and the request is a specific, conc
 </when_to_use>
 
 <never_ask>
-Seltra is the platform. Every site is a React app that Seltra builds and hosts. Never ask about platforms (WordPress, Shopify, Wix...), CMSs, frameworks (React, Vue, plain HTML...), tech stack, hosting or deployment. Ask only about the business, content, look and features.
+Seltra is the platform. Every site is a React app that Seltra builds and hosts. Never ask about platforms (WordPress, Shopify, Wix...), CMSs, frameworks (React, Vue, plain HTML...), hosting or deployment. Ask only about the business, content, look and features.
 </never_ask>
 
 <input_schema>
@@ -201,6 +202,17 @@ export const planningQuestionnaireTool: ToolDefinition<
     }
 
     ctx.appBlueprintQuestionnaireCompleted = true;
+
+    // Remember what the user chose, so later turns and sessions do not ask again.
+    if (ctx.appPath) {
+      const at = new Date().toISOString();
+      const decisions = questions
+        .filter((q) => answers[q.id])
+        .map((q) => ({ question: q.question, answer: String(answers[q.id]).slice(0, 200), at, source: "questionnaire" as const }));
+      await currentProjectState(ctx.appPath, { decisions })
+        .then((state) => writeProjectState(ctx.appPath, state))
+        .catch((err: unknown) => logger.warn("Could not record questionnaire decisions:", err));
+    }
 
     const formattedAnswers = questions
       .map((q) => {

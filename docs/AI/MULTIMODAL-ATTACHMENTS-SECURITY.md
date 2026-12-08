@@ -1,6 +1,6 @@
 # Multimodal attachments, voice and security (Seltra v5)
 
-Status: code complete and tested on 2026-12-05, merged to main on 2026-12-06 (deploys with Core). Browser paste and drag-drop were **not verified** end to end. Each row says what was **built**, what **already existed**, and what is **not done or not verified**. Per the brief, no format is claimed as supported unless the whole pipeline handles it.
+Status: updated 2026-12-08. Paste, drag-drop and reordering were run in a desktop browser; phones were **not verified**. Each row says what was **built**, what **already existed** and what is **not done**.
 
 ## 1. Supported formats (honest list)
 
@@ -26,13 +26,9 @@ Status: code complete and tested on 2026-12-05, merged to main on 2026-12-06 (de
 | Voice clip | 4 MB (about 2 min) and 115 s recording cap; 40 per user per hour | MediaRecorder auto-stop | Backend `transcribe.service.ts` (new) |
 | Chat messages | 20 per minute, 300 per day per user | | Core gateway (new) |
 
-**Not done:**
-- Magic-byte sniffing on upload. The type still comes from the file extension.
-- Malware scanning and quarantine.
-- Per-user daily upload quotas beyond the per-request limits.
-- Content-hash de-duplication across prompts.
+**Added since 2026-12-05:** type checks from the file's bytes, malware screening (optional ClamAV), Office and spreadsheet text, product-list import, a daily allowance of 60 files and 200 MB per user, image resizing in the browser, and a 6 MB per-message limit in the dashboard that fits the 8 MB request cap (5 MB for a PDF).
 
-These are the main remaining gaps against brief section 4; DECISIONS.md, item 10.
+**Not done:** content-hash de-duplication across prompts.
 
 ## 3. Prompt-injection and data handling
 
@@ -68,7 +64,7 @@ Evaluation (`bench/out/ai-routing/voice-eval-2026-12-05.md`):
 
 - Dashboard (agent home and project chat): Ctrl+V or Cmd+V with an image or file, or dropping files on the prompt, sends them to the Core composer with the 3-file cap. Pasting text still pastes normally.
 - Marketing composer: the same, with an inline notice when over the limit.
-- **Not done:** reordering attachments, and retrying a failed upload. A failed send keeps the prompt text but not the staged files.
+- Attachments can be reordered, and a send that fails puts the message and files back in the composer (2026-12-08).
 
 ## 6. Tests
 

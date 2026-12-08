@@ -53,6 +53,39 @@ export class PrismaControlStore implements ControlStore {
     }));
   }
 
+  async usageSince(since: Date) {
+    const rows = await this.prisma.usageEvent.findMany({
+      where: { createdAt: { gte: since } },
+      include: { workspace: { select: { userId: true } } },
+      orderBy: { createdAt: "desc" },
+      take: 100_000,
+    });
+    return rows.map((row) => ({
+      workspaceId: row.workspaceId,
+      userId: row.workspace.userId,
+      role: row.role,
+      model: row.model,
+      inputTokens: row.inputTokens,
+      outputTokens: row.outputTokens,
+      cachedInputTokens: row.cachedInputTokens,
+      ok: row.ok,
+      errorClass: row.errorClass ?? undefined,
+      latencyMs: row.latencyMs,
+      runId: row.runId ?? "",
+      estimated: row.estimated,
+      createdAt: row.createdAt.toISOString(),
+    }));
+  }
+
+  async chatCallsSince(since: Date) {
+    const rows = await this.prisma.usageEvent.groupBy({
+      by: ["workspaceId"],
+      where: { role: "chat", createdAt: { gte: since } },
+      _count: { _all: true },
+    });
+    return rows.map((row) => ({ workspaceId: row.workspaceId, count: row._count._all }));
+  }
+
   async listUsage(workspaceId: string): Promise<UsageEvent[]> {
     return (await this.prisma.usageEvent.findMany({ where: { workspaceId }, orderBy: { createdAt: "asc" } })).map((row) => ({
       workspaceId: row.workspaceId,

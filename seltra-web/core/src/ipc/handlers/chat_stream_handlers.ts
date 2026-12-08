@@ -221,6 +221,8 @@ import {
   officeKind,
   officeTextForModel,
 } from "../utils/office_text_extract";
+import { catalogueForModel, otherSheets } from "../utils/product_catalogue";
+import { saveFigmaAssets } from "../utils/figma_assets";
 
 type AsyncIterableStream<T> = AsyncIterable<T> & ReadableStream<T>;
 
@@ -1341,8 +1343,15 @@ export function registerChatStreamHandlers() {
           if (officeDocument) {
             try {
               const text = await extractOfficeText(fileBuffer, officeDocument);
+              // A product list goes in as structured data; any other sheets stay as text.
+              const catalogue =
+                officeDocument === "xlsx"
+                  ? catalogueForModel(attachment.name, text)
+                  : "";
+              const rest = catalogue ? otherSheets(text) : text;
               const documentText = `
-${officeTextForModel(attachment.name, officeDocument, text)}
+${catalogue}
+${!catalogue || rest ? officeTextForModel(attachment.name, officeDocument, rest) : ""}
 `;
               attachmentInfo += documentText;
               extractedDocumentContext += documentText;
@@ -1445,7 +1454,17 @@ ${officeTextForModel(attachment.name, officeDocument, text)}
             // For chat-context, provide file info for reference (no path to avoid auto-copying)
             attachmentInfo += `- ${attachment.name} (${attachment.type})\n`;
             // If it's a text-based file, try to include the content
-            if (await isTextFile(persistentPath)) {
+            const csvCatalogue = /\.csv$/i.test(attachment.name)
+              ? catalogueForModel(attachment.name, fileBuffer.toString("utf8"))
+              : "";
+            if (csvCatalogue) {
+              attachmentInfo += `${csvCatalogue}
+
+`;
+              extractedDocumentContext += `
+${csvCatalogue}
+`;
+            } else if (await isTextFile(persistentPath)) {
               try {
                 attachmentInfo += `<dyad-text-attachment filename="${escapeXmlAttr(attachment.name)}" type="${escapeXmlAttr(attachment.type)}" path="${escapeXmlAttr(persistentPath)}">
                 </dyad-text-attachment>
@@ -1461,7 +1480,8 @@ ${officeTextForModel(attachment.name, officeDocument, text)}
 
       // Build the full AI prompt. Attachment-specific instructions are added
       // to the user message, never the system prompt.
-      let userPrompt = req.prompt;
+      // Photos and icons from an imported Figma design become files in the app before the agent starts.
+      let userPrompt = await saveFigmaAssets(req.prompt, appPath);
       // Build the display prompt (with <dyad-attachment> tags for inline rendering)
       // This separates what the user sees from what the AI receives.
       let displayUserPrompt: string | undefined;

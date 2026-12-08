@@ -173,7 +173,7 @@ describe("office text extraction", () => {
   });
 
   it("refuses an oversized part (zip bomb) instead of inflating it", async () => {
-    const bomb = docx("<w:p/>".repeat(10), { "word/footnotes.xml": Buffer.alloc(9 * 1024 * 1024, 0x20) });
+    const bomb = docx("<w:p/>".repeat(10), { "word/footnotes.xml": " ".repeat(9 * 1024 * 1024) });
     await expect(extractOfficeText(bomb, "docx")).rejects.toThrow(/too large/);
   });
 

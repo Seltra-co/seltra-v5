@@ -35,12 +35,12 @@ Lovable (checked 2026-12-05) has no Figma entry in its composer "+" menu or its 
 | 1. Fetch the exact selected file, page or frame | **Done.** |
 | 2. Keep hierarchy and stable node ids | Partly: page and selected node ids are kept; the frame tree is summarised, not kept whole. |
 | 3. Tokens, typography, dimensions, spacing | **Done** (constraints not yet). |
-| 4. Download and map images and SVGs | **Not done.** Image fills and vectors are not downloaded; only frame previews. |
+| 4. Download and map images and SVGs | **Done** (2026-12-08): up to 10 photos and 10 icons are saved to `public/figma/`. Needs the sandbox deploy; **not verified live**. |
 | 5. Responsive layout model | Partly: auto-layout semantics are passed; constraints and grids are not. |
 | 6. Structured spec and asset manifest | Partly: `FigmaReference` JSON (tokens, frames, previews). |
 | 7. Pass to planning and build as authoritative context | **Done** (existing). |
 | 8. Build | Existing. |
-| 9 to 11. Render, visual diff, bounded repair | **Not done.** Core has browser QA (`SELTRA_BROWSER_QA_ENABLED`), but no comparison against the Figma preview yet. |
+| 9 to 11. Render, visual diff, bounded repair | **Done** (2026-12-08): the model compares a desktop screenshot with the design and repairs, at most twice. No numeric difference score. **Not verified live.** |
 | 12. Report unsupported features | **Done.** `limitations[]` lists gradients, image fills, vectors, variables and prototype links. |
 
 ## 4. Known limits
