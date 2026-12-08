@@ -182,3 +182,13 @@ One run is not a p50. Credits and tokens for this run were not measured.
 
 **Figma import is switched off until Figma approves the app.** Before approval only Seltra's own Figma plan can sign in. With `NEXT_PUBLIC_FF_FIGMA_IMPORT` unset or `false`, the import button shows "Coming in v5.1.0". After approval, set it to `true` on Vercel and redeploy the frontend. The photo gap above should be fixed before turning it on.
 
+## 7. Figma fidelity rework (2026-12-08)
+
+Why the first import looked nothing like the design: the full-page render (9.7 MB) was over the 4 MB limit and silently dropped, only 10 pictures were fetched, and only 24 text snippets with no positions were sent.
+
+Now the builder gets every visible layer (position, text, fonts, colours), up to 36 pictures, icons, a JPEG page render cut into readable pieces, and the brand name. One test build (Figma's saved responses replayed through the same importer, because the account was rate limited) matched the design's sections, order, wording, photos, logos and colours at 1280 px. Seen gaps: sections too close together (since addressed, not yet re-tested) and no design icons in the replay.
+
+That build took about 14 minutes including three planning questions and a declined package install, both since fixed and not yet re-tested. The 5-minute target is not met.
+
+**Figma plan limits:** a Starter-plan account with a View or Collab seat gets very few file reads and renders; ours was blocked for about 61 hours after a day of testing. Seltra now says how long to wait instead of retrying for minutes. Merchants on such plans will hit this.
+

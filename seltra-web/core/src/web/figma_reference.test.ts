@@ -312,8 +312,8 @@ describe("figma artwork", () => {
     }) as unknown as typeof fetch;
     const result = await retrieveFigmaReference("https://www.figma.com/design/AbcD12345/file", "token", fetcher);
     expect(result.assets).toEqual([
-      // Figma gave no render for the photo, so the original upload is used.
-      { name: "Image: p01", mimeType: "image/jpeg", sourceUrl: `${host}/hero` },
+      // Photos are the original uploads: Figma only has to render the icons.
+      { name: "Image: p01", sourceUrl: `${host}/hero` },
       { name: "Icon: i01", mimeType: "image/svg+xml", sourceUrl: `${host}/cart` },
     ]);
     expect(result.layout).toContain("picture p01");
@@ -343,7 +343,16 @@ describe("frame layout", () => {
   it("lists text with its font and colour, each visible picture once, and the brand", () => {
     const result = readFrameLayout(frame);
     expect(result.text).toContain('[0,420 500x58] text "Plan your best trip ever" Urbanist 700 48/58 #000000');
-    expect(result.pictures.map((picture) => picture.nodeId)).toEqual(["1:2", "1:6"]);
+    // The card shows the photo drawn on top of its placeholder.
+    expect(result.pictures.map((picture) => picture.imageRef)).toEqual(["new", "over"]);
     expect(result.brandName).toBe("Travel Pulse");
+  });
+});
+
+describe("Figma plan limits", () => {
+  it("says how long to wait instead of retrying for minutes", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response("", { status: 429, headers: { "retry-after": "220148" } }));
+    await expect(retrieveFigmaReference("https://www.figma.com/design/AbcD12345/file", "token", fetcher)).rejects.toThrow("Try again in about 61 hours");
+    expect(fetcher).toHaveBeenCalledTimes(1);
   });
 });

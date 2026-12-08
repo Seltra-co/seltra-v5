@@ -8,6 +8,7 @@ import {
   escapeXmlAttr,
   escapeXmlContent,
 } from "../../../../../../../shared/xmlEscape";
+import { isRebuildingFigmaDesign } from "@/ipc/utils/figma_assets";
 import { currentProjectState, writeProjectState } from "@/ipc/utils/project_context";
 
 const logger = log.scope("planning_questionnaire");
@@ -159,6 +160,8 @@ export const planningQuestionnaireTool: ToolDefinition<
     `Questionnaire (${args.questions.length} questions)`,
 
   execute: async (args, ctx: AgentContext) => {
+    if (isRebuildingFigmaDesign(ctx.appPath))
+      return "The imported Figma design is the specification, so no questions are shown to the user. Build exactly what the design shows, keep its wording as written, and make buttons and links behave sensibly without adding pages.";
     const removed = args.questions.filter(isStackQuestion);
     if (removed.length) logger.log(`Removed ${removed.length} platform/stack question(s) from the questionnaire`);
     const kept = args.questions.filter((question) => !isStackQuestion(question));

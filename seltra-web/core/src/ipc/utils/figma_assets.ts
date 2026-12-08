@@ -66,7 +66,17 @@ export async function saveFigmaAssets(prompt: string, appPath: string, fetcher: 
     }
   }
   if (!saved.length) return result;
-  return `${result}\n\nSeltra saved the design's own pictures into public/figma/. Use these files where the design shows them instead of generating or inventing images:\n${saved.join("\n")}`;
+  return `${result}\n\nSeltra saved the design's own pictures into public/figma/. Use these files where the design shows them instead of generating or inventing images. All of them are saved, including large ones that a file listing or search may not show, so never treat one as missing:\n${saved.join("\n")}`;
+}
+
+/** True while an imported design is being rebuilt: the design answers the questions, so none are asked. */
+export function isRebuildingFigmaDesign(appPath: string): boolean {
+  try {
+    const state = JSON.parse(fs.readFileSync(path.join(appPath, ".dyad", "figma-target.json"), "utf8")) as { at: number };
+    return Date.now() - state.at <= COMPARISON_WINDOW_MS;
+  } catch {
+    return false;
+  }
 }
 
 /** The desktop screenshot to compare with the design, at most twice per import. */

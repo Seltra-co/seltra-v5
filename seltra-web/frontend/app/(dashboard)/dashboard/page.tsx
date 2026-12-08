@@ -4930,6 +4930,9 @@ export default function DashboardPage() {
     preShownRef.current = false
     preAnswersRef.current = null
     prePlanRef.current = null
+    // An imported design is the specification: no questions or blueprint step, now or on later edits.
+    const fromDesign = requestedMode === 'build' && text.includes(FIGMA_CONTEXT_MARKER)
+    if (fromDesign) localStorage.setItem(`seltra:core:blueprint-approved:${tenantId}`, '1')
     const isNewProjectBuild = requestedMode === 'build' && !resumeExistingChat && !coreAppRef.current && !store.dashboardApp && localStorage.getItem(`seltra:core:blueprint-approved:${tenantId}`) !== '1' && text.trim().length > 0
     if (isNewProjectBuild) {
       let resolveAnswers: (answers: Record<string, string> | null) => void = () => undefined
@@ -5258,6 +5261,12 @@ export default function DashboardPage() {
       const receipt = await client.invoke<{ kind: string; reason?: string }>('distributed-machine:dispatch', [{ ...machine, expectedActorInstanceId: actor.actorInstanceId, expectedRevision: actor.revision, messageId: crypto.randomUUID(), encodedEvent: { type: 'SUBMIT', intent: { ...intent, payloadHash }, observedStopPolicyVersion: actor.encodedState.stopPolicyVersion ?? 0 } }], runtime)
       if (receipt.kind !== 'applied' && receipt.kind !== 'replayed') throw new Error(receipt.reason || `Core accepted no work (${receipt.kind}).`)
       planTiming({ status: receipt.kind, appId, chatId, runId: dispatchRunId })
+      // The dev server (and the first dependency install) normally starts on blueprint approval, which a design skips.
+      if (fromDesign) {
+        coreBuildActiveRef.current = true
+        startDevServerRef.current(runtime, appId)
+        setPreviewOpen(true)
+      }
       workspaceReadyTimer({ runId: dispatchRunId, projectId: tenantId, status: 'ready' })
       coreDispatchAccepted = true
       setCoreWatchdogAcceptedRunId(dispatchRunId)

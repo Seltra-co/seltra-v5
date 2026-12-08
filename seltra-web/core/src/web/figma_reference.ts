@@ -280,6 +280,22 @@ function figmaHeaders(credential: FigmaCredential): Record<string, string> {
     : { Authorization: `Bearer ${credential.oauth}` };
 }
 
+const MAX_RETRY_WAIT_SECONDS = 20;
+
+/** How long Figma asks us to wait, in seconds; NaN when it does not say. */
+function retryAfterSeconds(response: Response): number {
+  const header = response.headers.get("retry-after");
+  if (!header) return Number.NaN;
+  const seconds = Number(header);
+  return Math.max(0, Number.isFinite(seconds) ? seconds : (Date.parse(header) - Date.now()) / 1_000);
+}
+
+function rateLimitMessage(seconds: number): string {
+  if (!(seconds > MAX_RETRY_WAIT_SECONDS)) return "Figma rate-limited the import. Try again shortly.";
+  const wait = seconds >= 5_400 ? `${Math.round(seconds / 3_600)} hours` : `${Math.max(1, Math.round(seconds / 60))} minutes`;
+  return `Figma has reached your account's usage limit. Try again in about ${wait}, or attach a screenshot of the design instead.`;
+}
+
 async function figmaGet(path: string, accessToken: FigmaCredential, fetcher: typeof fetch): Promise<unknown> {
   let response: Response;
   for (let attempt = 0; ; attempt += 1) {
@@ -292,15 +308,11 @@ async function figmaGet(path: string, accessToken: FigmaCredential, fetcher: typ
       throw new Error("Figma could not be reached. Try importing the link again.");
     }
     if (response.status !== 429 || attempt >= 2) break;
-    const retryAfter = response.headers.get("retry-after");
-    const retryAfterSeconds = retryAfter ? Number(retryAfter) : Number.NaN;
-    const retryAfterDate = retryAfter ? Date.parse(retryAfter) : Number.NaN;
-    const waitMs = Number.isFinite(retryAfterSeconds)
-      ? Math.max(0, Math.min(60_000, retryAfterSeconds * 1_000))
-      : Number.isFinite(retryAfterDate)
-        ? Math.max(0, Math.min(60_000, retryAfterDate - Date.now()))
-        : 1_000 * (attempt + 1);
+    const waitSeconds = retryAfterSeconds(response);
+    // Figma's plan limits can last days. Only a short pause is worth waiting out; otherwise say so at once.
+    if (waitSeconds > MAX_RETRY_WAIT_SECONDS) break;
     await response.body?.cancel().catch(() => undefined);
+    const waitMs = Number.isFinite(waitSeconds) ? waitSeconds * 1_000 : 1_000 * (attempt + 1);
     if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
   }
   if (!response.ok) {
@@ -309,7 +321,7 @@ async function figmaGet(path: string, accessToken: FigmaCredential, fetcher: typ
     if (response.status === 403 && /invalid token/i.test(await response.text())) throw new Error(FIGMA_RECONNECT_MESSAGE);
     if (response.status === 403) throw new Error("Your Figma account cannot open this file. Ask its owner to share it with you, then import again.");
     if (response.status === 404) throw new Error("Figma could not find this file. Check the link, or ask its owner to share it with you.");
-    if (response.status === 429) throw new Error("Figma rate-limited the import. Try again shortly.");
+    if (response.status === 429) throw new Error(rateLimitMessage(retryAfterSeconds(response)));
     throw new Error(`Figma import failed (HTTP ${response.status}).`);
   }
   const declaredLength = Number(response.headers.get("content-length") ?? 0);
@@ -353,8 +365,8 @@ async function framePreviews(
 const FIGMA_RENDER_URL = /^https:\/\/[a-z0-9.-]+\.(amazonaws\.com|figma\.com)\//i;
 
 /**
- * Download links for the design's photos and icons. Each photo layer is rendered by Figma, so it arrives cropped
- * as designed and at screen size; the original upload is the fallback. Optional, like the previews.
+ * Download links for the design's photos and icons. Photos are the original uploads: one cheap request, however
+ * many there are. Only icons need Figma to render them, which its plans limit tightly. Optional, like the previews.
  */
 async function artworkAssets(
   fileKey: string,
@@ -362,43 +374,30 @@ async function artworkAssets(
   accessToken: FigmaCredential,
   fetcher: typeof fetch,
 ): Promise<FigmaReference["assets"]> {
-  const rendered = new Map<string, string>();
-  const originals = new Map<string, string>();
-  const render = async (format: "jpg" | "png" | "svg", scale: number) => {
-    const wanted = [...frame.pictures, ...frame.icons].filter((item) => item.format === format);
-    if (!wanted.length) return;
-    try {
-      const result = (await figmaGet(
-        `/v1/images/${encodeURIComponent(fileKey)}?ids=${encodeURIComponent(wanted.map((item) => item.nodeId).join(","))}&format=${format}${format === "svg" ? "" : `&scale=${scale}`}`,
-        accessToken,
-        fetcher,
-      )) as { images?: Record<string, string | null> };
-      for (const item of wanted) {
-        const url = result.images?.[item.nodeId];
-        if (url) rendered.set(item.key, url);
-      }
-    } catch {
-      /* the import still works without this picture */
-    }
+  const assets: FigmaReference["assets"] = [];
+  const add = (name: string, mimeType: string | undefined, url: unknown) => {
+    if (typeof url === "string" && FIGMA_RENDER_URL.test(url)) assets.push({ name, ...(mimeType ? { mimeType } : {}), sourceUrl: url });
   };
-  await render("jpg", 1);
-  await render("png", 2);
-  await render("svg", 1);
-  if (frame.pictures.some((item) => !rendered.has(item.key) && item.imageRef)) {
+  if (frame.pictures.length) {
     try {
       const result = (await figmaGet(`/v1/files/${encodeURIComponent(fileKey)}/images`, accessToken, fetcher)) as { meta?: { images?: Record<string, string> } };
-      for (const [ref, url] of Object.entries(result.meta?.images ?? {})) originals.set(ref, url);
+      for (const item of frame.pictures) add(`Image: ${item.key}`, undefined, result.meta?.images?.[item.imageRef]);
     } catch {
       /* the import still works without photos */
     }
   }
-  const assets: FigmaReference["assets"] = [];
-  const add = (name: string, mimeType: string, url: string | undefined) => {
-    if (url && FIGMA_RENDER_URL.test(url)) assets.push({ name, mimeType, sourceUrl: url });
-  };
-  for (const item of frame.pictures)
-    add(`Image: ${item.key}`, item.format === "png" ? "image/png" : "image/jpeg", rendered.get(item.key) ?? (item.imageRef ? originals.get(item.imageRef) : undefined));
-  for (const item of frame.icons) add(`Icon: ${item.key}`, "image/svg+xml", rendered.get(item.key));
+  if (frame.icons.length) {
+    try {
+      const result = (await figmaGet(
+        `/v1/images/${encodeURIComponent(fileKey)}?ids=${encodeURIComponent(frame.icons.map((icon) => icon.nodeId).join(","))}&format=svg`,
+        accessToken,
+        fetcher,
+      )) as { images?: Record<string, string | null> };
+      for (const icon of frame.icons) add(`Icon: ${icon.key}`, "image/svg+xml", result.images?.[icon.nodeId]);
+    } catch {
+      /* the import still works without icons */
+    }
+  }
   return assets;
 }
 

@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { FIGMA_MARKER, imageExtension, saveFigmaAssets, takeFigmaComparison } from "./figma_assets";
+import { FIGMA_MARKER, imageExtension, isRebuildingFigmaDesign, saveFigmaAssets, takeFigmaComparison } from "./figma_assets";
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
 const host = "https://figma-alpha-api.s3.us-west-2.amazonaws.com";
@@ -51,5 +51,17 @@ describe("figma assets", () => {
     expect(takeFigmaComparison(app)?.[1]).toMatchObject({ type: "image-url" });
     expect(takeFigmaComparison(app)?.[0]).toMatchObject({ text: expect.stringContaining("final comparison") });
     expect(takeFigmaComparison(app)).toBeNull();
+  });
+});
+
+describe("isRebuildingFigmaDesign", () => {
+  it("is true only while an imported design is being rebuilt", () => {
+    const app = fs.mkdtempSync(path.join(os.tmpdir(), "figma-ask-"));
+    expect(isRebuildingFigmaDesign(app)).toBe(false);
+    fs.mkdirSync(path.join(app, ".dyad"));
+    fs.writeFileSync(path.join(app, ".dyad", "figma-target.json"), JSON.stringify({ at: Date.now(), compared: 0 }));
+    expect(isRebuildingFigmaDesign(app)).toBe(true);
+    fs.writeFileSync(path.join(app, ".dyad", "figma-target.json"), JSON.stringify({ at: 0, compared: 0 }));
+    expect(isRebuildingFigmaDesign(app)).toBe(false);
   });
 });

@@ -39,11 +39,12 @@ export type LayoutNode = {
   children?: LayoutNode[];
 };
 
-export type LayoutPicture = { key: string; nodeId: string; imageRef?: string; format: "jpg" | "png" | "svg" };
+export type LayoutPicture = { key: string; imageRef: string };
+export type LayoutIcon = { key: string; nodeId: string };
 export type FrameLayout = {
   text: string;
   pictures: LayoutPicture[];
-  icons: LayoutPicture[];
+  icons: LayoutIcon[];
   brandName?: string;
 };
 
@@ -114,20 +115,30 @@ function isPicture(node: LayoutNode, visible: Rect): boolean {
 
 const round = (value: number) => Math.round(value);
 
+/** The photo that is actually seen in a layer: the one drawn last. */
+function topImage(node: LayoutNode): string | undefined {
+  if (!shown(node)) return undefined;
+  for (const child of [...(node.children ?? [])].reverse()) {
+    const found = topImage(child);
+    if (found) return found;
+  }
+  return imageFill(node)?.imageRef;
+}
+
 export function readFrameLayout(frame: LayoutNode): FrameLayout {
   const origin = rectOf(frame.absoluteBoundingBox) ?? { x: 0, y: 0, w: 0, h: 0 };
   const pictures: (LayoutPicture & { rect: Rect; line: number })[] = [];
-  const icons = new Map<string, LayoutPicture>();
+  const icons = new Map<string, LayoutIcon>();
   const lines: (string | null)[] = [];
   let brandName: string | undefined;
   let visited = 0;
 
   const place = (rect: Rect) => `[${round(rect.x - origin.x)},${round(rect.y - origin.y)} ${round(rect.w)}x${round(rect.h)}]`;
-  const addPicture = (node: LayoutNode, rect: Rect, depth: number, label: string, imageRef?: string) => {
-    if (!node.id || !NODE_ID.test(node.id) || pictures.length >= MAX_PICTURES) return;
+  const addPicture = (node: LayoutNode, rect: Rect, depth: number, label: string, imageRef: string | undefined) => {
+    if (!imageRef || pictures.length >= MAX_PICTURES) return;
     const key = `p${String(pictures.length + 1).padStart(2, "0")}`;
     const radius = node.cornerRadius ? ` radius ${round(node.cornerRadius)}` : "";
-    pictures.push({ key, nodeId: node.id, imageRef, format: rect.w * rect.h < 120_000 ? "png" : "jpg", rect, line: lines.length });
+    pictures.push({ key, imageRef, rect, line: lines.length });
     lines.push(`${"  ".repeat(depth)}${place(rect)} ${label} ${key}${radius}`);
   };
 
@@ -155,7 +166,7 @@ export function readFrameLayout(frame: LayoutNode): FrameLayout {
     }
 
     if (isPicture(node, area)) {
-      addPicture(node, area, depth, "picture", node.children?.length ? undefined : imageFill(node)?.imageRef);
+      addPicture(node, area, depth, "picture", topImage(node));
       return;
     }
 
@@ -163,7 +174,7 @@ export function readFrameLayout(frame: LayoutNode): FrameLayout {
       const name = `${node.name ?? "icon"} ${round(own.w)}x${round(own.h)}`;
       let icon = icons.get(name);
       if (!icon && icons.size < MAX_ICONS) {
-        icon = { key: `i${String(icons.size + 1).padStart(2, "0")}`, nodeId: node.id, format: "svg" };
+        icon = { key: `i${String(icons.size + 1).padStart(2, "0")}`, nodeId: node.id };
         icons.set(name, icon);
       }
       lines.push(`${indent}${place(area)} icon ${icon?.key ?? ""} (${(node.name ?? "icon").slice(0, 40)})`);
@@ -202,8 +213,16 @@ export function readFrameLayout(frame: LayoutNode): FrameLayout {
   };
 
   const everywhere = { x: -1e7, y: -1e7, w: 2e7, h: 2e7 };
-  for (const child of [...(frame.children ?? [])].sort((a, b) => (a.absoluteBoundingBox?.y ?? 0) - (b.absoluteBoundingBox?.y ?? 0)))
+  // The space between sections is easy to lose from positions alone, so it is stated.
+  let bottom = origin.y;
+  for (const child of [...(frame.children ?? [])].sort((a, b) => (a.absoluteBoundingBox?.y ?? 0) - (b.absoluteBoundingBox?.y ?? 0))) {
+    const rect = shown(child) ? rectOf(child.absoluteBoundingBox) : null;
+    if (rect) {
+      if (rect.y - bottom >= 24) lines.push(`(${round(rect.y - bottom)}px of space above the next section)`);
+      bottom = Math.max(bottom, rect.y + rect.h);
+    }
     visit(child, rectOf(frame.absoluteBoundingBox) ?? everywhere, 0);
+  }
 
   // A photo completely covered by a later one is never seen: leave it out.
   const covered = new Set(
@@ -216,7 +235,7 @@ export function readFrameLayout(frame: LayoutNode): FrameLayout {
   if (text.length > MAX_LAYOUT_CHARS) text = `${text.slice(0, MAX_LAYOUT_CHARS)}\n(The rest of the design was cut off; follow the rendered image for it.)`;
   return {
     text,
-    pictures: pictures.filter((p) => !covered.has(p.key)).map(({ key, nodeId, imageRef, format }) => ({ key, nodeId, imageRef, format })),
+    pictures: pictures.filter((p) => !covered.has(p.key)).map(({ key, imageRef }) => ({ key, imageRef })),
     icons: [...icons.values()],
     brandName,
   };
