@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { readFrameLayout } from "./figma_layout";
 import {
   parseFigmaFileUrl,
   FIGMA_RECONNECT_MESSAGE,
@@ -90,7 +91,7 @@ describe("Figma reference retrieval", () => {
       fetcher,
     );
     expect(fetcher).toHaveBeenCalledWith(
-      "https://api.figma.com/v1/files/AbcD12345/nodes?ids=1%3A2&depth=8",
+      "https://api.figma.com/v1/files/AbcD12345/nodes?ids=1%3A2",
       expect.objectContaining({
         headers: { "X-Figma-Token": "private-token" },
       }),
@@ -212,27 +213,24 @@ describe("Figma fidelity", () => {
     expect(parseFigmaFileUrl("https://www.figma.com/design/AbcD12345/x?node-id=evil").nodeId).toBeUndefined();
   });
 
-  it("adds rendered frame previews, and still imports when rendering fails", async () => {
-    const fetcher = vi
-      .fn<typeof fetch>()
-      .mockResolvedValueOnce(new Response(JSON.stringify(styled), { status: 200 }))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ images: { "10:1": "https://figma-alpha-api.s3.us-west-2.amazonaws.com/images/abc" } }), { status: 200 }));
+  const answer = (images: Record<string, string>) =>
+    vi.fn<typeof fetch>().mockImplementation(async (url) => (String(url).includes("/v1/images/") ? Response.json({ images }) : Response.json(styled)));
+
+  it("adds a small JPEG render of the frame, and still imports when rendering fails", async () => {
+    const url = "https://figma-alpha-api.s3.us-west-2.amazonaws.com/images/abc";
+    const fetcher = answer({ "10:1": url });
     const result = await retrieveFigmaReference("https://www.figma.com/design/AbcD12345/file", "token", fetcher);
-    expect(fetcher.mock.calls[1]?.[0]).toBe("https://api.figma.com/v1/images/AbcD12345?ids=10%3A1&format=png&scale=1");
-    expect(result.assets).toEqual([{ name: "Preview: Desktop", mimeType: "image/png", sourceUrl: "https://figma-alpha-api.s3.us-west-2.amazonaws.com/images/abc" }]);
+    expect(fetcher.mock.calls.map((call) => call[0])).toContain("https://api.figma.com/v1/images/AbcD12345?ids=10%3A1&format=jpg&scale=0.83");
+    expect(result.assets).toEqual([{ name: "Preview: Desktop", mimeType: "image/jpeg", sourceUrl: url }]);
 
     const failing = vi
       .fn<typeof fetch>()
-      .mockResolvedValueOnce(new Response(JSON.stringify(styled), { status: 200 }))
-      .mockResolvedValueOnce(new Response("", { status: 500 }));
+      .mockImplementation(async (target) => (String(target).includes("/v1/images/") ? new Response("", { status: 500 }) : Response.json(styled)));
     await expect(retrieveFigmaReference("https://www.figma.com/design/AbcD12345/file", "token", failing)).resolves.toMatchObject({ assets: [] });
   });
 
   it("drops preview URLs outside Figma's image hosts", async () => {
-    const fetcher = vi
-      .fn<typeof fetch>()
-      .mockResolvedValueOnce(new Response(JSON.stringify(styled), { status: 200 }))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ images: { "10:1": "https://evil.test/x.png" } }), { status: 200 }));
+    const fetcher = answer({ "10:1": "https://evil.test/x.png" });
     expect((await retrieveFigmaReference("https://www.figma.com/design/AbcD12345/file", "token", fetcher)).assets).toEqual([]);
   });
 
@@ -245,6 +243,13 @@ describe("Figma fidelity", () => {
       expect.stringContaining("https://api.figma.com/v1/files/AbcD12345"),
       expect.objectContaining({ headers: { Authorization: "Bearer figu_merchant" } }),
     );
+  });
+
+  it("asks to reconnect when Figma answers a dead token with 403", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ status: 403, err: "Invalid token" }, { status: 403 }));
+    await expect(
+      retrieveFigmaReference("https://www.figma.com/design/AbcD12345/file", { oauth: "figu_dead" }, fetcher),
+    ).rejects.toThrow(FIGMA_RECONNECT_MESSAGE);
   });
 });
 
@@ -289,7 +294,7 @@ describe("figma artwork", () => {
                 type: "FRAME",
                 name: "Home",
                 children: [
-                  { id: "1:3", type: "RECTANGLE", name: "Hero", fills: [{ type: "IMAGE", imageRef: "abc" }] },
+                  { id: "1:3", type: "RECTANGLE", name: "Hero", absoluteBoundingBox: { width: 800, height: 400 }, fills: [{ type: "IMAGE", imageRef: "abc" }] },
                   { id: "1:4", type: "VECTOR", name: "Cart", absoluteBoundingBox: { width: 24, height: 24 } },
                 ],
               },
@@ -301,13 +306,44 @@ describe("figma artwork", () => {
     const fetcher = (async (url: string) => {
       if (url.endsWith("/images")) return Response.json({ meta: { images: { abc: `${host}/hero` } } });
       if (url.includes("format=svg")) return Response.json({ images: { "1:4": `${host}/cart` } });
-      if (url.includes("format=png")) return Response.json({ images: {} });
+      if (url.includes("/v1/images/")) return Response.json({ images: {} });
+      if (url.includes("/nodes?")) return Response.json({ nodes: { "1:2": { document: file.document.children[0].children[0] } } });
       return Response.json(file);
     }) as unknown as typeof fetch;
     const result = await retrieveFigmaReference("https://www.figma.com/design/AbcD12345/file", "token", fetcher);
     expect(result.assets).toEqual([
-      { name: "Image: Hero", sourceUrl: `${host}/hero` },
-      { name: "Icon: Cart", mimeType: "image/svg+xml", sourceUrl: `${host}/cart` },
+      // Figma gave no render for the photo, so the original upload is used.
+      { name: "Image: p01", mimeType: "image/jpeg", sourceUrl: `${host}/hero` },
+      { name: "Icon: i01", mimeType: "image/svg+xml", sourceUrl: `${host}/cart` },
     ]);
+    expect(result.layout).toContain("picture p01");
+  });
+});
+
+describe("frame layout", () => {
+  const box = (x: number, y: number, width: number, height: number) => ({ x, y, width, height });
+  const photo = (id: string, ref: string, area: ReturnType<typeof box>) => ({
+    id, type: "RECTANGLE", name: "image", absoluteBoundingBox: area, fills: [{ type: "IMAGE", imageRef: ref }],
+  });
+  const frame = {
+    id: "1:1", type: "FRAME", name: "Home", absoluteBoundingBox: box(0, 0, 1000, 2000),
+    children: [
+      // A placeholder photo under the real one, in a clipping card: one picture, rendered as seen.
+      { id: "1:2", type: "FRAME", clipsContent: true, cornerRadius: 24, absoluteBoundingBox: box(0, 0, 300, 400),
+        fills: [{ type: "IMAGE", imageRef: "old" }], children: [photo("1:3", "new", box(0, 0, 600, 400))] },
+      { id: "1:4", type: "TEXT", characters: "Plan your best trip ever", absoluteBoundingBox: box(0, 420, 500, 58),
+        style: { fontFamily: "Urbanist", fontWeight: 700, fontSize: 48, lineHeightPx: 58 }, fills: [{ type: "SOLID", color: { r: 0, g: 0, b: 0 } }] },
+      // Covered completely by the photo drawn after it.
+      photo("1:5", "under", box(0, 500, 200, 100)),
+      photo("1:6", "over", box(0, 500, 200, 100)),
+      { id: "1:7", type: "TEXT", characters: "© 2023 Travel Pulse. All rights reserved", absoluteBoundingBox: box(0, 1900, 500, 30) },
+    ],
+  };
+
+  it("lists text with its font and colour, each visible picture once, and the brand", () => {
+    const result = readFrameLayout(frame);
+    expect(result.text).toContain('[0,420 500x58] text "Plan your best trip ever" Urbanist 700 48/58 #000000');
+    expect(result.pictures.map((picture) => picture.nodeId)).toEqual(["1:2", "1:6"]);
+    expect(result.brandName).toBe("Travel Pulse");
   });
 });

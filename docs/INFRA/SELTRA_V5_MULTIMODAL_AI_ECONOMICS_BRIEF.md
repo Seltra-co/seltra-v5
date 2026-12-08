@@ -5,7 +5,7 @@
 **Scope:** Seltra V5 desktop (web) and mobile experience, AI inference, attachments, Figma import, credits and billing  
 **Non-negotiable:** Preserve Seltra's current business offerings and pricing. Optimize implementation and usage economics; do not silently redesign the commercial model.
 
-> **Status (2026-12-08):** every item in this brief is built. Some are **not verified** on real traffic, devices or a deployed sandbox; the list is in [BEFORE-AFTER-REPORT.md](../AI/BEFORE-AFTER-REPORT.md), section 5, with the speed targets and the Render values. Owner decisions are in [docs/AI/DECISIONS.md](../AI/DECISIONS.md). Deliverables:
+> **Status (2026-12-08): closed.** Every item in this brief is built. Carried forward: Figma import ships in v5.1.0 (off until Figma approves the app), the 5-minute first build is not met (one live run: 609 s), and some items are **not verified** on real traffic or devices. See [BEFORE-AFTER-REPORT.md](../AI/BEFORE-AFTER-REPORT.md), sections 5 and 6, with the speed targets and the Render values. Owner decisions are in [docs/AI/DECISIONS.md](../AI/DECISIONS.md). Deliverables:
 > 1. [docs/research/LOVABLE_BENCHMARK.md](../research/LOVABLE_BENCHMARK.md)
 > 2. [docs/AI/SELTRA-CREDIT-ECONOMICS.md](../AI/SELTRA-CREDIT-ECONOMICS.md)
 > 3. [docs/AI/MODEL-ROUTING-AND-COST-CONTROLS.md](../AI/MODEL-ROUTING-AND-COST-CONTROLS.md)

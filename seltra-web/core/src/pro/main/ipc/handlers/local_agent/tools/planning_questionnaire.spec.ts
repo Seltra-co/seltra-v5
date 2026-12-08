@@ -109,4 +109,11 @@ describe("platform and stack questions", () => {
     expect(isStackQuestion({ question: "What visual style do you prefer?", options: ["Minimal", "Playful", "Dark"] })).toBe(false);
     expect(isStackQuestion({ question: "Which social platforms should the footer link to?", options: ["Instagram", "TikTok", "WhatsApp"] })).toBe(false);
   });
+
+  it("drops questions about which devices to support: every site works on all of them", async () => {
+    const { isStackQuestion } = await import("./planning_questionnaire");
+    expect(isStackQuestion({ question: "Which devices should the site prioritize for responsive behavior?", options: ["Desktop only", "Mobile-first"] })).toBe(true);
+    expect(isStackQuestion({ question: "Where will people use it?", options: ["Desktop only", "Everywhere"] })).toBe(true);
+    expect(isStackQuestion({ question: "Do you sell phones or laptops?", options: ["Phones", "Laptops"] })).toBe(false);
+  });
 });

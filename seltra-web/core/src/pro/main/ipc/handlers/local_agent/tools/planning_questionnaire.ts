@@ -70,7 +70,7 @@ Skip only when blueprint mode is not enabled and the request is a specific, conc
 </when_to_use>
 
 <never_ask>
-Seltra is the platform. Every site is a React app that Seltra builds and hosts. Never ask about platforms (WordPress, Shopify, Wix...), CMSs, frameworks (React, Vue, plain HTML...), hosting or deployment. Ask only about the business, content, look and features.
+Seltra is the platform. Every site is a React app that Seltra builds and hosts. Never ask about platforms (WordPress, Shopify, Wix...), CMSs, frameworks (React, Vue, plain HTML...), hosting or deployment. Every site works on phones, tablets and desktops, so never ask which devices or screen sizes to support. Ask only about the business, content, look and features.
 </never_ask>
 
 <input_schema>
@@ -133,13 +133,18 @@ const TECH_NAMES =
 const TECH_QUESTION =
   /\b(tech(nology)?\s+stack|framework|cms|content management|hosting|host (it|this|the site)|deploy(ment)? (target|option|platform)|which platform|what platform|platform (do|should|would) you|built (with|on)|build (it|this) (with|on))\b/i;
 
+// Every Seltra site is responsive: "which devices?" has one right answer, and "desktop only" is never it.
+const DEVICE_QUESTION = /\b(which|what)\b[^?]*\b(devices?|screen sizes?)\b|\bresponsive|\bbreakpoint|\bmobile[- ]first\b/i;
+const DEVICE_ONLY_OPTION = /\b(desktop|mobile|tablet|phone)s?[- ]only\b/i;
+
 export function isStackQuestion(question: { question: string; options?: string[] }): boolean {
-  if (TECH_QUESTION.test(question.question)) return true;
+  if (TECH_QUESTION.test(question.question) || DEVICE_QUESTION.test(question.question)) return true;
+  if ((question.options ?? []).some((option) => DEVICE_ONLY_OPTION.test(option))) return true;
   return (question.options ?? []).some((option) => TECH_NAMES.test(option));
 }
 
 export const STACK_QUESTION_NOTE =
-  "Seltra is the platform: it always builds a React app and hosts it, so never ask the user about platforms, CMSs, frameworks, hosting or deployment. Those questions were removed.";
+  "Seltra is the platform: it always builds a React app and hosts it, so never ask the user about platforms, CMSs, frameworks, hosting, deployment or which devices to support (every site works on all of them). Those questions were removed.";
 
 export const planningQuestionnaireTool: ToolDefinition<
   z.infer<typeof planningQuestionnaireSchema>

@@ -4,12 +4,13 @@ import { useCallback, useEffect, useState } from 'react'
 import { usePathname } from 'next/navigation'
 import { ArrowRight, Bell, Check, Mic, Paperclip, Settings2, Sparkles, X } from 'lucide-react'
 import { fetchSeltraAuthMe, fetchWithSeltraAuth } from '@/lib/auth-session'
+import { FIGMA_IMPORT_ENABLED } from '@/lib/builder/figma-connect'
 
 const TOUR_VERSION = 'v2'
 
 const steps = [
   { target: 'main-composer', title: 'Your Seltra workspace', text: 'Describe the store or change you have in mind. Seltra Core turns your prompt into a working build and preview.', icon: Sparkles },
-  { target: 'attachments', title: 'Add files and designs', text: 'Use the plus button to attach files, add images, or import a Figma design into your build.', icon: Paperclip },
+  { target: 'attachments', title: 'Add files and designs', text: FIGMA_IMPORT_ENABLED ? 'Use the plus button to attach files, add images, or import a Figma design into your build.' : 'Use the plus button to attach files or add images to your build.', icon: Paperclip },
   { target: 'voice', title: 'Speak your idea', text: 'Tap the microphone and speak naturally. Seltra transcribes your words as you go.', icon: Mic },
   { target: 'notifications', title: 'Stay up to date', text: 'The notification bell keeps important store activity and updates close at hand.', icon: Bell },
   { target: 'account-settings', title: 'Your account and settings', text: 'Open your account menu to manage account details, billing, domains, and support.', icon: Settings2 },

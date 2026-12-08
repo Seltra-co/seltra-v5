@@ -153,3 +153,32 @@ Core app suites touched by this round: 297 pass. Core gateway: 207 pass, 3 fail 
 
 ### Browser checks (local, 2026-12-08)
 Paste, drag-drop, reorder, refusing a program and an oversized PDF, a Chat message end to end, Groq limit spilling to Workers AI, the queue notice and the queued request completing. Chat on `glm-4.7-flash` twice gave a wrong button colour: it is the cheapest route, not the most accurate.
+
+## 6. Live Figma first build and close-out (2026-12-08)
+
+One run, local frontend, backend and gateway, agent in the redeployed Cloudflare sandbox. Design: a travel landing page ("Legacy (Copy)").
+
+| Measure | Result |
+|---|---|
+| Send to finished | **609 s** |
+| Of which waiting for the merchant to answer the second planning question | 120 s |
+| Seltra's working time | at most about 490 s (the short wait on the first question was not measured) |
+| App preview first shown | 233 s after send, including the 120 s wait |
+| Target for a first build | 300 s: **not met** |
+
+One run is not a p50. Credits and tokens for this run were not measured.
+
+**Worked:** a new project, the design's headline, hero photo and press logos, working search and filters, and the agent's own browser check at phone and desktop widths.
+
+**Fidelity gaps:** the destination and story cards have no travel photos. The images saved for those cards were logos and wordmarks, so the agent replaced them with text tiles and wrote sample copy. The screenshot comparison with the design was not checked separately.
+
+**Found and fixed during the run (not yet deployed):**
+- A dead Figma sign-in (`403 Invalid token`) said "your account cannot open this file". It now offers Connect Figma.
+- Importing from the home screen opened the last project, so sending would have changed it. It now only attaches the design.
+
+**Found, not fixed:**
+- A planning question asked which devices to support and recommended "Desktop only".
+- The project was first named "This From Figma Project".
+
+**Figma import is switched off until Figma approves the app.** Before approval only Seltra's own Figma plan can sign in. With `NEXT_PUBLIC_FF_FIGMA_IMPORT` unset or `false`, the import button shows "Coming in v5.1.0". After approval, set it to `true` on Vercel and redeploy the frontend. The photo gap above should be fixed before turning it on.
+

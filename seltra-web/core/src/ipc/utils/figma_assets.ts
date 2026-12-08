@@ -10,8 +10,9 @@ import path from "node:path";
  */
 export const FIGMA_MARKER = "Figma design reference imported by Seltra.";
 const MAX_FILE_BYTES = 4 * 1024 * 1024;
-const MAX_TOTAL_BYTES = 20 * 1024 * 1024;
-const MAX_FILES = 20;
+const MAX_TOTAL_BYTES = 40 * 1024 * 1024;
+// A full landing page easily has 20 photos plus logos and icons.
+const MAX_FILES = 48;
 export const MAX_FIGMA_COMPARISONS = 2;
 const COMPARISON_WINDOW_MS = 45 * 60_000;
 

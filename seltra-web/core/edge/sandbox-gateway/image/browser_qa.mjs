@@ -214,8 +214,8 @@ try {
     }
 
     if (viewport.name === "desktop") {
-      // Kept for comparing the page with an imported design; the top 2400px covers the first screens.
-      const height = await page.evaluate(() => Math.min(2400, Math.max(900, document.documentElement.scrollHeight)));
+      // Kept for comparing the page with an imported design, so it covers a long landing page.
+      const height = await page.evaluate(() => Math.min(7000, Math.max(900, document.documentElement.scrollHeight)));
       await page.evaluate(() => window.scrollTo(0, 0));
       await page
         .screenshot({ path: path.join(outDir, "desktop-home.jpg"), type: "jpeg", quality: 60, fullPage: true, clip: { x: 0, y: 0, width: viewport.width, height } })

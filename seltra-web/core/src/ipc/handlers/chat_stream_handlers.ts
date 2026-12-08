@@ -222,7 +222,7 @@ import {
   officeTextForModel,
 } from "../utils/office_text_extract";
 import { catalogueForModel, otherSheets } from "../utils/product_catalogue";
-import { saveFigmaAssets } from "../utils/figma_assets";
+import { FIGMA_MARKER, saveFigmaAssets } from "../utils/figma_assets";
 
 type AsyncIterableStream<T> = AsyncIterable<T> & ReadableStream<T>;
 
@@ -1482,6 +1482,9 @@ ${csvCatalogue}
       // to the user message, never the system prompt.
       // Photos and icons from an imported Figma design become files in the app before the agent starts.
       let userPrompt = await saveFigmaAssets(req.prompt, appPath);
+      // An imported design is already the specification: no planning questions, blueprint or generated art.
+      if (req.prompt.includes(FIGMA_MARKER) && chat.app.needsAppBlueprint)
+        await db.update(apps).set({ needsAppBlueprint: false }).where(eq(apps.id, chat.app.id));
       // Build the display prompt (with <dyad-attachment> tags for inline rendering)
       // This separates what the user sees from what the AI receives.
       let displayUserPrompt: string | undefined;
