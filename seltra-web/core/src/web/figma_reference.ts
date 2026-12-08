@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFrameLayout, type FrameLayout, type LayoutNode } from "./figma_layout";
 
 export type FigmaReference = {
@@ -19,6 +20,8 @@ export type FigmaReference = {
   layout?: string;
   /** The name in the design's copyright line, when it has one. */
   brandName?: string;
+  /** Set when Figma's limit was reached and this is the copy read earlier, at this time. */
+  savedCopyFrom?: string;
 };
 
 type FigmaColor = { r?: number; g?: number; b?: number; a?: number };
@@ -64,6 +67,8 @@ type FigmaNodesResponse = {
 };
 
 const MAX_RESPONSE_BYTES = 6 * 1024 * 1024;
+// A frame read with its shape data is larger than a plain one.
+const MAX_FRAME_BYTES = 16 * 1024 * 1024;
 const FILE_DEPTH = 4;
 const NODE_DEPTH = 8;
 const MAX_PREVIEWS = 3;
@@ -274,6 +279,8 @@ export type FigmaCredential = string | { oauth: string };
 
 export const FIGMA_RECONNECT_MESSAGE = "Figma needs to be connected again.";
 
+export class FigmaRateLimitError extends Error {}
+
 function figmaHeaders(credential: FigmaCredential): Record<string, string> {
   return typeof credential === "string"
     ? { "X-Figma-Token": credential }
@@ -296,7 +303,7 @@ function rateLimitMessage(seconds: number): string {
   return `Figma has reached your account's usage limit. Try again in about ${wait}, or attach a screenshot of the design instead.`;
 }
 
-async function figmaGet(path: string, accessToken: FigmaCredential, fetcher: typeof fetch): Promise<unknown> {
+async function figmaGet(path: string, accessToken: FigmaCredential, fetcher: typeof fetch, maxBytes = MAX_RESPONSE_BYTES): Promise<unknown> {
   let response: Response;
   for (let attempt = 0; ; attempt += 1) {
     try {
@@ -321,13 +328,13 @@ async function figmaGet(path: string, accessToken: FigmaCredential, fetcher: typ
     if (response.status === 403 && /invalid token/i.test(await response.text())) throw new Error(FIGMA_RECONNECT_MESSAGE);
     if (response.status === 403) throw new Error("Your Figma account cannot open this file. Ask its owner to share it with you, then import again.");
     if (response.status === 404) throw new Error("Figma could not find this file. Check the link, or ask its owner to share it with you.");
-    if (response.status === 429) throw new Error(rateLimitMessage(retryAfterSeconds(response)));
+    if (response.status === 429) throw new FigmaRateLimitError(rateLimitMessage(retryAfterSeconds(response)));
     throw new Error(`Figma import failed (HTTP ${response.status}).`);
   }
   const declaredLength = Number(response.headers.get("content-length") ?? 0);
-  if (declaredLength > MAX_RESPONSE_BYTES) throw new Error("This Figma file is too large to import safely.");
+  if (declaredLength > maxBytes) throw new Error("This Figma file is too large to import safely.");
   const text = await response.text();
-  if (new TextEncoder().encode(text).byteLength > MAX_RESPONSE_BYTES)
+  if (new TextEncoder().encode(text).byteLength > maxBytes)
     throw new Error("This Figma file is too large to import safely.");
   try {
     return JSON.parse(text);
@@ -366,7 +373,7 @@ const FIGMA_RENDER_URL = /^https:\/\/[a-z0-9.-]+\.(amazonaws\.com|figma\.com)\//
 
 /**
  * Download links for the design's photos and icons. Photos are the original uploads: one cheap request, however
- * many there are. Only icons need Figma to render them, which its plans limit tightly. Optional, like the previews.
+ * many there are. Figma renders only the icons that could not be drawn from the design read. Optional, like the previews.
  */
 async function artworkAssets(
   fileKey: string,
@@ -386,14 +393,21 @@ async function artworkAssets(
       /* the import still works without photos */
     }
   }
-  if (frame.icons.length) {
+  // Icons drawn from the design read need no request; only the ones that could not be drawn are rendered.
+  // Either way the builder gets a file, so it never has to retype the shapes into its code.
+  for (const icon of frame.icons) {
+    if (icon.svg)
+      assets.push({ name: `Icon: ${icon.key}`, mimeType: "image/svg+xml", sourceUrl: `data:image/svg+xml;base64,${Buffer.from(icon.svg).toString("base64")}` });
+  }
+  const toRender = frame.icons.filter((icon) => !icon.svg);
+  if (toRender.length) {
     try {
       const result = (await figmaGet(
-        `/v1/images/${encodeURIComponent(fileKey)}?ids=${encodeURIComponent(frame.icons.map((icon) => icon.nodeId).join(","))}&format=svg`,
+        `/v1/images/${encodeURIComponent(fileKey)}?ids=${encodeURIComponent(toRender.map((icon) => icon.nodeId).join(","))}&format=svg`,
         accessToken,
         fetcher,
       )) as { images?: Record<string, string | null> };
-      for (const icon of frame.icons) add(`Icon: ${icon.key}`, "image/svg+xml", result.images?.[icon.nodeId]);
+      for (const icon of toRender) add(`Icon: ${icon.key}`, "image/svg+xml", result.images?.[icon.nodeId]);
     } catch {
       /* the import still works without icons */
     }
@@ -413,10 +427,38 @@ function topFrames(document: FigmaFileResponse["document"]): (FigmaNode & { id: 
   return frames;
 }
 
+// The last good import of each design, per Figma sign-in, used only when Figma refuses a new read.
+const savedImports = new Map<string, FigmaReference>();
+const MAX_SAVED_IMPORTS = 20;
+const SAVED_IMPORT_MS = 24 * 60 * 60 * 1_000;
+
 export async function retrieveFigmaReference(
   rawUrl: string,
   accessToken: FigmaCredential,
   fetcher: typeof fetch = fetch,
+): Promise<FigmaReference> {
+  const { fileKey, nodeId } = parseFigmaFileUrl(rawUrl);
+  // Keyed by the sign-in too, so one merchant's design is never handed to another.
+  const key = createHash("sha256")
+    .update(JSON.stringify([accessToken, fileKey, nodeId ?? ""]))
+    .digest("hex");
+  try {
+    const reference = await readFigmaReference(rawUrl, accessToken, fetcher);
+    savedImports.delete(key);
+    savedImports.set(key, reference);
+    if (savedImports.size > MAX_SAVED_IMPORTS) savedImports.delete(savedImports.keys().next().value as string);
+    return reference;
+  } catch (error) {
+    const saved = savedImports.get(key);
+    if (!(error instanceof FigmaRateLimitError) || !saved || Date.now() - Date.parse(saved.retrievedAt) > SAVED_IMPORT_MS) throw error;
+    return { ...saved, savedCopyFrom: saved.retrievedAt };
+  }
+}
+
+async function readFigmaReference(
+  rawUrl: string,
+  accessToken: FigmaCredential,
+  fetcher: typeof fetch,
 ): Promise<FigmaReference> {
   const { fileKey, sourceUrl, nodeId } = parseFigmaFileUrl(rawUrl);
   if (!(typeof accessToken === "string" ? accessToken : accessToken.oauth).trim()) throw new Error("Figma import is not configured.");
@@ -424,9 +466,10 @@ export async function retrieveFigmaReference(
   if (nodeId) {
     // The link points at one frame: read just that subtree, deeper, instead of the whole file.
     const result = (await figmaGet(
-      `/v1/files/${encodeURIComponent(fileKey)}/nodes?ids=${encodeURIComponent(nodeId)}`,
+      `/v1/files/${encodeURIComponent(fileKey)}/nodes?ids=${encodeURIComponent(nodeId)}&geometry=paths`,
       accessToken,
       fetcher,
+      MAX_FRAME_BYTES,
     )) as FigmaNodesResponse;
     const entry = result.nodes?.[nodeId];
     if (!entry?.document) throw new Error("Figma could not find the selected frame in this file.");
@@ -449,9 +492,10 @@ export async function retrieveFigmaReference(
   if (!nodeId && frames[0] && /^\d{1,10}:\d{1,10}$/.test(frames[0].id)) {
     try {
       const result = (await figmaGet(
-        `/v1/files/${encodeURIComponent(fileKey)}/nodes?ids=${encodeURIComponent(frames[0].id)}`,
+        `/v1/files/${encodeURIComponent(fileKey)}/nodes?ids=${encodeURIComponent(frames[0].id)}&geometry=paths`,
         accessToken,
         fetcher,
+        MAX_FRAME_BYTES,
       )) as FigmaNodesResponse;
       main = (result.nodes?.[frames[0].id]?.document as LayoutNode | undefined) ?? main;
     } catch {

@@ -36,11 +36,16 @@ export type LayoutNode = {
   layoutMode?: string;
   itemSpacing?: number;
   absoluteBoundingBox?: Box;
+  /** Shape data, sent by Figma when the read asks for geometry=paths. */
+  fillGeometry?: { path?: string; windingRule?: string }[];
+  strokeGeometry?: { path?: string; windingRule?: string }[];
+  relativeTransform?: number[][];
+  size?: { x?: number; y?: number };
   children?: LayoutNode[];
 };
 
 export type LayoutPicture = { key: string; imageRef: string };
-export type LayoutIcon = { key: string; nodeId: string };
+export type LayoutIcon = { key: string; nodeId: string; svg?: string };
 export type FrameLayout = {
   text: string;
   pictures: LayoutPicture[];
@@ -52,6 +57,8 @@ const MAX_PICTURES = 36;
 const MAX_ICONS = 12;
 const MAX_LAYOUT_CHARS = 48_000;
 const NODE_ID = /^[I\d:;]{1,80}$/;
+const MAX_ICON_SVG_CHARS = 6_000;
+const SVG_PATH = /^[MmLlHhVvCcSsQqTtAaZzeE\d\s.,+-]+$/;
 
 type Rect = { x: number; y: number; w: number; h: number };
 const rectOf = (box: Box | undefined): Rect | null =>
@@ -125,6 +132,56 @@ function topImage(node: LayoutNode): string | undefined {
   return imageFill(node)?.imageRef;
 }
 
+/**
+ * Draws an icon from the shape data in the design read, so Figma never has to render it (renders are tightly
+ * limited). Returns nothing when the shapes are missing or too heavy; the icon is then rendered by Figma instead.
+ */
+export function iconSvg(icon: LayoutNode): string | undefined {
+  const origin = icon.absoluteBoundingBox;
+  if (!origin?.width || !origin.height) return undefined;
+  const shapes: string[] = [];
+  let incomplete = false;
+  const num = (value: number) => String(Math.round(value * 1_000) / 1_000);
+  const walk = (node: LayoutNode, parent: number[]) => {
+    if (!shown(node)) return;
+    const [[a = 1, c = 0] = [], [b = 0, d = 1] = []] = node.relativeTransform ?? [];
+    const [pa, pb, pc, pd] = parent;
+    const matrix = [pa * a + pc * b, pb * a + pd * b, pa * c + pc * d, pb * c + pd * d];
+    const box = node.absoluteBoundingBox;
+    const layers = [
+      { geometry: node.fillGeometry, fill: paints(node.fills) },
+      { geometry: node.strokeGeometry, fill: paints(node.strokes) },
+    ];
+    for (const { geometry, fill } of layers) {
+      const paint = fill[fill.length - 1];
+      if (!paint) continue;
+      const color = paint.color ?? paint.gradientStops?.[0]?.color;
+      if (!color) continue;
+      if (!geometry || !box) {
+        if (VECTOR_TYPES.has(node.type ?? "")) incomplete = true;
+        continue;
+      }
+      // Figma's paths are in the layer's own space: turn them, then line the result up with the layer's box.
+      const width = node.size?.x ?? box.width ?? 0;
+      const height = node.size?.y ?? box.height ?? 0;
+      const xs = [0, matrix[0] * width, matrix[2] * height, matrix[0] * width + matrix[2] * height];
+      const ys = [0, matrix[1] * width, matrix[3] * height, matrix[1] * width + matrix[3] * height];
+      const move = [(box.x ?? 0) - (origin.x ?? 0) - Math.min(...xs), (box.y ?? 0) - (origin.y ?? 0) - Math.min(...ys)];
+      for (const { path, windingRule } of geometry) {
+        if (!path || !SVG_PATH.test(path)) continue;
+        const rule = windingRule === "EVENODD" ? ' fill-rule="evenodd"' : "";
+        shapes.push(`<path transform="matrix(${[...matrix, ...move].map(num).join(" ")})" d="${path}" fill="${hex(color, paint.opacity ?? 1)}"${rule}/>`);
+      }
+    }
+    for (const child of node.children ?? []) walk(child, matrix);
+  };
+  walk(icon, [1, 0, 0, 1]);
+  if (incomplete || !shapes.length) return undefined;
+  const size = `${num(origin.width)} ${num(origin.height)}`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${num(origin.width)}" height="${num(origin.height)}" viewBox="0 0 ${size}">${shapes.join("")}</svg>`;
+  return svg.length <= MAX_ICON_SVG_CHARS ? svg : undefined;
+}
+
 export function readFrameLayout(frame: LayoutNode): FrameLayout {
   const origin = rectOf(frame.absoluteBoundingBox) ?? { x: 0, y: 0, w: 0, h: 0 };
   const pictures: (LayoutPicture & { rect: Rect; line: number })[] = [];
@@ -174,7 +231,8 @@ export function readFrameLayout(frame: LayoutNode): FrameLayout {
       const name = `${node.name ?? "icon"} ${round(own.w)}x${round(own.h)}`;
       let icon = icons.get(name);
       if (!icon && icons.size < MAX_ICONS) {
-        icon = { key: `i${String(icons.size + 1).padStart(2, "0")}`, nodeId: node.id };
+        const svg = iconSvg(node);
+        icon = { key: `i${String(icons.size + 1).padStart(2, "0")}`, nodeId: node.id, ...(svg ? { svg } : {}) };
         icons.set(name, icon);
       }
       lines.push(`${indent}${place(area)} icon ${icon?.key ?? ""} (${(node.name ?? "icon").slice(0, 40)})`);

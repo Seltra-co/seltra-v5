@@ -54,7 +54,7 @@ import { enqueueBrowserQaEvent, previewOverlayTransition, takePendingBrowserQaEv
 import { hasUnfinishedRunTodos, latestRunTodoSnapshot, projectTodoStatuses, runTodoOutcome, type CoreTodoRunOutcome, type CoreTodoStatus, type PersistedRunEvent } from '@/lib/builder/core-todos'
 import { takePendingBuild } from '@/lib/builder/pending'
 import { ATTACHMENT_REFUSED_REPLY, attachmentRefusalText, quickAttachmentRefusal } from '@/lib/builder/attachment-refusal'
-import { FIGMA_CONTEXT_MARKER, FIGMA_IMPORT_ENABLED, figmaDesignContext, sliceDesignPreview, FIGMA_STATUS_PATH, connectFigma, figmaDesignName, isFigmaOnlyPrompt, openFigmaPopup, previewFile, stripFigmaContext, withFigmaContext, type FigmaImportItem, type FigmaStatus } from '@/lib/builder/figma-connect'
+import { FIGMA_CONTEXT_MARKER, FIGMA_IMPORT_ENABLED, figmaDesignContext, figmaThumbnail, isDesignBuildPrompt, sliceDesignPreview, FIGMA_STATUS_PATH, connectFigma, figmaDesignName, isFigmaOnlyPrompt, openFigmaPopup, previewFile, stripFigmaContext, withFigmaContext, type FigmaImportItem, type FigmaStatus } from '@/lib/builder/figma-connect'
 import { FigmaImportCard } from '@/components/dashboard/FigmaImportCard'
 import { isRunSilent } from '@/lib/builder/run-silence'
 import { decideRunCompletion } from '@/lib/core/run-completion.mjs'
@@ -751,8 +751,8 @@ function PendingImageChip({ attachment, onRemove, tone = 'light' }: { attachment
   )
 }
 
-function AgentReply({ content, previewContent, running, awaiting, appName, firstBuild, isLatest, previewShowing, meta, messageKey, blueprint, approvalError, onBlueprintApprove, onBlueprintNameChange, loadAsset, blueprintApproved, onOpenPreview, rating, onRate, onUndo, planNote, onAddImageToChat }: { content: string; previewContent?: string; running: boolean; awaiting?: boolean; appName?: string; firstBuild: boolean; isLatest: boolean; previewShowing: boolean; meta?: StreamMeta; messageKey: string; blueprint?: CoreBlueprint; approvalError?: string; onBlueprintApprove?: () => Promise<void>; onBlueprintNameChange?: (name: string) => void; loadAsset?: (path: string) => Promise<string>; blueprintApproved?: boolean; onOpenPreview?: () => void; rating?: 'up' | 'down' | null; onRate?: (value: 'up' | 'down' | null) => void; onUndo?: () => void; planNote?: string; onAddImageToChat?: (file: File) => void }) {
-  return <AgentStream content={content} previewContent={previewContent} running={running} awaiting={awaiting} appName={appName} firstBuild={firstBuild} isLatest={isLatest} previewShowing={previewShowing} meta={meta} messageKey={messageKey} blueprint={blueprint} blueprintApproved={blueprintApproved} onBlueprintApprove={onBlueprintApprove} onBlueprintNameChange={onBlueprintNameChange} approvalError={approvalError} onOpenPreview={onOpenPreview} loadAsset={loadAsset} rating={rating} onRate={onRate} onUndo={onUndo} planNote={planNote} onAddImageToChat={onAddImageToChat} />
+function AgentReply({ content, previewContent, running, awaiting, appName, firstBuild, isLatest, previewShowing, meta, messageKey, blueprint, approvalError, onBlueprintApprove, onBlueprintNameChange, loadAsset, blueprintApproved, onOpenPreview, rating, onRate, onUndo, planNote, onAddImageToChat, fromDesign }: { fromDesign?: boolean; content: string; previewContent?: string; running: boolean; awaiting?: boolean; appName?: string; firstBuild: boolean; isLatest: boolean; previewShowing: boolean; meta?: StreamMeta; messageKey: string; blueprint?: CoreBlueprint; approvalError?: string; onBlueprintApprove?: () => Promise<void>; onBlueprintNameChange?: (name: string) => void; loadAsset?: (path: string) => Promise<string>; blueprintApproved?: boolean; onOpenPreview?: () => void; rating?: 'up' | 'down' | null; onRate?: (value: 'up' | 'down' | null) => void; onUndo?: () => void; planNote?: string; onAddImageToChat?: (file: File) => void }) {
+  return <AgentStream fromDesign={fromDesign} content={content} previewContent={previewContent} running={running} awaiting={awaiting} appName={appName} firstBuild={firstBuild} isLatest={isLatest} previewShowing={previewShowing} meta={meta} messageKey={messageKey} blueprint={blueprint} blueprintApproved={blueprintApproved} onBlueprintApprove={onBlueprintApprove} onBlueprintNameChange={onBlueprintNameChange} approvalError={approvalError} onOpenPreview={onOpenPreview} loadAsset={loadAsset} rating={rating} onRate={onRate} onUndo={onUndo} planNote={planNote} onAddImageToChat={onAddImageToChat} />
 }
 
 function WorkbenchStepCard({ step, onPreview }: { step: { id: string; title: string; detail?: string; status: 'active' | 'done' }; onPreview: () => void }) {
@@ -5444,16 +5444,17 @@ export default function DashboardPage() {
           }
           return false
         }
-        const payload = await response.json().catch(() => ({})) as { reference?: { sourceUrl?: string; fileName?: string; retrievedAt?: string; pages?: Array<{ name: string; nodeId?: string; summary?: string }>; tokens?: Array<{ name: string; value: string; category: string }>; components?: Array<{ name: string; description?: string }>; assets?: Array<{ name: string; mimeType?: string; sourceUrl?: string }>; limitations?: string[]; layout?: string; brandName?: string }; previewImage?: { name?: string; mimeType?: string; base64?: string }; error?: { message?: string } }
+        const payload = await response.json().catch(() => ({})) as { reference?: { sourceUrl?: string; fileName?: string; retrievedAt?: string; pages?: Array<{ name: string; nodeId?: string; summary?: string }>; tokens?: Array<{ name: string; value: string; category: string }>; components?: Array<{ name: string; description?: string }>; assets?: Array<{ name: string; mimeType?: string; sourceUrl?: string }>; limitations?: string[]; layout?: string; brandName?: string; savedCopyFrom?: string }; previewImage?: { name?: string; mimeType?: string; base64?: string }; error?: { message?: string } }
         if (!response.ok || !payload.reference) {
           toast.error(response.status === 503 ? 'Figma import is not available right now. You can attach a PNG of the frame instead.' : payload.error?.message || 'Seltra could not import that Figma design. Check the link and retry.')
           return false
         }
         const reference = payload.reference
         const context = figmaDesignContext(reference)
-        const previewUrl = reference.assets?.find((asset) => asset.name?.startsWith('Preview') && asset.sourceUrl)?.sourceUrl
+        const previewUrl = figmaThumbnail(payload.previewImage, reference.assets)
         setFigmaImport({ fileName: reference.fileName || 'Figma design', sourceUrl: reference.sourceUrl || figmaUrl, previewUrl, context, file: previewFile(payload.previewImage) })
-        toast.success('Figma design added.')
+        if (reference.savedCopyFrom) toast(`Figma’s limit is reached, so this is the copy read at ${new Date(reference.savedCopyFrom).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}. Later changes are not included.`)
+        else toast.success('Figma design added.')
         return true
       } catch {
         console.warn('[builder] Figma import failed; technical details are in Core logs.')
@@ -5591,7 +5592,7 @@ const send = async () => {
   coreReplyRef.current = ''; coreReplyShownOffsetRef.current = 0
   flushSync(() => setMsgs((current) => {
     coreMessageRef.current = current.length + 1
-    return [...current, { role: 'user', content: text || (figma ? withFigmaContext('', figma) : 'Use the attached files as context for my app.'), attachments, createdAt }, { role: 'assistant', content: '' }]
+    return [...current, { role: 'user', content: figma ? withFigmaContext(text, figma) : text || 'Use the attached files as context for my app.', attachments, createdAt }, { role: 'assistant', content: '' }]
   }))
   requestAnimationFrame(() => logAgentTiming('assistant_skeleton_visible'))
   // A short, complete first reply that never quotes (and so never truncates) the user's own prompt.
@@ -5603,6 +5604,8 @@ const send = async () => {
     ? 'I’ll put a plan together before changing anything.'
     : existingProject
     ? 'On it. I’ll make that change now.'
+    : figma
+    ? 'Got your design. I’m getting your workspace ready, then I’ll rebuild it section by section.'
     : 'Got it. I’m getting your workspace ready, then I’ll ask a couple of quick questions so I build exactly what you need.'
   const intent = { name: existingProject && activeStore?.name ? activeStore.name : deterministicProjectName(corePrompt), intent: fallbackIntent() }
   fastIntentPromiseRef.current = Promise.resolve(intent)
@@ -5924,11 +5927,19 @@ const send = async () => {
   const streamMeta: StreamMeta = { elapsedSeconds: runMeta.elapsedSeconds || undefined, credits: runUsage?.runId === workflowRunId ? runUsage.credits : undefined, imageCredits: runUsage?.runId === workflowRunId ? runUsage.imageCredits : undefined, runId: workflowRunId }
   const latestAssistantContent = msgs.findLast((message) => message.role === 'assistant')?.content ?? ''
   const awaitingUser = Boolean(coreBlueprint || coreQuestionnaire)
+  const buildingFromDesign = isDesignBuildPrompt(msgs.findLast((message) => message.role === 'user')?.content ?? '')
   const liveStatus = useMemo(() => {
     if (!sending || awaitingUser) return null
-    return planStream(parseMessage(latestAssistantContent) as RawBlock[], { running: true }).live ?? 'Thinking…'
-  }, [sending, awaitingUser, latestAssistantContent])
-  const finishedChips = useMemo(() => (!sending && !awaitingUser && latestAssistantContent.trim() ? suggestionChips(latestAssistantContent) : []), [sending, awaitingUser, latestAssistantContent])
+    return planStream(parseMessage(latestAssistantContent) as RawBlock[], { running: true, fromDesign: buildingFromDesign }).live ?? 'Thinking…'
+  }, [sending, awaitingUser, latestAssistantContent, buildingFromDesign])
+  const runFailed = Boolean(runMeta.failure) || runMeta.interrupted
+  const finishedChips = useMemo(() => {
+    if (sending || awaitingUser || !latestAssistantContent.trim()) return []
+    // A reply that shows an error and changed nothing counts as failed too, e.g. a chat reopened without its run.
+    const stream = planStream(parseMessage(latestAssistantContent) as RawBlock[], { running: false })
+    const failed = runFailed || (!stream.changedApp && stream.items.some((item) => item.kind === 'error'))
+    return suggestionChips(latestAssistantContent, { failed })
+  }, [sending, awaitingUser, latestAssistantContent, runFailed])
   // Projects whose first runnable version has already appeared (or that were reopened): the preview never waits again.
   const firstVersionSeenRef = useRef(new Set<string>())
   const appBuiltRef = useRef(new Set<string>())
@@ -6555,6 +6566,7 @@ const handleAgentAttach = async (f: File) => {
                     return (
                       <div key={`${message.createdAt ?? 'assistant'}-${index}-assistant`} className="w-full min-w-0 max-w-[788px]">
                         <AgentReply
+                          fromDesign={isDesignBuildPrompt(msgs.slice(0, index).findLast((item) => item.role === 'user')?.content ?? '')}
                           content={message.content}
                           previewContent={isLatestAssistant && coreStreamingPreview ? coreStreamingPreview : undefined}
                           running={isLatestAssistant && sending}

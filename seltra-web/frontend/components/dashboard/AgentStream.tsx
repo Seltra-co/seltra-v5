@@ -190,11 +190,11 @@ export function LiveStatusLine({ text, onClick }: { text: string; onClick?: () =
 export function AgentStream({
   content, previewContent, running, awaiting = false, appName, firstBuild, isLatest, previewShowing, meta, messageKey,
   blueprint, blueprintApproved = false, onBlueprintApprove, onBlueprintNameChange, approvalError, onOpenPreview,
-  loadAsset, rating = null, onRate, onUndo, planNote, onAddImageToChat,
+  loadAsset, rating = null, onRate, onUndo, planNote, onAddImageToChat, fromDesign = false,
 }: {
   content: string; previewContent?: string; running: boolean; awaiting?: boolean; appName?: string; firstBuild: boolean; isLatest: boolean; previewShowing: boolean; meta?: StreamMeta; messageKey: string
   blueprint?: CoreBlueprint; blueprintApproved?: boolean; onBlueprintApprove?: () => Promise<void>; onBlueprintNameChange?: (name: string) => void; approvalError?: string; onOpenPreview?: () => void
-  loadAsset?: (path: string) => Promise<string>; rating?: 'up' | 'down' | null; onRate?: (value: 'up' | 'down' | null) => void; onUndo?: () => void; planNote?: string; onAddImageToChat?: (file: File) => void
+  loadAsset?: (path: string) => Promise<string>; rating?: 'up' | 'down' | null; onRate?: (value: 'up' | 'down' | null) => void; onUndo?: () => void; planNote?: string; onAddImageToChat?: (file: File) => void; fromDesign?: boolean
 }) {
   // Images that are still being written into the in-flight step show up as tiles right away.
   const blocks = useMemo(() => {
@@ -204,7 +204,7 @@ export function AgentStream({
     const extra = (parseMessage(previewContent) as RawBlock[]).filter((block) => block.kind === 'asset' && !seen.has((block as StreamAsset).path || (block as StreamAsset).prompt))
     return extra.length ? [...base, ...extra] : base
   }, [content, previewContent])
-  const plan = useMemo(() => planStream(blocks, { running, awaiting }), [blocks, running, awaiting])
+  const plan = useMemo(() => planStream(blocks, { running, awaiting, fromDesign }), [blocks, running, awaiting, fromDesign])
   const answered = useMemo(() => answeredPairs(blocks), [blocks])
   const [openPhases, setOpenPhases] = useState<Set<string>>(new Set())
   const [detailsOpen, setDetailsOpen] = useState(false)

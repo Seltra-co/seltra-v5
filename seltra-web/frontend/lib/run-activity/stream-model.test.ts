@@ -73,3 +73,8 @@ test('chips follow what the closing message says is still open, and publishing i
   assert.equal(chips[0].kind, 'publish')
   assert.deepEqual(suggestionChips('All done.').map((chip) => chip.label), ['Publish your store', 'Change the look'])
 })
+
+test('a failed build offers nothing to publish', () => {
+  assert.deepEqual(suggestionChips('The build stopped before any app code was written.', { failed: true }), [])
+  assert.equal(suggestionChips('Your store is ready.')[0].label, 'Publish your store')
+})

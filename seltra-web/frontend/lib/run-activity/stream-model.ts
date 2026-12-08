@@ -84,7 +84,26 @@ function mergeRows(rows: StreamRow[]): StreamRow[] {
 
 const MEANINGFUL_LAST = (category: string) => !/^Understanding/.test(category)
 
-export function planStream(blocks: RawBlock[], options: { running: boolean; awaiting?: boolean }): StreamPlan {
+/** A build from an imported design says so: it is reading and matching a design, not studying an existing project. */
+const DESIGN_WORDING: Record<string, string> = {
+  'Understanding the existing project': 'Reading your design',
+  'Reviewed the existing project': 'Read your design',
+  'Establishing your design system': 'Matching your colours and fonts',
+  'Established your design system': 'Matched your colours and fonts',
+  'Building navigation and shared components': 'Building your header and footer',
+  'Built navigation and shared components': 'Built your header and footer',
+  'Creating application components': 'Building the sections of your design',
+  'Created application components': 'Built the sections of your design',
+  'Setting up application pages': 'Laying out your page',
+  'Set up application pages': 'Laid out your page',
+  'Refining application components': 'Matching the details of your design',
+  'Refined application components': 'Matched the details of your design',
+  'Checking your application': 'Comparing it with your design',
+  'Checked your application': 'Compared it with your design',
+}
+const designWording = (label: string) => DESIGN_WORDING[label] ?? label
+
+export function planStream(blocks: RawBlock[], options: { running: boolean; awaiting?: boolean; fromDesign?: boolean }): StreamPlan {
   const { running, awaiting = false } = options
   const items: StreamItem[] = []
   let rows: StreamRow[] = []
@@ -163,6 +182,15 @@ export function planStream(blocks: RawBlock[], options: { running: boolean; awai
     flushPhase()
   }
 
+  if (options.fromDesign) {
+    for (const item of items) {
+      if (item.kind !== 'phase') continue
+      item.label = designWording(item.label)
+      item.rows = item.rows.map((row) => ({ ...row, title: designWording(row.title) }))
+    }
+    if (live) live = live === 'Thinking…' ? (changedApp ? 'Matching your design…' : 'Reading your design…') : designWording(live)
+  }
+
   const phases = items.filter((item): item is Extract<StreamItem, { kind: 'phase' }> => item.kind === 'phase')
   return { items, live, changedApp, firstPhase: phases[0]?.label ?? null }
 }
@@ -179,7 +207,9 @@ export type Chip = { label: string; kind: 'publish' | 'prompt'; prompt?: string 
  * The suggestion chips under a finished message. Publishing is always first; the rest follow what the closing
  * message actually says is still open, so a chip never offers something that is already done.
  */
-export function suggestionChips(finalText: string): Chip[] {
+export function suggestionChips(finalText: string, options: { failed?: boolean } = {}): Chip[] {
+  // After a build that failed or was cut off there is nothing to publish or restyle: the notice offers Retry.
+  if (options.failed) return []
   const text = finalText.toLowerCase()
   const chips: Chip[] = [{ label: 'Publish your store', kind: 'publish' }]
   if (/payment|paystack|mobile money|checkout/.test(text) && /(not|n't|isn't|aren't|yet|skipped|connect)/.test(text)) {

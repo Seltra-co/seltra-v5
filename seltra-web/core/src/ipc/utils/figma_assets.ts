@@ -16,7 +16,7 @@ const MAX_FILES = 48;
 export const MAX_FIGMA_COMPARISONS = 2;
 const COMPARISON_WINDOW_MS = 45 * 60_000;
 
-const ASSET = /\{\s*"name":\s*"((?:Image|Icon): (?:[^"\\]|\\.)*)",(?:\s*"mimeType":\s*"[^"]*",)?\s*"sourceUrl":\s*"(https:[^"\\\s]+)"\s*\}/g;
+const ASSET = /\{\s*"name":\s*"((?:Image|Icon): (?:[^"\\]|\\.)*)",(?:\s*"mimeType":\s*"[^"]*",)?\s*"sourceUrl":\s*"((?:https:|data:image\/svg\+xml;base64,)[^"\\\s]+)"\s*\}/g;
 
 export function isFigmaHost(url: URL): boolean {
   return url.protocol === "https:" && (url.hostname.endsWith(".figma.com") || /^figma[a-z0-9-]*\.s3[a-z0-9.-]*\.amazonaws\.com$/.test(url.hostname));
@@ -47,11 +47,17 @@ export async function saveFigmaAssets(prompt: string, appPath: string, fetcher: 
   let result = prompt;
   for (const [index, match] of [...prompt.matchAll(ASSET)].slice(0, MAX_FILES).entries()) {
     try {
-      const url = new URL(match[2]);
-      if (!isFigmaHost(url)) continue;
-      const response = await fetcher(url.toString(), { redirect: "error", signal: AbortSignal.timeout(15_000) });
-      if (!response.ok || Number(response.headers.get("content-length") ?? 0) > MAX_FILE_BYTES) continue;
-      const bytes = Buffer.from(await response.arrayBuffer());
+      let bytes: Buffer;
+      if (match[2].startsWith("data:")) {
+        // An icon Seltra drew itself from the design: already here, nothing to download.
+        bytes = Buffer.from(match[2].slice(match[2].indexOf(",") + 1), "base64");
+      } else {
+        const url = new URL(match[2]);
+        if (!isFigmaHost(url)) continue;
+        const response = await fetcher(url.toString(), { redirect: "error", signal: AbortSignal.timeout(15_000) });
+        if (!response.ok || Number(response.headers.get("content-length") ?? 0) > MAX_FILE_BYTES) continue;
+        bytes = Buffer.from(await response.arrayBuffer());
+      }
       const extension = imageExtension(bytes);
       if (!extension || bytes.length > MAX_FILE_BYTES || total + bytes.length > MAX_TOTAL_BYTES) continue;
       total += bytes.length;

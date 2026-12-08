@@ -91,7 +91,7 @@ describe("Figma reference retrieval", () => {
       fetcher,
     );
     expect(fetcher).toHaveBeenCalledWith(
-      "https://api.figma.com/v1/files/AbcD12345/nodes?ids=1%3A2",
+      "https://api.figma.com/v1/files/AbcD12345/nodes?ids=1%3A2&geometry=paths",
       expect.objectContaining({
         headers: { "X-Figma-Token": "private-token" },
       }),
@@ -141,7 +141,7 @@ describe("Figma reference retrieval", () => {
     await expect(
       retrieveFigmaReference(
         "https://www.figma.com/design/AbcD12345/file",
-        "private-token",
+        "limited-token",
         fetcher,
       ),
     ).rejects.toThrow("Figma rate-limited the import. Try again shortly.");
@@ -352,7 +352,45 @@ describe("frame layout", () => {
 describe("Figma plan limits", () => {
   it("says how long to wait instead of retrying for minutes", async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response("", { status: 429, headers: { "retry-after": "220148" } }));
-    await expect(retrieveFigmaReference("https://www.figma.com/design/AbcD12345/file", "token", fetcher)).rejects.toThrow("Try again in about 61 hours");
+    await expect(retrieveFigmaReference("https://www.figma.com/design/AbcD12345/file", "other-token", fetcher)).rejects.toThrow("Try again in about 61 hours");
     expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("lean Figma import", () => {
+  const icon = {
+    id: "1:4", type: "FRAME", name: "Cart", absoluteBoundingBox: { x: 100, y: 50, width: 24, height: 24 },
+    children: [
+      {
+        id: "1:5", type: "VECTOR", absoluteBoundingBox: { x: 102, y: 53, width: 20, height: 18 }, size: { x: 20, y: 18 },
+        relativeTransform: [[1, 0, 2], [0, 1, 3]], fills: [{ type: "SOLID", color: { r: 0, g: 0, b: 0 } }],
+        fillGeometry: [{ path: "M0 0L20 0L10 18Z", windingRule: "NONZERO" }],
+      },
+    ],
+  };
+  const home = { id: "1:2", type: "FRAME", name: "Home", absoluteBoundingBox: { x: 0, y: 0, width: 1200, height: 800 }, children: [icon] };
+
+  it("draws icons from the design read, so only the page itself is rendered", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url) =>
+      String(url).includes("/nodes?") ? Response.json({ nodes: { "1:2": { document: home } } }) : Response.json({ images: {} }),
+    );
+    const result = await retrieveFigmaReference("https://www.figma.com/design/AbcD12345/file?node-id=1-2", "lean-token", fetcher);
+    const drawn = result.assets.find((asset) => asset.name === "Icon: i01")?.sourceUrl ?? "";
+    expect(Buffer.from(drawn.split(",")[1], "base64").toString()).toContain('<path transform="matrix(1 0 0 1 2 3)" d="M0 0L20 0L10 18Z" fill="#000000"/>');
+    expect(fetcher.mock.calls.map((call) => String(call[0])).filter((url) => url.includes("/v1/"))).toHaveLength(2);
+
+    // Figma refuses the next read: the copy from a moment ago is used and marked as such.
+    const limited = vi.fn<typeof fetch>().mockResolvedValue(new Response("", { status: 429, headers: { "retry-after": "3600" } }));
+    const again = await retrieveFigmaReference("https://www.figma.com/design/AbcD12345/file?node-id=1-2", "lean-token", limited);
+    expect(again.savedCopyFrom).toBe(result.retrievedAt);
+    // Never handed to a different sign-in.
+    await expect(
+      retrieveFigmaReference("https://www.figma.com/design/AbcD12345/file?node-id=1-2", "stranger-token", limited),
+    ).rejects.toThrow("usage limit");
+  });
+
+  it("leaves path text that is not a path out of the markup", () => {
+    const bad = { ...icon, children: [{ ...icon.children[0], fillGeometry: [{ path: '"/><script>' }] }] };
+    expect(readFrameLayout({ ...home, children: [bad] }).icons[0].svg).toBeUndefined();
   });
 });
