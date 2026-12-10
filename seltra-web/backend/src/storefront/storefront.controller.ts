@@ -26,8 +26,8 @@ export class StorefrontController {
 
   @Post('checkout')
   @ApiOperation({ summary: 'Initialize checkout using server-authoritative product prices' })
-  checkout(@Param('slug') slug: string, @Body() body: StorefrontCheckoutDto, @Ip() ip: string) {
-    return this.storefront.checkout(slug, body, ip || 'unknown')
+  checkout(@Param('slug') slug: string, @Body() body: StorefrontCheckoutDto, @Ip() ip: string, @Headers('origin') origin?: string) {
+    return this.storefront.checkout(slug, body, ip || 'unknown', origin)
   }
 
   @Post('orders/confirm')

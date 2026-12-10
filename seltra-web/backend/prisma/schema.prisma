@@ -251,6 +251,7 @@ model TenantApp {
   servicesStatus            String                   @default("NOT_REQUIRED")
   servicesErrorCode         String?
   deployments               Deployment[]
+  updateNotices             AppUpdateNotice[]
   createdAt                 DateTime                 @default(now())
   updatedAt                 DateTime                 @updatedAt
 
@@ -1299,4 +1300,20 @@ model FigmaConnection {
   user                 User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@map("figma_connections")
+}
+
+/// A platform update that reaches a merchant's live store only after they publish (for example Seltra Payments).
+/// Shown on the dashboard until the merchant dismisses it or the app goes LIVE after the notice was created.
+model AppUpdateNotice {
+  id          String    @id @default(uuid())
+  tenantAppId String
+  tenantApp   TenantApp @relation(fields: [tenantAppId], references: [id], onDelete: Cascade)
+  /// payments_moolre
+  kind        String
+  sourceSha   String?
+  createdAt   DateTime  @default(now())
+  dismissedAt DateTime?
+
+  @@unique([tenantAppId, kind])
+  @@map("app_update_notices")
 }

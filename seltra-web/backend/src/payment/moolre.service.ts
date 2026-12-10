@@ -1,9 +1,36 @@
 //seltra/backend/src/payment/moolre.service.ts
 import { Injectable } from '@nestjs/common'
+import { createHmac, timingSafeEqual } from 'crypto'
 
 const MOOLRE_BASE = process.env.MOOLRE_SANDBOX === 'true'
   ? 'https://sandbox.moolre.com'
   : 'https://api.moolre.com'
+
+/** Moolre only calls back to public HTTPS addresses. */
+export function isPublicCallback(value: string) {
+  try {
+    const url = new URL(value)
+    return url.protocol === 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+  } catch {
+    return false
+  }
+}
+
+/** Moolre signs every callback: X-Moolre-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<raw body>" keyed with the wallet secret>. */
+export function verifyMoolreSignature(rawBody: Buffer | string, header: string | undefined, secret: string, nowSeconds = Date.now() / 1000, toleranceSeconds = 300): boolean {
+  if (!header || !secret) return false
+  const parts = new Map(header.split(',').map((part) => {
+    const at = part.indexOf('=')
+    return [part.slice(0, at).trim(), part.slice(at + 1).trim()] as const
+  }))
+  const t = parts.get('t') ?? ''
+  const v1 = parts.get('v1') ?? ''
+  if (!/^\d{1,12}$/.test(t) || !/^[a-f0-9]{64}$/i.test(v1)) return false
+  if (Math.abs(nowSeconds - Number(t)) > toleranceSeconds) return false
+  const expected = createHmac('sha256', secret).update(`${t}.`).update(rawBody).digest()
+  const given = Buffer.from(v1, 'hex')
+  return given.length === expected.length && timingSafeEqual(given, expected)
+}
 
 export type MoolrePaymentLinkResponse = {
   success: boolean
@@ -20,6 +47,7 @@ export type MoolreStatusResponse = {
   transactionid?: string
   externalref?: string
   amount?: string
+  reason?: string
   error?: string
 }
 
@@ -123,26 +151,34 @@ export class MoolreService {
     reference: string
     callbackUrl: string
     redirectUrl?: string
+    currency?: 'GHS' | 'NGN'
+    expirationMinutes?: number
+    metadata?: Record<string, string>
   }): Promise<MoolrePaymentLinkResponse> {
     try {
       const body = {
         type: 1,
-        amount: String(params.amount),
+        amount: params.amount.toFixed(2),
         email: this.businessEmail,
         externalref: params.reference,
-        callback: params.callbackUrl,
+        // Moolre refuses callbacks to this machine; without one, payments are settled by status checks instead.
+        ...(isPublicCallback(params.callbackUrl) ? { callback: params.callbackUrl } : {}),
         redirect: params.redirectUrl || params.callbackUrl,
         reusable: '0',
-        currency: 'GHS',
+        currency: params.currency || 'GHS',
         accountnumber: this.accountNumber,
+        ...(params.expirationMinutes ? { expiration_time: Math.max(1, Math.round(params.expirationMinutes)) } : {}),
+        ...(params.metadata ? { metadata: params.metadata } : {}),
       }
 
       console.log('[Moolre] generatePaymentLink request:', JSON.stringify({ ...body, accountnumber: '***' }))
 
       const res = await fetch(`${MOOLRE_BASE}/embed/link`, {
         method: 'POST',
-        headers: this.publicHeaders(),
+        // A retried request with the same reference replays Moolre's first answer instead of failing as a duplicate.
+        headers: { ...this.publicHeaders(), 'Idempotency-Key': params.reference.slice(0, 128) },
         body: JSON.stringify(body),
+        signal: AbortSignal.timeout(30_000),
       })
 
       const raw = await res.json().catch(() => null)
@@ -190,15 +226,18 @@ export class MoolreService {
    */
   async checkPaymentStatus(externalref: string): Promise<MoolreStatusResponse> {
     try {
+      // Payment Status is authorised with the public key (X-API-PUBKEY); the private key is sent as well, as before.
+      const headers = { ...this.privateHeaders(), ...this.publicHeaders() }
       const res = await fetch(`${MOOLRE_BASE}/open/transact/status`, {
         method: 'POST',
-        headers: this.privateHeaders(),
+        headers,
         body: JSON.stringify({
           type: 1,
-          idtype: '1', // 1 = externalref
+          idtype: 1, // 1 = externalref
           id: externalref,
           accountnumber: this.accountNumber,
         }),
+        signal: AbortSignal.timeout(30_000),
       })
 
       const raw = await res.json().catch(() => null)
@@ -224,7 +263,8 @@ export class MoolreService {
         txstatus,
         transactionid: raw.data?.transactionid,
         externalref: raw.data?.externalref,
-        amount: raw.data?.amount,
+        amount: raw.data?.amount != null ? String(raw.data.amount) : undefined,
+        reason: typeof raw.data?.reason === 'string' ? raw.data.reason : undefined,
       }
     } catch (err) {
       console.error('[Moolre] checkPaymentStatus error:', err)

@@ -14,6 +14,18 @@ const SELTRA_LOGO = '/assets/brand/logo.png'
 
 type VerificationState = 'idle' | 'checking' | 'confirmed' | 'pending' | 'failed'
 
+/** Where "Continue shopping" goes: the merchant's app, when the checkout gave its address (https, or http on this machine). */
+function safeReturnUrl(value: string | null): string | null {
+  if (!value) return null
+  try {
+    const url = new URL(value)
+    if (url.username || url.password) return null
+    if (url.protocol === 'https:') return url.toString()
+    if (url.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(url.hostname)) return url.toString()
+  } catch { /* not a URL */ }
+  return null
+}
+
 type VerifiedOrder = {
   id?: string
   totalAmount?: string | number
@@ -27,10 +39,12 @@ export default function OrderSuccessPage() {
   const [message, setMessage] = useState('Confirming your payment...')
   const [order, setOrder] = useState<VerifiedOrder | null>(null)
   const [reference, setReference] = useState<string | null>(null)
+  const [returnUrl, setReturnUrl] = useState<string | null>(null)
 
   useEffect(() => {
     const search = new URLSearchParams(window.location.search)
     setReference(search.get('reference') || search.get('trxref') || '')
+    setReturnUrl(safeReturnUrl(search.get('return')))
   }, [])
 
   useEffect(() => {
@@ -115,7 +129,7 @@ export default function OrderSuccessPage() {
         </div>
 
         <h1 className="mb-2 text-2xl font-bold tracking-tight">
-          {state === 'failed' ? 'Payment not confirmed' : 'Order confirmed'}
+          {state === 'failed' ? 'Payment not confirmed' : state === 'confirmed' ? 'Order confirmed' : 'Confirming your payment'}
         </h1>
         <p className="mb-5 text-muted-foreground">{message}</p>
 
@@ -142,9 +156,15 @@ export default function OrderSuccessPage() {
           </Link>
         </Button> */}
         <Button asChild className="w-full gap-2">
-          <Link href="/">
-            <ShoppingBag className="h-4 w-4" /> Continue shopping
-          </Link>
+          {returnUrl ? (
+            <a href={returnUrl}>
+              <ShoppingBag className="h-4 w-4" /> {state === 'failed' ? 'Back to the shop' : 'Continue shopping'}
+            </a>
+          ) : (
+            <Link href="/">
+              <ShoppingBag className="h-4 w-4" /> Continue shopping
+            </Link>
+          )}
         </Button>
         <p className="mt-5 text-xs text-muted-foreground">
           Checkout, receipt, and order updates powered by Seltra.

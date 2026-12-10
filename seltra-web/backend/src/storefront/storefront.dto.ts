@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer'
-import { IsArray, IsEmail, IsInt, IsOptional, IsString, Max, MaxLength, Min, ValidateNested } from 'class-validator'
+import { IsArray, IsEmail, IsInt, IsObject, IsOptional, IsString, Max, MaxLength, Min, ValidateNested } from 'class-validator'
 
 export class StorefrontLineDto {
   @IsString()
@@ -36,6 +36,11 @@ export class StorefrontCheckoutDto {
   @IsString()
   @MaxLength(2048)
   callbackUrl?: string
+
+  /** Some generated apps send their own order details along; accepted and not used for pricing. */
+  @IsOptional()
+  @IsObject()
+  metadata?: Record<string, unknown>
 }
 
 export class StorefrontConfirmDto {

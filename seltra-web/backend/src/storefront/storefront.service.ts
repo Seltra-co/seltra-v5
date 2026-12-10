@@ -2,15 +2,33 @@ import { BadRequestException, HttpException, HttpStatus, Injectable, NotFoundExc
 import { randomUUID } from 'crypto'
 import { DeploymentStatus, prisma } from '../db'
 import { OrdersService } from '../orders/orders.service'
+import { activeProvider, isStorefrontReference, PaymentService } from '../payment/payment.service'
 import { StorefrontCheckoutDto } from './storefront.dto'
 
 type RateBucket = { count: number; resetAt: number }
+
+/** Generated apps read the payment address under different names; every one of them gets it. */
+export function paymentUrlFields(url: string) {
+  return { url, checkoutUrl: url, paymentUrl: url, redirectUrl: url, authorizationUrl: url, authorization_url: url }
+}
+
+/** Only a web address can be a return address: https, or http on this machine during development. */
+export function safeReturnUrl(value?: string): string | undefined {
+  if (!value || value.length > 2048) return undefined
+  try {
+    const url = new URL(value)
+    if (url.username || url.password) return undefined
+    if (url.protocol === 'https:') return url.toString()
+    if (url.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(url.hostname)) return url.toString()
+  } catch { /* not a URL */ }
+  return undefined
+}
 
 @Injectable()
 export class StorefrontService {
   private readonly checkoutBuckets = new Map<string, RateBucket>()
 
-  constructor(private readonly orders: OrdersService) {}
+  constructor(private readonly orders: OrdersService, private readonly payments: PaymentService) {}
 
   async getStore(slug: string) {
     const tenant = await this.findTenant(slug)
@@ -76,14 +94,17 @@ export class StorefrontService {
     return { fulfillmentMode: tenant.fulfillmentMode, zones, deliveryTiers, deliveryDays: tenant.deliveryDays, deliveryEstimate: tenant.deliveryEstimate }
   }
 
-  async checkout(slug: string, payload: StorefrontCheckoutDto, clientKey: string) {
+  async checkout(slug: string, payload: StorefrontCheckoutDto, clientKey: string, origin?: string) {
     this.enforceCheckoutRate(slug, clientKey)
     if (!payload.items.length || payload.items.length > 50) throw new BadRequestException('Checkout requires between 1 and 50 line items')
     const tenant = await this.findTenant(slug)
     const ids = [...new Set(payload.items.map((line) => line.productId))]
-    const products = await prisma.product.findMany({ where: { tenantId: tenant.id, id: { in: ids }, status: 'active' }, select: { id: true, name: true, price: true, currency: true, trackInventory: true, quantity: true } })
-    const byId = new Map(products.map((product) => [product.id, product]))
-    if (byId.size !== ids.length) throw new BadRequestException('One or more products are unavailable')
+    // Some generated apps send the product's slug from their planned catalog instead of its id: accept either, in this store only.
+    const products = await prisma.product.findMany({ where: { tenantId: tenant.id, status: 'active', OR: [{ id: { in: ids } }, { slug: { in: ids } }] }, select: { id: true, slug: true, name: true, price: true, currency: true, trackInventory: true, quantity: true } })
+    const byId = new Map<string, (typeof products)[number]>()
+    for (const product of products) if (product.slug) byId.set(product.slug, product)
+    for (const product of products) byId.set(product.id, product)
+    if (ids.some((id) => !byId.has(id))) throw new BadRequestException('One or more products are unavailable')
     for (const line of payload.items) {
       const product = byId.get(line.productId)!
       if (product.trackInventory && (product.quantity ?? 0) < line.quantity) throw new BadRequestException(`"${product.name}" is out of stock or has fewer than ${line.quantity} available`)
@@ -98,6 +119,21 @@ export class StorefrontService {
     if (currencies.size !== 1) throw new BadRequestException('Products with different currencies cannot be checked out together')
     const currency = products[0].currency.toUpperCase()
     if (currency !== 'GHS' && currency !== 'NGN') throw new BadRequestException(`Checkout is not available for ${currency} yet`)
+    const totals = { totalAmount: Number(totalAmount.toFixed(2)), currency, items: cart.map(({ product, quantity }) => ({ productId: product.id, name: product.name, unitPrice: product.price, quantity })) }
+    if (activeProvider() === 'moolre') {
+      const started = await this.payments.startStorefrontMoolreCheckout({
+        tenantId: tenant.id,
+        storeSlug: tenant.slug,
+        cart: cart.map(({ product, quantity }) => ({ productId: product.id, productName: product.name, quantity, price: product.price })),
+        totalAmount: totals.totalAmount,
+        currency,
+        customerEmail: payload.customerEmail,
+        customerName: payload.customerName,
+        customerPhone: payload.customerPhone,
+        returnUrl: safeReturnUrl(payload.callbackUrl) ?? safeReturnUrl(origin),
+      })
+      return { success: true, provider: 'moolre', reference: started.reference, orderId: started.orderId, ...paymentUrlFields(started.url), ...totals }
+    }
     const result = await this.orders.initialize({
       reference: `seltra_${tenant.id}_${randomUUID()}`,
       tenantId: tenant.id,
@@ -109,11 +145,12 @@ export class StorefrontService {
       currency,
       callbackUrl: payload.callbackUrl,
     })
-    return { ...result, totalAmount: Number(totalAmount.toFixed(2)), currency, items: cart.map(({ product, quantity }) => ({ productId: product.id, name: product.name, unitPrice: product.price, quantity })) }
+    return { ...result, provider: 'paystack', ...(result.authorizationUrl ? paymentUrlFields(result.authorizationUrl) : {}), ...totals }
   }
 
   async confirmCheckout(slug: string, reference: string) {
     const tenant = await this.findTenant(slug)
+    if (isStorefrontReference(reference)) return this.payments.confirmStorefrontMoolre(reference, tenant.id)
     return this.orders.confirmStorefrontCheckout(reference, tenant.id)
   }
 

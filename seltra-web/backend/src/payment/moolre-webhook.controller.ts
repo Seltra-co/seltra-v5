@@ -43,8 +43,8 @@
 //   }
 // }
 
-import { Body, Controller, Get, HttpCode, Post, Query, Res } from '@nestjs/common'
-import { Response } from 'express'
+import { Body, Controller, Get, Headers, HttpCode, Post, Query, Req, Res } from '@nestjs/common'
+import { Request, Response } from 'express'
 import { PaymentService } from './payment.service'
 import type { MoolreWebhookBody } from './moolre.service'
 
@@ -56,8 +56,13 @@ export class MoolreWebhookController {
 
   @Post()
   @HttpCode(200)
-  handle(@Body() body: MoolreWebhookBody) {
-    return this.paymentService.handleMoolreWebhook(body)
+  handle(
+    @Body() body: MoolreWebhookBody,
+    @Req() req: Request & { rawBody?: Buffer },
+    @Headers('x-moolre-signature') signature?: string,
+    @Headers('x-moolre-event-id') eventId?: string,
+  ) {
+    return this.paymentService.handleMoolreWebhook(body, { rawBody: req.rawBody, signature, eventId })
   }
 
   @Get()

@@ -575,13 +575,14 @@
 //   }
 // }
 // seltra/backend/src/payment/payment.service.ts
-import { BadRequestException, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common'
+import { BadGatewayException, BadRequestException, Injectable, NotFoundException, OnModuleDestroy, OnModuleInit, UnauthorizedException } from '@nestjs/common'
 import { JwtService } from '@nestjs/jwt'
 import { Prisma } from '@prisma/client'
-import { createHash, createHmac, randomBytes, randomInt } from 'crypto'
+import { createHash, createHmac, randomBytes, randomInt, randomUUID } from 'crypto'
 import { prisma } from '../db'
 import { PaystackService } from './paystack.service'
-import { MoolreService, type MoolreWebhookBody } from './moolre.service'
+import { MoolreService, verifyMoolreSignature, type MoolreWebhookBody } from './moolre.service'
+import { decrementStock } from '../store/products.service'
 import { TenantEventsService } from '../internal-ops/events/tenant-events.service'
 import { OrderAgentService } from '../orders/order-agent.service'
 import { ResendService } from '../resend/resend.service'
@@ -672,8 +673,33 @@ const GHANA_BANKS = new Map([
   ['uba', { label: 'United Bank for Africa Ghana', code: 'uba' }],
 ])
 
+/** Payment references of checkouts started by generated apps (POST /storefront/:slug/checkout). */
+export const STOREFRONT_REFERENCE_PREFIX = 'sf_'
+export const isStorefrontReference = (reference: string) => reference.startsWith(STOREFRONT_REFERENCE_PREFIX)
+
+/**
+ * Seltra's own payment confirmation page (frontend /store/:slug/order/success), on the Seltra domain: a published
+ * app owns every path on its own hostname, so the page cannot live there. It verifies the payment and offers a way
+ * back to the app (`return`, which carries the reference so the app can clear its cart).
+ */
+export function confirmationPageUrl(storeSlug: string, reference: string, returnUrl?: string) {
+  const base = (process.env.FRONTEND_URL || 'http://localhost:3000').replace(/\/$/, '')
+  const url = new URL(`${base}/store/${encodeURIComponent(storeSlug)}/order/success`)
+  url.searchParams.set('reference', reference)
+  if (returnUrl) url.searchParams.set('return', withReturnParams(returnUrl, reference))
+  return url.toString()
+}
+
+/** Send the customer back to the app with the reference under both names apps read (reference, trxref). */
+export function withReturnParams(returnUrl: string, reference: string) {
+  const url = new URL(returnUrl)
+  url.searchParams.set('reference', reference)
+  url.searchParams.set('trxref', reference)
+  return url.toString()
+}
+
 // ── Determines which provider is active ──────────────────────────────────────
-function activeProvider(): 'moolre' | 'paystack' {
+export function activeProvider(): 'moolre' | 'paystack' {
   return (process.env.PAYMENT_PROVIDER || 'moolre') === 'paystack' ? 'paystack' : 'moolre'
 }
 
@@ -682,7 +708,9 @@ const moolreCallbackUrl = `${baseUrl}/api/v5/webhooks/moolre`   // POST webhook
 const moolreRedirectUrl = `${baseUrl}/api/v5/webhooks/moolre`   // GET redirect (backend bounces to frontend)
 
 @Injectable()
-export class PaymentService {
+export class PaymentService implements OnModuleInit, OnModuleDestroy {
+  private reconcileTimer?: NodeJS.Timeout
+
   constructor(
     private readonly paystackService: PaystackService,
     private readonly moolreService: MoolreService,
@@ -856,102 +884,187 @@ private async initializePaymentPaystack(
   }
 }
 
-  // ── MOOLRE: webhook handler ───────────────────────────────────────────────
-async handleMoolreWebhook(body: MoolreWebhookBody) {
-  console.log('[Moolre] Webhook received:', JSON.stringify(body))
-
-  // Moolre success codes: P01 (sandbox legacy) or SPV03 (current)
-  const SUCCESS_CODES = new Set(['P01', 'SPV03'])
-  
-  if (body.status !== 1 || !SUCCESS_CODES.has(body.code)) {
-    console.log('[Moolre] Webhook ignored — not a success event:', body.code)
+  // ── MOOLRE: callback handler ──────────────────────────────────────────────
+  // A callback is only a hint that something changed. Nothing is credited from its body: every payment is
+  // confirmed with Moolre's Payment Status API and must match the order's server-side total.
+  async handleMoolreWebhook(body: MoolreWebhookBody, delivery: { rawBody?: Buffer; signature?: string; eventId?: string } = {}) {
+    const secret = process.env.MOOLRE_WEBHOOK_SECRET || ''
+    if (delivery.signature && secret) {
+      if (!delivery.rawBody || !verifyMoolreSignature(delivery.rawBody, delivery.signature, secret)) {
+        console.warn(JSON.stringify({ level: 'warn', event: 'moolre_callback_rejected', reason: 'bad_signature', eventId: delivery.eventId }))
+        throw new UnauthorizedException('Invalid Moolre signature')
+      }
+    }
+    const reference = body?.data?.externalref || body?.data?.reference
+    if (!reference || typeof reference !== 'string' || reference.length > 200) return { received: true }
+    const result = await this.settleMoolreOrder(reference, 'webhook')
+    console.log(JSON.stringify({ level: 'info', event: 'moolre_callback', eventId: delivery.eventId, code: body?.code, state: result.state, signed: Boolean(delivery.signature) }))
     return { received: true }
   }
 
-  // Use body.data.reference (not externalref) — your webhook payload uses "reference"
-  // const externalref = body.data?.externalref ?? (body.data as any)?.reference
-  const externalref = body.data?.externalref || body.data?.reference
-    if (!externalref) {
-      console.warn('[Moolre] Webhook missing externalref — cannot match order')
-      return { received: true }
+  /**
+   * Settle one Moolre order: ask Moolre whether it was paid, check the amount against the order, and credit the
+   * merchant exactly once. Safe to call from the callback, the customer's return, and the reconciler at once.
+   */
+  async settleMoolreOrder(reference: string, source: 'webhook' | 'confirm' | 'verify' | 'reconcile'): Promise<{
+    state: 'paid' | 'pending' | 'failed' | 'mismatch' | 'unknown'
+    order?: Prisma.OrderGetPayload<object>
+    reason?: string
+  }> {
+    const order = await prisma.order.findFirst({ where: { paystackRef: reference } })
+    if (!order) return { state: 'unknown' }
+    if (order.merchantAmount !== null) return { state: 'paid', order }
+    const status = await this.moolreService.checkPaymentStatus(reference)
+    if (!status.success || status.status === 'pending') return { state: 'pending', order }
+    if (status.status === 'failed') return { state: 'failed', order, reason: status.reason }
+    const expected = new Prisma.Decimal(order.totalAmount)
+    const paid = status.amount ? Number(status.amount) : Number.NaN
+    if (!Number.isFinite(paid) || Math.abs(paid - expected.toNumber()) >= 0.01) {
+      console.error(JSON.stringify({ level: 'error', event: 'moolre_amount_mismatch', orderId: order.id, reference, expected: expected.toFixed(2), paid: status.amount ?? null, source }))
+      return { state: 'mismatch', order }
     }
-
-    const existingOrder = await prisma.order.findFirst({ where: { paystackRef: externalref } })
-    if (!existingOrder) {
-      console.warn(`[Moolre] No order found for reference: ${externalref}`)
-      return { received: true }
-    }
-
-    // Idempotency — already credited
-    if (existingOrder.merchantAmount !== null) {
-      console.log(`[Moolre] Order ${existingOrder.id} already credited — skipping`)
-      return { received: true }
-    }
-
-    const grossAmount = new Prisma.Decimal(body.data?.amount || existingOrder.totalAmount)
-
-    const paidOrder = await prisma.order.update({
-      where: { id: existingOrder.id },
-      data: {
-        totalAmount: grossAmount,
-        currency: 'GHS',
-        status: 'pending', // merchant fulfillment still required
-      },
+    const settled = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'order-settle:' + order.id}))`
+      const fresh = await tx.order.findUnique({ where: { id: order.id } })
+      if (!fresh || fresh.merchantAmount !== null) return null
+      await this.creditMerchantLedger(fresh.tenantId, fresh.id, expected, reference, tx)
+      const timeline = Array.isArray(fresh.timeline) ? fresh.timeline : []
+      return tx.order.update({
+        where: { id: fresh.id },
+        data: { timeline: [...timeline, { status: 'paid', at: new Date().toISOString(), by: 'moolre' }] as Prisma.InputJsonValue },
+      })
     })
-
-    await this.creditMerchantLedger(existingOrder.tenantId, existingOrder.id, grossAmount, externalref)
-    void this.tenantEvents.recordForTenant(existingOrder.tenantId, 'payment_received', {
-      orderId: existingOrder.id,
-      reference: externalref,
-      amount: Number(grossAmount).toFixed(2),
-      currency: 'GHS',
-      customerName: existingOrder.customerName,
-      customerEmail: existingOrder.customerEmail,
+    if (!settled) {
+      const current = await prisma.order.findUnique({ where: { id: order.id } })
+      return { state: 'paid', order: current ?? order }
+    }
+    let result = settled
+    if (isStorefrontReference(reference)) {
+      // Generated-app checkouts: stock and the customer record change only once the money has arrived.
+      const lines = this.parseJsonItems(settled.items) as Array<{ productId?: unknown; quantity?: unknown }>
+      await decrementStock(settled.tenantId, lines
+        .filter((line) => typeof line.productId === 'string' && !line.productId.startsWith('delivery:'))
+        .map((line) => ({ productId: String(line.productId), quantity: Number(line.quantity) })))
+      const customer = await this.upsertCustomer(settled.tenantId, settled.customerEmail, settled.customerName || undefined, { customerPhone: settled.customerPhone || undefined }).catch(() => null)
+      if (customer && !settled.customerId) result = await prisma.order.update({ where: { id: settled.id }, data: { customerId: customer.id } }).catch(() => settled)
+    }
+    void this.tenantEvents.recordForTenant(result.tenantId, 'payment_received', {
+      orderId: result.id,
+      reference,
+      amount: expected.toFixed(2),
+      currency: result.currency || 'GHS',
+      customerName: result.customerName,
+      customerEmail: result.customerEmail,
       provider: 'moolre',
     })
-    void this.orderAgent.onPaymentConfirmed(paidOrder, 'moolre').catch(() => null)
+    void this.orderAgent.onPaymentConfirmed(result, 'moolre').catch(() => null)
+    console.log(JSON.stringify({ level: 'info', event: 'moolre_order_settled', orderId: result.id, reference, amount: expected.toFixed(2), source }))
+    return { state: 'paid', order: result }
+  }
 
-    console.log(`[Moolre] Ledger credited for order ${existingOrder.id}, amount: ${grossAmount}`)
-    return { received: true }
+  // ── MOOLRE: checkout for generated apps (POST /storefront/:slug/checkout) ──
+  async startStorefrontMoolreCheckout(input: {
+    tenantId: string
+    storeSlug: string
+    cart: Array<{ productId: string; productName: string; quantity: number; price: string }>
+    totalAmount: number
+    currency: 'GHS' | 'NGN'
+    customerEmail: string
+    customerName?: string
+    customerPhone?: string
+    returnUrl?: string
+  }) {
+    const reference = `${STOREFRONT_REFERENCE_PREFIX}${randomUUID().replace(/-/g, '')}`
+    const order = await prisma.order.create({
+      data: {
+        tenantId: input.tenantId,
+        customerEmail: input.customerEmail,
+        customerName: input.customerName || '',
+        customerPhone: input.customerPhone,
+        totalAmount: input.totalAmount,
+        currency: input.currency,
+        status: 'pending',
+        paystackRef: reference, // the column holds every provider's payment reference
+        items: input.cart as unknown as Prisma.InputJsonValue,
+        timeline: [{ status: 'checkout_started', at: new Date().toISOString(), by: 'storefront' }] as Prisma.InputJsonValue,
+      },
+    })
+    const link = await this.moolreService.generatePaymentLink({
+      amount: input.totalAmount,
+      reference,
+      callbackUrl: moolreCallbackUrl,
+      redirectUrl: confirmationPageUrl(input.storeSlug, reference, input.returnUrl),
+      currency: input.currency,
+      expirationMinutes: 60,
+      metadata: { tenantId: input.tenantId, orderId: order.id },
+    })
+    if (!link.success || !link.paymentUrl) {
+      await prisma.order.delete({ where: { id: order.id } }).catch(() => null)
+      console.error(JSON.stringify({ level: 'error', event: 'moolre_checkout_failed', tenantId: input.tenantId, reference, error: link.error }))
+      throw new BadGatewayException('Payment is unavailable right now. Please try again in a moment.')
+    }
+    return { reference, orderId: order.id, url: link.paymentUrl }
+  }
+
+  async confirmStorefrontMoolre(reference: string, tenantId: string) {
+    const order = await prisma.order.findFirst({ where: { paystackRef: reference, tenantId }, select: { id: true } })
+    if (!order) return { success: false, status: 'unknown', message: 'Order not found for this store', reference }
+    const result = await this.settleMoolreOrder(reference, 'confirm')
+    if (result.state === 'paid') return { success: true, status: 'paid', message: 'Order confirmed', orderId: order.id, reference }
+    if (result.state === 'pending') return { success: false, pending: true, status: 'pending', message: 'Your payment is being confirmed. This can take a minute.', orderId: order.id, reference }
+    if (result.state === 'mismatch') return { success: false, status: 'review', message: 'The payment does not match this order. The store will contact you.', orderId: order.id, reference }
+    return { success: false, status: 'failed', message: 'The payment did not go through. You can try again.', orderId: order.id, reference }
+  }
+
+  // Callbacks can be lost (or cannot reach a local backend): re-check recent unpaid storefront checkouts.
+  onModuleInit() {
+    if (activeProvider() !== 'moolre' || process.env.MOOLRE_RECONCILE === 'false' || process.env.NODE_ENV === 'test' || process.env.JEST_WORKER_ID) return
+    const everyMs = Math.max(30_000, Number(process.env.MOOLRE_RECONCILE_MS) || 120_000)
+    this.reconcileTimer = setInterval(() => { void this.reconcileMoolreOrders().catch(() => null) }, everyMs)
+    this.reconcileTimer.unref?.()
+  }
+
+  onModuleDestroy() {
+    if (this.reconcileTimer) clearInterval(this.reconcileTimer)
+  }
+
+  async reconcileMoolreOrders(now = Date.now()) {
+    const due = await prisma.order.findMany({
+      where: {
+        paystackRef: { startsWith: STOREFRONT_REFERENCE_PREFIX },
+        merchantAmount: null,
+        createdAt: { gte: new Date(now - 48 * 3_600_000), lte: new Date(now - 60_000) },
+      },
+      orderBy: { createdAt: 'asc' },
+      take: 25,
+      select: { paystackRef: true },
+    })
+    let paid = 0
+    for (const row of due) {
+      if (!row.paystackRef) continue
+      const result = await this.settleMoolreOrder(row.paystackRef, 'reconcile').catch(() => null)
+      if (result?.state === 'paid') paid += 1
+    }
+    return { checked: due.length, paid }
   }
 
   // ── MOOLRE: verify a payment by reference (called by success page) ────────
   async verifyMoolrePayment(reference: string) {
     if (!reference) throw new BadRequestException('Missing payment reference')
-
-    const existingOrder = await prisma.order.findFirst({ where: { paystackRef: reference } })
-
-    // If we already credited the ledger from the webhook, trust that
-    if (existingOrder?.merchantAmount !== null && existingOrder?.merchantAmount !== undefined) {
+    const before = await prisma.order.findFirst({ where: { paystackRef: reference }, select: { merchantAmount: true } })
+    const result = await this.settleMoolreOrder(reference, 'verify')
+    if (result.state === 'paid' && result.order) {
       return {
         success: true,
-        source: 'ledger',
-        order: { ...existingOrder, items: this.parseJsonItems(existingOrder.items) },
+        source: before?.merchantAmount != null ? 'ledger' : 'polled',
+        order: { ...result.order, items: this.parseJsonItems(result.order.items) },
       }
     }
-
-    // Otherwise poll Moolre directly
-    const statusResult = await this.moolreService.checkPaymentStatus(reference)
-
-    if (statusResult.status === 'success') {
-      if (existingOrder && existingOrder.merchantAmount === null) {
-        const grossAmount = new Prisma.Decimal(statusResult.amount || existingOrder.totalAmount)
-        await this.creditMerchantLedger(existingOrder.tenantId, existingOrder.id, grossAmount, reference)
-        const refreshed = await prisma.order.findUnique({ where: { id: existingOrder.id } })
-        if (refreshed) void this.orderAgent.onPaymentConfirmed(refreshed, 'moolre').catch(() => null)
-        return {
-          success: true,
-          source: 'polled',
-          order: refreshed ? { ...refreshed, items: this.parseJsonItems(refreshed.items) } : existingOrder,
-        }
-      }
-    }
-
     return {
-      success: statusResult.status === 'success',
-      status: statusResult.status,
+      success: false,
+      status: result.state === 'pending' ? 'pending' : 'failed',
       message:
-        statusResult.status === 'pending'
+        result.state === 'pending'
           ? 'Payment is being confirmed. Receipt details will follow by email.'
           : 'Payment verification failed.',
     }
@@ -1190,25 +1303,26 @@ async handleMoolreWebhook(body: MoolreWebhookBody) {
     orderId: string,
     grossAmountInput: Prisma.Decimal | number,
     reference?: string,
+    db: Prisma.TransactionClient = prisma,
   ) {
     const grossAmount = new Prisma.Decimal(grossAmountInput)
     const feePercent = new Prisma.Decimal(process.env.SELTRA_FEE_PERCENT || 0)
     const seltraFee = grossAmount.mul(feePercent).div(100)
     const merchantAmount = grossAmount.minus(seltraFee)
 
-    const existingTx = await prisma.ledgerTransaction.findFirst({ where: { orderId, type: 'credit' } })
+    const existingTx = await db.ledgerTransaction.findFirst({ where: { orderId, type: 'credit' } })
     if (existingTx) {
-      await prisma.paystackEvent.updateMany({ where: { reference }, data: { processed: true, tenantId } }).catch(() => null)
+      await db.paystackEvent.updateMany({ where: { reference }, data: { processed: true, tenantId } }).catch(() => null)
       return existingTx
     }
 
-    const ledger = await prisma.merchantLedger.upsert({
+    const ledger = await db.merchantLedger.upsert({
       where: { tenantId },
       update: { balance: { increment: merchantAmount } },
       create: { tenantId, balance: merchantAmount, currency: 'GHS' },
     })
 
-    const tx = await prisma.ledgerTransaction.create({
+    const tx = await db.ledgerTransaction.create({
       data: {
         ledgerId: ledger.id,
         orderId,
@@ -1220,14 +1334,14 @@ async handleMoolreWebhook(body: MoolreWebhookBody) {
       },
     })
 
-    await prisma.order.update({
+    await db.order.update({
       where: { id: orderId },
       data: { disbursed: false, merchantAmount, seltraFee },
     })
 
     // Only update paystackEvent if using Paystack (avoids error on Moolre payments with no event row)
     if (reference) {
-      await prisma.paystackEvent.updateMany({ where: { reference }, data: { processed: true, tenantId } }).catch(() => null)
+      await db.paystackEvent.updateMany({ where: { reference }, data: { processed: true, tenantId } }).catch(() => null)
     }
 
     return tx

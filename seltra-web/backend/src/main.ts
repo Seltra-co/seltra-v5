@@ -97,7 +97,7 @@ async function bootstrap() {
   app.use(bodyParser.json({
     limit: `${process.env.SELTRA_ENGINE_MAX_BODY_MB || 20}mb`,
     // Payment webhooks are signed over the exact raw bytes.
-    verify: (req, _res, buf) => { if ((req as Request).url.includes('/webhooks/payments/')) (req as Request & { rawBody?: Buffer }).rawBody = Buffer.from(buf) },
+    verify: (req, _res, buf) => { const url = (req as Request).url; if (url.includes('/webhooks/payments/') || url.includes('/webhooks/moolre')) (req as Request & { rawBody?: Buffer }).rawBody = Buffer.from(buf) },
   }))
   app.use(bodyParser.urlencoded({ limit: '15mb', extended: true }))
 

@@ -4,6 +4,14 @@ import { prisma } from '../db'
 
 type NotificationMeta = Record<string, unknown>
 
+const UPDATE_COPY: Record<string, { title: string; body: string }> = {
+  payments_moolre: {
+    title: 'Update: publish your store to activate payment access',
+    body: 'Customers can now pay with mobile money and card through Seltra Payments. Publish your store to switch it on for your live site.',
+  },
+  default: { title: 'Update available', body: 'Publish your store to bring this update to your live site.' },
+}
+
 @Injectable()
 export class NotificationsService {
   constructor(private readonly jwtService: JwtService) {}
@@ -107,6 +115,37 @@ export class NotificationsService {
       data: { readAt: new Date() },
     })
     return { success: true }
+  }
+
+  /**
+   * Platform updates waiting for the merchant to publish (for example Seltra Payments). A notice stays until the
+   * merchant dismisses it or the app goes LIVE after the notice was created; then it vanishes by itself.
+   */
+  async updates(authorization?: string, tenantId?: string) {
+    const userId = await this.userIdFromAuth(authorization)
+    const notices = await prisma.appUpdateNotice.findMany({
+      where: { dismissedAt: null, tenantApp: { tenant: { ownerId: userId, ...(tenantId ? { id: tenantId } : {}) } } },
+      select: { id: true, kind: true, createdAt: true, tenantAppId: true, tenantApp: { select: { name: true, tenantId: true } } },
+      orderBy: { createdAt: 'desc' },
+      take: 20,
+    })
+    if (!notices.length) return []
+    const published = await prisma.deployment.findMany({
+      where: { tenantAppId: { in: notices.map((n) => n.tenantAppId) }, status: { in: ['LIVE', 'SUPERSEDED'] }, liveAt: { not: null } },
+      select: { tenantAppId: true, liveAt: true },
+    })
+    return notices
+      .filter((notice) => !published.some((d) => d.tenantAppId === notice.tenantAppId && d.liveAt! > notice.createdAt))
+      .map((notice) => ({ id: notice.id, kind: notice.kind, tenantId: notice.tenantApp.tenantId, appName: notice.tenantApp.name, ...UPDATE_COPY[notice.kind] ?? UPDATE_COPY.default, createdAt: notice.createdAt }))
+  }
+
+  async dismissUpdate(authorization: string | undefined, id: string) {
+    const userId = await this.userIdFromAuth(authorization)
+    const result = await prisma.appUpdateNotice.updateMany({
+      where: { id, dismissedAt: null, tenantApp: { tenant: { ownerId: userId } } },
+      data: { dismissedAt: new Date() },
+    })
+    return { success: result.count === 1 }
   }
 
   private async userIdFromAuth(authorization?: string) {

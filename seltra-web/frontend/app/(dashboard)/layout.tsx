@@ -2,6 +2,7 @@
 import type { Metadata } from 'next'
 import { noIndex } from '@/lib/seo'
 import { FirstRunTour } from '@/components/dashboard/FirstRunTour'
+import { UpdateNoticeBanner } from '@/components/dashboard/UpdateNoticeBanner'
 
 export const metadata: Metadata = {
   ...noIndex,
@@ -9,5 +10,5 @@ export const metadata: Metadata = {
 }
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
-  return <>{children}<FirstRunTour /></>
+  return <>{children}<UpdateNoticeBanner /><FirstRunTour /></>
 }

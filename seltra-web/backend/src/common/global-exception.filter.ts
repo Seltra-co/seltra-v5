@@ -17,6 +17,9 @@ function isDatabaseUnavailable(exception: unknown) {
   return /can't reach database server|database server is running at/i.test(message)
 }
 
+/** Numeric fields an exception may expose to the caller as-is (allow-list: nothing else leaks). */
+export const PASSTHROUGH_NUMBERS = ['latestVersion'] as const
+
 @Catch()
 export class GlobalExceptionFilter implements ExceptionFilter {
   private readonly logger = new Logger(GlobalExceptionFilter.name)
@@ -52,6 +55,14 @@ export class GlobalExceptionFilter implements ExceptionFilter {
     const code = typeof exceptionResponse === 'object' && exceptionResponse && 'code' in exceptionResponse
       ? (exceptionResponse as { code?: unknown }).code
       : undefined
+    // Safe, non-sensitive details a client needs to recover (for example the newest plan version after a conflict).
+    const details: Record<string, number> = {}
+    if (typeof exceptionResponse === 'object' && exceptionResponse) {
+      for (const key of PASSTHROUGH_NUMBERS) {
+        const value = (exceptionResponse as Record<string, unknown>)[key]
+        if (typeof value === 'number' && Number.isSafeInteger(value)) details[key] = value
+      }
+    }
     if (status >= 400 && status < 500) {
       this.logger.warn(JSON.stringify({
         event: 'http_4xx_response',
@@ -75,6 +86,7 @@ export class GlobalExceptionFilter implements ExceptionFilter {
     response.status(status).json({
       statusCode: status,
       ...(typeof code === 'string' ? { code } : {}),
+      ...details,
       message: Array.isArray(message) ? message.join(', ') : message,
       requestId: request.headers['x-request-id'],
       timestamp: new Date().toISOString(),
