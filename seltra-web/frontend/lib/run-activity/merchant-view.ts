@@ -120,7 +120,7 @@ export function classifyActivity(record: MerchantRecord): string | null {
     if (key === 'add_dependency') return 'Setting up project dependencies'
     if (key === 'restart_app') return 'Starting your preview'
     if (key === 'run_type_checks' || key === 'run_pre_commit') return 'Checking your application'
-    if (READ_TOOLS.test(key)) return 'Understanding the existing project'
+    if (READ_TOOLS.test(key)) return 'Looking at your store so far'
     if (EDIT_TOOLS.test(key)) return 'Refining application components'
     if (WRITE_TOOLS.test(key)) return classifyPath(toolPath(record.payload))
     return null
@@ -133,7 +133,7 @@ export function classifyActivity(record: MerchantRecord): string | null {
 }
 
 const PAST_TENSE: Record<string, string> = {
-  'Understanding the existing project': 'Reviewed the existing project',
+  'Looking at your store so far': 'Looked at your store so far',
   'Creating application components': 'Created application components',
   'Building your catalog': 'Built your catalog',
   'Setting up checkout and shopping': 'Set up checkout and shopping',
@@ -163,7 +163,7 @@ export function toPastTense(label: string): string {
  */
 export function classifyToolBlock(label: string, target?: string): string | null {
   const text = label.trim().toLowerCase()
-  if (/^(read file|listed files|searched code|searched the web|read a web page|read app logs)/.test(text)) return 'Understanding the existing project'
+  if (/^(read file|listed files|searched code|searched the web|read a web page|read app logs)/.test(text)) return 'Looking at your store so far'
   if (/^(wrote file|copied file|renamed file)/.test(text)) return classifyPath(target ?? '')
   if (/^(edited file|deleted file)/.test(text)) return 'Refining application components'
   if (/^generated an image/.test(text)) return 'Creating your visual assets'

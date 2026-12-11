@@ -7,6 +7,7 @@ import { TenantEventsService } from '../internal-ops/events/tenant-events.servic
 import { OrderAgentService } from './order-agent.service'
 import { MoolreService } from '../payment/moolre.service'
 import { AgentEventsService } from '../agent/agent-events.service'
+import { ResendService } from '../resend/resend.service'
 
 @Module({
   imports: [
@@ -15,7 +16,7 @@ import { AgentEventsService } from '../agent/agent-events.service'
     }),
   ],
   controllers: [OrdersController],
-  providers: [OrdersService, TenantEventsService, OrderAgentService, MoolreService, AgentEventsService],
+  providers: [OrdersService, TenantEventsService, OrderAgentService, MoolreService, AgentEventsService, ResendService],
   exports: [OrdersService],
 })
 export class OrdersModule {}

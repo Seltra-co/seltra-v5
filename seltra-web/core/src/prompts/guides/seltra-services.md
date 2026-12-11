@@ -302,6 +302,14 @@ const API = import.meta.env.VITE_SELTRA_API_URL as string | undefined;
 const STORE = import.meta.env.VITE_SELTRA_STORE_SLUG as string | undefined;
 // GET `${API}/storefront/${STORE}/products` -> [{ id, name, slug, description, price, compareAtPrice, currency,
 //   category, images: [{ url, alt, isPrimary }], variants: [{ name, value, price, inStock }], inStock }]
-// POST `${API}/storefront/${STORE}/checkout` with { customerEmail, items: [{ productId, quantity }], callbackUrl }
+// POST `${API}/storefront/${STORE}/checkout` with { customerEmail, customerName?, customerPhone?, items: [{ productId, quantity }], callbackUrl }
+//   -> { url, reference, orderId, totalAmount, currency, items }
+//   Send the customer to `url` with window.location.assign(url): it is Seltra Payments' secure page (mobile money).
+//   An error answer has { message }: show it, it is safe to display.
+// After paying, the customer comes back to `callbackUrl?reference=...`. On that page:
+// POST `${API}/storefront/${STORE}/orders/confirm` with { reference }
+//   -> { success: true, orderId }                         paid: show the confirmation and clear the cart
+//   -> { success: false, status: "pending", message }     still confirming: show message, retry every 5 s for up to 2 minutes
+//   -> { success: false, status: "failed", message }      not paid: show message and let them try again (cart kept)
 ```
-Prices are authoritative on the server; never trust a client-side total. Show out-of-stock products as unavailable. The blueprint `catalog.products` you planned are saved as the merchant's editable Products.
+Prices are authoritative on the server; never trust a client-side total, and never show an order as paid until `orders/confirm` says so. Payment is handled entirely by Seltra: never add a payment SDK, a card form or a provider key to the app. Use one return page (for example `/checkout/complete`) as the `callbackUrl`, and keep the cart until payment is confirmed. Show out-of-stock products as unavailable. The blueprint `catalog.products` you planned are saved as the merchant's editable Products.

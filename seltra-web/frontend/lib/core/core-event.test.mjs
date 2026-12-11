@@ -5,6 +5,8 @@ import {
   isKnownCoreChannel,
   parseCoreEventFrame,
   projectCoreEvent,
+  planUpdateText,
+  withPlanText,
 } from './core-event.mjs'
 import { isSilentCoreChannel } from './core-silent-channels.mjs'
 
@@ -101,4 +103,16 @@ test('chat chunk diagnostics omit previews', () => {
     bytes: new TextEncoder().encode('{"channel":"chat:response:chunk","payload":"private text"}').byteLength,
     timestamp: diagnostics.snapshot()[0].timestamp,
   })
+})
+
+test('a Plan-mode plan becomes the reply text, once', () => {
+  const text = planUpdateText({ chatId: 1, title: 'Aseda Shea', summary: 'Handmade skincare with MoMo checkout.', plan: '### Overview\nA small shop.' })
+  assert.equal(text, '## Aseda Shea\n\nHandmade skincare with MoMo checkout.\n\n### Overview\nA small shop.')
+  assert.equal(planUpdateText({ title: 'x' }), '')
+  assert.equal(planUpdateText(null), '')
+  assert.equal(planUpdateText({ title: 'Aseda Shea', plan: '# Aseda Shea\nBody' }), '# Aseda Shea\nBody')
+  assert.equal(withPlanText("I'll put a plan together.", text), `I'll put a plan together.\n\n${text}`)
+  assert.equal(withPlanText(withPlanText('Intro', text), text), `Intro\n\n${text}`)
+  assert.equal(withPlanText('', text), text)
+  assert.equal(isKnownCoreChannel('plan:update'), true)
 })

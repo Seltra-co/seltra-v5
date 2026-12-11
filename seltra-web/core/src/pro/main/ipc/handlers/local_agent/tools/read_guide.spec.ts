@@ -66,4 +66,18 @@ describe("readGuideTool", () => {
     expect(guide).not.toContain("app-<numeric app ID>.localhost");
     expect(guide).not.toContain("[[PREVIEW_COOKIE_GUIDANCE]]");
   });
+
+  it("maps guessed commerce guide names to seltra-services instead of failing the run", async () => {
+    const ctx = { frameworkType: "vite" } as AgentContext;
+    const direct = await readGuideTool.execute({ guide: "seltra-services" }, ctx);
+    for (const guess of ["add-payments", "payments", "Checkout", "add_orders.md"]) {
+      expect(await readGuideTool.execute({ guide: guess }, ctx)).toBe(direct);
+    }
+  });
+
+  it("answers an unknown guide with the list, without throwing", async () => {
+    const reply = await readGuideTool.execute({ guide: "add-rocket-science" }, { frameworkType: "vite" } as AgentContext);
+    expect(reply).toContain('No guide is named "add-rocket-science"');
+    expect(reply).toContain("seltra-services");
+  });
 });

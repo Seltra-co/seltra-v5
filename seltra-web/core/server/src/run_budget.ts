@@ -145,6 +145,31 @@ export class RunBudgets {
     throw new RunBudgetError(503, "USAGE_RESERVATION_UNAVAILABLE", "Usage could not be reserved, so the model request was not sent. Please retry.");
   }
 
+  /**
+   * Preflight: opens (or reuses) the run's credit hold before a metered prompt is accepted, so a merchant with no
+   * credits is refused before the sandbox does any work. The first model call of the run then uses this same hold;
+   * if none comes, the idle flush settles it with nothing used and the whole hold is returned. Throws whatever the
+   * Backend refused with (402 with the merchant-facing message, 409 while an earlier build still holds credits).
+   */
+  async hold(ctx: RunContext, unusedFlushMs = 120_000): Promise<{ held: number; available: number }> {
+    const key = `${ctx.tenantId}:${ctx.runId}`;
+    let run = this.runs.get(key);
+    if (!run) {
+      run = { ctx };
+      this.runs.set(key, run);
+    }
+    await this.ensureChunk(run);
+    const chunk = run.chunk!;
+    const available = chunk.held - chunk.committed;
+    if (available < chunk.rates.minCharge) {
+      if (chunk.committed === 0 && chunk.inflight === 0)
+        throw new RunBudgetError(402, "insufficient_credits", "Your Seltra account has insufficient credits for this request.");
+      // A used-up hold from an earlier turn: begin() takes a fresh one on the next model call.
+    }
+    if (chunk.inflight === 0) this.schedule(run, unusedFlushMs);
+    return { held: chunk.held, available };
+  }
+
   /** Called when a model call finished (successfully or not). Never throws. */
   end(ticket: Ticket, usage: { tokensIn: number; tokensOut: number; cachedTokensIn: number; ok: boolean }): void {
     const { chunk, run } = ticket;

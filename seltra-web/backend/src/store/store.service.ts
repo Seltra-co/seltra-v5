@@ -328,24 +328,42 @@ export class StoreService {
       prisma.tenant.count({ where: { ownerId } }),
       this.uniqueSlug(baseSlug),
     ])
+    // Fast refusal before any work; the authoritative count is repeated under the owner's lock below.
     const limitError = getStoreCreationError(user?.plan, storeCount)
     if (limitError) throw new BadRequestException(limitError)
 
     const projectId = crypto.randomUUID()
     const createStartedAt = Date.now()
     this.logger.log(JSON.stringify({ event: 'core_project_phase', projectId, phase: 'project create request', at: new Date(createStartedAt).toISOString() }))
-    const tenant = await prisma.tenant.create({
-      data: {
-        id: projectId,
-        coreWorkspaceKey: crypto.randomBytes(9).toString('hex').slice(0, 12),
-        ownerId,
-        creditWorkspaceId: ownerId,
-        name,
-        slug,
-        storeUrl: `${slug}.seltra.co`,
-        status: 'active',
-        canonical: { businessName: name, initialPrompt: prompt, generatedBy: 'seltra-core', slugAuto },
-      },
+    // Count and create under one per-owner transaction lock, so two quick clicks (or two tabs) can neither pass the
+    // plan's project limit together nor create the same project twice: a repeat of the same prompt within a minute
+    // returns the project the first request made.
+    const tenant = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'tenant-create:' + ownerId}))`
+      const duplicate = await tx.tenant.findFirst({
+        where: { ownerId, createdAt: { gte: new Date(Date.now() - 60_000) }, canonical: { path: ['initialPrompt'], equals: prompt } },
+        orderBy: { createdAt: 'desc' },
+      })
+      if (duplicate) {
+        this.logger.log(JSON.stringify({ event: 'core_project_duplicate_create', projectId: duplicate.id }))
+        return duplicate
+      }
+      const lockedCount = await tx.tenant.count({ where: { ownerId } })
+      const lockedLimitError = getStoreCreationError(user?.plan, lockedCount)
+      if (lockedLimitError) throw new BadRequestException(lockedLimitError)
+      return tx.tenant.create({
+        data: {
+          id: projectId,
+          coreWorkspaceKey: crypto.randomBytes(9).toString('hex').slice(0, 12),
+          ownerId,
+          creditWorkspaceId: ownerId,
+          name,
+          slug,
+          storeUrl: `${slug}.seltra.co`,
+          status: 'active',
+          canonical: { businessName: name, initialPrompt: prompt, generatedBy: 'seltra-core', slugAuto },
+        },
+      })
     })
     this.logger.log(JSON.stringify({ event: 'core_project_phase', projectId: tenant.id, phase: 'project create response', at: new Date().toISOString(), durationMs: Date.now() - createStartedAt }))
     return { ...tenant, products: [], categories: [], paymentProviders: [], shippingZones: [], apps: [] }

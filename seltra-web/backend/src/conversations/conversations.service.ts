@@ -1,5 +1,5 @@
 //seltra/backend/src/conversations/conversations.service.ts
-import { Injectable, UnauthorizedException, Logger } from '@nestjs/common'
+import { Injectable, UnauthorizedException, Logger, NotFoundException } from '@nestjs/common'
 import { JwtService } from '@nestjs/jwt'
 import { randomUUID } from 'crypto'
 import { prisma } from '../db'
@@ -8,9 +8,12 @@ type ConversationRow = {
   id: string
   title: string
   user_id: string
+  store_id: string | null
   created_at: Date
   updated_at: Date
 }
+
+export type MessageMode = 'build' | 'plan' | 'chat'
 
 type MessageRow = {
   id: string
@@ -18,6 +21,7 @@ type MessageRow = {
   user_id: string
   role: 'user' | 'assistant'
   content: string
+  mode: MessageMode | null
   created_at: Date
 }
 
@@ -55,45 +59,84 @@ export class ConversationsService {
       await prisma.$executeRawUnsafe(
         `CREATE INDEX IF NOT EXISTS "Message_conversation_created_idx" ON "Message" ("conversation_id", "created_at" ASC)`,
       )
+      // Also added by migration 20261211120000; repeated here for databases this service created itself.
+      await prisma.$executeRawUnsafe(`ALTER TABLE "Conversation" ADD COLUMN IF NOT EXISTS "store_id" TEXT`)
+      await prisma.$executeRawUnsafe(`ALTER TABLE "Message" ADD COLUMN IF NOT EXISTS "mode" TEXT`)
     })()
     return this.ready
   }
 
-  async list(authorization?: string, order?: string) {
+  /** The caller's conversations, newest first; with storeId, only that store's (the latest is where the merchant left off). */
+  async list(authorization?: string, order?: string, storeId?: string, limit?: number) {
     await this.ensureTables()
     const userId = await this.userId(authorization)
     const direction = order?.toLowerCase().includes(':asc') ? 'ASC' : 'DESC'
+    const take = Number.isSafeInteger(limit) && limit! > 0 ? Math.min(limit!, 500) : 500
+    if (storeId) {
+      return prisma.$queryRawUnsafe<ConversationRow[]>(
+        `SELECT id, title, user_id, store_id, created_at, updated_at
+         FROM "Conversation"
+         WHERE user_id = $1 AND store_id = $2
+         ORDER BY updated_at ${direction}
+         LIMIT ${take}`,
+        userId,
+        storeId,
+      )
+    }
     return prisma.$queryRawUnsafe<ConversationRow[]>(
-      `SELECT id, title, user_id, created_at, updated_at
+      `SELECT id, title, user_id, store_id, created_at, updated_at
        FROM "Conversation"
        WHERE user_id = $1
-       ORDER BY updated_at ${direction}`,
+       ORDER BY updated_at ${direction}
+       LIMIT ${take}`,
       userId,
     )
   }
 
-  async create(title: string, authorization?: string) {
+  async create(title: string, authorization?: string, storeId?: string) {
     await this.ensureTables()
     const userId = await this.userId(authorization)
+    const store = storeId ? await this.ownedStore(storeId, userId) : null
     const rows = await prisma.$queryRawUnsafe<ConversationRow[]>(
-      `INSERT INTO "Conversation" (id, title, user_id)
-       VALUES ($1, $2, $3)
-       RETURNING id, title, user_id, created_at, updated_at`,
+      `INSERT INTO "Conversation" (id, title, user_id, store_id)
+       VALUES ($1, $2, $3, $4)
+       RETURNING id, title, user_id, store_id, created_at, updated_at`,
       randomUUID(),
       title?.trim() || 'New conversation',
       userId,
+      store,
     )
     return rows[0]
   }
 
-  async messages(conversationId: string) {
+  /** Links an older conversation (made before conversations knew their store) to the store it is used with. */
+  async linkStore(conversationId: string, storeId: string, authorization?: string) {
     await this.ensureTables()
-    return prisma.$queryRawUnsafe<MessageRow[]>(
-      `SELECT id, conversation_id, user_id, role, content, created_at
-       FROM "Message"
-       WHERE conversation_id = $1
-       ORDER BY created_at ASC`,
+    const userId = await this.userId(authorization)
+    const store = await this.ownedStore(storeId, userId)
+    const rows = await prisma.$queryRawUnsafe<ConversationRow[]>(
+      `UPDATE "Conversation" SET store_id = $3
+       WHERE id = $1 AND user_id = $2 AND (store_id IS NULL OR store_id = $3)
+       RETURNING id, title, user_id, store_id, created_at, updated_at`,
       conversationId,
+      userId,
+      store,
+    )
+    if (!rows[0]) throw new NotFoundException('Conversation not found')
+    return rows[0]
+  }
+
+  async messages(conversationId: string, authorization?: string) {
+    await this.ensureTables()
+    const userId = await this.userId(authorization)
+    return prisma.$queryRawUnsafe<MessageRow[]>(
+      `SELECT m.id, m.conversation_id, m.user_id, m.role, m.content, m.mode, m.created_at
+       FROM "Message" m
+       JOIN "Conversation" c ON c.id = m.conversation_id
+       WHERE m.conversation_id = $1 AND c.user_id = $2
+       ORDER BY m.created_at ASC`,
+      conversationId,
+      userId,
     )
   }
 
@@ -112,7 +155,7 @@ export class ConversationsService {
 
 async createMessage(
   conversationId: string,
-  body: { role: 'user' | 'assistant'; content: string },
+  body: { role: 'user' | 'assistant'; content: string; mode?: MessageMode },
   authorization?: string,
 ) {
   await this.ensureTables()
@@ -120,8 +163,9 @@ async createMessage(
 
   // Guard: verify the conversation exists before inserting the message
   const convExists = await prisma.$queryRawUnsafe<Array<{ id: string }>>(
-    `SELECT id FROM "Conversation" WHERE id = $1 LIMIT 1`,
+    `SELECT id FROM "Conversation" WHERE id = $1 AND user_id = $2 LIMIT 1`,
     conversationId,
+    userId,
   )
   if (!convExists || convExists.length === 0) {
     this.logger.warn?.(`[Conversations] Skipping message — conversation ${conversationId} not found`)
@@ -130,14 +174,15 @@ async createMessage(
   }
 
   const rows = await prisma.$queryRawUnsafe<MessageRow[]>(
-    `INSERT INTO "Message" (id, conversation_id, user_id, role, content)
-     VALUES ($1, $2, $3, $4, $5)
-     RETURNING id, conversation_id, user_id, role, content, created_at`,
+    `INSERT INTO "Message" (id, conversation_id, user_id, role, content, mode)
+     VALUES ($1, $2, $3, $4, $5, $6)
+     RETURNING id, conversation_id, user_id, role, content, mode, created_at`,
     randomUUID(),
     conversationId,
     userId,
     body.role,
     body.content,
+    body.mode ?? null,
   )
   await prisma.$executeRawUnsafe(
     `UPDATE "Conversation" SET updated_at = now() WHERE id = $1`,
@@ -145,6 +190,12 @@ async createMessage(
   )
   return rows[0]
 }
+
+  private async ownedStore(storeId: string, userId: string) {
+    const store = await prisma.tenant.findFirst({ where: { id: storeId, ownerId: userId }, select: { id: true } })
+    if (!store) throw new NotFoundException('Store not found')
+    return store.id
+  }
 
   private async userId(authorization?: string) {
     const token = authorization?.replace(/^Bearer\s+/i, '')

@@ -30,6 +30,8 @@ export type GatewayDurability = {
    * evidence for `runId` to the Backend, which will not mark a run completed without it.
    */
   recordRunEvidence(runtime: TenantRuntime, appId: number, runId: string): Promise<{ recorded: boolean; reason?: string }>;
+  /** Runs a command in the workspace's sandbox (used for the app's `.seltra/brief.json` copy). */
+  exec(runtime: TenantRuntime, argv: string[], options: { cwd: string; timeoutMs: number }): Promise<{ exitCode: number; stdout: string; stderr?: string }>;
 };
 
 function backendAdapter(client: SeltraBackendClient): DurabilityBackend {
@@ -49,6 +51,8 @@ export function createGatewayDurability(input: {
   env: NodeJS.ProcessEnv;
   provider: WorkspaceExecutionProvider;
   backend: SeltraBackendClient | undefined;
+  /** After a completed save: each app's saved revision and its directory in the sandbox (last-good preview). */
+  onSaved?: (runtime: TenantRuntime, saved: Array<{ appId: number; sha: string; appDir: string }>) => void;
 }): GatewayDurability | undefined {
   const disabled = (reason: string, extra: Record<string, unknown> = {}) => {
     console.info(JSON.stringify({ event: "durability_disabled", reason, ...extra }));
@@ -70,7 +74,21 @@ export function createGatewayDurability(input: {
   const client = input.backend;
   if (!(r2 instanceof R2Store))
     console.info(JSON.stringify({ event: "snapshot_disabled", reason: "r2_not_configured", missing: r2.missing }));
+  // The runtime each workspace was last saved for, so a save's follow-up hook can reach the right sandbox.
+  const savedRuntimes = new Map<string, TenantRuntime>();
   const durability = new Durability({
+    ...(input.onSaved
+      ? {
+          onSaved: (target: DurabilityTarget, saved: Array<SaveOutcome & { app: RuntimeApp }>) => {
+            const runtime = savedRuntimes.get(target.workspaceKey);
+            if (!runtime) return;
+            const apps = saved
+              .map((item) => ({ appId: item.appId, sha: item.sha, appDir: `/workspace/apps/${item.app.path.replace(/^\/workspace\/apps\//, "")}` }))
+              .filter((item) => /^\/workspace\/apps\/[A-Za-z0-9][A-Za-z0-9._-]{0,100}$/.test(item.appDir));
+            if (apps.length) input.onSaved!(runtime, apps);
+          },
+        }
+      : {}),
     ...(r2 instanceof R2Store
       ? {
           snapshot: {
@@ -93,6 +111,7 @@ export function createGatewayDurability(input: {
   const targetFor = (runtime: TenantRuntime): DurabilityTarget | undefined => {
     const remote = runtime.remote;
     if (!remote) return undefined;
+    savedRuntimes.set(runtime.workspaceKey, runtime);
     const call = async (method: "GET" | "POST", route: string, body?: unknown) => {
       const url = runtime.baseUrl + route;
       const response = await fetch(url, {
@@ -189,6 +208,7 @@ export function createGatewayDurability(input: {
       }));
       return result;
     },
+    exec: (runtime, argv, options) => provider.exec(runtime.workspaceKey, argv, options),
     saveNow: async (runtime) => {
       const target = targetFor(runtime);
       if (!target) throw Object.assign(new Error("This workspace has no sandbox to save."), { code: "SOURCE_NOT_SAVED" });

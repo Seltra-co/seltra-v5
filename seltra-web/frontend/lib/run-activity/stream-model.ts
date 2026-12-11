@@ -86,8 +86,8 @@ const MEANINGFUL_LAST = (category: string) => !/^Understanding/.test(category)
 
 /** A build from an imported design says so: it is reading and matching a design, not studying an existing project. */
 const DESIGN_WORDING: Record<string, string> = {
-  'Understanding the existing project': 'Reading your design',
-  'Reviewed the existing project': 'Read your design',
+  'Looking at your store so far': 'Reading your design',
+  'Looked at your store so far': 'Read your design',
   'Establishing your design system': 'Matching your colours and fonts',
   'Established your design system': 'Matched your colours and fonts',
   'Building navigation and shared components': 'Building your header and footer',

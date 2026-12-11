@@ -251,12 +251,34 @@ model TenantApp {
   servicesStatus            String                   @default("NOT_REQUIRED")
   servicesErrorCode         String?
   deployments               Deployment[]
+  briefs                    ProjectBrief[]
   updateNotices             AppUpdateNotice[]
   createdAt                 DateTime                 @default(now())
   updatedAt                 DateTime                 @updatedAt
 
   @@unique([tenantId, coreAppId])
   @@index([tenantId])
+}
+
+/// One version of an app's Project Brief (Plan ↔ Build hand-off). Append-only: content is never rewritten;
+/// only status/approval columns change. The authoritative copy; `.seltra/brief.json` in the app repo mirrors it.
+model ProjectBrief {
+  id          String    @id @default(uuid())
+  tenantAppId String
+  tenantApp   TenantApp @relation(fields: [tenantAppId], references: [id], onDelete: Cascade)
+  version     Int
+  /// draft | approved | superseded
+  status      String    @default("draft")
+  content     Json
+  /// merchant | seltra
+  createdBy   String
+  approvedAt  DateTime?
+  approvedBy  String?
+  createdAt   DateTime  @default(now())
+
+  @@unique([tenantAppId, version])
+  @@index([tenantAppId, status])
+  @@map("project_briefs")
 }
 
 model WorkspacePersistenceOperation {
@@ -459,9 +481,11 @@ model Conversation {
   userId    String    @map("user_id")
   createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+  storeId   String?   @map("store_id")
   messages  Message[]
 
   @@index([userId, updatedAt(sort: Desc)], map: "Conversation_user_updated_idx")
+  @@index([userId, storeId, updatedAt(sort: Desc)], map: "Conversation_user_store_updated_idx")
   @@map("Conversation")
 }
 
@@ -471,6 +495,7 @@ model Message {
   userId         String       @map("user_id")
   role           String
   content        String
+  mode           String?
   createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
   conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
 

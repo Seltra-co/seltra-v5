@@ -20,6 +20,7 @@ import { InvoicesModule } from './invoices/invoices.module'
 import { MarketingModule } from './marketing/marketing.module'
 import { BuilderModule } from './builder/builder.module'
 import { CoreInternalModule } from './core-internal/core-internal.module'
+import { ProjectBriefModule } from './project-brief/project-brief.module'
 import { StorefrontModule } from './storefront/storefront.module'
 import { SeltraEngineModule } from './engine/engine.module'
 import { PublishModule } from './publish/publish.module'
@@ -47,6 +48,7 @@ import { IntegrationsModule } from './integrations/integrations.module'
     MarketingModule,
     BuilderModule,
     CoreInternalModule,
+    ProjectBriefModule,
     StorefrontModule,
     InternalOpsModule,
     HealthModule,

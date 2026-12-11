@@ -47,6 +47,7 @@ import { Body, Controller, Get, Headers, HttpCode, Post, Query, Req, Res } from 
 import { Request, Response } from 'express'
 import { PaymentService } from './payment.service'
 import type { MoolreWebhookBody } from './moolre.service'
+import { seltraFrontendUrl } from '../common/public-urls'
 
 const ROOT_DOMAIN = process.env.SELTRA_ROOT_DOMAIN || 'seltra.co'
 
@@ -77,7 +78,7 @@ export class MoolreWebhookController {
     const parts = (reference ?? '').split('_')
     const slug = parts.length >= 4 ? parts.slice(1, -2).join('_') : ''
 
-    const rawFrontendUrl = (process.env.FRONTEND_URL || 'http://localhost:3000').replace(/\/$/, '')
+    const rawFrontendUrl = seltraFrontendUrl()
     const isLocalDev = /^https?:\/\/localhost(:\d+)?$/.test(rawFrontendUrl)
 
     // Production: Cloudflare Worker proxies {slug}.seltra.co -> vercel /store/{slug}

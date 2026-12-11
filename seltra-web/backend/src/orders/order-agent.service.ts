@@ -6,6 +6,8 @@ import { prisma } from '../db'
 import { MoolreService } from '../payment/moolre.service'
 import { TenantEventsService } from '../internal-ops/events/tenant-events.service'
 import { AgentEventsService } from '../agent/agent-events.service'
+import { ResendService } from '../resend/resend.service'
+import { seltraFrontendUrl } from '../common/public-urls'
 
 type OrderForAgent = {
   id: string
@@ -16,6 +18,8 @@ type OrderForAgent = {
   totalAmount: Prisma.Decimal
   currency: string
   status: string
+  paystackRef?: string | null
+  items?: unknown
 }
 
 @Injectable()
@@ -24,6 +28,7 @@ export class OrderAgentService {
     private readonly moolre: MoolreService,
     private readonly tenantEvents: TenantEventsService,
     private readonly agentEvents: AgentEventsService,
+    private readonly resend: ResendService,
   ) {}
 
   async onOrderCreated(order: OrderForAgent, provider?: string) {
@@ -37,11 +42,32 @@ export class OrderAgentService {
     const tenant = await prisma.tenant.findUnique({ where: { id: order.tenantId }, include: { owner: { include: { application: true } } } })
     const amount = `${order.currency} ${Number(order.totalAmount).toFixed(2)}`
     const customer = order.customerName || order.customerEmail
-    const merchantMessage = `New sale on ${tenant?.name || 'Seltra'}.\nCustomer: ${customer}\nAmount: ${amount}\nLog in to Seltra to process this order.`
-    const customerMessage = `Payment received. Your order from ${tenant?.name || 'this merchant'} has been confirmed and is being prepared. Powered by Seltra.`
+    const storeName = tenant?.name || 'this store'
+    const shortRef = order.paystackRef ? ` Ref ${order.paystackRef.slice(-8).toUpperCase()}.` : ''
+    const merchantMessage = `New paid order on ${storeName}: ${amount} from ${customer}.${shortRef} Open Seltra to fulfil it.`
+    const customerMessage = `Payment received: ${amount}. Your order from ${storeName} is confirmed and being prepared.${shortRef} Powered by Seltra.`
+    const merchantPhone = tenant?.owner?.application?.phone || tenant?.contactPhone
 
-    await this.moolre.sendSms({ to: tenant?.owner?.application?.phone, message: merchantMessage }).catch(() => null)
-    await this.moolre.sendSms({ to: order.customerPhone, message: customerMessage }).catch(() => null)
+    // Each channel is independent: one failing (no SMS credit, no email key) never stops the others.
+    const results = await Promise.allSettled([
+      this.moolre.sendSms({ to: merchantPhone, message: merchantMessage }),
+      this.moolre.sendSms({ to: order.customerPhone, message: customerMessage }),
+      this.resend.sendOrderConfirmation({ ...this.emailBase(order, storeName, tenant?.slug), to: order.customerEmail }),
+      this.resend.sendNewOrderAlert({
+        ...this.emailBase(order, storeName, tenant?.slug),
+        to: tenant?.owner?.email || '',
+        dashboardUrl: `${seltraFrontendUrl()}/dashboard?section=orders`,
+        customerEmail: order.customerEmail,
+        customerPhone: order.customerPhone,
+      }),
+    ])
+    const outcome = (index: number) => {
+      const result = results[index]
+      if (result.status === 'rejected') return 'error'
+      const value = result.value as { success?: boolean; skipped?: boolean } | undefined
+      return value && typeof value === 'object' && 'success' in value ? (value.skipped ? 'skipped' : value.success ? 'sent' : 'failed') : 'sent'
+    }
+    console.log(JSON.stringify({ level: 'info', event: 'order_paid_notified', orderId: order.id, merchantSms: outcome(0), customerSms: outcome(1), customerEmail: outcome(2), merchantEmail: outcome(3) }))
     await this.record(order.tenantId, 'payment.completed', 'PAYMENT_COMPLETED', {
       orderId: order.id,
       amount,
@@ -102,6 +128,28 @@ export class OrderAgentService {
         currency: row.currency,
       })
       await this.record(row.tenantId, 'sales.summary', 'DAILY_SALES_SUMMARY', { sales: row._count._all, revenue })
+    }
+  }
+
+  private emailBase(order: OrderForAgent, storeName: string, slug?: string | null) {
+    const lines = Array.isArray(order.items) ? order.items as Array<Record<string, unknown>> : []
+    const items = lines
+      .filter((line) => !String(line.productId ?? '').startsWith('delivery:'))
+      .map((line) => {
+        const product = (line.product && typeof line.product === 'object' ? line.product : {}) as Record<string, unknown>
+        const name = String(line.productName ?? line.name ?? product.name ?? 'Item')
+        const price = line.price ?? line.unitPrice ?? product.price
+        return { name, quantity: Number(line.quantity) || 1, price: price != null && Number.isFinite(Number(price)) ? Number(price).toFixed(2) : undefined }
+      })
+    const root = process.env.SELTRA_ROOT_DOMAIN || 'seltra.co'
+    return {
+      storeName,
+      customerName: order.customerName,
+      amount: Number(order.totalAmount).toFixed(2),
+      currency: order.currency,
+      reference: order.paystackRef,
+      items,
+      storeUrl: slug && process.env.NODE_ENV === 'production' ? `https://${slug}.${root}` : null,
     }
   }
 

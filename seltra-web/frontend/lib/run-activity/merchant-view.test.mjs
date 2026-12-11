@@ -95,7 +95,7 @@ test('file operations are grouped into merchant activities, never listed per fil
   assert.equal(classifyPath('src/pages/Contact.tsx'), 'Building forms and contact flows')
   assert.equal(classifyPath('src/components/layout/SiteHeader.tsx'), 'Building navigation and shared components')
   assert.equal(classifyPath('src/pages/Home.tsx'), 'Setting up application pages')
-  assert.equal(classifyActivity({ seq: 1, ts: '', type: 'tool.finished', payload: { name: 'read_file' } }), 'Understanding the existing project')
+  assert.equal(classifyActivity({ seq: 1, ts: '', type: 'tool.finished', payload: { name: 'read_file' } }), 'Looking at your store so far')
   assert.equal(classifyActivity({ seq: 1, ts: '', type: 'tool.finished', payload: { name: 'search_replace' } }), 'Refining application components')
   assert.equal(classifyActivity({ seq: 1, ts: '', type: 'tool.finished', payload: { name: 'update_todos' } }), null)
 })
@@ -167,7 +167,7 @@ test('finished work becomes dim past-tense lines in order; the active step is th
   const view = buildMerchantView(records, { status: 'running', active: true })
   assert.deepEqual(view.history, [
     'Understood your business', 'Planned Acme',
-    'Reviewed the existing project', 'Established your design system', 'Built your catalog',
+    'Looked at your store so far', 'Established your design system', 'Built your catalog',
   ])
   assert.equal(view.current.title, 'Setting up checkout and shopping')
   // Same activity repeated later does not duplicate a history line.
@@ -180,7 +180,7 @@ test('finished work becomes dim past-tense lines in order; the active step is th
 })
 
 test('thread tool rows become one merchant line each, in past tense; quiet rows never appear', () => {
-  assert.equal(toPastTense(classifyToolBlock('Read file', 'src/App.tsx')), 'Reviewed the existing project')
+  assert.equal(toPastTense(classifyToolBlock('Read file', 'src/App.tsx')), 'Looked at your store so far')
   assert.equal(toPastTense(classifyToolBlock('Wrote file', 'src/data/services.ts')), 'Built your catalog')
   assert.equal(toPastTense(classifyToolBlock('Wrote file', 'src/globals.css')), 'Established your design system')
   assert.equal(toPastTense(classifyToolBlock('Edited file', 'src/pages/Home.tsx')), 'Refined application components')

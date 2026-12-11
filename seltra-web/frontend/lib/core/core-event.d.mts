@@ -16,3 +16,6 @@ export function createCoreFrameRingBuffer(limit?: number): {
     preview?: string
   }>
 }
+
+export function planUpdateText(payload: unknown): string
+export function withPlanText(reply: string, planText: string): string

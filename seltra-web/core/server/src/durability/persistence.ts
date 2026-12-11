@@ -60,6 +60,11 @@ export type DurabilityDeps = {
   sleep?: (ms: number) => Promise<void>;
   /** Step 3C: R2 bundle + Neon journal. Absent when R2 is not configured; GitHub durability still works. */
   snapshot?: Omit<SnapshotDeps, "runFor" | "log">;
+  /**
+   * Called (never awaited, never allowed to fail the save) after a save of the workspace completed, with each app's
+   * saved revision. Used to build the last-known-good preview of exactly that revision.
+   */
+  onSaved?: (target: DurabilityTarget, saved: Array<SaveOutcome & { app: RuntimeApp }>) => void;
 };
 
 export type SaveOutcome = {
@@ -197,6 +202,7 @@ export class Durability {
     const startedAt = Date.now();
     const apps = await target.listApps();
     const outcomes: SaveOutcome[] = [];
+    const savedApps: Array<SaveOutcome & { app: RuntimeApp }> = [];
     for (const app of apps) {
       const common = {
         userId: target.userId,
@@ -249,12 +255,14 @@ export class Durability {
               sha: result.sha,
             },
           );
-        outcomes.push({
+        const outcome: SaveOutcome = {
           appId: app.id,
           status: unchanged ? "unchanged" : "saved",
           sha: result.sha,
           repo: fullName,
-        });
+        };
+        outcomes.push(outcome);
+        savedApps.push({ ...outcome, app });
       } catch (error) {
         await this.deps.backend
           .pushResult({ ...common, kind: "INTERRUPTED", error: code(error) })
@@ -270,6 +278,13 @@ export class Durability {
       apps: outcomes.map((o) => ({ id: o.appId, status: o.status, sha: o.sha.slice(0, 12) })),
       durationMs: Date.now() - startedAt,
     });
+    if (this.deps.onSaved && savedApps.length) {
+      try {
+        this.deps.onSaved(target, savedApps);
+      } catch {
+        /* the save itself succeeded; a follow-up hook never changes that */
+      }
+    }
     return outcomes;
   }
 

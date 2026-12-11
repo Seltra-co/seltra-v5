@@ -7,6 +7,7 @@ import {
   readPlanFromDisk,
 } from "@/ipc/handlers/planPersistence";
 import { rememberPlanDraft } from "@/ipc/services/plan_handoff_service";
+import { planProblems } from "./merchant_language";
 
 const logger = log.scope("write_plan");
 
@@ -18,23 +19,24 @@ const writePlanSchema = z.object({
   plan: z
     .string()
     .describe(
-      "Full implementation plan in markdown format. Include sections for: feature overview, UI/UX design, considerations, technical approach, implementation steps, code changes, and testing strategy. Put product/UX sections first, technical sections last.",
+      "The plan in markdown, written for the merchant in plain words. Sections: overview, what customers see, products and prices, payment and delivery, to confirm, how we will check it. No file names, code, components, libraries or how the app is built.",
     ),
 });
 
 const DESCRIPTION = `
 Present an implementation plan to the user in the preview panel.
 
-The plan should be comprehensive and include (in this order — product/UX first, technical last):
-- **Overview**: Clear description of what will be built or changed
-- **UI/UX Design**: User flows, layout, component placement, interactions
-- **Considerations**: Potential challenges, trade-offs, edge cases, or alternatives
-- **Technical Approach**: Architecture decisions, patterns to use, libraries needed
-- **Implementation Steps**: Ordered, granular tasks with file-level specificity
-- **Code Changes**: Specific files to modify/create and what changes are needed
-- **Testing Strategy**: How the feature should be validated
+The plan should include, in this order:
+- **Overview**: what the store or app is and who it is for, in two or three sentences
+- **What customers see**: each page and what a customer can do there, in the order they meet them
+- **Products and prices**: the lineup with prices in the merchant's currency (mark any you made up)
+- **Payment and delivery**: checkout through Seltra Payments (real Mobile Money and cards), delivery or pickup and its fees
+- **To confirm**: every value you made up (prices, fees, phone numbers, addresses, policies) for the merchant to check
+- **How we will check it**: the customer journeys that will be tried before it is handed over
 
-Format the plan in markdown for clear readability. Use headers, bullet points, and code blocks for file paths.
+The merchant reads this plan. Write it in plain words about their store: no file names, folders, components, libraries, code or how the app is built. The builder decides those itself.
+
+Format the plan in markdown with headers and bullet points.
 
 After presenting the plan, the user can:
 - Accept the plan (use exit_plan tool to proceed to implementation)
@@ -42,9 +44,9 @@ After presenting the plan, the user can:
 
 Example:
 {
-  "title": "User Authentication System",
-  "summary": "Implement a complete authentication system with email/password login, session management, and protected routes.",
-  "plan": "## Overview\\n\\nImplement a secure authentication system...\\n\\n## Technical Approach\\n\\n- Use JWT for session management...\\n\\n## Implementation Steps\\n\\n1. Create auth context...\\n2. Build login form...\\n\\n## Testing Strategy\\n\\n- Unit tests for auth hooks..."
+  "title": "Customer accounts",
+  "summary": "Customers can sign up, sign in and see their past orders.",
+  "plan": "## Overview\\n\\nCustomers create an account to keep their orders...\\n\\n## What customers see\\n\\n- A sign-in page with email and password...\\n\\n## To confirm\\n\\n- ...\\n\\n## How we will check it\\n\\n- Sign up, sign out and sign back in..."
 }
 `;
 
@@ -67,6 +69,12 @@ export const writePlanTool: ToolDefinition<z.infer<typeof writePlanSchema>> = {
   },
 
   execute: async (args, ctx: AgentContext) => {
+    // The merchant sees this plan; one that offers a fake payment or talks about code is sent back to be rewritten.
+    const problems = planProblems(args);
+    if (problems.length) {
+      logger.log(`Plan sent back for rewriting: ${problems.length} problem(s)`);
+      throw new Error(`The plan was not shown to the merchant. Rewrite it and call write_plan again. ${problems.join(" ")}`);
+    }
     logger.log(`Writing plan: ${args.title}`);
     // Publish only the durable representation. The plan-file parser normalizes
     // outer whitespace, so broadcasting raw model text would create a version

@@ -586,6 +586,7 @@ import { decrementStock } from '../store/products.service'
 import { TenantEventsService } from '../internal-ops/events/tenant-events.service'
 import { OrderAgentService } from '../orders/order-agent.service'
 import { ResendService } from '../resend/resend.service'
+import { seltraApiOrigin, seltraFrontendUrl } from '../common/public-urls'
 
 type CheckoutItem = {
   productId?: string
@@ -683,8 +684,7 @@ export const isStorefrontReference = (reference: string) => reference.startsWith
  * back to the app (`return`, which carries the reference so the app can clear its cart).
  */
 export function confirmationPageUrl(storeSlug: string, reference: string, returnUrl?: string) {
-  const base = (process.env.FRONTEND_URL || 'http://localhost:3000').replace(/\/$/, '')
-  const url = new URL(`${base}/store/${encodeURIComponent(storeSlug)}/order/success`)
+  const url = new URL(`${seltraFrontendUrl()}/store/${encodeURIComponent(storeSlug)}/order/success`)
   url.searchParams.set('reference', reference)
   if (returnUrl) url.searchParams.set('return', withReturnParams(returnUrl, reference))
   return url.toString()
@@ -703,9 +703,8 @@ export function activeProvider(): 'moolre' | 'paystack' {
   return (process.env.PAYMENT_PROVIDER || 'moolre') === 'paystack' ? 'paystack' : 'moolre'
 }
 
-const baseUrl = process.env.SELTRA_BASE_URL || 'http://localhost:3001'
-const moolreCallbackUrl = `${baseUrl}/api/v5/webhooks/moolre`   // POST webhook
-const moolreRedirectUrl = `${baseUrl}/api/v5/webhooks/moolre`   // GET redirect (backend bounces to frontend)
+// POST callback and GET redirect (the backend bounces the customer to the frontend) share one address.
+const moolreWebhookUrl = () => `${seltraApiOrigin()}/api/v5/webhooks/moolre`
 
 @Injectable()
 export class PaymentService implements OnModuleInit, OnModuleDestroy {
@@ -763,8 +762,6 @@ export class PaymentService implements OnModuleInit, OnModuleDestroy {
     const reference = this.generateReference(tenant.slug)
 
     // Build our callback URL for Moolre to POST to when payment completes
-    const baseUrl = process.env.SELTRA_BASE_URL || 'http://localhost:3001'
-    const moolreCallbackUrl = `${baseUrl}/api/v5/webhooks/moolre`
 
     // Store metadata in the reference lookup — we can't pass arbitrary metadata
     // to Moolre's payment link, so we persist the order as pending immediately
@@ -800,8 +797,8 @@ export class PaymentService implements OnModuleInit, OnModuleDestroy {
     const result = await this.moolreService.generatePaymentLink({
       amount: totalAmount,
       reference,
-      callbackUrl: moolreCallbackUrl,
-      redirectUrl: moolreRedirectUrl,   // same host, but handled by @Get() above
+      callbackUrl: moolreWebhookUrl(),
+      redirectUrl: moolreWebhookUrl(),   // same host, but handled by the controller's @Get()
     })
 
     if (!result.success || !result.paymentUrl) {
@@ -931,7 +928,11 @@ private async initializePaymentPaystack(
       const timeline = Array.isArray(fresh.timeline) ? fresh.timeline : []
       return tx.order.update({
         where: { id: fresh.id },
-        data: { timeline: [...timeline, { status: 'paid', at: new Date().toISOString(), by: 'moolre' }] as Prisma.InputJsonValue },
+        data: {
+          // An unpaid checkout is "pending"; once the money is in, the merchant sees it as "paid" (ready to fulfil).
+          ...(fresh.status === 'pending' ? { status: 'paid' } : {}),
+          timeline: [...timeline, { status: 'paid', at: new Date().toISOString(), by: 'moolre' }] as Prisma.InputJsonValue,
+        },
       })
     })
     if (!settled) {
@@ -989,11 +990,13 @@ private async initializePaymentPaystack(
         timeline: [{ status: 'checkout_started', at: new Date().toISOString(), by: 'storefront' }] as Prisma.InputJsonValue,
       },
     })
+    const confirmationPage = confirmationPageUrl(input.storeSlug, reference, input.returnUrl)
+    console.log(JSON.stringify({ level: 'info', event: 'moolre_checkout_started', tenantId: input.tenantId, reference, confirmationOrigin: new URL(confirmationPage).origin, callbackOrigin: seltraApiOrigin(), hasReturn: Boolean(input.returnUrl) }))
     const link = await this.moolreService.generatePaymentLink({
       amount: input.totalAmount,
       reference,
-      callbackUrl: moolreCallbackUrl,
-      redirectUrl: confirmationPageUrl(input.storeSlug, reference, input.returnUrl),
+      callbackUrl: moolreWebhookUrl(),
+      redirectUrl: confirmationPage,
       currency: input.currency,
       expirationMinutes: 60,
       metadata: { tenantId: input.tenantId, orderId: order.id },

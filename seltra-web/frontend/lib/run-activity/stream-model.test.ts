@@ -13,7 +13,7 @@ test('a phase becomes a muted past-tense line only once something follows it; th
 
   const next = planStream([tool('Read file', 'src/App.tsx'), text('Now the design system and data.'), tool('Wrote file', 'src/globals.css', 'pending')], { running: true })
   assert.deepEqual(next.items.map((item) => item.kind), ['phase', 'narration'])
-  assert.equal((next.items[0] as { label: string }).label, 'Reviewed the existing project')
+  assert.equal((next.items[0] as { label: string }).label, 'Looked at your store so far')
 })
 
 test('images are one bare grid followed by a created-imagery phase line', () => {

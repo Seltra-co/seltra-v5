@@ -230,3 +230,60 @@ async function sourceStockImageForQuery(normalizedQuery: string, fetcher: typeof
   const detail = failures.length ? failures.join(' ') : 'No stock image provider is configured.'
   throw new Error(`Stock image sourcing failed. ${detail}`)
 }
+
+export type PreviewPhoto = { url: string; thumbUrl: string; alt: string; credit: string; creditUrl?: string; color?: string }
+
+const previewCache = new Map<string, { at: number; photos: PreviewPhoto[] }>()
+const PREVIEW_CACHE_MS = 6 * 60 * 60 * 1000
+const PREVIEW_CACHE_MAX = 300
+
+/**
+ * Real photographs for a design-direction preview: hotlinked Unsplash URLs (as Unsplash's guidelines require),
+ * never downloaded or stored. Cached per query; an empty list when no key is set or the provider fails.
+ */
+export async function searchPreviewPhotos(query: string, count: number, fetcher: typeof fetch = fetch): Promise<PreviewPhoto[]> {
+  const q = query.replace(/[^\p{L}\p{N} ,'-]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 60).toLowerCase()
+  const n = Math.min(12, Math.max(1, Math.floor(count) || 6))
+  const key = process.env.UNSPLASH_ACCESS_KEY?.trim()
+  if (!q || !key) return []
+  const cached = previewCache.get(q)
+  if (cached && Date.now() - cached.at < PREVIEW_CACHE_MS && cached.photos.length >= n) return cached.photos.slice(0, n)
+  try {
+    // A narrow mood ("kente weaving loom close up") can find nothing; widen it word by word, keeping the subject.
+    const words = q.split(' ')
+    const attempts = [...new Set([q, words.slice(0, 3).join(' '), words.slice(0, 2).join(' '), words[0]])].filter(Boolean)
+    const photos: PreviewPhoto[] = []
+    const seen = new Set<string>()
+    for (const attempt of attempts) {
+      if (photos.length >= n) break
+      const response = await fetcher(`https://api.unsplash.com/search/photos?query=${encodeURIComponent(attempt)}&per_page=12&content_filter=high`, {
+        headers: { Authorization: `Client-ID ${key}`, 'Accept-Version': 'v1' },
+        signal: AbortSignal.timeout(8000),
+      })
+      if (!response.ok) break
+      const body = (await response.json()) as { results?: Array<{ urls?: Record<string, string>; alt_description?: string; description?: string; color?: string; user?: { name?: string; links?: { html?: string } } }> }
+      for (const r of body.results ?? []) {
+        const raw = safeImageUrl(r.urls?.raw, /^images\.unsplash\.com$/i)
+        if (!raw || seen.has(raw)) continue
+        seen.add(raw)
+        const sized = (w: number) => { const u = new URL(raw); u.searchParams.set('w', String(w)); u.searchParams.set('q', '75'); u.searchParams.set('auto', 'format'); u.searchParams.set('fit', 'crop'); return u.toString() }
+        const profile = safeImageUrl(r.user?.links?.html, /^unsplash\.com$/i)
+        photos.push({
+          url: sized(1400),
+          thumbUrl: sized(600),
+          alt: (r.alt_description || r.description || q).slice(0, 120),
+          credit: `${(r.user?.name || 'Unsplash photographer').slice(0, 60)} on Unsplash`,
+          ...(profile ? { creditUrl: profile } : {}),
+          ...(typeof r.color === 'string' && /^#[0-9a-f]{6}$/i.test(r.color) ? { color: r.color } : {}),
+        })
+      }
+    }
+    if (photos.length) {
+      if (previewCache.size >= PREVIEW_CACHE_MAX) previewCache.delete(previewCache.keys().next().value as string)
+      previewCache.set(q, { at: Date.now(), photos })
+    }
+    return photos.slice(0, n)
+  } catch {
+    return []
+  }
+}

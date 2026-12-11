@@ -436,6 +436,18 @@ export class TenantRuntimeSupervisor {
     }
   }
 
+  /** The workspace's runtime only when it is already running: never starts a sandbox. */
+  running(claims: SeltraSessionClaims): TenantRuntime | undefined {
+    const active = this.runtimes.get(claims.workspaceId);
+    if (!active || active.child.exitCode !== null) return undefined;
+    try {
+      this.assertIdentity(active, claims);
+    } catch {
+      return undefined;
+    }
+    return active;
+  }
+
   getByModelToken(token: string): TenantRuntime | undefined {
     for (const runtime of this.runtimes.values()) {
       if (runtime.modelToken === token && runtime.child.exitCode === null) {
