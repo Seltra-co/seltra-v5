@@ -661,18 +661,11 @@ const GHANA_TELCOS = new Map([
   ['at', { label: 'AT Money', code: '7' }],
 ])
 
+// Used only if Moolre's bank list cannot be reached. Codes are the ones Moolre's docs publish.
 const GHANA_BANKS = new Map([
-  ['gcb', { label: 'GCB Bank', code: 'gcb' }],
-  ['ecobank', { label: 'Ecobank Ghana', code: 'ecobank' }],
-  ['absa', { label: 'Absa Bank Ghana', code: 'absa' }],
-  ['stanbic', { label: 'Stanbic Bank Ghana', code: 'stanbic' }],
-  ['standard-chartered', { label: 'Standard Chartered Bank Ghana', code: 'standard-chartered' }],
-  ['fidelity', { label: 'Fidelity Bank Ghana', code: 'fidelity' }],
-  ['calbank', { label: 'CalBank', code: 'calbank' }],
-  ['republic', { label: 'Republic Bank Ghana', code: 'republic' }],
-  ['access', { label: 'Access Bank Ghana', code: 'access' }],
-  ['zenith', { label: 'Zenith Bank Ghana', code: 'zenith' }],
-  ['uba', { label: 'United Bank for Africa Ghana', code: 'uba' }],
+  ['030100', { label: 'ABSA BANK GHANA', code: '030100' }],
+  ['030402', { label: 'ACCESS BANK GHANA', code: '030402' }],
+  ['030301', { label: 'ADB BANK GHANA', code: '030301' }],
 ])
 
 /** Payment references of checkouts started by generated apps (POST /storefront/:slug/checkout). */
@@ -1380,11 +1373,13 @@ private async initializePaymentPaystack(
     return { ...ledger, transactions, total, page, perPage }
   }
 
-  getPayoutOptions() {
+  async getPayoutOptions() {
+    // Banks come from Moolre itself so every code is one Moolre will accept as the payout's sublistid.
+    const live = await this.moolreService.listBanks()
     return {
       country: 'Ghana',
       mobileMoney: Array.from(GHANA_TELCOS.values()),
-      banks: Array.from(GHANA_BANKS.values()),
+      banks: live.length ? live : Array.from(GHANA_BANKS.values()),
     }
   }
 
@@ -1397,7 +1392,7 @@ private async initializePaymentPaystack(
     if (!tenant) throw new NotFoundException('Store not found')
 
     const method = this.normalizePayoutMethod(body.method)
-    const provider = this.resolvePayoutProvider(method, body.providerCode)
+    const provider = await this.resolvePayoutProvider(method, body.providerCode)
     const account = this.normalizeAccount(body.account)
     const result = await this.moolreService.validateReceiverName({ method, providerCode: provider.code, account })
     if (!result.success || !result.accountName) {
@@ -1913,8 +1908,12 @@ private async initializePaymentPaystack(
     throw new BadRequestException('Unsupported payout method')
   }
 
-  private resolvePayoutProvider(method: PayoutMethod, providerCode?: string) {
+  private async resolvePayoutProvider(method: PayoutMethod, providerCode?: string) {
     const key = (providerCode || '').toLowerCase()
+    if (method === 'bank') {
+      const live = (await this.moolreService.listBanks()).find((bank) => bank.code.toLowerCase() === key)
+      if (live) return live
+    }
     const direct = method === 'bank' ? GHANA_BANKS.get(key) : GHANA_TELCOS.get(key)
     const byCode = Array.from(method === 'bank' ? GHANA_BANKS.values() : GHANA_TELCOS.values())
       .find((provider) => provider.code.toLowerCase() === key)

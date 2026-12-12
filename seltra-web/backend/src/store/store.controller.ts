@@ -4,7 +4,7 @@ import { StoreService } from './store.service'
 import { BuildEventsService } from './build-events.service'
 import { planFromPrompt } from '../ai/agents/business-planner.agent'
 import { Type } from 'class-transformer'
-import { ArrayMaxSize, IsArray, IsNumber, IsOptional, IsString, MaxLength, ValidateIf, ValidateNested } from 'class-validator'
+import { ArrayMaxSize, IsArray, IsObject, IsNumber, IsOptional, IsString, MaxLength, ValidateIf, ValidateNested } from 'class-validator'
 
 // The global ValidationPipe runs with whitelist + forbidNonWhitelisted, which rejects every property of a DTO that
 // carries no validation metadata. Every accepted field must therefore be declared here with a decorator.
@@ -98,6 +98,9 @@ class UpdateFulfillmentDto {
   deliveryFeeNote?: string
   @ValidateIf((_, value) => value !== undefined && value !== null) @IsArray() @ArrayMaxSize(50) @ValidateNested({ each: true }) @Type(() => DeliveryTierDto)
   deliveryTiers?: DeliveryTierDto[] | null
+  /** The merchant's delivery pricing (mode, fee, free-over, zones). Validated and normalised in StoreService. */
+  @ValidateIf((_, value) => value !== undefined && value !== null) @IsObject()
+  deliveryRules?: Record<string, unknown> | null
 }
 
 @Controller('seltra/store')

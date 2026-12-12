@@ -15,6 +15,7 @@ import type { BuildContext } from './build-events.service'
 import { getStoreCreationError, planLimits } from '../common/plan-limits'
 import { CreditsService } from '../credits/credits.service'
 import { destroyCoreWorkspace } from './workspace-cleanup'
+import { sanitizeDeliveryRules } from '../storefront/delivery-rules'
 import * as crypto from 'crypto'
 
 type PlannerAnswers = {
@@ -969,6 +970,7 @@ export class StoreService {
       deliveryEstimate?: string
       deliveryFeeNote?: string
       deliveryTiers?: DeliveryTier[] | null
+      deliveryRules?: Record<string, unknown> | null
     },
     authorization?: string,
   ) {
@@ -1028,6 +1030,11 @@ export class StoreService {
     if (data.deliveryEstimate !== undefined) fulfillmentFields.deliveryEstimate = data.deliveryEstimate
     if (data.deliveryFeeNote !== undefined) fulfillmentFields.deliveryFeeNote = data.deliveryFeeNote
     if (data.deliveryTiers !== undefined) fulfillmentFields.deliveryTiers = data.deliveryTiers
+    if (data.deliveryRules !== undefined) {
+      const rules = data.deliveryRules === null ? null : sanitizeDeliveryRules(data.deliveryRules)
+      if (data.deliveryRules !== null && !rules) throw new BadRequestException('Those delivery prices are not valid. Check the fee and every area has a name and a price.')
+      fulfillmentFields.deliveryRules = rules ?? Prisma.JsonNull
+    }
 
     const updateData = {
       name: data.name,

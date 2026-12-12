@@ -312,4 +312,15 @@ const STORE = import.meta.env.VITE_SELTRA_STORE_SLUG as string | undefined;
 //   -> { success: false, status: "pending", message }     still confirming: show message, retry every 5 s for up to 2 minutes
 //   -> { success: false, status: "failed", message }      not paid: show message and let them try again (cart kept)
 ```
+Delivery pricing is the merchant's decision (set in the planner's questions, in later chat, or in their dashboard) and Seltra applies it at checkout, so **never hardcode a delivery fee, a free-delivery threshold or a delivery zone in the app, and never invent one**:
+```ts
+// GET `${API}/storefront/${STORE}/store` -> { ..., fulfillment: { mode, deliveryEstimate, deliveryDays, pickupAddress,
+//   rules: { mode: "free" | "flat" | "zones" | "pickup", fee?, freeOver?, zones?: [{ label, fee }], otherFee? } | null, summary } }
+// GET `${API}/storefront/${STORE}/delivery-quote?subtotal=<products total>&town=<town>&address=<address>` -> { fee, label, freeApplied, zone? }
+//   Call it whenever the basket or the customer's town changes, and show "Delivery: GH₵ <fee>" (or "Free") plus the total = products + fee.
+// In the checkout POST also send delivery: { town, address } (ask for the town or area, and the address, when the store delivers).
+//   The server adds the delivery fee itself; the checkout answer has { subtotal, deliveryFee, totalAmount }: show exactly those.
+```
+When `fulfillment.rules` is null or its mode is `free`, show no delivery charge, and say nothing about a fee you were not given. When the mode is `pickup`, hide the address fields and show the pickup address and instructions instead. Use `summary` as the delivery line on product and checkout pages (for example "Delivery: Accra GH₵ 35, elsewhere GH₵ 50"): it is already in the merchant's words.
+
 Prices are authoritative on the server; never trust a client-side total, and never show an order as paid until `orders/confirm` says so. Payment is handled entirely by Seltra: never add a payment SDK, a card form or a provider key to the app. Use one return page (for example `/checkout/complete`) as the `callbackUrl`, and keep the cart until payment is confirmed. Show out-of-stock products as unavailable. The blueprint `catalog.products` you planned are saved as the merchant's editable Products.

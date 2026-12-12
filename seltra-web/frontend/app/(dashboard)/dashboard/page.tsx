@@ -1196,18 +1196,11 @@ const GHANA_TELCOS: PayoutOption[] = [
   { label: 'AT Money', code: '7' },
 ]
 
+// Fallback only: the real list is loaded from Moolre (codes are Moolre's own bank codes).
 const GHANA_BANKS: PayoutOption[] = [
-  { label: 'GCB Bank', code: 'gcb' },
-  { label: 'Ecobank Ghana', code: 'ecobank' },
-  { label: 'Absa Bank Ghana', code: 'absa' },
-  { label: 'Stanbic Bank Ghana', code: 'stanbic' },
-  { label: 'Standard Chartered Bank Ghana', code: 'standard-chartered' },
-  { label: 'Fidelity Bank Ghana', code: 'fidelity' },
-  { label: 'CalBank', code: 'calbank' },
-  { label: 'Republic Bank Ghana', code: 'republic' },
-  { label: 'Access Bank Ghana', code: 'access' },
-  { label: 'Zenith Bank Ghana', code: 'zenith' },
-  { label: 'United Bank for Africa Ghana', code: 'uba' },
+  { label: 'ABSA BANK GHANA', code: '030100' },
+  { label: 'ACCESS BANK GHANA', code: '030402' },
+  { label: 'ADB BANK GHANA', code: '030301' },
 ]
 
 function buildFeedback(store?: StoreData | null): string {
@@ -10071,7 +10064,8 @@ function PaymentsTab({ activeStore, onNavigate }: { activeStore: StoreData | nul
 
   const openDisbursementModal = () => {
     if (payoutInfo && !payoutInfo.payoutReady) {
-      toast.error('Add where your money should go first', { description: 'Save a Mobile Money or bank account in your store settings, then come back.', action: { label: 'Add payout account', onClick: () => onNavigate?.('store') } })
+      const open = () => { try { sessionStorage.setItem(SETTINGS_SECTION_KEY, 'workflow') } catch { /* ignore */ } onNavigate?.('settings') }
+      toast.error(`Add a payout account for ${activeStore?.name ?? 'this store'}`, { description: 'Payout details are saved per store. Add a Mobile Money or bank account in Settings, then come back.', action: { label: 'Open store settings', onClick: open } })
       return
     }
     setAmount(balance > 0 ? balance.toFixed(2) : '')
@@ -11188,6 +11182,16 @@ const SETTINGS_NAV: { id: SettingsSection; label: string; icon: typeof Settings 
   { id: 'help', label: 'Help', icon: HelpCircle },
 ]
 
+/** Lets another tab open Settings on a given section (read once, then cleared). */
+const SETTINGS_SECTION_KEY = 'seltra:open-settings-section'
+function takeRequestedSettingsSection(fallback: SettingsSection): SettingsSection {
+  try {
+    const wanted = sessionStorage.getItem(SETTINGS_SECTION_KEY)
+    if (wanted) { sessionStorage.removeItem(SETTINGS_SECTION_KEY); return wanted as SettingsSection }
+  } catch { /* storage unavailable */ }
+  return fallback
+}
+
 function sectionForMode(mode: 'account' | 'billing' | 'domains' | 'help' | 'agent' | 'advanced' | 'site-analytics' | 'settings' | 'danger'): SettingsSection {
   if (mode === 'danger') return 'danger'
   if (mode === 'settings') return 'general'
@@ -11548,6 +11552,123 @@ function SiteAnalyticsSettings({ store }: { store: StoreData | null }) {
   )
 }
 
+type DeliveryRulesForm = { mode: 'free' | 'flat' | 'zones' | 'pickup'; fee?: number; freeOver?: number; zones?: Array<{ id?: string; label: string; fee: number; areas?: string[] }>; otherFee?: number; source?: 'planner' | 'merchant' }
+
+/** The merchant's delivery pricing for one store. Saved per store; the server applies it at checkout. */
+function DeliveryPricingCard({ store, onStoreUpdated }: { store: StoreData | null; onStoreUpdated: (store: StoreData) => void }) {
+  const saved = (store as unknown as { deliveryRules?: DeliveryRulesForm | null } | null)?.deliveryRules ?? null
+  const [mode, setMode] = useState<DeliveryRulesForm['mode']>(saved?.mode ?? 'flat')
+  const [fee, setFee] = useState(saved?.fee !== undefined ? String(saved.fee) : '')
+  const [freeOver, setFreeOver] = useState(saved?.freeOver !== undefined ? String(saved.freeOver) : '')
+  const [otherFee, setOtherFee] = useState(saved?.otherFee !== undefined ? String(saved.otherFee) : '')
+  const [zones, setZones] = useState<Array<{ label: string; fee: string }>>(saved?.zones?.length ? saved.zones.map((zone) => ({ label: zone.label, fee: String(zone.fee) })) : [{ label: '', fee: '' }])
+  const [saving, setSaving] = useState(false)
+  const [testBasket, setTestBasket] = useState('100')
+  const [testTown, setTestTown] = useState('')
+  const [quote, setQuote] = useState<string>('')
+  const storeId = storeIdOf(store)
+  const field = 'h-9 w-full rounded-lg border border-white/10 bg-[#141414] px-3 text-[13px] text-white caret-white outline-none placeholder:text-white/35 focus:ring-1 focus:ring-[#1f8f4a]'
+
+  useEffect(() => {
+    const rules = (store as unknown as { deliveryRules?: DeliveryRulesForm | null } | null)?.deliveryRules ?? null
+    setMode(rules?.mode ?? 'flat')
+    setFee(rules?.fee !== undefined ? String(rules.fee) : '')
+    setFreeOver(rules?.freeOver !== undefined ? String(rules.freeOver) : '')
+    setOtherFee(rules?.otherFee !== undefined ? String(rules.otherFee) : '')
+    setZones(rules?.zones?.length ? rules.zones.map((zone) => ({ label: zone.label, fee: String(zone.fee) })) : [{ label: '', fee: '' }])
+    setQuote('')
+  }, [storeId, store])
+
+  const payload = () => ({
+    mode,
+    ...(mode === 'flat' ? { fee: Number(fee) } : {}),
+    ...(mode === 'flat' || mode === 'zones' ? { freeOver: freeOver === '' ? undefined : Number(freeOver) } : {}),
+    ...(mode === 'zones' ? { zones: zones.filter((zone) => zone.label.trim() && zone.fee !== '').map((zone) => ({ label: zone.label.trim(), fee: Number(zone.fee) })), otherFee: otherFee === '' ? undefined : Number(otherFee) } : {}),
+  })
+
+  const save = async () => {
+    if (!storeId || saving) return
+    if (mode === 'flat' && (fee === '' || !(Number(fee) >= 0))) { toast.error('Enter the delivery fee'); return }
+    if (mode === 'zones' && !zones.some((zone) => zone.label.trim() && zone.fee !== '')) { toast.error('Add at least one area with a price'); return }
+    setSaving(true)
+    const { data, error } = await apiFetch<StoreData>(`/api/v5/seltra/store/${encodeURIComponent(storeId)}/fulfillment`, {
+      method: 'PATCH',
+      body: JSON.stringify({ deliveryRules: payload(), fulfillmentMode: mode === 'pickup' ? 'pickup' : 'delivery' }),
+    })
+    setSaving(false)
+    if (error || !data) { toast.error(error || 'Could not save delivery pricing'); return }
+    onStoreUpdated(data)
+    toast.success('Delivery pricing saved. Customers are charged this at checkout.')
+  }
+
+  const test = async () => {
+    if (!store?.slug) return
+    const params = new URLSearchParams({ subtotal: String(Number(testBasket) || 0), town: testTown })
+    const { data } = await apiFetch<{ fee: number; label: string }>(`/api/v5/storefront/${encodeURIComponent(store.slug)}/delivery-quote?${params.toString()}`)
+    setQuote(data ? `${data.fee === 0 ? 'Free' : money(data.fee)} - ${data.label}` : 'Could not get a quote')
+  }
+
+  const MODES: Array<[DeliveryRulesForm['mode'], string, string]> = [
+    ['flat', 'One fee', 'The same price everywhere'],
+    ['zones', 'By area', 'A price for each town or region'],
+    ['free', 'Free delivery', 'You cover delivery'],
+    ['pickup', 'Pickup only', 'Customers collect from you'],
+  ]
+
+  return (
+    <section className="mt-6 rounded-xl border border-white/10 bg-[#1a1a19] p-4 lg:max-w-3xl">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h3 className="text-[14px] font-semibold">Delivery &amp; pricing</h3>
+          <p className="mt-0.5 text-[12px] text-white/45">How {store?.name ?? 'this store'} charges for delivery. Added to the order at checkout.</p>
+        </div>
+        {saved && <span className="rounded-full border border-white/10 px-2 py-0.5 text-[11px] text-white/50">{saved.source === 'merchant' ? 'Set by you' : 'From your store questions'}</span>}
+      </div>
+      <div className="mt-3 grid gap-2 sm:grid-cols-4">
+        {MODES.map(([id, label, hint]) => (
+          <button key={id} type="button" onClick={() => setMode(id)} className={cn('rounded-lg border px-3 py-2 text-left', mode === id ? 'border-[#3ddc84] bg-[#3ddc84]/10' : 'border-white/10 hover:bg-white/5')}>
+            <div className="text-[13px] font-medium">{label}</div>
+            <div className="mt-0.5 text-[11px] text-white/45">{hint}</div>
+          </button>
+        ))}
+      </div>
+      {mode === 'flat' && (
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <label className="grid gap-1 text-[12px] text-white/60">Delivery fee (GH₵)<input value={fee} onChange={(event) => setFee(event.target.value)} inputMode="decimal" placeholder="e.g. 30" className={field} /></label>
+          <label className="grid gap-1 text-[12px] text-white/60">Free when products reach (GH₵, optional)<input value={freeOver} onChange={(event) => setFreeOver(event.target.value)} inputMode="decimal" placeholder="e.g. 300" className={field} /></label>
+        </div>
+      )}
+      {mode === 'zones' && (
+        <div className="mt-3 space-y-2">
+          {zones.map((zone, index) => (
+            <div key={index} className="grid grid-cols-[1fr_7rem_auto] gap-2">
+              <input value={zone.label} onChange={(event) => setZones((current) => current.map((item, i) => i === index ? { ...item, label: event.target.value } : item))} placeholder="Area, e.g. Accra" className={field} />
+              <input value={zone.fee} onChange={(event) => setZones((current) => current.map((item, i) => i === index ? { ...item, fee: event.target.value } : item))} inputMode="decimal" placeholder="GH₵" className={field} />
+              <button type="button" aria-label="Remove area" onClick={() => setZones((current) => current.length > 1 ? current.filter((_, i) => i !== index) : [{ label: '', fee: '' }])} className="grid h-9 w-9 place-items-center rounded-lg border border-white/10 text-white/60 hover:bg-white/5"><Trash2 className="h-3.5 w-3.5" /></button>
+            </div>
+          ))}
+          <button type="button" onClick={() => setZones((current) => [...current, { label: '', fee: '' }])} className="inline-flex items-center gap-1 text-[12px] text-[#3ddc84]"><Plus className="h-3.5 w-3.5" /> Add area</button>
+          <div className="grid gap-3 pt-1 sm:grid-cols-2">
+            <label className="grid gap-1 text-[12px] text-white/60">Everywhere else (GH₵, optional)<input value={otherFee} onChange={(event) => setOtherFee(event.target.value)} inputMode="decimal" placeholder="e.g. 50" className={field} /></label>
+            <label className="grid gap-1 text-[12px] text-white/60">Free when products reach (GH₵, optional)<input value={freeOver} onChange={(event) => setFreeOver(event.target.value)} inputMode="decimal" placeholder="e.g. 300" className={field} /></label>
+          </div>
+        </div>
+      )}
+      <div className="mt-4 flex flex-wrap items-end gap-2">
+        <button type="button" onClick={() => void save()} disabled={saving || !storeId} className="h-9 rounded-lg bg-[#1f8f4a] px-4 text-[13px] text-white hover:bg-[#187a3e] disabled:opacity-50">{saving ? 'Saving...' : 'Save delivery pricing'}</button>
+        {saved && (
+          <div className="ml-auto flex flex-wrap items-end gap-2">
+            <label className="grid gap-1 text-[11px] text-white/45">Try a basket (GH₵)<input value={testBasket} onChange={(event) => setTestBasket(event.target.value)} inputMode="decimal" className={cn(field, 'w-24')} /></label>
+            <label className="grid gap-1 text-[11px] text-white/45">Town<input value={testTown} onChange={(event) => setTestTown(event.target.value)} placeholder="optional" className={cn(field, 'w-32')} /></label>
+            <button type="button" onClick={() => void test()} className="h-9 rounded-lg border border-white/15 px-3 text-[13px] text-white/80 hover:bg-white/5">Check price</button>
+          </div>
+        )}
+      </div>
+      {quote && <p className="mt-2 text-[12px] text-[#3ddc84]">{quote}</p>}
+    </section>
+  )
+}
+
 function ProfileCenterTab({ mode, activeStore: activeStoreProp, user, stores, credits, merchantProfile, coreSettingsApi, onStoreUpdated, onProfileUpdated, onPreferencesUpdated, onUpgradePro, sessions, sessionsLoading, onSessionsUpdated, onClose }: {
   mode: 'account' | 'billing' | 'domains' | 'help' | 'agent' | 'advanced' | 'site-analytics' | 'settings' | 'danger'
   activeStore: StoreData | null
@@ -11596,7 +11717,8 @@ function ProfileCenterTab({ mode, activeStore: activeStoreProp, user, stores, cr
   const [domainError, setDomainError] = useState('')
   const [editDomainOpen, setEditDomainOpen] = useState(false)
   const [settingsQuery, setSettingsQuery] = useState('')
-  const [settingsSection, setSettingsSection] = useState<SettingsSection>(sectionForMode(mode))
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>(() => takeRequestedSettingsSection(sectionForMode(mode)))
+  const [bankOptions, setBankOptions] = useState<PayoutOption[]>([])
   const [mobileMenu, setMobileMenu] = useState(mode === 'settings')
   const [connectorQuery, setConnectorQuery] = useState('')
   const settingsBodyRef = useRef<HTMLDivElement>(null)
@@ -11668,9 +11790,15 @@ function ProfileCenterTab({ mode, activeStore: activeStoreProp, user, stores, cr
   }, [mode, activeStore?.id])
   const [publishPromptOpen, setPublishPromptOpen] = useState(false)
   const domainPublished = Boolean(activeStore?.dashboardApp?.publishedUrl || ['published', 'deployed'].includes(activeStore?.dashboardApp?.status?.toLowerCase() ?? ''))
-  const payoutOptions = payout.method === 'bank' ? GHANA_BANKS : GHANA_TELCOS
   useEffect(() => {
-    setSettingsSection(sectionForMode(mode))
+    let cancelled = false
+    void apiFetch<{ banks?: PayoutOption[] }>('/api/v5/payment/payout-options').then(({ data }) => { if (!cancelled && data?.banks?.length) setBankOptions(data.banks) })
+    return () => { cancelled = true }
+  }, [])
+  const bankChoices = bankOptions.length ? bankOptions : GHANA_BANKS
+  const payoutOptions = payout.method === 'bank' ? bankChoices : GHANA_TELCOS
+  useEffect(() => {
+    setSettingsSection(takeRequestedSettingsSection(sectionForMode(mode)))
     setMobileMenu(mode === 'settings')
   }, [mode])
   useEffect(() => {
@@ -12233,8 +12361,16 @@ function ProfileCenterTab({ mode, activeStore: activeStoreProp, user, stores, cr
                 <label className="grid gap-1 text-[13px] text-white">{tx('Country')}
                   <input value={country} onChange={(event) => setCountry(event.target.value)} placeholder={tx('Country')} className={fieldClass} style={{ color: '#fff', WebkitTextFillColor: '#fff' }} />
                 </label>
+                {stores.filter((other) => other.id !== activeStore?.id && other.payoutAccount && other.payoutProviderCode).length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2 text-[12px] text-white/55 lg:col-span-2">
+                    <span>{tx('Payout details belong to each store. Reuse one from another store:')}</span>
+                    {stores.filter((other) => other.id !== activeStore?.id && other.payoutAccount && other.payoutProviderCode).map((other) => (
+                      <button key={other.id} type="button" onClick={() => setPayout({ method: other.payoutMethod ?? 'mobile_money', account: other.payoutAccount ?? '', providerCode: other.payoutProviderCode ?? '1', accountName: '' })} className="rounded-md border border-white/15 px-2 py-1 text-white/80 hover:bg-white/5">{other.name}</button>
+                    ))}
+                  </div>
+                )}
                 <label className="grid gap-1 text-[13px]">{tx('Payout method')}
-                  <select value={payout.method} onChange={(event) => setPayout((current) => ({ ...current, method: event.target.value, providerCode: event.target.value === 'bank' ? GHANA_BANKS[0].code : GHANA_TELCOS[0].code, accountName: '' }))} className={fieldClass}>
+                  <select value={payout.method} onChange={(event) => setPayout((current) => ({ ...current, method: event.target.value, providerCode: event.target.value === 'bank' ? bankChoices[0].code : GHANA_TELCOS[0].code, accountName: '' }))} className={fieldClass}>
                     <option value="mobile_money">{tx('Mobile money')}</option>
                     <option value="bank">{tx('Bank transfer')}</option>
                   </select>
@@ -12255,6 +12391,7 @@ function ProfileCenterTab({ mode, activeStore: activeStoreProp, user, stores, cr
               <p className="mt-3 text-[12px] text-white/40">{tx('Changing payout details will require phone OTP verification before disbursement.')}</p>
               <button type="button" onClick={() => void saveAccount()} disabled={saving} className="mt-4 h-11 w-full rounded-xl bg-[#1f8f4a] text-[14px] text-white hover:bg-[#187a3e] disabled:opacity-50 lg:h-8 lg:w-auto lg:rounded-lg lg:px-3 lg:text-[13px]">{tx(saving ? 'Saving...' : 'Save')}</button>
             </section>
+            <DeliveryPricingCard store={activeStore} onStoreUpdated={onStoreUpdated} />
           </div>
         )}
 

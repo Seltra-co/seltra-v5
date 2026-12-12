@@ -45,4 +45,11 @@ describe('insights-calc', () => {
     expect(suggestions[0].id).toBe('late-orders')
     expect(suggestions.map((s) => s.id)).toEqual(expect.arrayContaining(['delivery', 'payout']))
   })
+
+  it('always gives at least three suggestions', () => {
+    const overview = buildOverview([], input)
+    const base = { storeName: 'A', published: true, storeUrl: 'https://a.seltra.co', hasDeliveryRules: true, fulfillmentMode: 'delivery', payoutReady: true, ledgerBalance: 0, productCount: 20, productsWithoutPhoto: 0, lowStock: [], invoicesDue: 0, invoicesDueAmount: 0, paidOrdersAllTime: 5, oldestUnfulfilledHours: null, unfulfilledCount: 0, overview }
+    expect(buildSuggestions(base).length).toBeGreaterThanOrEqual(3)
+    expect(new Set(buildSuggestions(base).map((s) => s.id)).size).toBe(buildSuggestions(base).length)
+  })
 })

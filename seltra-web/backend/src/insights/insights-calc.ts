@@ -186,5 +186,16 @@ export function buildSuggestions(facts: SuggestionFacts): Suggestion[] {
   if (facts.quietProduct) add(45, { id: 'quiet-product', tone: 'info', title: `${facts.quietProduct} has not sold lately`, detail: 'Try a discount, a clearer photo or a spot on your home page.', action: { label: 'Open Products', tab: 'products' } })
   if (overview.customers.marketingOptIn >= 3) add(48, { id: 'opt-in', tone: 'info', title: `${overview.customers.marketingOptIn} customers want to hear from you`, detail: 'They agreed to marketing messages. Tell them about a new product or offer.', action: { label: 'Open Marketing', tab: 'marketing' } })
 
+  // Never fewer than three: when the store has few urgent signals, add steady-state advice drawn from its own numbers.
+  if (out.length < 3) {
+    const have = new Set(out.map((s) => s.id))
+    const filler: Array<Suggestion & { weight: number }> = []
+    if (facts.published) filler.push({ id: 'share', weight: 20, tone: 'info', title: 'Share your store link', detail: facts.storeUrl ? `${facts.storeUrl.replace(/^https?:\/\//, '')} - post it on WhatsApp status, Instagram and your socials.` : 'Post your store link on WhatsApp status, Instagram and your socials.', action: { label: 'Open Store', tab: 'store' } })
+    if (facts.productCount < 12) filler.push({ id: 'grow-catalog', weight: 19, tone: 'info', title: `Add more products (you have ${facts.productCount})`, detail: 'Stores with a wider range get more repeat buyers. Add your next best sellers.', action: { label: 'Open Products', tab: 'products' } })
+    if (overview.customers.total > 0) filler.push({ id: 'follow-up', weight: 18, tone: 'info', title: `Follow up with your ${plural(overview.customers.total, 'customer')}`, detail: 'A short thank-you or a new-arrival message brings people back.', action: { label: 'Open Marketing', tab: 'marketing' } })
+    filler.push({ id: 'review-analytics', weight: 17, tone: 'info', title: 'Check your analytics', detail: overview.orders.paid ? `${plural(overview.orders.paid, 'paid order')} this period, average ${cedis(overview.orders.averageValue)}. See what is driving sales.` : 'See visits and sales here as soon as customers start arriving.', action: { label: 'Open Analytics', tab: 'analytics' } })
+    filler.push({ id: 'review-orders', weight: 16, tone: 'info', title: 'Review your latest orders', detail: 'Keep statuses up to date so customers always know where their order is.', action: { label: 'Open Orders', tab: 'orders' } })
+    for (const item of filler) { if (out.length >= 3) break; if (!have.has(item.id)) out.push(item) }
+  }
   return out.sort((a, b) => b.weight - a.weight).slice(0, 5).map(({ weight: _weight, ...suggestion }) => suggestion)
 }

@@ -10,6 +10,14 @@ const MOOLRE_BASE = process.env.MOOLRE_SANDBOX === 'true'
 // Error"), so texts go to the live SMS endpoint even while payments are in sandbox, unless told otherwise.
 const MOOLRE_SMS_BASE = process.env.MOOLRE_SMS_SANDBOX === 'true' ? 'https://sandbox.moolre.com' : 'https://api.moolre.com'
 
+/** Moolre's documented channel names (the old numeric ids 1/6/7/2 still work but are deprecated). */
+export function moolreChannel(method: 'mobile_money' | 'bank', providerCode: string) {
+  if (method === 'bank') return 'BANK'
+  return ({ '1': 'MTN', '6': 'TELECEL', '7': 'AT' } as Record<string, string>)[providerCode] ?? providerCode
+}
+
+let bankCache: { at: number; banks: Array<{ label: string; code: string }> } | null = null
+
 /** Moolre only calls back to public HTTPS addresses. */
 export function isPublicCallback(value: string) {
   try {
@@ -379,7 +387,7 @@ export class MoolreService {
   //   try {
   //     const body = {
   //       type: 1,
-  //       channel: params.method === 'bank' ? '2' : params.providerCode,
+  //       channel: moolreChannel(params.method, params.providerCode),
   //       receiver: params.account,
   //       sublistid: params.method === 'bank' ? params.providerCode : undefined,
   //       accountnumber: this.accountNumber,
@@ -406,6 +414,23 @@ export class MoolreService {
   //     return { success: false, error: err instanceof Error ? err.message : 'Name validation failed' }
   //   }
   // }
+  /** Ghana banks exactly as Moolre publishes them (name + the code a BANK payout's sublistid must carry). Cached a day. */
+  async listBanks(): Promise<Array<{ label: string; code: string }>> {
+    if (bankCache && Date.now() - bankCache.at < 86_400_000) return bankCache.banks
+    try {
+      const res = await fetch(`${MOOLRE_BASE}/open/transact/data?country=gha&data=banks`, { headers: this.publicHeaders() })
+      const raw = await res.json().catch(() => null) as { data?: Array<{ name?: string; code?: string }> } | null
+      const banks = (Array.isArray(raw?.data) ? raw!.data : [])
+        .filter((bank) => bank?.name && bank?.code)
+        .map((bank) => ({ label: String(bank.name).replace(/\s+(GHANA\s+)?LTD\.?$/i, '').replace(/\s+/g, ' ').trim(), code: String(bank.code) }))
+        .sort((a, b) => a.label.localeCompare(b.label))
+      if (banks.length) bankCache = { at: Date.now(), banks }
+      return banks
+    } catch {
+      return bankCache?.banks ?? []
+    }
+  }
+
   async validateReceiverName(params: {
   method: 'mobile_money' | 'bank'
   providerCode: string
@@ -414,7 +439,7 @@ export class MoolreService {
   try {
     const body = {
       type: 1,
-      channel: params.method === 'bank' ? '2' : params.providerCode,
+      channel: moolreChannel(params.method, params.providerCode),
       receiver: params.account,
       sublistid: params.method === 'bank' ? params.providerCode : undefined,
       currency: 'GHS',
@@ -473,7 +498,7 @@ export class MoolreService {
     try {
       const body = {
         type: 1,
-        channel: params.method === 'bank' ? '2' : params.providerCode,
+        channel: moolreChannel(params.method, params.providerCode),
         currency: 'GHS',
         amount: params.amount,
         receiver: params.account,

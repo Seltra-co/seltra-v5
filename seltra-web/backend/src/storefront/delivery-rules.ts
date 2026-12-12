@@ -132,3 +132,38 @@ export function deliveryRulesFromMessages(messagesNewestFirst: string[]): Delive
   }
   return null
 }
+
+/** Turns whatever the dashboard sends into a valid merchant-owned rule set, or null when it is not usable. */
+export function sanitizeDeliveryRules(input: unknown): DeliveryRules | null {
+  if (!input || typeof input !== 'object') return null
+  const raw = input as Record<string, unknown>
+  const mode = raw.mode
+  if (mode !== 'free' && mode !== 'flat' && mode !== 'zones' && mode !== 'pickup') return null
+  const out: DeliveryRules = { mode, currency: 'GHS', source: 'merchant', updatedAt: new Date().toISOString() }
+  const money = (value: unknown) => (value === '' || value === null || value === undefined ? undefined : clean(Number(value)))
+  if (mode === 'flat') {
+    const fee = money(raw.fee)
+    if (fee === undefined) return null
+    out.fee = fee
+  }
+  if (mode === 'flat' || mode === 'zones') {
+    const freeOver = money(raw.freeOver)
+    if (freeOver !== undefined && freeOver > 0) out.freeOver = freeOver
+  }
+  if (mode === 'zones') {
+    const zones = (Array.isArray(raw.zones) ? raw.zones : []).slice(0, 30).flatMap((zone): DeliveryZone[] => {
+      const z = (zone ?? {}) as Record<string, unknown>
+      const label = String(z.label ?? '').trim().slice(0, 60)
+      const fee = money(z.fee)
+      if (!label || fee === undefined) return []
+      const areas = (Array.isArray(z.areas) ? z.areas : String(z.areas ?? label).split(','))
+        .map((area) => String(area).trim().toLowerCase()).filter(Boolean).slice(0, 30)
+      return [{ id: slug(label), label, fee, areas: areas.length ? areas : [label.toLowerCase()] }]
+    })
+    if (!zones.length) return null
+    out.zones = zones
+    const otherFee = money(raw.otherFee)
+    if (otherFee !== undefined) out.otherFee = otherFee
+  }
+  return out
+}
