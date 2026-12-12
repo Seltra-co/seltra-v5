@@ -63,21 +63,25 @@ export class StorefrontService {
   async deliveryRulesFor(tenant: { id: string; deliveryRules?: unknown }): Promise<DeliveryRules | null> {
     const saved = tenant.deliveryRules as DeliveryRules | null | undefined
     if (saved && typeof saved === 'object' && (saved as DeliveryRules).source === 'merchant') return saved
-    const conversations = await prisma.conversation.findMany({ where: { storeId: tenant.id }, select: { id: true }, take: 20 }).catch(() => [])
-    if (conversations.length) {
-      const messages = await prisma.message.findMany({
-        where: { conversationId: { in: conversations.map((c) => c.id) }, role: 'user' },
-        orderBy: { createdAt: 'desc' },
-        take: 40,
-        select: { content: true },
-      }).catch(() => [])
-      const derived = deliveryRulesFromMessages(messages.map((m) => m.content))
-      if (derived) {
-        if (JSON.stringify({ ...derived, updatedAt: undefined }) !== JSON.stringify({ ...(saved ?? {}), updatedAt: undefined })) {
-          await prisma.tenant.update({ where: { id: tenant.id }, data: { deliveryRules: { ...derived, updatedAt: new Date().toISOString() } as unknown as object } }).catch(() => null)
+    try {
+      const conversations = await prisma.conversation.findMany({ where: { storeId: tenant.id }, select: { id: true }, take: 20 }).catch(() => [])
+      if (conversations.length) {
+        const messages = await prisma.message.findMany({
+          where: { conversationId: { in: conversations.map((c) => c.id) }, role: 'user' },
+          orderBy: { createdAt: 'desc' },
+          take: 40,
+          select: { content: true },
+        }).catch(() => [])
+        const derived = deliveryRulesFromMessages(messages.map((m) => m.content))
+        if (derived) {
+          if (JSON.stringify({ ...derived, updatedAt: undefined }) !== JSON.stringify({ ...(saved ?? {}), updatedAt: undefined })) {
+            await prisma.tenant.update({ where: { id: tenant.id }, data: { deliveryRules: { ...derived, updatedAt: new Date().toISOString() } as unknown as object } }).catch(() => null)
+          }
+          return derived
         }
-        return derived
       }
+    } catch {
+      // Reading the merchant's chat must never block a checkout: fall back to whatever was saved.
     }
     return saved && typeof saved === 'object' ? saved : null
   }

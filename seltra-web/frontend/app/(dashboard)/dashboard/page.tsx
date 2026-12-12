@@ -10124,7 +10124,7 @@ function PaymentsTab({ activeStore, onNavigate }: { activeStore: StoreData | nul
                       <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
                         <StatusBadge status={tx.type} />
                         <span className="min-w-0 truncate" title={payoutLabel}>{payoutLabel}</span>
-                        <span className="font-mono">{money(balance, currency)}</span>
+                        <span className="font-mono">{money((tx as { balanceAfter?: string | null }).balanceAfter ?? balance, currency)}</span>
                       </div>
                       {reference && <div className="mt-1 truncate font-mono text-[11px] text-muted-foreground" title={reference}>{reference}</div>}
                     </div>
@@ -10136,7 +10136,7 @@ function PaymentsTab({ activeStore, onNavigate }: { activeStore: StoreData | nul
                     </div>
                     <div className="hidden min-w-0 truncate text-muted-foreground md:block" title={payoutLabel}>{payoutLabel}</div>
                     <div className={cn('hidden md:block', tx.type === 'credit' ? 'text-emerald-500' : 'text-red-500')}>{signed}</div>
-                    <div className="hidden font-mono md:block">{money(balance, currency)}</div>
+                    <div className="hidden font-mono md:block">{money((tx as { balanceAfter?: string | null }).balanceAfter ?? balance, currency)}</div>
                   </div>
                 )
               })}
@@ -11187,7 +11187,8 @@ const SETTINGS_SECTION_KEY = 'seltra:open-settings-section'
 function takeRequestedSettingsSection(fallback: SettingsSection): SettingsSection {
   try {
     const wanted = sessionStorage.getItem(SETTINGS_SECTION_KEY)
-    if (wanted) { sessionStorage.removeItem(SETTINGS_SECTION_KEY); return wanted as SettingsSection }
+    // Not removed here (React may run this twice in development); the settings screen clears it shortly after opening.
+    if (wanted) return wanted as SettingsSection
   } catch { /* storage unavailable */ }
   return fallback
 }
@@ -11800,6 +11801,8 @@ function ProfileCenterTab({ mode, activeStore: activeStoreProp, user, stores, cr
   useEffect(() => {
     setSettingsSection(takeRequestedSettingsSection(sectionForMode(mode)))
     setMobileMenu(mode === 'settings')
+    const clear = window.setTimeout(() => { try { sessionStorage.removeItem(SETTINGS_SECTION_KEY) } catch { /* ignore */ } }, 1500)
+    return () => window.clearTimeout(clear)
   }, [mode])
   useEffect(() => {
     settingsBodyRef.current?.scrollTo({ top: 0 })

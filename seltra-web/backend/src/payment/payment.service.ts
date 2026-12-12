@@ -1370,7 +1370,15 @@ private async initializePaymentPaystack(
       }),
       prisma.ledgerTransaction.count({ where: { ledgerId: ledger.id } }),
     ])
-    return { ...ledger, transactions, total, page, perPage }
+    // The balance after each transaction: today's balance, minus everything that happened after it.
+    const everything = await prisma.ledgerTransaction.findMany({ where: { ledgerId: ledger.id }, orderBy: { createdAt: 'desc' }, select: { id: true, type: true, amount: true } })
+    const after = new Map<string, string>()
+    let running = new Prisma.Decimal(ledger.balance)
+    for (const tx of everything) {
+      after.set(tx.id, running.toString())
+      running = tx.type === 'credit' ? running.minus(tx.amount) : running.plus(tx.amount)
+    }
+    return { ...ledger, transactions: transactions.map((tx) => ({ ...tx, balanceAfter: after.get(tx.id) ?? null })), total, page, perPage }
   }
 
   async getPayoutOptions() {
