@@ -86,3 +86,8 @@ test('a progress line about the build internals is not shown to the merchant', (
   assert.equal(isBuilderJargon("Next I'll add your products and the basket."), false)
   assert.equal(isBuilderJargon('Your photos are ready, now the shop page.'), false)
 })
+
+test('a round that ends on a jargon progress line does not show it as the reply', () => {
+  const plan = planStream([text('Looking around first.'), tool('Read file', 'src/App.tsx'), text('Now the shell and design tokens.')], { running: false })
+  assert.equal(plan.items.some((item) => item.kind === 'final'), false)
+})

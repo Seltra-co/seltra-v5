@@ -147,7 +147,11 @@ export function planStream(blocks: RawBlock[], options: { running: boolean; awai
       const text = block.content.trim()
       if (!text) return
       flushPhase()
-      if (hasFinal && index === lastTextIndex) items.push({ kind: 'final', key: 'final', text })
+      if (hasFinal && index === lastTextIndex) {
+        // A round that stopped right after a one-line progress note ("Now the shell and design tokens.") ends on
+        // that note; it is still a progress line, not a summary, so jargon keeps it out of the chat.
+        if (!(text.length < 160 && !text.includes('\n') && isBuilderJargon(text))) items.push({ kind: 'final', key: 'final', text })
+      }
       else {
         const sentence = shortNarration(text)
         // One narration per phase: a second sentence with no work in between adds nothing.

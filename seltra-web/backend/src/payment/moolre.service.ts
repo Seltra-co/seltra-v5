@@ -6,6 +6,10 @@ const MOOLRE_BASE = process.env.MOOLRE_SANDBOX === 'true'
   ? 'https://sandbox.moolre.com'
   : 'https://api.moolre.com'
 
+// SMS is a separate Moolre service: the payments sandbox does not accept the VAS key ("AIN01 Authentication
+// Error"), so texts go to the live SMS endpoint even while payments are in sandbox, unless told otherwise.
+const MOOLRE_SMS_BASE = process.env.MOOLRE_SMS_SANDBOX === 'true' ? 'https://sandbox.moolre.com' : 'https://api.moolre.com'
+
 /** Moolre only calls back to public HTTPS addresses. */
 export function isPublicCallback(value: string) {
   try {
@@ -304,7 +308,7 @@ export class MoolreService {
       if (!recipient) {
         return { success: false, error: 'Invalid recipient phone number' }
       }
-      const res = await fetch(`${MOOLRE_BASE}/open/sms/send`, {
+      const res = await fetch(`${MOOLRE_SMS_BASE}/open/sms/send`, {
         method: 'POST',
         headers: this.smsHeaders(),
         body: JSON.stringify({

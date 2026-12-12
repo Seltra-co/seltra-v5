@@ -106,11 +106,11 @@ export default function OrderSuccessPage() {
 
   return (
     <div className="flex min-h-screen flex-col items-center justify-center bg-background px-4">
-      <div className="mb-0 flex w-full justify-center">
+      <div className="mb-6 flex w-full justify-center">
         <img
           src={SELTRA_LOGO}
           alt="Seltra"
-          className="h-46 w-auto object-contain sm:h-24 md:h-32"
+          className="h-7 w-auto object-contain sm:h-8"
         />
       </div>
 

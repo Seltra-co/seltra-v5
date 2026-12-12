@@ -1,6 +1,8 @@
 //store/store-image.service.ts
 import { Injectable, BadRequestException, NotFoundException, Logger, ServiceUnavailableException } from '@nestjs/common'
 import { prisma } from '../db'
+import { PublishPublicationStatus } from '@prisma/client'
+import { requestShowcaseRefresh } from '../showcase/showcase-refresh'
 import { validateImageUrl } from '../common/image-validation'
 import { uploadImageBuffer } from './cloudinary.service'
 import { generateHeroImage, generateProductImage } from '../ai/providers/cloudflare-images'
@@ -86,6 +88,9 @@ export class StoreImageService {
       })
     }
 
+    // A live store joins the Businesses page only once it has a picture, which is often saved just after publish.
+    const live = await prisma.tenantApp.count({ where: { tenantId, publicationStatus: PublishPublicationStatus.PUBLISHED } }).catch(() => 0)
+    if (live > 0) requestShowcaseRefresh('store picture saved')
     void this.tenantEvents.recordForTenant(tenantId, 'theme_updated', { source: 'hero_snapshot_capture' })
     return { url: finalUrl, updatedAt: now.toISOString() }
   }
