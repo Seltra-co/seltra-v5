@@ -9025,7 +9025,7 @@ function MetricCard({ label, value, delta, change, hint, fresh }: { label: strin
     <div className="dash-metric-card rounded-2xl border border-[#3a3a38] bg-[#21211f] px-3.5 py-4 lg:rounded-xl lg:px-3 lg:py-2.5">
       <div className="text-[10px] font-medium uppercase tracking-[0.08em] text-white/45">{translateDashboardText(label, language)}</div>
       <div className="mt-3 flex flex-col items-start gap-1.5 lg:mt-1.5 lg:flex-row lg:items-end lg:gap-1.5">
-        <div className={cn('max-w-full break-words font-semibold leading-tight tracking-tight text-white lg:text-[1.15rem] lg:leading-none', value.length > 10 ? 'text-[1.2rem]' : 'text-[1.65rem]')}>{value}</div>
+        <div className={cn('max-w-full break-words font-semibold leading-tight tracking-tight text-white lg:text-[1.15rem] lg:leading-none', value.length > 7 ? 'text-[1.2rem]' : 'text-[1.65rem]')}>{value}</div>
         {change !== undefined && <ChangeBadge pct={change} fresh={fresh} />}
         {change === undefined && delta != null && (
           <span className="inline-flex items-center gap-0.5 text-[12px] font-medium text-[#3ddc84] lg:mb-0.5 lg:text-[11px]">
