@@ -9968,8 +9968,8 @@ function SalesTab({ activeStore }: { activeStore: StoreData | null }) {
           </div>
         </div>
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <MetricCard label="revenue" value={money(overview?.revenue.period ?? 0)} change={overview ? overview.revenue.changePct : undefined} hint={overview ? `${money(overview.revenue.today)} today` : undefined} />
-          <MetricCard label="orders count" value={String(overview?.orders.paid ?? 0)} change={overview ? overview.orders.changePct : undefined} />
+          <MetricCard label="revenue" value={money(overview?.revenue.period ?? 0)} change={overview ? overview.revenue.changePct : undefined} hint={overview ? `${money(overview.revenue.today)} today` : undefined} fresh={(overview?.revenue.period ?? 0) > 0} />
+          <MetricCard label="orders count" value={String(overview?.orders.paid ?? 0)} change={overview ? overview.orders.changePct : undefined} fresh={(overview?.orders.paid ?? 0) > 0} />
           <MetricCard label="avg order value" value={money(overview?.orders.averageValue ?? 0)} />
           <MetricCard label="pending disbursement" value={money(overview?.ledgerBalance ?? 0)} hint={overview && overview.revenue.seltraFees > 0 ? `${money(overview.revenue.seltraFees)} Seltra fees this period` : undefined} />
         </div>
@@ -11017,7 +11017,7 @@ function AnalyticsTab({ activeStore }: { activeStore: StoreData | null }) {
   const visitCount = visits && !visits.unavailable && visits.configured !== false ? Number(visits.total ?? 0) : null
   const paidOrders = overview?.orders.paid ?? 0
   // Real conversion only: paid orders out of real visits. No visits recorded means no number, never a guess.
-  const conversion = visitCount && visitCount > 0 && range !== '12m' ? Math.min(100, Math.round((paidOrders / visitCount) * 1000) / 10) : null
+  const conversion = visitCount && visitCount >= paidOrders && range !== '12m' ? Math.min(100, Math.round((paidOrders / visitCount) * 1000) / 10) : null
   const topMax = Math.max(1, ...(overview?.topProducts ?? []).map((p) => p.revenue))
   const RANGES: Array<[InsightsRange, string]> = [['7d', '7 Days'], ['30d', '30 Days'], ['90d', '90 Days'], ['12m', '12 Months']]
 
@@ -11033,8 +11033,8 @@ function AnalyticsTab({ activeStore }: { activeStore: StoreData | null }) {
           </div>
         </div>
         <div className="mt-4 grid grid-cols-2 gap-2.5 lg:grid-cols-4">
-          <MetricCard label="paid revenue" value={money(overview?.revenue.period ?? 0)} change={overview ? overview.revenue.changePct : undefined} hint={overview ? `${money(overview.revenue.gross)} paid by customers` : undefined} />
-          <MetricCard label="paid orders" value={String(paidOrders)} change={overview ? overview.orders.changePct : undefined} hint={overview ? `${money(overview.orders.averageValue)} average` : undefined} />
+          <MetricCard label="paid revenue" value={money(overview?.revenue.period ?? 0)} change={overview ? overview.revenue.changePct : undefined} hint={overview ? `${money(overview.revenue.gross)} paid by customers` : undefined} fresh={(overview?.revenue.period ?? 0) > 0} />
+          <MetricCard label="paid orders" value={String(paidOrders)} change={overview ? overview.orders.changePct : undefined} hint={overview ? `${money(overview.orders.averageValue)} average` : undefined} fresh={paidOrders > 0} />
           <MetricCard label="store visits" value={visitCount === null ? '—' : String(visitCount)} hint={visitCount === null ? 'visit tracking not available yet' : range === '12m' ? 'last 90 days' : undefined} />
           <MetricCard label="catalog items" value={String(overview?.productCount ?? 0)} hint={overview ? `${overview.customers.total} customers` : undefined} />
         </div>
@@ -11063,7 +11063,7 @@ function AnalyticsTab({ activeStore }: { activeStore: StoreData | null }) {
               <div className="h-[3px] min-w-0 flex-1 rounded-full bg-white/15"><div className="h-full rounded-full bg-white/70" style={{ width: `${conversion ?? 0}%` }} /></div>
               <span className="shrink-0 text-sm text-white/80">{conversion === null ? '—' : `${conversion}%`}</span>
             </div>
-            <p className="mt-3 text-xs text-white/40">{conversion === null ? 'Needs recorded store visits. It shows once customers start visiting your store.' : `${paidOrders} paid order${paidOrders === 1 ? '' : 's'} from ${visitCount} visit${visitCount === 1 ? '' : 's'}.`}</p>
+            <p className="mt-3 text-xs text-white/40">{conversion === null ? (visitCount ? `Only ${visitCount} visit${visitCount === 1 ? '' : 's'} recorded for ${paidOrders} paid order${paidOrders === 1 ? '' : 's'}, too few for a reliable rate yet.` : 'Needs recorded store visits. It shows once customers start visiting your store.') : `${paidOrders} paid order${paidOrders === 1 ? '' : 's'} from ${visitCount} visit${visitCount === 1 ? '' : 's'}.`}</p>
             {overview && Object.keys(overview.orders.byStatus).length > 0 && (
               <div className="mt-4 flex flex-wrap gap-1.5">
                 {Object.entries(overview.orders.byStatus).map(([status, count]) => <span key={status} className={`rounded-full border px-2.5 py-1 font-mono text-[10px] ${statusClass(status)}`}>{status} · {count}</span>)}
