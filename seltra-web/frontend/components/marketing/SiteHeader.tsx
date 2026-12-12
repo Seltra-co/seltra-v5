@@ -111,6 +111,7 @@ export function SiteHeader({ transparentTop = false, dark = false }: { transpare
                     </div>
                   )}
                 </div>
+                <Link href="/businesses" className={cn('nav-link', linkTone)}>Businesses</Link>
                 <Link href="/careers" className={cn('nav-link', linkTone)}>Careers</Link>
               </nav>
             </div>
@@ -191,6 +192,14 @@ export function SiteHeader({ transparentTop = false, dark = false }: { transpare
                   </div>
                 )}
               </div>
+
+              <Link
+                href="/businesses"
+                className={cn('rounded-xl px-3 py-2.5', dark ? 'hover:bg-white/[0.06]' : 'hover:bg-black/[0.04]')}
+                onClick={() => setOpen(false)}
+              >
+                Businesses
+              </Link>
 
               <Link
                 href="/careers"

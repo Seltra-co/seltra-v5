@@ -15,6 +15,7 @@ const socials = [
 const footerLinks = [
   { href: '/#showcase', label: 'Showcase' },
   { href: '/features', label: 'Features' },
+  { href: '/businesses', label: 'Businesses' },
   { href: '/careers', label: 'Careers' },
   { href: '/support', label: 'Support' },
   { href: '/security', label: 'Security' },
