@@ -8,6 +8,9 @@ const MOOLRE_BASE = process.env.MOOLRE_SANDBOX === 'true'
 
 // SMS is a separate Moolre service: the payments sandbox does not accept the VAS key ("AIN01 Authentication
 // Error"), so texts go to the live SMS endpoint even while payments are in sandbox, unless told otherwise.
+// Looking up an account name (and the bank list its codes come from) moves no money, and the sandbox answers with
+// made-up people, so it always asks the live service: a merchant must see the real name before being paid there.
+const MOOLRE_LOOKUP_BASE = process.env.MOOLRE_VALIDATE_SANDBOX === 'true' ? 'https://sandbox.moolre.com' : 'https://api.moolre.com'
 const MOOLRE_SMS_BASE = process.env.MOOLRE_SMS_SANDBOX === 'true' ? 'https://sandbox.moolre.com' : 'https://api.moolre.com'
 
 /** Moolre's documented channel names (the old numeric ids 1/6/7/2 still work but are deprecated). */
@@ -418,7 +421,7 @@ export class MoolreService {
   async listBanks(): Promise<Array<{ label: string; code: string }>> {
     if (bankCache && Date.now() - bankCache.at < 86_400_000) return bankCache.banks
     try {
-      const res = await fetch(`${MOOLRE_BASE}/open/transact/data?country=gha&data=banks`, { headers: this.publicHeaders() })
+      const res = await fetch(`${MOOLRE_LOOKUP_BASE}/open/transact/data?country=gha&data=banks`, { headers: this.publicHeaders() })
       const raw = await res.json().catch(() => null) as { data?: Array<{ name?: string; code?: string }> } | null
       const banks = (Array.isArray(raw?.data) ? raw!.data : [])
         .filter((bank) => bank?.name && bank?.code)
@@ -448,7 +451,7 @@ export class MoolreService {
 
     console.log('[Moolre] validateReceiverName request:', JSON.stringify(body), 'headers:', Object.keys(this.privateHeaders()))
 
-    const res = await fetch(`${MOOLRE_BASE}/open/transact/validate`, {
+    const res = await fetch(`${MOOLRE_LOOKUP_BASE}/open/transact/validate`, {
       method: 'POST',
       headers: this.privateHeaders(),
       body: JSON.stringify(body),

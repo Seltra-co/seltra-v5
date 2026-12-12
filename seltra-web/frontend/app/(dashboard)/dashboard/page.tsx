@@ -62,7 +62,11 @@ import { FIGMA_CONTEXT_MARKER, FIGMA_IMPORT_ENABLED, figmaDesignContext, figmaTh
 import { FigmaImportCard } from '@/components/dashboard/FigmaImportCard'
 import { isRunSilent } from '@/lib/builder/run-silence'
 import { decideRunCompletion } from '@/lib/core/run-completion.mjs'
-import { CREDITS_TTL_MS, NOTIFICATIONS_TTL_MS, STORE_LIST_TTL_MS, cacheKey, clearDashboardCache, dedupe, readCache, writeCache } from '@/lib/dashboard-cache'
+import { DASHBOARD_NAVIGATE_EVENT, NotificationPanel, NotificationsPage, type NotificationItem } from '@/components/dashboard/notifications'
+import { TRANSACTION_COLUMNS, TransactionRow, type Transaction } from '@/components/dashboard/TransactionRow'
+import { ShareStoreDialog } from '@/components/dashboard/ShareStoreDialog'
+import { clearTabData, markTabDataStale, prefetchTabData, setTabDataScope, updateTabData, useCachedData } from '@/lib/tab-data'
+import { CREDITS_TTL_MS, STORE_LIST_TTL_MS, cacheKey, clearDashboardCache, dedupe, readCache, writeCache } from '@/lib/dashboard-cache'
 import { persistWithRetry } from '@/lib/builder/persist-retry'
 import { notifyBuildFinished, notifyBuildNeedsAttention, notificationPermission, sendTestNotification } from '@/lib/builder/finish-notify'
 import { FinishNotifyCard } from '@/components/dashboard/FinishNotifyCard'
@@ -315,6 +319,7 @@ async function apiFetch<T>(path: string, opts: RequestInit = {}): Promise<{ data
     const res  = await fetchWithSeltraAuth(`${API_BASE}${path}`, { ...opts, headers })
     const json = await res.json().catch(() => ({}))
     if (!res.ok) { if (res.status === 401) clearAuth(); return { data: null, error: json?.message ?? `HTTP ${res.status}`, status: res.status } }
+    if (opts.method && opts.method !== 'GET') markTabDataStale()
     return { data: json as T, error: null }
   } catch (e) {
     if (e instanceof Error && e.name === 'AbortError') return { data: null, error: null, aborted: true }
@@ -338,35 +343,26 @@ function fetchStoreList() {
   return request
 }
 
-// Tab data survives leaving a tab and coming back: the last answer shows straight away and a fresh one replaces it
-// quietly, so pages do not blank out and re-render from scratch. Keyed by request path.
-const tabCache = new Map<string, unknown>()
-const tabInflight = new Map<string, Promise<unknown>>()
+// Page data is cached outside the pages (lib/tab-data), so a page paints at once and is only redrawn when an answer differs.
+function useTabData<T>(path: string | null, tick = 0) {
+  setTabDataScope(getUser()?.id as string | undefined)
+  return useCachedData<T>(path, apiFetch, tick)
+}
 
-/** Cached GET for a dashboard tab. `tick` re-fetches (live activity); `path` null means nothing to load. */
-function useTabData<T>(path: string | null, tick = 0): { data: T | null; loading: boolean; refreshing: boolean; reload: () => void } {
-  const [, force] = useState(0)
-  const [refreshing, setRefreshing] = useState(false)
-  const data = path ? ((tabCache.get(path) as T | undefined) ?? null) : null
-  const run = useCallback(async () => {
-    if (!path) return
-    setRefreshing(true)
-    try {
-      let request = tabInflight.get(path) as Promise<{ data: T | null }> | undefined
-      if (!request) {
-        request = apiFetch<T>(path).finally(() => { tabInflight.delete(path) }) as Promise<{ data: T | null }>
-        tabInflight.set(path, request)
-      }
-      const result = await request
-      if (result.data) { tabCache.set(path, result.data); force((n) => n + 1) }
-    } finally { setRefreshing(false) }
-  }, [path])
-  useEffect(() => { void run() }, [run, tick])
-  return { data, loading: !data && refreshing, refreshing, reload: () => { void run() } }
+/** One place for the pages' request addresses, so the pages and the background preload always ask for the same thing. */
+const storeQuery = (tenantId: string) => encodeURIComponent(tenantId)
+const tabPaths = {
+  orders: (tenantId: string | undefined, page: number, perPage: number) => `/api/v5/orders?page=${page}&perPage=${perPage}${tenantId ? `&tenantId=${storeQuery(tenantId)}` : ''}`,
+  sales: (tenantId: string, page: number, range: string) => `/api/v5/payment/sales?tenantId=${storeQuery(tenantId)}&page=${page}&perPage=8&range=${range}`,
+  ledger: (tenantId: string | undefined, page: number) => `/api/v5/payment/ledger?page=${page}&perPage=8${tenantId ? `&tenantId=${storeQuery(tenantId)}` : ''}`,
+  products: (tenantId: string, page: number, perPage: number, search = '', status = 'all') => `/api/v5/seltra/store/${storeQuery(tenantId)}/products?page=${page}&perPage=${perPage}${search ? `&q=${encodeURIComponent(search)}` : ''}${status !== 'all' ? `&status=${status}` : ''}`,
+  invoices: (tenantId: string, page: number) => `/api/v5/invoices?tenantId=${storeQuery(tenantId)}&page=${page}&perPage=6`,
+  customers: (tenantId: string, page: number) => `/api/v5/payment/customers?tenantId=${storeQuery(tenantId)}&page=${page}&perPage=8`,
+  visits: (tenantId: string, days: number) => `/api/v5/seltra/store/${storeQuery(tenantId)}/visits?days=${days}`,
 }
 
 type InsightsRange = '7d' | '30d' | '90d' | '6m' | '12m' | 'all'
-type InsightSuggestion = { id: string; title: string; detail: string; tone: 'good' | 'attention' | 'info'; action?: { label: string; tab: string } }
+type InsightSuggestion = { id: string; title: string; detail: string; tone: 'good' | 'attention' | 'info'; action?: { label: string; tab: string; url?: string } }
 type InsightsOverview = {
   range: InsightsRange
   revenue: { today: number; yesterday: number; todayChangePct: number | null; period: number; previous: number; changePct: number | null; gross: number; seltraFees: number; allTime: number }
@@ -1117,15 +1113,7 @@ type CustomerRecord = {
   city?: string | null; country?: string | null; marketingOptIn: boolean; orderCount: number
   totalSpent: string | number; currency: string; lastOrderAt?: string | null; isRecurring: boolean
 }
-type LedgerTransaction = {
-  id: string
-  type: string
-  amount: string | number
-  currency: string
-  description?: string
-  createdAt: string
-  meta?: { provider?: string; account?: string; accountName?: string; reference?: string; [key: string]: unknown } | null
-}
+type LedgerTransaction = Transaction
 type Ledger = { balance: string | number; currency: string; transactions: LedgerTransaction[]; total?: number; page?: number; perPage?: number }
 type PayoutOption = { label: string; code: string }
 type InvoiceRecord = {
@@ -1134,15 +1122,7 @@ type InvoiceRecord = {
   currency: string; status: string; dueDate?: string | null; pdfUrl?: string | null; createdAt: string
   items: Array<{ id: string; description: string; quantity: number; unitPrice: string | number; total: string | number }>
 }
-type NotificationRecord = {
-  id: string
-  type: 'order' | 'payment' | 'security' | 'announcement'
-  title: string
-  body: string
-  createdAt: string
-  readAt?: string | null
-  meta?: Record<string, unknown>
-}
+type NotificationRecord = NotificationItem
 type Paginated<T> = { data: T[]; total: number; page: number; perPage: number }
 type MarketingHistoryRecord = {
   id: string
@@ -6093,7 +6073,7 @@ const send = async () => {
     window.setTimeout(() => { void sendRef.current() }, 0)
   }, [activeStore])
 
-  const performSignOut = () => { clearAuth(); clearDashboardCache(); setCoreWorkspaceOpened(false); setProjectSessionActive(false); storeContext.setActiveStore(null); router.push('/auth') }
+  const performSignOut = () => { clearAuth(); clearDashboardCache(); clearTabData(); setCoreWorkspaceOpened(false); setProjectSessionActive(false); storeContext.setActiveStore(null); router.push('/auth') }
   // Every Log out button asks first.
   const [logoutOpen, setLogoutOpen] = useState(false)
   const signOut = () => setLogoutOpen(true)
@@ -6491,6 +6471,32 @@ const handleAgentAttach = async (f: File) => {
     return () => { cancelled = true }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeStore?.id, lastGoodAppId])
+
+  // Fill the store's pages quietly shortly after the dashboard opens, so the first visit to each is already drawn.
+  const preloadStoreId = storeIdOf(activeStore)
+  // Links inside notifications and suggestions open a page without being wired through every component between.
+  useEffect(() => {
+    const onNavigate = (event: Event) => {
+      const next = (event as CustomEvent<{ tab?: string }>).detail?.tab
+      if (next) setTab(next)
+    }
+    window.addEventListener(DASHBOARD_NAVIGATE_EVENT, onNavigate)
+    return () => window.removeEventListener(DASHBOARD_NAVIGATE_EVENT, onNavigate)
+  }, [])
+  useEffect(() => {
+    if (!preloadStoreId || !getToken() || sending) return
+    let cancelled = false
+    const timer = window.setTimeout(() => {
+      setTabDataScope(getUser()?.id as string | undefined)
+      void prefetchTabData([
+        insightsPath(preloadStoreId, '12m')!, tabPaths.orders(preloadStoreId, 1, 5), tabPaths.orders(preloadStoreId, 1, 8),
+        tabPaths.products(preloadStoreId, 1, 9), tabPaths.products(preloadStoreId, 1, 500),
+        insightsPath(preloadStoreId, '7d')!, tabPaths.sales(preloadStoreId, 1, '7d'), tabPaths.ledger(preloadStoreId, 1),
+        tabPaths.invoices(preloadStoreId, 1), insightsPath(preloadStoreId, '30d')!, tabPaths.visits(preloadStoreId, 30),
+      ], apiFetch, () => cancelled)
+    }, 1_500)
+    return () => { cancelled = true; window.clearTimeout(timer) }
+  }, [preloadStoreId, sending])
 
   if (tab !== 'home') {
     return (
@@ -7258,131 +7264,72 @@ function FigmaImportDialog({ open, value, onChange, busy, needsConnect, waiting,
   )
 }
 
-function NotificationBell({ activeStore, tone = 'dark', runActive = false }: { activeStore: StoreData | null; tone?: 'dark' | 'wash'; runActive?: boolean }) {
-  const language = useDashboardLanguage()
-  const tx = (text: string) => translateDashboardText(text, language)
-  const [open, setOpen] = useState(false)
-  const [items, setItems] = useState<NotificationRecord[]>([])
-  const [loadError, setLoadError] = useState<string | null>(null)
+/** The bell and the full page read one cached list, so they agree and update together. */
+function useNotifications(tenantId: string | undefined, tick: number) {
+  const path = `/api/v5/notifications${tenantId ? `?tenantId=${encodeURIComponent(tenantId)}` : ''}`
+  const { data, loading, reload } = useTabData<NotificationRecord[]>(path, tick)
+  const items = data ?? []
+  const markAllRead = async () => {
+    const { error } = await apiFetch<{ success: boolean }>(`/api/v5/notifications/read${tenantId ? `?tenantId=${encodeURIComponent(tenantId)}` : ''}`, { method: 'PATCH' })
+    if (error) { toast.error(`Could not mark notifications as read: ${error}`); return }
+    const readAt = new Date().toISOString()
+    updateTabData<NotificationRecord[]>(path, (current) => current.map((item) => ({ ...item, readAt: item.readAt ?? readAt })))
+  }
+  return { items, loading, reload, markAllRead }
+}
+
+function NotificationsTab({ activeStore }: { activeStore: StoreData | null }) {
   const tenantId = storeIdOf(activeStore)
+  const { items, loading, markAllRead } = useNotifications(tenantId, useMerchantActivityTick(tenantId, 'all'))
+  return <NotificationsPage items={items} loading={loading} onMarkAllRead={() => void markAllRead()} />
+}
 
-  // Notifications load once per login and are cached; they are refreshed only when the bell is opened
-  // with a stale copy or a run has just ended. No timer and no focus/visibility refetch.
+function NotificationBell({ activeStore, tone = 'dark', runActive = false, tour = true }: { activeStore: StoreData | null; tone?: 'dark' | 'wash'; runActive?: boolean; tour?: boolean }) {
+  const language = useDashboardLanguage()
+  const [open, setOpen] = useState(false)
+  const tenantId = storeIdOf(activeStore)
+  // Live activity (a paid order, a status change, a payout) refreshes the bell at once; no timer.
+  const { items, loading, reload, markAllRead } = useNotifications(tenantId, useMerchantActivityTick(tenantId, 'all'))
+  // A finished run can add notices of its own.
   const runWasActiveRef = useRef(false)
-  const loadingRef = useRef(false)
-  const loadNotifications = useCallback(async (force: boolean) => {
-    if (loadingRef.current || !getToken()) return
-    const key = cacheKey(`notifications:${tenantId ?? 'all'}`, getUser()?.id as string | undefined)
-    const cached = readCache<NotificationRecord[]>(key, NOTIFICATIONS_TTL_MS)
-    if (cached && !force) {
-      setItems((current) => (current.length ? current : cached.value))
-      if (cached.fresh) return
-    }
-    loadingRef.current = true
-    try {
-      const path = `/api/v5/notifications${tenantId ? `?tenantId=${encodeURIComponent(tenantId)}` : ''}`
-      const { data, error } = await apiFetch<NotificationRecord[]>(path)
-      if (error) { setLoadError(error); return }
-      setLoadError(null)
-      setItems(data ?? [])
-      writeCache(key, data ?? [])
-    } finally {
-      loadingRef.current = false
-    }
-  }, [tenantId])
-
   useEffect(() => {
     if (runActive) { runWasActiveRef.current = true; return }
-    const justEnded = runWasActiveRef.current
-    runWasActiveRef.current = false
-    void loadNotifications(justEnded)
-  }, [loadNotifications, runActive])
-
-  // Live activity (a paid order, a status change, a payout) refreshes the bell at once; no timer.
-  const notificationTick = useMerchantActivityTick(tenantId, 'all')
+    if (runWasActiveRef.current) { runWasActiveRef.current = false; void reload() }
+  }, [runActive, reload])
+  const rootRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    if (notificationTick) void loadNotifications(true)
-  }, [notificationTick, loadNotifications])
-
+    if (!open) return
+    const onDown = (event: PointerEvent) => { if (!rootRef.current?.contains(event.target as Node)) setOpen(false) }
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false) }
+    document.addEventListener('pointerdown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => { document.removeEventListener('pointerdown', onDown); document.removeEventListener('keydown', onKey) }
+  }, [open])
   const unreadCount = items.filter((item) => !item.readAt).length
-  const markAllRead = async () => {
-    const path = `/api/v5/notifications/read${tenantId ? `?tenantId=${encodeURIComponent(tenantId)}` : ''}`
-    const { error } = await apiFetch<{ success: boolean }>(path, { method: 'PATCH' })
-    if (error) {
-      toast.error(`Could not mark notifications as read: ${error}`)
-      return
-    }
-    const readAt = new Date().toISOString()
-    setItems((current) => {
-      const next = current.map((item) => ({ ...item, readAt: item.readAt ?? readAt }))
-      writeCache(cacheKey(`notifications:${tenantId ?? 'all'}`, getUser()?.id as string | undefined), next)
-      return next
-    })
-  }
 
   return (
-    <div className="notification-bell relative z-40">
+    <div ref={rootRef} className="notification-bell relative z-40">
       <button
         type="button"
         onClick={() => setOpen((current) => !current)}
         className={cn(
-          'relative grid h-10 w-10 place-items-center rounded-xl transition-colors',
+          'group relative grid h-10 w-10 place-items-center rounded-xl transition-colors',
           tone === 'wash'
             ? 'bg-[#1c1e1d] text-white shadow-[0_10px_24px_-14px_rgba(0,0,0,0.55)] hover:bg-[#111312]'
             : 'border border-white/10 bg-white/5 text-white/80 hover:bg-white/10 hover:text-white',
         )}
-        aria-label={tx('Open notifications')}
-        data-tour="notifications"
+        aria-label={translateDashboardText('Open notifications', language)}
+        data-tour={tour ? 'notifications' : undefined}
         aria-expanded={open}
       >
-        <Bell className="h-4 w-4" />
+        <Bell className="h-4 w-4 origin-top transition-transform duration-300 group-hover:rotate-12" />
         {unreadCount > 0 && (
-          <span className="absolute -right-1 -top-1 grid min-h-5 min-w-5 place-items-center rounded-full bg-[#22c55e] px-1 font-mono text-[10px] font-semibold text-white">
+          <span className="absolute -right-1 -top-1 grid min-h-5 min-w-5 place-items-center rounded-full bg-[#22c55e] px-1 font-mono text-[10px] font-semibold text-white animate-in zoom-in">
             {unreadCount > 9 ? '9+' : unreadCount}
           </span>
         )}
       </button>
-      {open && (
-        <div className="notification-popover absolute right-0 z-50 mt-2 flex max-h-[min(50dvh,520px)] w-[min(340px,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#161817] text-left text-white shadow-[0_24px_60px_-24px_rgba(0,0,0,0.65)]">
-          <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
-            <div>
-              <div className="text-sm font-semibold text-white">{tx('Notifications')}</div>
-              <div className="mt-0.5 text-[11px] text-white/50">{unreadCount} {tx('unread')}</div>
-            </div>
-            <button type="button" onClick={markAllRead} className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs text-white/70 transition-colors hover:bg-white/5 hover:text-white">
-              <CheckCheck className="h-3.5 w-3.5" /> {tx('Read')}
-            </button>
-          </div>
-          <div className="min-h-0 flex-1 divide-y divide-white/10 overflow-y-auto overscroll-contain">
-            {loadError ? (
-              <div className="px-4 py-5 text-[13px] leading-relaxed text-white/65">
-                <p>{tx('Notifications could not be loaded:')} {loadError}</p>
-                <button type="button" onClick={() => void loadNotifications(true)} className="mt-2 text-[#4ade80] hover:underline">{tx('Try again')}</button>
-              </div>
-            ) : items.length === 0 ? (
-              <div className="px-4 py-5 text-[13px] leading-relaxed text-white/65">{tx('Orders, payments, logins, security alerts, and announcements will appear here.')}</div>
-            ) : items.map((item) => {
-              const Icon = item.type === 'order' ? ShoppingBag : item.type === 'payment' ? CreditCard : item.type === 'security' ? ShieldCheck : Megaphone
-              const unread = !item.readAt
-              return (
-                <div key={item.id} className={cn('flex gap-3 px-4 py-3 text-sm', unread && 'bg-white/[0.04]')}>
-                  <div className="mt-0.5 grid h-8 w-8 flex-shrink-0 place-items-center rounded-xl bg-[#1b8a45]/20 text-[#4ade80]">
-                    <Icon className="h-4 w-4" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <div className="truncate font-medium text-white">{item.title}</div>
-                      {unread && <span className="h-1.5 w-1.5 flex-shrink-0 rounded-full bg-[#4ade80]" />}
-                    </div>
-                    <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-white/60">{item.body}</p>
-                    <div className="mt-1 text-[10px] text-white/40">{new Date(item.createdAt).toLocaleString()}</div>
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-        </div>
-      )}
+      {open && <NotificationPanel items={items} loading={loading} onMarkAllRead={() => void markAllRead()} onClose={() => setOpen(false)} />}
     </div>
   )
 }
@@ -7440,7 +7387,10 @@ function DashboardTopBar({
           onOpenHelp={onOpenHelp}
           onSignOut={onSignOut}
         />
-        <MobileMenuButton onClick={onMenu} />
+        <div className="flex items-center gap-2">
+          <NotificationBell activeStore={activeStore} runActive={runActive} tour={false} />
+          <MobileMenuButton onClick={onMenu} />
+        </div>
       </div>
       <div className="relative z-40 hidden flex-shrink-0 items-center justify-between px-4 py-3 lg:flex">
         <div className="flex items-center gap-2">
@@ -9004,6 +8954,7 @@ function TabContentView({
   onNavigate?: (tab: string) => void
   onCloseSettings?: () => void
 }) {
+  if (tab === 'notifications') return <NotificationsTab activeStore={activeStore} />
   if (tab === 'store') return <StoreTab stores={stores} activeStore={activeStore} onSelectStore={onSelectStore} onStoreDeleted={onStoreDeleted} deleteStoreAppsFromCore={deleteStoreAppsFromCore} reloadStores={reloadStores} />
   if (tab === 'customers' || tab === 'marketing') return <CustomersTab activeStore={activeStore} mode={tab} onCreateStore={() => onNavigate?.('home')} />
   if (['account', 'billing', 'domains', 'help', 'agent', 'advanced', 'site-analytics', 'settings', 'danger'].includes(tab)) {
@@ -9086,7 +9037,7 @@ function StatusBadge({ status }: { status: string }) {
 function GridHeader({ cols, items }: { cols: string; items: string[] }) {
   const language = useDashboardLanguage()
   return (
-    <div className={`grid ${cols} gap-3 border-b border-[#3a3a38] px-4 py-2 text-center text-[12px] font-medium capitalize text-white/70`}>
+    <div className={`grid ${cols} gap-3 border-b border-[#3a3a38] px-4 py-2 text-left text-[12px] font-medium capitalize text-white/70 md:px-5 [&>*]:min-w-0 [&>*]:truncate`}>
       {items.map((item, index) => <div key={`${item}-${index}`}>{translateDashboardText(item, language)}</div>)}
     </div>
   )
@@ -9257,7 +9208,7 @@ function OrderList({ rows, amountField }: { rows: OrderRecord[]; amountField?: '
           const ref = order.paystackRef ?? order.id
           const amount = money(amountField === 'merchant' ? order.merchantAmount ?? order.totalAmount : order.totalAmount, order.currency)
           return (
-            <div key={order.id} className="px-4 py-3 text-[13px] md:grid md:grid-cols-[.8fr_1.4fr_.7fr_.8fr_.8fr] md:items-center md:gap-3 md:py-2.5">
+            <div key={order.id} className="px-4 py-3 text-[13px] md:grid md:grid-cols-[.8fr_1.4fr_.7fr_.8fr_.8fr] md:items-center md:gap-3 md:px-5 md:py-2.5 md:[&>*]:min-w-0">
               <div className="flex items-start justify-between gap-3 md:hidden">
                 <div className="min-w-0">
                   <div className="truncate font-medium">{order.customerName || order.customerEmail}</div>
@@ -9287,9 +9238,19 @@ function MissionControlTab({ activeStore, onNavigate }: { activeStore: StoreData
   const tenantId = storeIdOf(activeStore)
   const liveTick = useTabTick(tenantId)
   const { data: overview } = useTabData<InsightsOverview>(insightsPath(tenantId, range), liveTick)
-  const { data: latest } = useTabData<Paginated<OrderRecord>>(tenantId ? `/api/v5/orders?page=1&perPage=5&tenantId=${encodeURIComponent(tenantId)}` : null, liveTick)
+  const { data: latest } = useTabData<Paginated<OrderRecord>>(tenantId ? tabPaths.orders(tenantId, 1, 5) : null, liveTick)
   const orders = latest?.data ?? []
   const series = useMemo(() => seriesPoints(overview), [overview])
+  const [shareUrl, setShareUrl] = useState<string | null>(null)
+  const openSuggestion = (action: NonNullable<InsightSuggestion['action']>) => {
+    if (action.tab === 'share' && action.url) { setShareUrl(action.url); return }
+    if (action.tab === 'delivery') {
+      try { sessionStorage.setItem(SETTINGS_SECTION_KEY, 'workflow') } catch { /* ignore */ }
+      onNavigate?.('settings')
+      return
+    }
+    onNavigate?.(action.tab)
+  }
 
   return (
     <div className="flex-1 overflow-y-auto">
@@ -9338,7 +9299,7 @@ function MissionControlTab({ activeStore, onNavigate }: { activeStore: StoreData
             <h2 className="text-[13px] font-semibold text-white">Agent suggestions</h2>
             <div className="mt-2.5 space-y-2">
               {(overview?.suggestions.length ? overview.suggestions.slice(0, 3) : [{ id: 'none', title: overview ? 'Nothing needs your attention right now.' : 'Reading your store…', detail: '', tone: 'info' as const }]).map((item) => (
-                <div key={item.id} title={item.detail} role={'action' in item && item.action ? 'button' : undefined} onClick={() => { const action = 'action' in item ? item.action : undefined; if (action) onNavigate?.(action.tab) }} className={cn('flex items-start gap-2 rounded-lg border border-[#3a3a38] bg-[#21211f] px-2.5 py-2 text-[13px] text-white/85', 'action' in item && item.action && 'cursor-pointer hover:border-[#3ddc84]/40')}>
+                <div key={item.id} title={item.detail} role={'action' in item && item.action ? 'button' : undefined} onClick={() => { const action = 'action' in item ? item.action : undefined; if (action) openSuggestion(action) }} className={cn('flex items-start gap-2 rounded-lg border border-[#3a3a38] bg-[#21211f] px-2.5 py-2 text-[13px] text-white/85', 'action' in item && item.action && 'cursor-pointer hover:border-[#3ddc84]/40')}>
                   <Sparkles className="mt-0.5 h-3.5 w-3.5 flex-shrink-0 text-[#3ddc84]" /><span className="leading-snug">{item.title}</span>
                 </div>
               ))}
@@ -9346,16 +9307,15 @@ function MissionControlTab({ activeStore, onNavigate }: { activeStore: StoreData
           </DashPanel>
         </div>
       </div>
+      {shareUrl && <ShareStoreDialog url={shareUrl} storeName={activeStore?.name ?? 'our store'} onClose={() => setShareUrl(null)} />}
     </div>
   )
 }
 
 function InvoicesTab({ activeStore, onCreateStore }: { activeStore: StoreData | null; onCreateStore?: () => void }) {
-  const [rows, setRows] = useState<InvoiceRecord[]>([])
   const [saving, setSaving] = useState(false)
   const [modalOpen, setModalOpen] = useState(false)
   const [page, setPage] = useState(1)
-  const [total, setTotal] = useState(0)
   const [form, setForm] = useState({
     customerName: '',
     customerEmail: '',
@@ -9366,17 +9326,10 @@ function InvoicesTab({ activeStore, onCreateStore }: { activeStore: StoreData | 
   })
   const tenantId = storeIdOf(activeStore)
   const pageSize = 6
+  const { data: list, loading, reload: load } = useTabData<Paginated<InvoiceRecord>>(tenantId ? tabPaths.invoices(tenantId, page) : null)
+  const rows = list?.data ?? []
+  const total = list?.total ?? 0
   const visibleRows = rows
-
-  const load = useCallback(async () => {
-    if (!tenantId) { setRows([]); setTotal(0); return }
-    const { data, error } = await apiFetch<Paginated<InvoiceRecord>>(`/api/v5/invoices?tenantId=${encodeURIComponent(tenantId)}&page=${page}&perPage=${pageSize}`)
-    if (error) { toast.error(`Core app cleanup finished, but the store record could not be deleted: ${error}`); return }
-    setRows(data?.data ?? [])
-    setTotal(data?.total ?? 0)
-  }, [tenantId, page])
-
-  useEffect(() => { void load() }, [load])
   useEffect(() => { setPage(1) }, [tenantId])
 
   const create = async () => {
@@ -9444,10 +9397,10 @@ function InvoicesTab({ activeStore, onCreateStore }: { activeStore: StoreData | 
           <div className="hidden md:block">
             <GridHeader cols="grid-cols-[.8fr_1.3fr_.8fr_.7fr_.8fr_1fr]" items={['number', 'customer', 'total', 'status', 'due', 'actions']} />
           </div>
-          {rows.length === 0 ? <EmptyArtwork icon={DASH_ICONS.store} text={activeStore ? 'No invoices yet.' : 'Select or create a store first.'} action={!activeStore && onCreateStore ? <CreateStoreButton onClick={onCreateStore} /> : undefined} /> : (
+          {loading ? <EmptyRows text="Loading invoices…" /> : rows.length === 0 ? <EmptyArtwork icon={DASH_ICONS.store} text={activeStore ? 'No invoices yet.' : 'Select or create a store first.'} action={!activeStore && onCreateStore ? <CreateStoreButton onClick={onCreateStore} /> : undefined} /> : (
             <div className="divide-y divide-border">
               {visibleRows.map((invoice) => (
-                <div key={invoice.id} className="grid gap-3 px-4 py-4 text-sm md:grid-cols-[.8fr_1.3fr_.8fr_.7fr_.8fr_1fr] md:px-5">
+                <div key={invoice.id} className="grid gap-3 px-4 py-4 text-sm md:grid-cols-[.8fr_1.3fr_.8fr_.7fr_.8fr_1fr] md:items-center md:px-5 [&>*]:min-w-0">
                   <div className="flex items-center justify-between gap-3 md:block">
                     <span className="font-mono text-[10px] uppercase text-muted-foreground md:hidden">number</span>
                     <span className="font-mono text-xs">{invoice.number}</span>
@@ -9469,7 +9422,7 @@ function InvoicesTab({ activeStore, onCreateStore }: { activeStore: StoreData | 
                     <span>{invoice.dueDate ? new Date(invoice.dueDate).toLocaleDateString() : 'On receipt'}</span>
                   </div>
                   <div className="grid grid-cols-3 gap-1.5 sm:flex sm:flex-wrap">
-                    <Button size="sm" variant="outline" className="h-8 rounded-full px-2" onClick={() => window.open(`${API_BASE}${invoice.pdfUrl || `/api/v5/invoices/${invoice.number}/pdf`}`, '_blank')}>PDF</Button>
+                    <Button size="sm" variant="outline" className="h-8 rounded-full px-2" onClick={() => window.open(`${API_BASE}/api/v5/invoices/${invoice.id}/pdf`, '_blank', 'noopener')}>PDF</Button>
                     <Button size="sm" variant="outline" className="h-8 rounded-full px-2" onClick={() => void runInvoiceAction(invoice.id, 'send')}>Send</Button>
                     <Button size="sm" className="h-8 rounded-full px-2" onClick={() => void runInvoiceAction(invoice.id, 'paid')}>Paid</Button>
                   </div>
@@ -9789,50 +9742,30 @@ function OrderDetailModal({ order, productImages, updating, onStatusChange, onCl
 }
 
 function OrdersTab({ activeStore, onCreateStore }: { activeStore: StoreData | null; onCreateStore?: () => void }) {
-  const [rows, setRows] = useState<OrderRecord[]>([])
-  const [loading, setLoading] = useState(false)
   const [updatingId, setUpdatingId] = useState<string | null>(null)
   const [page, setPage] = useState(1)
-  const [total, setTotal] = useState(0)
   const [viewingOrder, setViewingOrder] = useState<OrderRecord | null>(null)
-  const [productImages, setProductImages] = useState<Record<string, string>>({})
   const pageSize = 8
-  const visibleRows = rows
   const liveTick = useTabTick(storeIdOf(activeStore))
 
-  useEffect(() => {
-    let cancelled = false
-    const load = async () => {
-      setLoading(true)
-      const search = new URLSearchParams({ page: String(page), perPage: String(pageSize) })
-      const tenantId = storeIdOf(activeStore)
-      if (tenantId) search.set('tenantId', tenantId)
-      const { data } = await apiFetch<Paginated<OrderRecord>>(`/api/v5/orders?${search.toString()}`)
-      if (!cancelled) { setRows(data?.data ?? []); setTotal(data?.total ?? 0); setLoading(false) }
-    }
-    void load()
-    return () => { cancelled = true }
-  }, [activeStore, page, liveTick])
-  useEffect(() => { setPage(1) }, [activeStore])
+  const tenantId = storeIdOf(activeStore)
+  const listPath = tabPaths.orders(tenantId, page, pageSize)
+  const { data: list, loading } = useTabData<Paginated<OrderRecord>>(listPath, liveTick)
+  const rows = list?.data ?? []
+  const visibleRows = rows
+  const total = list?.total ?? 0
+  useEffect(() => { setPage(1) }, [tenantId])
 
-  // Load product images once per store so the order detail modal can show product photos.
-  useEffect(() => {
-    let cancelled = false
-    const loadImages = async () => {
-      const tenantId = storeIdOf(activeStore)
-      if (!tenantId) { setProductImages({}); return }
-      const { data } = await apiFetch<Paginated<ProductRecord>>(`/api/v5/seltra/store/${encodeURIComponent(tenantId)}/products?page=1&perPage=500`)
-      if (cancelled) return
-      const map: Record<string, string> = {}
-      ;(data?.data ?? []).forEach((product) => {
-        const image = product.images?.find((i) => i.isPrimary)?.url ?? product.images?.[0]?.url
-        if (image) map[product.id] = image
-      })
-      setProductImages(map)
-    }
-    void loadImages()
-    return () => { cancelled = true }
-  }, [activeStore])
+  // Product photos for the order window, keyed by product.
+  const { data: catalog } = useTabData<Paginated<ProductRecord>>(tenantId ? tabPaths.products(tenantId, 1, 500) : null)
+  const productImages = useMemo(() => {
+    const map: Record<string, string> = {}
+    ;(catalog?.data ?? []).forEach((product) => {
+      const image = product.images?.find((i) => i.isPrimary)?.url ?? product.images?.[0]?.url
+      if (image) map[product.id] = image
+    })
+    return map
+  }, [catalog])
 
   const updateOrderStatus = async (order: OrderRecord, status: string) => {
     setUpdatingId(order.id)
@@ -9841,7 +9774,7 @@ function OrdersTab({ activeStore, onCreateStore }: { activeStore: StoreData | nu
     })
     setUpdatingId(null)
     if (error) { toast.error(error); return }
-    setRows((c) => c.map((item) => item.id === order.id ? { ...item, status: data?.status ?? status } : item))
+    updateTabData<Paginated<OrderRecord>>(listPath, (current) => ({ ...current, data: (current.data ?? []).map((item) => item.id === order.id ? { ...item, status: data?.status ?? status } : item) }))
     setViewingOrder((current) => current && current.id === order.id ? { ...current, status: data?.status ?? status } : current)
     toast.success('Order status updated')
   }
@@ -9866,7 +9799,7 @@ function OrdersTab({ activeStore, onCreateStore }: { activeStore: StoreData | nu
               {visibleRows.map((order) => {
                 const ref = order.paystackRef ?? order.id
                 return (
-                  <div key={order.id} className="px-4 py-4 text-sm md:grid md:grid-cols-[.9fr_1.3fr_.6fr_.8fr_1.1fr_.7fr] md:items-center md:gap-3 md:px-5">
+                  <div key={order.id} className="px-4 py-4 text-sm md:grid md:grid-cols-[.9fr_1.3fr_.6fr_.8fr_1.1fr_.7fr] md:items-center md:gap-3 md:px-5 md:[&>*]:min-w-0">
                     {/* ── Mobile card layout ── */}
                     <div className="flex items-start justify-between gap-3 md:hidden">
                       <div className="min-w-0">
@@ -9947,8 +9880,8 @@ function SalesTab({ activeStore }: { activeStore: StoreData | null }) {
   const tenantId = storeIdOf(activeStore)
   const liveTick = useTabTick(tenantId)
   const { data: overview } = useTabData<InsightsOverview>(insightsPath(tenantId, range), liveTick)
-  const listPath = tenantId ? `/api/v5/payment/sales?tenantId=${encodeURIComponent(tenantId)}&page=${page}&perPage=${pageSize}&range=${range}` : null
-  const { data: list } = useTabData<Paginated<OrderRecord>>(listPath, liveTick)
+  const listPath = tenantId ? tabPaths.sales(tenantId, page, range) : null
+  const { data: list, loading } = useTabData<Paginated<OrderRecord>>(listPath, liveTick)
   useEffect(() => { setPage(1) }, [tenantId, range])
 
   const filteredRows = list?.data ?? []
@@ -9968,16 +9901,16 @@ function SalesTab({ activeStore }: { activeStore: StoreData | null }) {
           </div>
         </div>
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <MetricCard label="revenue" value={money(overview?.revenue.period ?? 0)} change={overview ? overview.revenue.changePct : undefined} hint={overview ? `${money(overview.revenue.today)} today` : undefined} fresh={(overview?.revenue.period ?? 0) > 0} />
-          <MetricCard label="orders count" value={String(overview?.orders.paid ?? 0)} change={overview ? overview.orders.changePct : undefined} fresh={(overview?.orders.paid ?? 0) > 0} />
-          <MetricCard label="avg order value" value={money(overview?.orders.averageValue ?? 0)} />
-          <MetricCard label="pending disbursement" value={money(overview?.ledgerBalance ?? 0)} hint={overview && overview.revenue.seltraFees > 0 ? `${money(overview.revenue.seltraFees)} Seltra fees this period` : undefined} />
+          <MetricCard label="revenue" value={overview ? money(overview?.revenue.period ?? 0) : '—'} change={overview ? overview.revenue.changePct : undefined} hint={overview ? `${money(overview.revenue.today)} today` : undefined} fresh={(overview?.revenue.period ?? 0) > 0} />
+          <MetricCard label="orders count" value={overview ? String(overview?.orders.paid ?? 0) : '—'} change={overview ? overview.orders.changePct : undefined} fresh={(overview?.orders.paid ?? 0) > 0} />
+          <MetricCard label="avg order value" value={overview ? money(overview?.orders.averageValue ?? 0) : '—'} />
+          <MetricCard label="pending disbursement" value={overview ? money(overview?.ledgerBalance ?? 0) : '—'} hint={overview && overview.revenue.seltraFees > 0 ? `${money(overview.revenue.seltraFees)} Seltra fees this period` : undefined} />
         </div>
         <DashPanel className="mt-5">
-          {filteredRows.length === 0 ? (
+          {loading ? <EmptyRows text="Loading sales…" /> : filteredRows.length === 0 ? (
             <EmptyArtwork size="page" icon={DASH_ICONS.tag} text="Your first sale is coming. Share your store link to get started." />
           ) : <OrderList rows={filteredRows} amountField="merchant" />}
-          {filteredRows.length === 0 && storeUrl && (
+          {!loading && filteredRows.length === 0 && storeUrl && (
             <div className="flex flex-wrap items-center justify-center gap-2 px-4 pb-3">
               <code className="rounded-xl border border-white/10 bg-black/20 px-2 py-1 text-xs">{storeUrl}</code>
               <Button size="sm" variant="outline" className="rounded-full" onClick={() => void navigator.clipboard.writeText(storeUrl).then(() => toast.success('Store URL copied'))}>
@@ -9993,9 +9926,6 @@ function SalesTab({ activeStore }: { activeStore: StoreData | null }) {
 }
 
 function PaymentsTab({ activeStore, onNavigate }: { activeStore: StoreData | null; onNavigate?: (tab: string) => void }) {
-  const [balance, setBalance] = useState(0)
-  const [currency, setCurrency] = useState('GHS')
-  const [transactions, setTransactions] = useState<LedgerTransaction[]>([])
   const [modalOpen, setModalOpen] = useState(false)
   const [step, setStep] = useState<'amount' | 'otp'>('amount')
   const [amount, setAmount] = useState('')
@@ -10003,30 +9933,16 @@ function PaymentsTab({ activeStore, onNavigate }: { activeStore: StoreData | nul
   const [otp, setOtp] = useState('')
   const [processing, setProcessing] = useState(false)
   const [txPage, setTxPage] = useState(1)
-  const [txTotal, setTxTotal] = useState(0)
   const txPageSize = 8
   const liveTick = useTabTick(storeIdOf(activeStore))
 
-  const loadLedger = useCallback(async () => {
-      void liveTick
-      const tenantId = storeIdOf(activeStore)
-      const search = new URLSearchParams({ page: String(txPage), perPage: String(txPageSize) })
-      if (tenantId) search.set('tenantId', tenantId)
-      const { data } = await apiFetch<Ledger>(`/api/v5/payment/ledger?${search.toString()}`)
-      if (!data) return
-      setBalance(Number(data.balance ?? 0)); setCurrency(data.currency ?? 'GHS'); setTransactions(data.transactions ?? []); setTxTotal(data.total ?? 0)
-  }, [activeStore, txPage, liveTick])
-
-  useEffect(() => {
-    let cancelled = false
-    const load = async () => {
-      await loadLedger()
-      if (cancelled) return
-    }
-    void load()
-    return () => { cancelled = true }
-  }, [loadLedger])
-  useEffect(() => { setTxPage(1) }, [activeStore])
+  const tenantKey = storeIdOf(activeStore)
+  const { data: ledger, loading, reload: loadLedger } = useTabData<Ledger>(tabPaths.ledger(tenantKey, txPage), liveTick)
+  const balance = Number(ledger?.balance ?? 0)
+  const currency = ledger?.currency ?? 'GHS'
+  const transactions = ledger?.transactions ?? []
+  const txTotal = ledger?.total ?? 0
+  useEffect(() => { setTxPage(1) }, [tenantKey])
 
   const requestDisbursement = async () => {
     const tenantId = storeIdOf(activeStore)
@@ -10086,7 +10002,7 @@ function PaymentsTab({ activeStore, onNavigate }: { activeStore: StoreData | nul
           <div className="rounded-2xl border border-[#30A66F] bg-[#21211f] px-5 py-4">
             <div className="text-[11px] font-medium uppercase tracking-[0.08em] text-white/45">Merchant balance</div>
             <div className="mt-2 flex items-baseline gap-3">
-              <div className="text-[1.15rem] font-semibold leading-none text-white">{money(balance, currency)}</div>
+              <div className="text-[1.15rem] font-semibold leading-none text-white">{ledger ? money(balance, currency) : '—'}</div>
               <div className="text-sm text-[#3ddc84]">Subsidiary account</div>
             </div>
           </div>
@@ -10097,49 +10013,11 @@ function PaymentsTab({ activeStore, onNavigate }: { activeStore: StoreData | nul
         <DashPanel className="mt-5">
           <TableFrame>
           <div className="hidden md:block">
-            <GridHeader cols="grid-cols-[.75fr_.65fr_1.2fr_1.35fr_.85fr_.8fr]" items={['date', 'type', 'description', 'payout to', 'amount', 'balance']} />
+            <GridHeader cols={TRANSACTION_COLUMNS} items={['transaction', 'amount', 'status', 'balance', 'date']} />
           </div>
-          {transactions.length === 0 ? <EmptyArtwork icon={DASH_ICONS.coins} text="No ledger transactions yet." /> : (
-            <div className="divide-y divide-border">
-              {visibleTransactions.map((tx) => {
-                const meta = (tx as { meta?: { accountName?: string; provider?: string; account?: string; reference?: string; disbursementId?: string } | null }).meta
-                const payoutLabel = tx.type === 'debit' && meta
-                  ? [meta.accountName, meta.provider, meta.account].filter(Boolean).join(' | ')
-                  : '—'
-                const reference = String(meta?.reference || meta?.disbursementId || '')
-                const description = tx.type === 'debit'
-                  ? 'Disbursement paid'
-                  : tx.description?.replace(/\s*\(.+\)\s*$/, '') || 'Order payment credited'
-                const signed = `${tx.type === 'credit' ? '+' : '-'}${money(tx.amount, tx.currency)}`
-                return (
-                  <div key={tx.id} className="px-4 py-4 text-sm md:grid md:grid-cols-[.75fr_.65fr_1.2fr_1.35fr_.85fr_.8fr] md:items-center md:gap-3 md:px-5">
-                    <div className="md:hidden">
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="min-w-0">
-                          <div className="truncate font-medium">{description}</div>
-                          <div className="mt-1 text-xs text-muted-foreground">{new Date(tx.createdAt).toLocaleDateString()}</div>
-                        </div>
-                        <div className={cn('shrink-0 font-semibold', tx.type === 'credit' ? 'text-emerald-500' : 'text-red-500')}>{signed}</div>
-                      </div>
-                      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-                        <StatusBadge status={tx.type} />
-                        <span className="min-w-0 truncate" title={payoutLabel}>{payoutLabel}</span>
-                        <span className="font-mono">{money((tx as { balanceAfter?: string | null }).balanceAfter ?? balance, currency)}</span>
-                      </div>
-                      {reference && <div className="mt-1 truncate font-mono text-[11px] text-muted-foreground" title={reference}>{reference}</div>}
-                    </div>
-                    <div className="hidden md:block">{new Date(tx.createdAt).toLocaleDateString()}</div>
-                    <div className="hidden md:block"><StatusBadge status={tx.type} /></div>
-                    <div className="hidden min-w-0 md:block">
-                      <div className="truncate">{description}</div>
-                      {reference && <div className="mt-1 truncate font-mono text-[11px] text-muted-foreground" title={reference}>{reference}</div>}
-                    </div>
-                    <div className="hidden min-w-0 truncate text-muted-foreground md:block" title={payoutLabel}>{payoutLabel}</div>
-                    <div className={cn('hidden md:block', tx.type === 'credit' ? 'text-emerald-500' : 'text-red-500')}>{signed}</div>
-                    <div className="hidden font-mono md:block">{money((tx as { balanceAfter?: string | null }).balanceAfter ?? balance, currency)}</div>
-                  </div>
-                )
-              })}
+          {loading ? <EmptyRows text="Loading transactions…" /> : transactions.length === 0 ? <EmptyArtwork icon={DASH_ICONS.coins} text={activeStore && !ledger ? 'Could not load your transactions. Refresh to try again.' : 'No ledger transactions yet.'} /> : (
+            <div className="divide-y divide-white/[0.06]">
+              {visibleTransactions.map((tx) => <TransactionRow key={tx.id} tx={tx} money={money} orderRef={shortOrderRef} />)}
             </div>
           )}
           </TableFrame>
@@ -10189,8 +10067,6 @@ function PaymentsTab({ activeStore, onNavigate }: { activeStore: StoreData | nul
 }
 
 function ProductsTab({ activeStore }: { activeStore: StoreData | null }) {
-  const [products, setProducts] = useState<ProductRecord[]>([])
-  const [loading, setLoading]   = useState(false)
   const [editingProduct, setEditingProduct] = useState<ProductRecord | null>(null)
   const [editBuf, setEditBuf]   = useState<Partial<ProductRecord>>({})
   const [saving, setSaving]     = useState(false)
@@ -10198,7 +10074,6 @@ function ProductsTab({ activeStore }: { activeStore: StoreData | null }) {
   const [adding, setAdding]     = useState(false)
   const [newProduct, setNewProduct] = useState({ name: '', price: '', description: '', category: '' })
   const [page, setPage] = useState(1)
-  const [total, setTotal] = useState(0)
   const [search, setSearch] = useState('')
   const [debouncedSearch, setDebouncedSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'draft' | 'archived'>('all')
@@ -10212,22 +10087,13 @@ function ProductsTab({ activeStore }: { activeStore: StoreData | null }) {
     return () => window.clearTimeout(handle)
   }, [search])
 
-  const load = useCallback(async () => {
-    if (!storeId) { setProducts([]); setTotal(0); return }
-    const path = `/api/v5/seltra/store/${encodeURIComponent(storeId)}/products?page=${page}&perPage=${pageSize}${debouncedSearch ? `&q=${encodeURIComponent(debouncedSearch)}` : ''}${statusFilter !== 'all' ? `&status=${statusFilter}` : ''}`
-    // Show the last answer for this exact view straight away (no blank flash on returning to the tab), then refresh quietly.
-    const cached = tabCache.get(path) as Paginated<ProductRecord> | undefined
-    if (cached) { setProducts(cached.data ?? []); setTotal(cached.total ?? 0) } else setLoading(true)
-    const { data } = await apiFetch<Paginated<ProductRecord>>(path)
-    setLoading(false)
-    if (!data) return
-    tabCache.set(path, data)
-    setProducts((current) => JSON.stringify(current) === JSON.stringify(data.data) ? current : (data.data ?? []))
-    setTotal(data.total ?? 0)
-  }, [page, pageSize, storeId, debouncedSearch, statusFilter])
-
-  useEffect(() => { void load() }, [load])
-  useEffect(() => { setPage(1) }, [activeStore])
+  const listPath = storeId ? tabPaths.products(storeId, page, pageSize, debouncedSearch, statusFilter) : null
+  const { data: list, loading, reload: load } = useTabData<Paginated<ProductRecord>>(listPath)
+  const products = list?.data ?? []
+  const total = list?.total ?? 0
+  const setProducts = (change: (current: ProductRecord[]) => ProductRecord[], added = 0) =>
+    updateTabData<Paginated<ProductRecord>>(listPath, (current) => ({ ...current, data: change(current.data ?? []), total: (current.total ?? 0) + added }))
+  useEffect(() => { setPage(1) }, [storeId])
 
   const startEdit = (p: ProductRecord) => {
     setEditingProduct(p)
@@ -10331,8 +10197,7 @@ const uploadImage = async (productId: string, file: File) => {
     })
     setSaving(false)
     if (error || !data) { toast.error(error || 'Could not add product'); return }
-    setProducts(prev => [data, ...prev])
-    setTotal((current) => current + 1)
+    setProducts(prev => [data, ...prev], 1)
     setNewProduct({ name: '', price: '', description: '', category: '' })
     setAdding(false)
     toast.success('Product added')
@@ -10631,10 +10496,7 @@ const uploadImage = async (productId: string, file: File) => {
 }
 
 function CustomersTab({ activeStore, mode, onCreateStore }: { activeStore: StoreData | null; mode: string; onCreateStore?: () => void }) {
-  const [customers, setCustomers] = useState<CustomerRecord[]>([])
-  const [loading, setLoading] = useState(false)
   const [page, setPage] = useState(1)
-  const [total, setTotal] = useState(0)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [history, setHistory] = useState<MarketingHistoryRecord[]>([])
   const [historyTotal, setHistoryTotal] = useState(0)
@@ -10661,22 +10523,10 @@ function CustomersTab({ activeStore, mode, onCreateStore }: { activeStore: Store
   const templatesPageSize = 9
   const liveTick = useTabTick(storeIdOf(activeStore))
 
-  useEffect(() => {
-    let cancelled = false
-    const load = async () => {
-      const tenantId = storeIdOf(activeStore)
-      if (!tenantId) { setCustomers([]); setTotal(0); return }
-      setLoading(true)
-      const { data, error } = await apiFetch<Paginated<CustomerRecord>>(`/api/v5/payment/customers?tenantId=${encodeURIComponent(tenantId)}&page=${page}&perPage=${pageSize}`)
-      if (cancelled) return
-      setLoading(false)
-      if (error) { toast.error(error); return }
-      setCustomers(data?.data ?? [])
-      setTotal(data?.total ?? 0)
-    }
-    void load()
-    return () => { cancelled = true }
-  }, [activeStore, page, liveTick])
+  const tenantKey = storeIdOf(activeStore)
+  const { data: list, loading } = useTabData<Paginated<CustomerRecord>>(tenantKey ? tabPaths.customers(tenantKey, page) : null, liveTick)
+  const customers = list?.data ?? []
+  const total = list?.total ?? 0
 
   const loadMarketing = useCallback(async () => {
     const tenantId = storeIdOf(activeStore)
@@ -10833,7 +10683,7 @@ function CustomersTab({ activeStore, mode, onCreateStore }: { activeStore: Store
             <GridHeader cols="grid-cols-[.65fr_.9fr_1.35fr_1fr_.65fr_1fr]" items={['channel', 'audience', 'message', 'sent', 'status', 'action']} />
               <div className="divide-y divide-border">
                 {history.map((item) => (
-                  <div key={item.id} className="grid grid-cols-[.65fr_.9fr_1.35fr_1fr_.65fr_1fr] gap-3 px-5 py-4 text-sm">
+                  <div key={item.id} className="grid grid-cols-[.65fr_.9fr_1.35fr_1fr_.65fr_1fr] gap-3 px-4 py-4 text-sm md:px-5 [&>*]:min-w-0">
                     <StatusBadge status={item.channel} />
                     <div>{item.audience === 'bulk' ? `Bulk - ${item.recipientCount ?? 0} recipients` : item.customerName || 'Single customer'}</div>
                     <div className="min-w-0">
@@ -10886,7 +10736,7 @@ function CustomersTab({ activeStore, mode, onCreateStore }: { activeStore: Store
               {customers.map((customer) => {
                 const place = [customer.city, customer.country].filter(Boolean).join(', ') || customer.address || 'No location yet'
                 return (
-                <div key={customer.id} className={cn('px-4 py-4 text-sm md:grid md:gap-3 md:px-5', mode === 'marketing' ? 'md:grid-cols-[.25fr_1.35fr_.7fr_.7fr_.8fr_1fr]' : 'md:grid-cols-[1.4fr_.7fr_.7fr_.8fr_1fr]')}>
+                <div key={customer.id} className={cn('px-4 py-4 text-sm md:grid md:items-center md:gap-3 md:px-5 md:[&>*]:min-w-0', mode === 'marketing' ? 'md:grid-cols-[.25fr_1.35fr_.7fr_.7fr_.8fr_1fr]' : 'md:grid-cols-[1.4fr_.7fr_.7fr_.8fr_1fr]')}>
                   <div className="md:hidden">
                     <div className="flex items-start gap-3">
                       {mode === 'marketing' && (
@@ -11012,7 +10862,7 @@ function AnalyticsTab({ activeStore }: { activeStore: StoreData | null }) {
   const liveTick = useTabTick(tenantId)
   const { data: overview } = useTabData<InsightsOverview>(insightsPath(tenantId, range), liveTick)
   const visitDays = range === '7d' ? 7 : range === '30d' ? 30 : 90 // visit history is kept for 90 days
-  const { data: visits } = useTabData<SiteVisits>(tenantId ? `/api/v5/seltra/store/${encodeURIComponent(tenantId)}/visits?days=${visitDays}` : null, liveTick)
+  const { data: visits } = useTabData<SiteVisits>(tenantId ? tabPaths.visits(tenantId, visitDays) : null, liveTick)
   const series = useMemo(() => seriesPoints(overview), [overview])
   const visitCount = visits && !visits.unavailable && visits.configured !== false ? Number(visits.total ?? 0) : null
   const paidOrders = overview?.orders.paid ?? 0
@@ -11557,7 +11407,11 @@ type DeliveryRulesForm = { mode: 'free' | 'flat' | 'zones' | 'pickup'; fee?: num
 
 /** The merchant's delivery pricing for one store. Saved per store; the server applies it at checkout. */
 function DeliveryPricingCard({ store, onStoreUpdated }: { store: StoreData | null; onStoreUpdated: (store: StoreData) => void }) {
-  const saved = (store as unknown as { deliveryRules?: DeliveryRulesForm | null } | null)?.deliveryRules ?? null
+  const storeId = storeIdOf(store)
+  // What is in force now, including anything answered while the store was being built or said to the agent since.
+  const { data: delivery, reload: reloadDelivery } = useTabData<{ rules: DeliveryRulesForm | null; sells: boolean }>(storeId ? `/api/v5/seltra/store/${encodeURIComponent(storeId)}/delivery` : null)
+  const saved = delivery?.rules ?? null
+  const [wanted, setWanted] = useState(false)
   const [mode, setMode] = useState<DeliveryRulesForm['mode']>(saved?.mode ?? 'flat')
   const [fee, setFee] = useState(saved?.fee !== undefined ? String(saved.fee) : '')
   const [freeOver, setFreeOver] = useState(saved?.freeOver !== undefined ? String(saved.freeOver) : '')
@@ -11567,18 +11421,18 @@ function DeliveryPricingCard({ store, onStoreUpdated }: { store: StoreData | nul
   const [testBasket, setTestBasket] = useState('100')
   const [testTown, setTestTown] = useState('')
   const [quote, setQuote] = useState<string>('')
-  const storeId = storeIdOf(store)
   const field = 'h-9 w-full rounded-lg border border-white/10 bg-[#141414] px-3 text-[13px] text-white caret-white outline-none placeholder:text-white/35 focus:ring-1 focus:ring-[#1f8f4a]'
 
   useEffect(() => {
-    const rules = (store as unknown as { deliveryRules?: DeliveryRulesForm | null } | null)?.deliveryRules ?? null
+    const rules = saved
     setMode(rules?.mode ?? 'flat')
     setFee(rules?.fee !== undefined ? String(rules.fee) : '')
     setFreeOver(rules?.freeOver !== undefined ? String(rules.freeOver) : '')
     setOtherFee(rules?.otherFee !== undefined ? String(rules.otherFee) : '')
     setZones(rules?.zones?.length ? rules.zones.map((zone) => ({ label: zone.label, fee: String(zone.fee) })) : [{ label: '', fee: '' }])
     setQuote('')
-  }, [storeId, store])
+  }, [storeId, saved])
+  useEffect(() => { setWanted(false) }, [storeId])
 
   const payload = () => ({
     mode,
@@ -11599,6 +11453,7 @@ function DeliveryPricingCard({ store, onStoreUpdated }: { store: StoreData | nul
     setSaving(false)
     if (error || !data) { toast.error(error || 'Could not save delivery pricing'); return }
     onStoreUpdated(data)
+    void reloadDelivery()
     toast.success('Delivery pricing saved. Customers are charged this at checkout.')
   }
 
@@ -11615,6 +11470,12 @@ function DeliveryPricingCard({ store, onStoreUpdated }: { store: StoreData | nul
     ['free', 'Free delivery', 'You cover delivery'],
     ['pickup', 'Pickup only', 'Customers collect from you'],
   ]
+
+  // A plain website has nothing to deliver: offer the settings without putting them on the page.
+  if (!storeId || !delivery) return null
+  if (!delivery.sells && !wanted) {
+    return <button type="button" onClick={() => setWanted(true)} className="mt-6 inline-flex items-center gap-1.5 text-[12px] text-[#3ddc84] hover:underline"><Plus className="h-3.5 w-3.5" /> Set up delivery pricing</button>
+  }
 
   return (
     <section className="mt-6 rounded-xl border border-white/10 bg-[#1a1a19] p-4 lg:max-w-3xl">

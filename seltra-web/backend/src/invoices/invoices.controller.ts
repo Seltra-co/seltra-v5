@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Headers, HttpCode, Param, Patch, Post, Query, Res } from '@nestjs/common'
 import type { Response } from 'express'
+import { randomBytes } from 'crypto'
 import { InvoicesService } from './invoices.service'
 
 @Controller('invoices')
@@ -34,7 +35,12 @@ export class InvoicesController {
 
   @Get(':id/pdf')
   async document(@Param('id') id: string, @Res() res: Response) {
-    const html = await this.invoices.renderDocument(id)
+    const nonce = randomBytes(16).toString('base64')
+    const html = await this.invoices.renderDocument(id, nonce)
+    // The API forbids styles, images and scripts by default; this one page is a document a person reads and prints.
+    res.setHeader('Content-Security-Policy', `default-src 'none'; style-src 'unsafe-inline'; img-src https: data:; script-src 'nonce-${nonce}'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`)
+    res.setHeader('Cache-Control', 'private, no-store')
+    res.setHeader('X-Robots-Tag', 'noindex')
     res.setHeader('Content-Type', 'text/html; charset=utf-8')
     res.send(html)
   }

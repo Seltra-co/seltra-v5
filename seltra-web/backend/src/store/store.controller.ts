@@ -207,6 +207,11 @@ export class StoreController {
   // Dedicated endpoint merchants hit from Settings to fill in / edit
   // delivery-day copy, pickup address, or switch fulfillment mode after
   // the store's already live — not just at creation time.
+  @Get(':id/delivery')
+  delivery(@Param('id') id: string, @Headers('authorization') authorization?: string) {
+    return this.storeService.delivery(id, authorization)
+  }
+
   @Patch(':id/fulfillment')
   updateFulfillment(
     @Param('id') id: string,

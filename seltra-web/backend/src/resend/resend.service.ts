@@ -434,27 +434,31 @@ export class ResendService {
     currency: string
     dueDate?: string
     pdfUrl?: string
+    storeName?: string
   }) {
+    const frontendUrl = (process.env.SELTRA_FRONTEND_URL || (process.env.NODE_ENV === 'production' ? 'https://seltra.co' : 'http://localhost:3000')).replace(/\/$/, '')
+    const link = input.pdfUrl ? escapeHtml(new URL(input.pdfUrl, frontendUrl).toString()) : ''
+    const store = input.storeName || 'your seller'
     await resend.emails.send({
       from: FROM,
       to: input.to,
-      subject: `Invoice ${input.invoiceNumber} from Seltra`,
+      subject: `Invoice ${input.invoiceNumber} from ${store}`,
       html: emailShell(`
         <tr><td style="background:#18181b;border-left:3px solid #22c55e;padding:20px 40px">
           <p style="margin:0;font-size:11px;color:#71717a;font-family:monospace;letter-spacing:1px;text-transform:uppercase">// invoice</p>
           <p style="margin:6px 0 0;font-size:18px;font-weight:600;color:#ffffff">${input.invoiceNumber}</p>
         </td></tr>
         <tr><td style="background:#ffffff;padding:36px 40px">
-          <p style="margin:0 0 8px;font-size:15px;font-weight:600;color:#0a0a0a">Hello ${input.customerName || 'there'},</p>
-          <p style="margin:0 0 20px;font-size:13px;color:#71717a;line-height:1.7">Your invoice is ready.</p>
+          <p style="margin:0 0 8px;font-size:15px;font-weight:600;color:#0a0a0a">Hello ${escapeHtml(input.customerName || 'there')},</p>
+          <p style="margin:0 0 20px;font-size:13px;color:#71717a;line-height:1.7">Your invoice from ${escapeHtml(store)} is ready.</p>
           <table width="100%" cellpadding="0" cellspacing="0" style="background:#f9fafb;border:1px solid #e4e4e7;border-radius:8px;margin-bottom:24px">
             <tr><td style="padding:20px 24px">
               ${row('Invoice', input.invoiceNumber)}
               ${row('Amount', `${input.currency} ${input.total}`)}
               ${row('Due date', input.dueDate)}
-              ${input.pdfUrl ? row('Download', input.pdfUrl) : ''}
             </td></tr>
           </table>
+          ${link ? `<p style="margin:0 0 8px"><a href="${link}" style="display:inline-block;background:#16a34a;color:#ffffff;text-decoration:none;font-size:13px;font-weight:600;padding:12px 22px;border-radius:999px">View and download invoice</a></p>` : ''}
         </td></tr>
       `),
     })

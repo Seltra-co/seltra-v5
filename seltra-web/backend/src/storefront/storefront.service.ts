@@ -4,7 +4,8 @@ import { DeploymentStatus, prisma } from '../db'
 import { OrdersService } from '../orders/orders.service'
 import { activeProvider, isStorefrontReference, PaymentService } from '../payment/payment.service'
 import { StorefrontCheckoutDto } from './storefront.dto'
-import { deliveryRulesFromMessages, describeDeliveryRules, quoteDelivery, type DeliveryRules } from './delivery-rules'
+import { currentDeliveryRules } from './delivery-rules-store'
+import { describeDeliveryRules, quoteDelivery, type DeliveryRules } from './delivery-rules'
 
 type RateBucket = { count: number; resetAt: number }
 
@@ -33,6 +34,7 @@ export class StorefrontService {
 
   async getStore(slug: string) {
     const tenant = await this.findTenant(slug)
+    const deliveryRules = await this.deliveryRulesFor(tenant)
     return {
       id: tenant.id,
       name: tenant.name,
@@ -50,40 +52,14 @@ export class StorefrontService {
         deliveryFeeNote: tenant.deliveryFeeNote,
         tiers: tenant.deliveryTiers,
         /** The store's own delivery pricing, as applied at checkout. Stores should read the fee from here or from delivery-quote, not hardcode it. */
-        rules: await this.deliveryRulesFor(tenant),
-        summary: describeDeliveryRules(await this.deliveryRulesFor(tenant)),
+        rules: deliveryRules,
+        summary: describeDeliveryRules(deliveryRules),
       },
     }
   }
 
-  /**
-   * The store's delivery pricing: what the merchant saved, otherwise what they told Seltra while planning or in later
-   * chat (read from their own messages, newest first, then saved so it is not read again).
-   */
-  async deliveryRulesFor(tenant: { id: string; deliveryRules?: unknown }): Promise<DeliveryRules | null> {
-    const saved = tenant.deliveryRules as DeliveryRules | null | undefined
-    if (saved && typeof saved === 'object' && (saved as DeliveryRules).source === 'merchant') return saved
-    try {
-      const conversations = await prisma.conversation.findMany({ where: { storeId: tenant.id }, select: { id: true }, take: 20 }).catch(() => [])
-      if (conversations.length) {
-        const messages = await prisma.message.findMany({
-          where: { conversationId: { in: conversations.map((c) => c.id) }, role: 'user' },
-          orderBy: { createdAt: 'desc' },
-          take: 40,
-          select: { content: true },
-        }).catch(() => [])
-        const derived = deliveryRulesFromMessages(messages.map((m) => m.content))
-        if (derived) {
-          if (JSON.stringify({ ...derived, updatedAt: undefined }) !== JSON.stringify({ ...(saved ?? {}), updatedAt: undefined })) {
-            await prisma.tenant.update({ where: { id: tenant.id }, data: { deliveryRules: { ...derived, updatedAt: new Date().toISOString() } as unknown as object } }).catch(() => null)
-          }
-          return derived
-        }
-      }
-    } catch {
-      // Reading the merchant's chat must never block a checkout: fall back to whatever was saved.
-    }
-    return saved && typeof saved === 'object' ? saved : null
+  deliveryRulesFor(tenant: { id: string; deliveryRules?: unknown }): Promise<DeliveryRules | null> {
+    return currentDeliveryRules(tenant)
   }
 
   /** What delivery would cost for a basket, using the store's own rules. Generated pages show this, checkout charges it. */
