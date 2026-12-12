@@ -26,6 +26,7 @@ import { SeltraEngineModule } from './engine/engine.module'
 import { PublishModule } from './publish/publish.module'
 import { CareersModule } from './careers/careers.module'
 import { ShowcaseModule } from './showcase/showcase.module'
+import { InsightsModule } from './insights/insights.module'
 import { ProjectServicesModule } from './project-services/project-services.module'
 import { BillingModule } from './billing/billing.module'
 
@@ -58,6 +59,7 @@ import { IntegrationsModule } from './integrations/integrations.module'
     PublishModule,
     CareersModule,
     ShowcaseModule,
+    InsightsModule,
     ProjectServicesModule,
     BillingModule,
     IntegrationsModule,

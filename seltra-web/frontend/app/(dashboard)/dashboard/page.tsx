@@ -1,13 +1,13 @@
 //seltra-web/frontend/app/(dashboard)/dashboard/page.tsx
 'use client'
-import { useEffect, useRef, useState, useCallback, useMemo } from 'react'
+import { createContext, memo, useContext, useEffect, useRef, useState, useCallback, useMemo } from 'react'
 import { createPortal } from 'react-dom'
 import { flushSync } from 'react-dom'
 import { useRouter } from 'next/navigation'
 import { useTheme } from 'next-themes'
 import Image from 'next/image'
 import {
-  Send, Plus, LogOut, Package, BarChart3, Home, ArrowUp,
+  Send, Plus, LogOut, Package, BarChart3, Home, ArrowUp, ArrowDown, Minus,
   Store as StoreIcon, ShoppingBag, Users, Mail,
   ChevronLeft, ChevronRight,
   TrendingUp, Wallet, Menu, X, Trash2, Copy,
@@ -337,6 +337,56 @@ function fetchStoreList() {
   storeListRequests.set(token, request)
   return request
 }
+
+// Tab data survives leaving a tab and coming back: the last answer shows straight away and a fresh one replaces it
+// quietly, so pages do not blank out and re-render from scratch. Keyed by request path.
+const tabCache = new Map<string, unknown>()
+const tabInflight = new Map<string, Promise<unknown>>()
+
+/** Cached GET for a dashboard tab. `tick` re-fetches (live activity); `path` null means nothing to load. */
+function useTabData<T>(path: string | null, tick = 0): { data: T | null; loading: boolean; refreshing: boolean; reload: () => void } {
+  const [, force] = useState(0)
+  const [refreshing, setRefreshing] = useState(false)
+  const data = path ? ((tabCache.get(path) as T | undefined) ?? null) : null
+  const run = useCallback(async () => {
+    if (!path) return
+    setRefreshing(true)
+    try {
+      let request = tabInflight.get(path) as Promise<{ data: T | null }> | undefined
+      if (!request) {
+        request = apiFetch<T>(path).finally(() => { tabInflight.delete(path) }) as Promise<{ data: T | null }>
+        tabInflight.set(path, request)
+      }
+      const result = await request
+      if (result.data) { tabCache.set(path, result.data); force((n) => n + 1) }
+    } finally { setRefreshing(false) }
+  }, [path])
+  useEffect(() => { void run() }, [run, tick])
+  return { data, loading: !data && refreshing, refreshing, reload: () => { void run() } }
+}
+
+type InsightsRange = '7d' | '30d' | '90d' | '6m' | '12m' | 'all'
+type InsightSuggestion = { id: string; title: string; detail: string; tone: 'good' | 'attention' | 'info'; action?: { label: string; tab: string } }
+type InsightsOverview = {
+  range: InsightsRange
+  revenue: { today: number; yesterday: number; todayChangePct: number | null; period: number; previous: number; changePct: number | null; gross: number; seltraFees: number; allTime: number }
+  orders: { paid: number; previous: number; changePct: number | null; today: number; yesterday: number; todayChangePct: number | null; averageValue: number; toFulfil: number; awaitingPayment: number; invoicesDue: number; byStatus: Record<string, number> }
+  customers: { total: number; newInPeriod: number; changePct: number | null; marketingOptIn: number }
+  series: Array<{ date: string; revenue: number; orders: number }>
+  seriesUnit: 'day' | 'month'
+  topProducts: Array<{ name: string; units: number; revenue: number }>
+  ledgerBalance: number
+  payoutReady: boolean
+  productCount: number
+  suggestions: InsightSuggestion[]
+}
+const insightsPath = (tenantId: string | undefined, range: InsightsRange) => tenantId ? `/api/v5/insights/overview?tenantId=${encodeURIComponent(tenantId)}&range=${range}` : null
+const seriesPoints = (overview: InsightsOverview | null) => (overview?.series ?? []).map((point) => ({
+  label: overview?.seriesUnit === 'month'
+    ? new Date(`${point.date}-01T00:00:00Z`).toLocaleDateString(undefined, { month: 'short', year: '2-digit', timeZone: 'UTC' })
+    : new Date(`${point.date}T00:00:00Z`).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' }),
+  value: point.revenue,
+}))
 
 function storefrontUrl(store: StoreData | null): string {
   if (!store) return ''
@@ -1055,6 +1105,7 @@ type Conversation = { id: string; title: string; created_at?: string; updated_at
 type MessageRecord = { id: string; conversation_id: string; role: 'user' | 'assistant'; content: string; created_at: string; user_id: string; mode?: ThreadMode | null }
 
 type OrderRecord = {
+  shippingFee?: string | number | null
   id: string; customerEmail: string; customerName?: string; customerPhone?: string | null
   shippingAddress?: string | null; shippingCity?: string | null; shippingCountry?: string | null
   totalAmount: string | number; currency: string; status: string; paystackRef?: string
@@ -8887,7 +8938,60 @@ function ChatInput({ input, setInput, send, sending, onAttach, compact = false, 
 }
 
 // ── Tab content router ─────────────────────────────────────────────────────────
-function TabContent({
+const TabActiveContext = createContext(true)
+/** Live-activity tick for a dashboard tab: only the tab on screen reacts; a tab you left refreshes once when you come back. */
+function useTabTick(tenantId: string | undefined) {
+  const active = useContext(TabActiveContext)
+  const tick = useMerchantActivityTick(tenantId)
+  const seen = useRef(tick)
+  if (active) seen.current = tick
+  return seen.current
+}
+
+// Commerce tabs stay mounted once opened and are only hidden when you leave them, so coming back shows exactly what
+// you left (data, scroll, filters) with no reload or re-render. They re-render only when the store changes or live
+// activity arrives, never because some unrelated part of the dashboard updated.
+const KEEP_ALIVE_TABS = ['mission', 'orders', 'sales', 'payments', 'products', 'invoices', 'analytics'] as const
+type KeepAliveTab = (typeof KEEP_ALIVE_TABS)[number]
+const KEEP_ALIVE_VIEWS: Record<KeepAliveTab, (props: { activeStore: StoreData | null; onNavigate?: (tab: string) => void }) => React.ReactElement> = {
+  mission: ({ activeStore, onNavigate }) => <MissionControlTab activeStore={activeStore} onNavigate={onNavigate} />,
+  orders: ({ activeStore, onNavigate }) => <OrdersTab activeStore={activeStore} onCreateStore={() => onNavigate?.('home')} />,
+  sales: ({ activeStore }) => <SalesTab activeStore={activeStore} />,
+  payments: ({ activeStore, onNavigate }) => <PaymentsTab activeStore={activeStore} onNavigate={onNavigate} />,
+  products: ({ activeStore }) => <ProductsTab activeStore={activeStore} />,
+  invoices: ({ activeStore, onNavigate }) => <InvoicesTab activeStore={activeStore} onCreateStore={() => onNavigate?.('home')} />,
+  analytics: ({ activeStore }) => <AnalyticsTab activeStore={activeStore} />,
+}
+const KeptTab = memo(function KeptTab({ name, activeStore, onNavigate }: { name: KeepAliveTab; activeStore: StoreData | null; onNavigate?: (tab: string) => void }) {
+  return KEEP_ALIVE_VIEWS[name]({ activeStore, onNavigate })
+}, (a, b) => a.activeStore === b.activeStore && a.name === b.name)
+
+function TabContent(props: Parameters<typeof TabContentView>[0]) {
+  const { tab, activeStore, onNavigate } = props
+  const [opened, setOpened] = useState<KeepAliveTab[]>(() => (KEEP_ALIVE_TABS as readonly string[]).includes(tab) ? [tab as KeepAliveTab] : [])
+  const isKept = (KEEP_ALIVE_TABS as readonly string[]).includes(tab)
+  useEffect(() => {
+    if (isKept) setOpened((current) => current.includes(tab as KeepAliveTab) ? current : [...current, tab as KeepAliveTab])
+  }, [tab, isKept])
+  const navigateRef = useRef(onNavigate)
+  navigateRef.current = onNavigate
+  const stableNavigate = useCallback((next: string) => navigateRef.current?.(next), [])
+  const visited = isKept && !opened.includes(tab as KeepAliveTab) ? [...opened, tab as KeepAliveTab] : opened
+  return (
+    <>
+      {visited.map((name) => (
+        <div key={name} hidden={name !== tab} className={name === tab ? 'flex min-h-0 flex-1 flex-col' : undefined}>
+          <TabActiveContext.Provider value={name === tab}>
+            <KeptTab name={name} activeStore={activeStore} onNavigate={stableNavigate} />
+          </TabActiveContext.Provider>
+        </div>
+      ))}
+      {!isKept && <TabContentView {...props} />}
+    </>
+  )
+}
+
+function TabContentView({
   tab, activeStore, stores, onSelectStore, onStoreDeleted, deleteStoreAppsFromCore, onStoreUpdated, reloadStores, user, credits, merchantProfile, coreSettingsApi, onProfileUpdated, onPreferencesUpdated, onUpgradePro, sessions, sessionsLoading, onSessionsUpdated, onNavigate, onCloseSettings,
 }: {
   tab: string; activeStore: StoreData | null; stores: StoreData[]
@@ -8908,14 +9012,7 @@ function TabContent({
   onCloseSettings?: () => void
 }) {
   if (tab === 'store') return <StoreTab stores={stores} activeStore={activeStore} onSelectStore={onSelectStore} onStoreDeleted={onStoreDeleted} deleteStoreAppsFromCore={deleteStoreAppsFromCore} reloadStores={reloadStores} />
-  if (tab === 'mission') return <MissionControlTab activeStore={activeStore} onNavigate={onNavigate} />
-  if (tab === 'orders') return <OrdersTab activeStore={activeStore} onCreateStore={() => onNavigate?.('home')} />
-  if (tab === 'sales') return <SalesTab activeStore={activeStore} />
-  if (tab === 'payments') return <PaymentsTab activeStore={activeStore} />
-  if (tab === 'products') return <ProductsTab activeStore={activeStore} />
-  if (tab === 'invoices') return <InvoicesTab activeStore={activeStore} onCreateStore={() => onNavigate?.('home')} />
   if (tab === 'customers' || tab === 'marketing') return <CustomersTab activeStore={activeStore} mode={tab} onCreateStore={() => onNavigate?.('home')} />
-  if (tab === 'analytics') return <AnalyticsTab activeStore={activeStore} />
   if (['account', 'billing', 'domains', 'help', 'agent', 'advanced', 'site-analytics', 'settings', 'danger'].includes(tab)) {
     return (
       <ProfileCenterTab
@@ -8954,19 +9051,36 @@ function PageHeader({ title, subtitle, action }: { tab?: string; title: string; 
   )
 }
 
-function MetricCard({ label, value, delta }: { label: string; value: string; delta?: string }) {
+/** A real percentage change: green up arrow, red down arrow, flat dash; "new" when there was nothing before to compare with. */
+function ChangeBadge({ pct, fresh }: { pct: number | null | undefined; fresh?: boolean }) {
+  // Always an icon: green up / red down for a real change, a flat dash when unchanged or there is nothing earlier to compare with.
+  const value = pct ?? null
+  if (value === null && fresh) return <span className="inline-flex items-center gap-0.5 text-[12px] font-medium text-[#3ddc84] lg:mb-0.5 lg:text-[11px]" title="Nothing earlier to compare with yet">new <ArrowUp aria-hidden className="h-3 w-3" /></span>
+  const up = value !== null && value > 0
+  const down = value !== null && value < 0
+  return (
+    <span className={cn('inline-flex items-center gap-0.5 text-[12px] font-medium lg:mb-0.5 lg:text-[11px]', up ? 'text-[#3ddc84]' : down ? 'text-red-400' : 'text-white/45')} title={value === null ? 'Nothing earlier to compare with yet' : undefined}>
+      {value === null ? '0%' : `${up ? '+ ' : ''}${value}%`}
+      {up ? <ArrowUp aria-hidden className="h-3 w-3" /> : down ? <ArrowDown aria-hidden className="h-3 w-3" /> : <Minus aria-hidden className="h-3 w-3" />}
+    </span>
+  )
+}
+
+function MetricCard({ label, value, delta, change, hint, fresh }: { label: string; value: string; delta?: string; change?: number | null; hint?: string; fresh?: boolean }) {
   const language = useDashboardLanguage()
   return (
     <div className="dash-metric-card rounded-2xl border border-[#3a3a38] bg-[#21211f] px-3.5 py-4 lg:rounded-xl lg:px-3 lg:py-2.5">
       <div className="text-[10px] font-medium uppercase tracking-[0.08em] text-white/45">{translateDashboardText(label, language)}</div>
       <div className="mt-3 flex flex-col items-start gap-1.5 lg:mt-1.5 lg:flex-row lg:items-end lg:gap-1.5">
         <div className={cn('max-w-full break-words font-semibold leading-tight tracking-tight text-white lg:text-[1.15rem] lg:leading-none', value.length > 10 ? 'text-[1.2rem]' : 'text-[1.65rem]')}>{value}</div>
-        {delta != null && (
+        {change !== undefined && <ChangeBadge pct={change} fresh={fresh} />}
+        {change === undefined && delta != null && (
           <span className="inline-flex items-center gap-0.5 text-[12px] font-medium text-[#3ddc84] lg:mb-0.5 lg:text-[11px]">
             + {delta} <ArrowUp aria-hidden className="h-3 w-3" />
           </span>
         )}
       </div>
+      {hint && <div className="mt-1 text-[11px] text-white/40">{hint}</div>}
     </div>
   )
 }
@@ -9028,7 +9142,7 @@ function dashActionClass(extra = '') {
   return cn('inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#1f8f4a] px-3 text-[13px] font-medium text-white hover:bg-[#187a3e]', extra)
 }
 
-function RevenueChart({ orders, range }: { orders: OrderRecord[]; range: '12m' | '6m' | '30d' | '7d' }) {
+function RevenueChart({ orders, range, series }: { orders?: OrderRecord[]; range?: '12m' | '6m' | '30d' | '7d'; series?: Array<{ label: string; value: number }> }) {
   const [hover, setHover] = useState<number | null>(null)
   const [box, setBox] = useState<HTMLDivElement | null>(null)
   const [boxWidth, setBoxWidth] = useState(0)
@@ -9039,6 +9153,8 @@ function RevenueChart({ orders, range }: { orders: OrderRecord[]; range: '12m' |
     return () => observer.disconnect()
   }, [box])
   const points = useMemo(() => {
+    if (series) return series
+    if (!orders || !range) return []
     const now = new Date()
     const buckets: { label: string; value: number }[] = []
     const paidValue = (created: Date) => orders
@@ -9067,7 +9183,7 @@ function RevenueChart({ orders, range }: { orders: OrderRecord[]; range: '12m' |
       }
     }
     return buckets
-  }, [orders, range])
+  }, [orders, range, series])
 
   if (points.every((point) => point.value === 0)) return null
   const height = 168
@@ -9174,47 +9290,23 @@ function OrderList({ rows, amountField }: { rows: OrderRecord[]; amountField?: '
 
 // ── Tab components ─────────────────────────────────────────────────────────────
 function MissionControlTab({ activeStore, onNavigate }: { activeStore: StoreData | null; onNavigate?: (tab: string) => void }) {
-  const [orders, setOrders] = useState<OrderRecord[]>([])
-  const [customers, setCustomers] = useState<CustomerRecord[]>([])
-  const [invoices, setInvoices] = useState<InvoiceRecord[]>([])
-  const [range, setRange] = useState<'12m' | '6m' | '30d' | '7d'>('12m')
-  const liveTick = useMerchantActivityTick(storeIdOf(activeStore))
-
-  useEffect(() => {
-    let cancelled = false
-    const load = async () => {
-      const tenantId = storeIdOf(activeStore)
-      if (!tenantId) { setOrders([]); setCustomers([]); setInvoices([]); return }
-      const search = new URLSearchParams({ page: '1', perPage: '100', tenantId })
-      const [o, c, i] = await Promise.all([
-        apiFetch<Paginated<OrderRecord>>(`/api/v5/orders?${search.toString()}`),
-        apiFetch<Paginated<CustomerRecord>>(`/api/v5/payment/customers?tenantId=${encodeURIComponent(tenantId)}&page=1&perPage=100`),
-        apiFetch<Paginated<InvoiceRecord>>(`/api/v5/invoices?tenantId=${encodeURIComponent(tenantId)}&page=1&perPage=100`),
-      ])
-      if (cancelled) return
-      setOrders(o.data?.data ?? [])
-      setCustomers(c.data?.data ?? [])
-      setInvoices(i.data?.data ?? [])
-    }
-    void load()
-    return () => { cancelled = true }
-  }, [activeStore, liveTick])
-
-  const paid = orders.filter(hasConfirmedPayment)
-  const pending = orders.filter((order) => order.status === 'pending')
-  const revenue = paid.reduce((s, o) => s + Number(o.merchantAmount ?? o.totalAmount ?? 0), 0)
-  const dueInvoices = invoices.filter((invoice) => !/paid/i.test(invoice.status))
-  const optedIn = customers.filter((c) => c.marketingOptIn).length
+  const [range, setRange] = useState<InsightsRange>('12m')
+  const tenantId = storeIdOf(activeStore)
+  const liveTick = useTabTick(tenantId)
+  const { data: overview } = useTabData<InsightsOverview>(insightsPath(tenantId, range), liveTick)
+  const { data: latest } = useTabData<Paginated<OrderRecord>>(tenantId ? `/api/v5/orders?page=1&perPage=5&tenantId=${encodeURIComponent(tenantId)}` : null, liveTick)
+  const orders = latest?.data ?? []
+  const series = useMemo(() => seriesPoints(overview), [overview])
 
   return (
     <div className="flex-1 overflow-y-auto">
       <div className="mx-auto max-w-6xl px-4 py-5 sm:px-5">
         <PageHeader title="Dashboard" subtitle="Revenue, fulfillment, invoices, customer signals, and agent recommendations." />
         <div className="mt-4 grid grid-cols-2 gap-2.5 lg:grid-cols-4">
-          <MetricCard label="today revenue" value={money(revenue)} delta="0%" />
-          <MetricCard label="pending orders" value={String(pending.length)} delta="0%" />
-          <MetricCard label="customers" value={String(customers.length)} delta="0%" />
-          <MetricCard label="invoices due" value={String(dueInvoices.length)} delta="0%" />
+          <MetricCard label="today revenue" value={money(overview?.revenue.today ?? 0)} change={overview ? overview.revenue.todayChangePct : null} fresh={(overview?.revenue.today ?? 0) > 0} />
+          <MetricCard label="pending orders" value={String(overview?.orders.toFulfil ?? 0)} change={overview ? overview.orders.todayChangePct : null} />
+          <MetricCard label="customers" value={String(overview?.customers.total ?? 0)} change={overview ? overview.customers.changePct : null} fresh={(overview?.customers.total ?? 0) > 0} />
+          <MetricCard label="invoices due" value={String(overview?.orders.invoicesDue ?? 0)} change={null} />
         </div>
         <div className="mt-3 flex flex-col gap-3 lg:grid lg:grid-cols-[1.35fr_.75fr]">
         <DashPanel className="order-2 lg:order-1 lg:col-span-2">
@@ -9234,8 +9326,8 @@ function MissionControlTab({ activeStore, onNavigate }: { activeStore: StoreData
               </button>
             </div>
           </div>
-          <RevenueChart orders={orders} range={range} />
-          {orders.filter(hasConfirmedPayment).length === 0 && <EmptyArtwork size="home" icon={DASH_ICONS.database} text="No data available" />}
+          <RevenueChart series={series} />
+          {overview && overview.revenue.allTime === 0 && <EmptyArtwork size="home" icon={DASH_ICONS.database} text="No data available" />}
         </DashPanel>
           <DashPanel className="order-3 lg:order-2">
             <div className="flex items-start justify-between gap-3 px-4 py-3">
@@ -9247,14 +9339,14 @@ function MissionControlTab({ activeStore, onNavigate }: { activeStore: StoreData
                 See All Transactions <ChevronRight className="h-3.5 w-3.5" />
               </button>
             </div>
-            {orders.length === 0 ? <EmptyArtwork size="home" icon={DASH_ICONS.store} text={activeStore ? 'Orders will appear here after checkout.' : 'Select or create a store first.'} /> : <OrderList rows={orders.slice(0, 5)} />}
+            {orders.length === 0 ? <EmptyArtwork size="home" icon={DASH_ICONS.store} text={activeStore ? 'Orders will appear here after checkout.' : 'Select or create a store first.'} /> : <OrderList rows={orders} />}
           </DashPanel>
           <DashPanel className="order-1 p-3.5 lg:order-3">
             <h2 className="text-[13px] font-semibold text-white">Agent suggestions</h2>
             <div className="mt-2.5 space-y-2">
-              {[pending.length ? `${pending.length} pending orders need fulfillment.` : 'No pending orders right now.', dueInvoices.length ? `${dueInvoices.length} invoices are still open.` : 'Invoices are clear.', optedIn ? `${optedIn} customers can receive marketing updates.` : 'Collect opt-ins at checkout before bulk marketing.'].map((item) => (
-                <div key={item} className="flex items-start gap-2 rounded-lg border border-[#3a3a38] bg-[#21211f] px-2.5 py-2 text-[13px] text-white/85">
-                  <Sparkles className="mt-0.5 h-3.5 w-3.5 flex-shrink-0 text-[#3ddc84]" /><span className="leading-snug">{item}</span>
+              {(overview?.suggestions.length ? overview.suggestions.slice(0, 3) : [{ id: 'none', title: overview ? 'Nothing needs your attention right now.' : 'Reading your store…', detail: '', tone: 'info' as const }]).map((item) => (
+                <div key={item.id} title={item.detail} role={'action' in item && item.action ? 'button' : undefined} onClick={() => { const action = 'action' in item ? item.action : undefined; if (action) onNavigate?.(action.tab) }} className={cn('flex items-start gap-2 rounded-lg border border-[#3a3a38] bg-[#21211f] px-2.5 py-2 text-[13px] text-white/85', 'action' in item && item.action && 'cursor-pointer hover:border-[#3ddc84]/40')}>
+                  <Sparkles className="mt-0.5 h-3.5 w-3.5 flex-shrink-0 text-[#3ddc84]" /><span className="leading-snug">{item.title}</span>
                 </div>
               ))}
             </div>
@@ -9667,20 +9759,32 @@ function OrderDetailModal({ order, productImages, updating, onStatusChange, onCl
             </div>
 
             <div className="mt-5 space-y-1.5 rounded-xl border border-border bg-background/60 p-3 text-sm">
+              {order.shippingFee != null && Number(order.shippingFee) > 0 && (
+                <>
+                  <div className="flex items-center justify-between text-xs text-muted-foreground">
+                    <span>Products</span>
+                    <span>{money(Number(order.totalAmount) - Number(order.shippingFee), order.currency)}</span>
+                  </div>
+                  <div className="flex items-center justify-between text-xs text-muted-foreground">
+                    <span>Delivery</span>
+                    <span>{money(order.shippingFee, order.currency)}</span>
+                  </div>
+                </>
+              )}
               <div className="flex items-center justify-between">
                 <span className="text-muted-foreground">Order total</span>
                 <span className="font-semibold">{money(order.totalAmount, order.currency)}</span>
               </div>
               {order.seltraFee != null && (
                 <div className="flex items-center justify-between text-xs text-muted-foreground">
-                  <span>Seltra fee</span>
-                  <span>{money(order.seltraFee, order.currency)}</span>
+                  <span>Seltra fee{Number(order.totalAmount) > 0 ? ` (${Math.round((Number(order.seltraFee) / Number(order.totalAmount)) * 1000) / 10}%)` : ''}</span>
+                  <span>- {money(order.seltraFee, order.currency)}</span>
                 </div>
               )}
               {order.merchantAmount != null && (
-                <div className="flex items-center justify-between text-xs text-muted-foreground">
-                  <span>Merchant proceeds</span>
-                  <span>{money(order.merchantAmount, order.currency)}</span>
+                <div className="flex items-center justify-between border-t border-border pt-1.5 text-sm">
+                  <span className="text-muted-foreground">You receive</span>
+                  <span className="font-semibold text-[#3ddc84]">{money(order.merchantAmount, order.currency)}</span>
                 </div>
               )}
             </div>
@@ -9701,7 +9805,7 @@ function OrdersTab({ activeStore, onCreateStore }: { activeStore: StoreData | nu
   const [productImages, setProductImages] = useState<Record<string, string>>({})
   const pageSize = 8
   const visibleRows = rows
-  const liveTick = useMerchantActivityTick(storeIdOf(activeStore))
+  const liveTick = useTabTick(storeIdOf(activeStore))
 
   useEffect(() => {
     let cancelled = false
@@ -9844,43 +9948,20 @@ function OrdersTab({ activeStore, onCreateStore }: { activeStore: StoreData | nu
 }
 
 function SalesTab({ activeStore }: { activeStore: StoreData | null }) {
-  const [range, setRange] = useState('Last 7 days')
-  const [rows, setRows] = useState<OrderRecord[]>([])
-  const [ledgerBalance, setLedgerBalance] = useState(0)
+  const [range, setRange] = useState<InsightsRange>('7d')
   const [page, setPage] = useState(1)
-  const [total, setTotal] = useState(0)
   const pageSize = 8
-  const liveTick = useMerchantActivityTick(storeIdOf(activeStore))
+  const tenantId = storeIdOf(activeStore)
+  const liveTick = useTabTick(tenantId)
+  const { data: overview } = useTabData<InsightsOverview>(insightsPath(tenantId, range), liveTick)
+  const listPath = tenantId ? `/api/v5/payment/sales?tenantId=${encodeURIComponent(tenantId)}&page=${page}&perPage=${pageSize}&range=${range}` : null
+  const { data: list } = useTabData<Paginated<OrderRecord>>(listPath, liveTick)
+  useEffect(() => { setPage(1) }, [tenantId, range])
 
-  useEffect(() => {
-    let cancelled = false
-    const load = async () => {
-      const tenantId = storeIdOf(activeStore)
-      const search = new URLSearchParams({ page: String(page), perPage: String(pageSize) })
-      if (tenantId) search.set('tenantId', tenantId)
-      const [s, l] = await Promise.all([
-        apiFetch<Paginated<OrderRecord>>(`/api/v5/payment/sales?${search.toString()}`),
-        apiFetch<Ledger>(`/api/v5/payment/ledger${tenantId ? `?tenantId=${encodeURIComponent(tenantId)}` : ''}`),
-      ])
-      if (cancelled) return
-      setRows(s.data?.data ?? [])
-      setTotal(s.data?.total ?? 0)
-      setLedgerBalance(Number(l.data?.balance ?? 0))
-    }
-    void load()
-    return () => { cancelled = true }
-  }, [activeStore, page, liveTick])
-  useEffect(() => { setPage(1) }, [activeStore])
-
-  const filteredRows = useMemo(() => {
-    if (range === 'All time') return rows
-    const days = range === 'Last 7 days' ? 7 : range === '30 days' ? 30 : 90
-    const cutoff = Date.now() - days * 86400000
-    return rows.filter((o) => new Date(o.createdAt).getTime() >= cutoff)
-  }, [range, rows])
-  const revenue = filteredRows.reduce((s, o) => s + Number(o.merchantAmount ?? o.totalAmount ?? 0), 0)
-  const average = filteredRows.length ? revenue / filteredRows.length : 0
+  const filteredRows = list?.data ?? []
+  const total = list?.total ?? 0
   const storeUrl = storefrontUrl(activeStore)
+  const SALES_RANGES: Array<[InsightsRange, string]> = [['7d', 'Last 7 days'], ['30d', '30 days'], ['90d', '90 days'], ['all', 'All time']]
 
   return (
     <div className="flex-1 overflow-y-auto">
@@ -9888,16 +9969,16 @@ function SalesTab({ activeStore }: { activeStore: StoreData | null }) {
         <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
           <PageHeader title="Sales" subtitle="Paid orders, revenue, and merchant proceeds." />
           <div className="hidden flex-wrap gap-2 lg:flex">
-            {['Last 7 days', '30 days', '90 days', 'All time'].map((item) => (
-              <Button key={item} size="sm" className="rounded-lg" variant={range === item ? 'default' : 'outline'} onClick={() => setRange(item)}>{item}</Button>
+            {SALES_RANGES.map(([id, label]) => (
+              <Button key={id} size="sm" className="rounded-lg" variant={range === id ? 'default' : 'outline'} onClick={() => setRange(id)}>{label}</Button>
             ))}
           </div>
         </div>
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <MetricCard label="today revenue" value={money(revenue)} delta="0%" />
-          <MetricCard label="orders count" value={String(filteredRows.length)} delta="0%" />
-          <MetricCard label="avg order value" value={money(average)} delta="0%" />
-          <MetricCard label="pending disbursement" value={money(ledgerBalance)} />
+          <MetricCard label="revenue" value={money(overview?.revenue.period ?? 0)} change={overview ? overview.revenue.changePct : undefined} hint={overview ? `${money(overview.revenue.today)} today` : undefined} />
+          <MetricCard label="orders count" value={String(overview?.orders.paid ?? 0)} change={overview ? overview.orders.changePct : undefined} />
+          <MetricCard label="avg order value" value={money(overview?.orders.averageValue ?? 0)} />
+          <MetricCard label="pending disbursement" value={money(overview?.ledgerBalance ?? 0)} hint={overview && overview.revenue.seltraFees > 0 ? `${money(overview.revenue.seltraFees)} Seltra fees this period` : undefined} />
         </div>
         <DashPanel className="mt-5">
           {filteredRows.length === 0 ? (
@@ -9918,7 +9999,7 @@ function SalesTab({ activeStore }: { activeStore: StoreData | null }) {
   )
 }
 
-function PaymentsTab({ activeStore }: { activeStore: StoreData | null }) {
+function PaymentsTab({ activeStore, onNavigate }: { activeStore: StoreData | null; onNavigate?: (tab: string) => void }) {
   const [balance, setBalance] = useState(0)
   const [currency, setCurrency] = useState('GHS')
   const [transactions, setTransactions] = useState<LedgerTransaction[]>([])
@@ -9931,7 +10012,7 @@ function PaymentsTab({ activeStore }: { activeStore: StoreData | null }) {
   const [txPage, setTxPage] = useState(1)
   const [txTotal, setTxTotal] = useState(0)
   const txPageSize = 8
-  const liveTick = useMerchantActivityTick(storeIdOf(activeStore))
+  const liveTick = useTabTick(storeIdOf(activeStore))
 
   const loadLedger = useCallback(async () => {
       void liveTick
@@ -9959,7 +10040,6 @@ function PaymentsTab({ activeStore }: { activeStore: StoreData | null }) {
     if (!tenantId || processing) return
     const numericAmount = Number(amount)
     if (!Number.isFinite(numericAmount) || numericAmount <= 0) { toast.error('Enter the amount you want to disburse'); return }
-    if (balance - numericAmount < 50) { toast.error('At least GHS 50.00 must remain in your Seltra balance'); return }
     setProcessing(true)
     const { data, error } = await apiFetch<{ success: boolean; disbursementId: string }>('/api/v5/payment/disbursement/request', {
       method: 'POST',
@@ -9990,8 +10070,11 @@ function PaymentsTab({ activeStore }: { activeStore: StoreData | null }) {
   }
 
   const openDisbursementModal = () => {
-    const max = Math.max(0, balance - 50)
-    setAmount(max > 0 ? max.toFixed(2) : '')
+    if (payoutInfo && !payoutInfo.payoutReady) {
+      toast.error('Add where your money should go first', { description: 'Save a Mobile Money or bank account in your store settings, then come back.', action: { label: 'Add payout account', onClick: () => onNavigate?.('store') } })
+      return
+    }
+    setAmount(balance > 0 ? balance.toFixed(2) : '')
     setOtp('')
     setDisbursementId('')
     setStep('amount')
@@ -9999,6 +10082,7 @@ function PaymentsTab({ activeStore }: { activeStore: StoreData | null }) {
   }
 
   const visibleTransactions = transactions
+  const { data: payoutInfo } = useTabData<InsightsOverview>(insightsPath(storeIdOf(activeStore), '7d'))
 
   return (
     <div className="flex-1 overflow-y-auto">
@@ -10012,7 +10096,7 @@ function PaymentsTab({ activeStore }: { activeStore: StoreData | null }) {
               <div className="text-sm text-[#3ddc84]">Subsidiary account</div>
             </div>
           </div>
-          <Button disabled={!activeStore || balance <= 50 || processing} onClick={openDisbursementModal} className={dashActionClass()}>
+          <Button disabled={!activeStore || balance <= 0 || processing} onClick={openDisbursementModal} className={dashActionClass()}>
             {processing ? 'Working...' : 'Request Disbursement'} <Plus className="h-4 w-4" />
           </Button>
         </div>
@@ -10136,11 +10220,16 @@ function ProductsTab({ activeStore }: { activeStore: StoreData | null }) {
 
   const load = useCallback(async () => {
     if (!storeId) { setProducts([]); setTotal(0); return }
-    setLoading(true)
-    const { data } = await apiFetch<Paginated<ProductRecord>>(`/api/v5/seltra/store/${encodeURIComponent(storeId)}/products?page=${page}&perPage=${pageSize}${debouncedSearch ? `&q=${encodeURIComponent(debouncedSearch)}` : ''}${statusFilter !== 'all' ? `&status=${statusFilter}` : ''}`)
+    const path = `/api/v5/seltra/store/${encodeURIComponent(storeId)}/products?page=${page}&perPage=${pageSize}${debouncedSearch ? `&q=${encodeURIComponent(debouncedSearch)}` : ''}${statusFilter !== 'all' ? `&status=${statusFilter}` : ''}`
+    // Show the last answer for this exact view straight away (no blank flash on returning to the tab), then refresh quietly.
+    const cached = tabCache.get(path) as Paginated<ProductRecord> | undefined
+    if (cached) { setProducts(cached.data ?? []); setTotal(cached.total ?? 0) } else setLoading(true)
+    const { data } = await apiFetch<Paginated<ProductRecord>>(path)
     setLoading(false)
-    setProducts(data?.data ?? [])
-    setTotal(data?.total ?? 0)
+    if (!data) return
+    tabCache.set(path, data)
+    setProducts((current) => JSON.stringify(current) === JSON.stringify(data.data) ? current : (data.data ?? []))
+    setTotal(data.total ?? 0)
   }, [page, pageSize, storeId, debouncedSearch, statusFilter])
 
   useEffect(() => { void load() }, [load])
@@ -10576,7 +10665,7 @@ function CustomersTab({ activeStore, mode, onCreateStore }: { activeStore: Store
   const pageSize = 8
   const historyPageSize = 8
   const templatesPageSize = 9
-  const liveTick = useMerchantActivityTick(storeIdOf(activeStore))
+  const liveTick = useTabTick(storeIdOf(activeStore))
 
   useEffect(() => {
     let cancelled = false
@@ -10921,54 +11010,73 @@ function CustomersTab({ activeStore, mode, onCreateStore }: { activeStore: Store
   )
 }
 
+type SiteVisits = { configured?: boolean; unavailable?: boolean; total?: number; daily?: Array<{ date: string; visits: number }>; sources?: Array<{ name: string; visits: number }>; pages?: Array<{ path: string; visits: number }> }
+
 function AnalyticsTab({ activeStore }: { activeStore: StoreData | null }) {
-  const [orders, setOrders] = useState<OrderRecord[]>([])
-  const [customers, setCustomers] = useState<CustomerRecord[]>([])
-  const liveTick = useMerchantActivityTick(storeIdOf(activeStore))
-
-  useEffect(() => {
-    let cancelled = false
-    const load = async () => {
-      const tenantId = storeIdOf(activeStore)
-      const search = new URLSearchParams({ page: '1', perPage: '100' })
-      if (tenantId) search.set('tenantId', tenantId)
-      const [o, c] = await Promise.all([
-        apiFetch<Paginated<OrderRecord>>(`/api/v5/orders?${search.toString()}`),
-        tenantId ? apiFetch<Paginated<CustomerRecord>>(`/api/v5/payment/customers?tenantId=${encodeURIComponent(tenantId)}&page=1&perPage=100`) : Promise.resolve({ data: { data: [], total: 0, page: 1, perPage: 100 } as Paginated<CustomerRecord>, error: null }),
-      ])
-      if (cancelled) return
-      setOrders(o.data?.data ?? []); setCustomers(c.data?.data ?? [])
-    }
-    void load()
-    return () => { cancelled = true }
-  }, [activeStore, liveTick])
-
-  const paid = orders.filter(hasConfirmedPayment)
-  const revenue = paid.reduce((s, o) => s + Number(o.merchantAmount ?? o.totalAmount ?? 0), 0)
-  const conversionHint = customers.length ? Math.min(18, Math.max(2, Math.round((paid.length / customers.length) * 100))) : 0
+  const [range, setRange] = useState<InsightsRange>('30d')
+  const tenantId = storeIdOf(activeStore)
+  const liveTick = useTabTick(tenantId)
+  const { data: overview } = useTabData<InsightsOverview>(insightsPath(tenantId, range), liveTick)
+  const visitDays = range === '7d' ? 7 : range === '30d' ? 30 : 90 // visit history is kept for 90 days
+  const { data: visits } = useTabData<SiteVisits>(tenantId ? `/api/v5/seltra/store/${encodeURIComponent(tenantId)}/visits?days=${visitDays}` : null, liveTick)
+  const series = useMemo(() => seriesPoints(overview), [overview])
+  const visitCount = visits && !visits.unavailable && visits.configured !== false ? Number(visits.total ?? 0) : null
+  const paidOrders = overview?.orders.paid ?? 0
+  // Real conversion only: paid orders out of real visits. No visits recorded means no number, never a guess.
+  const conversion = visitCount && visitCount > 0 && range !== '12m' ? Math.min(100, Math.round((paidOrders / visitCount) * 1000) / 10) : null
+  const topMax = Math.max(1, ...(overview?.topProducts ?? []).map((p) => p.revenue))
+  const RANGES: Array<[InsightsRange, string]> = [['7d', '7 Days'], ['30d', '30 Days'], ['90d', '90 Days'], ['12m', '12 Months']]
 
   return (
     <div className="flex-1 overflow-y-auto">
       <div className="mx-auto max-w-6xl px-4 py-5 sm:px-5">
-        <PageHeader title="Analytics" subtitle="Revenue, customer, catalog, and conversion signals." />
-        <div className="mt-4 grid grid-cols-2 gap-2.5 lg:grid-cols-4">
-          <MetricCard label="paid revenue" value={money(revenue)} />
-          <MetricCard label="paid orders" value={String(paid.length)} />
-          <MetricCard label="store visits" value="0" />
-          <MetricCard label="catalog items" value={String(activeStore?.products?.length ?? 0)} />
-        </div>
-        <DashPanel className="mt-5 px-5 py-4">
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[11px] font-medium uppercase tracking-[0.08em] text-white/70">
-            <span className="min-w-0">Estimated checkout conversion</span>
-            <div className="flex min-w-[8rem] flex-1 items-center gap-3">
-              <div className="h-[3px] min-w-0 flex-1 rounded-full bg-white/15">
-                <div className="h-full rounded-full bg-white/70" style={{ width: `${Math.max(conversionHint, 0)}%` }} />
-              </div>
-              <span className="shrink-0 text-sm normal-case tracking-normal text-white/80">{conversionHint}%</span>
-            </div>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <PageHeader title="Analytics" subtitle="Revenue, customer, catalog, and conversion signals." />
+          <div className="flex flex-wrap items-center gap-1.5">
+            {RANGES.map(([id, label]) => (
+              <button key={id} type="button" onClick={() => setRange(id)} className={cn('rounded-md px-2.5 py-1 text-[13px]', range === id ? 'bg-[#1f8f4a] text-white' : 'text-white/55 hover:text-white')}>{label}</button>
+            ))}
           </div>
-          <p className="mt-3 text-xs text-white/40">This becomes more accurate as storefront visits and checkout events accumulate.</p>
+        </div>
+        <div className="mt-4 grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+          <MetricCard label="paid revenue" value={money(overview?.revenue.period ?? 0)} change={overview ? overview.revenue.changePct : undefined} hint={overview ? `${money(overview.revenue.gross)} paid by customers` : undefined} />
+          <MetricCard label="paid orders" value={String(paidOrders)} change={overview ? overview.orders.changePct : undefined} hint={overview ? `${money(overview.orders.averageValue)} average` : undefined} />
+          <MetricCard label="store visits" value={visitCount === null ? '—' : String(visitCount)} hint={visitCount === null ? 'visit tracking not available yet' : range === '12m' ? 'last 90 days' : undefined} />
+          <MetricCard label="catalog items" value={String(overview?.productCount ?? 0)} hint={overview ? `${overview.customers.total} customers` : undefined} />
+        </div>
+        <DashPanel className="mt-5">
+          <div className="px-4 pt-3.5"><h2 className="text-[15px] font-semibold text-white">Revenue</h2></div>
+          <RevenueChart series={series} />
+          {overview && overview.revenue.period === 0 && <p className="px-4 pb-4 text-[13px] text-white/45">No paid orders in this period yet.</p>}
         </DashPanel>
+        <div className="mt-3 grid gap-3 lg:grid-cols-2">
+          <DashPanel className="px-5 py-4">
+            <h2 className="text-[13px] font-semibold text-white">Top products</h2>
+            {(overview?.topProducts.length ?? 0) === 0 ? <p className="mt-3 text-[13px] text-white/45">Best sellers show here after your first sales.</p> : (
+              <div className="mt-3 space-y-2.5">
+                {overview!.topProducts.map((product) => (
+                  <div key={product.name}>
+                    <div className="flex items-center justify-between gap-3 text-[13px]"><span className="truncate text-white/85">{product.name}</span><span className="shrink-0 text-white/60">{product.units} sold · {money(product.revenue)}</span></div>
+                    <div className="mt-1 h-1 rounded-full bg-white/10"><div className="h-full rounded-full bg-[#3ddc84]" style={{ width: `${Math.max(4, (product.revenue / topMax) * 100)}%` }} /></div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </DashPanel>
+          <DashPanel className="px-5 py-4">
+            <h2 className="text-[13px] font-semibold text-white">Checkout conversion</h2>
+            <div className="mt-3 flex items-center gap-3">
+              <div className="h-[3px] min-w-0 flex-1 rounded-full bg-white/15"><div className="h-full rounded-full bg-white/70" style={{ width: `${conversion ?? 0}%` }} /></div>
+              <span className="shrink-0 text-sm text-white/80">{conversion === null ? '—' : `${conversion}%`}</span>
+            </div>
+            <p className="mt-3 text-xs text-white/40">{conversion === null ? 'Needs recorded store visits. It shows once customers start visiting your store.' : `${paidOrders} paid order${paidOrders === 1 ? '' : 's'} from ${visitCount} visit${visitCount === 1 ? '' : 's'}.`}</p>
+            {overview && Object.keys(overview.orders.byStatus).length > 0 && (
+              <div className="mt-4 flex flex-wrap gap-1.5">
+                {Object.entries(overview.orders.byStatus).map(([status, count]) => <span key={status} className={`rounded-full border px-2.5 py-1 font-mono text-[10px] ${statusClass(status)}`}>{status} · {count}</span>)}
+              </div>
+            )}
+          </DashPanel>
+        </div>
       </div>
     </div>
   )

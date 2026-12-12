@@ -576,6 +576,7 @@
 // }
 // seltra/backend/src/payment/payment.service.ts
 import { BadGatewayException, BadRequestException, Injectable, NotFoundException, OnModuleDestroy, OnModuleInit, UnauthorizedException } from '@nestjs/common'
+import { rangeBounds, type Range } from '../insights/insights-calc'
 import { JwtService } from '@nestjs/jwt'
 import { Prisma } from '@prisma/client'
 import { createHash, createHmac, randomBytes, randomInt, randomUUID } from 'crypto'
@@ -969,6 +970,9 @@ private async initializePaymentPaystack(
     storeSlug: string
     cart: Array<{ productId: string; productName: string; quantity: number; price: string }>
     totalAmount: number
+    shippingFee?: number
+    shippingTown?: string
+    shippingAddress?: string
     currency: 'GHS' | 'NGN'
     customerEmail: string
     customerName?: string
@@ -983,6 +987,9 @@ private async initializePaymentPaystack(
         customerName: input.customerName || '',
         customerPhone: input.customerPhone,
         totalAmount: input.totalAmount,
+        shippingFee: input.shippingFee ?? null,
+        shippingCity: input.shippingTown?.slice(0, 120),
+        shippingAddress: input.shippingAddress?.slice(0, 500),
         currency: input.currency,
         status: 'pending',
         paystackRef: reference, // the column holds every provider's payment reference
@@ -1741,10 +1748,12 @@ private async initializePaymentPaystack(
   }
   
 
-  async getMerchantSales(authorization: string | undefined, page = 1, perPage = 20, tenantId?: string) {
+  async getMerchantSales(authorization: string | undefined, page = 1, perPage = 20, tenantId?: string, range?: string) {
     const resolvedTenantId = await this.resolveTenantId(authorization, tenantId)
     const skip = (page - 1) * perPage
-    const where = { tenantId: resolvedTenantId, merchantAmount: { not: null } }
+    // The same window the Dashboard and Analytics totals use, so the list and the numbers above it always agree.
+    const bounds = range && range !== 'all' ? rangeBounds(range as Range, new Date()) : null
+    const where = { tenantId: resolvedTenantId, merchantAmount: { not: null }, ...(bounds ? { createdAt: { gte: bounds.start, lt: bounds.end } } : {}) }
     const [orders, total] = await Promise.all([
       prisma.order.findMany({ where, orderBy: { createdAt: 'desc' }, skip, take: perPage }),
       prisma.order.count({ where }),

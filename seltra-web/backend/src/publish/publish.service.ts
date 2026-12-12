@@ -6,6 +6,7 @@ import { resyncHostRecords } from '../billing/domain-connector'
 import { LegacyStoreGuard } from './legacy-store.guard'
 import { ProjectServicesService } from '../project-services/project-services.service'
 import { requestShowcaseRefresh } from '../showcase/showcase-refresh'
+import { linkPublishedProductImages } from '../store/product-images'
 
 type BeginInput = {
   userId: string
@@ -513,6 +514,11 @@ export class PublishService implements OnModuleInit {
       await tx.tenantApp.updateMany({ where: { id: deployment.tenantAppId, version: 0 }, data: { version: 1 } })
     })
     requestShowcaseRefresh('publish')
+    // The published app carries a photo per product: link them so the dashboard's Products and Orders show them.
+    void (async () => {
+      const live = await prisma.tenantApp.findUnique({ where: { id: deployment.tenantAppId }, select: { tenantId: true, publishedUrl: true } })
+      if (live) await linkPublishedProductImages(live.tenantId, live.publishedUrl, { force: true })
+    })().catch(() => null)
     return { outcome: 'LIVE' }
   }
 

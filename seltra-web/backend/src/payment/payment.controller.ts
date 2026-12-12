@@ -106,12 +106,14 @@ export class PaymentController {
     @Query('tenantId') tenantId?: string,
     @Query('page') page = '1',
     @Query('perPage') perPage = '20',
+    @Query('range') range?: string,
   ) {
     return this.paymentService.getMerchantSales(
       authorization,
       Number(page) || 1,
       Number(perPage) || 20,
       tenantId,
+      range,
     )
   }
 

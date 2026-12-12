@@ -12,6 +12,14 @@ export class StorefrontLineDto {
   quantity!: number
 }
 
+export class StorefrontDeliveryDto {
+  @IsOptional() @IsString() @MaxLength(120)
+  town?: string
+
+  @IsOptional() @IsString() @MaxLength(500)
+  address?: string
+}
+
 export class StorefrontCheckoutDto {
   @IsEmail()
   @MaxLength(254)
@@ -36,6 +44,12 @@ export class StorefrontCheckoutDto {
   @IsString()
   @MaxLength(2048)
   callbackUrl?: string
+
+  /** Where the order goes. The server prices delivery from the store's own rules and this address, never from a client-sent fee. */
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => StorefrontDeliveryDto)
+  delivery?: StorefrontDeliveryDto
 
   /** Some generated apps send their own order details along; accepted and not used for pricing. */
   @IsOptional()
