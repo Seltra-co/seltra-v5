@@ -8151,6 +8151,9 @@ function ProjectCardPreview({ store, cover }: {
   )
 }
 
+// Kept outside the home screen, which is rebuilt every time the merchant returns to it.
+let settledGreeting: { userId: string; text: string } | null = null
+
 function EmptyState({
   input, setInput, send, sending, name, email = '', userId, merchantProfile, onAttach, pendingAttachment, onClearAttachment, coreFiles = [], onRemoveCoreFile, onMoveCoreFile, figmaImport = null, onRemoveFigma, onMobileNav,
   builderMode = 'build', onBuilderModeChange, onOpenCoreComposer,
@@ -8393,9 +8396,15 @@ function EmptyState({
     `Set up checkout, delivery details, and a welcome message for ${businessName}.`,
   ]
   const hasProjects = stores.length > 0 || Boolean(activeStore)
-  const greeting = greetingContext
+  // Said once: it waits for the name and the stores, then stays the same however often this screen is rebuilt.
+  const greetingReady = Boolean(greetingContext && userId && !storesLoading)
+  const [greetingWasShown] = useState(() => Boolean(settledGreeting))
+  const greeting = greetingReady && greetingContext
     ? getGreeting({ firstName, hasProjects, hour: greetingContext.hour, seed: greetingContext.seed })
-    : firstName ? `Welcome, ${firstName}.` : 'Welcome.'
+    : settledGreeting && settledGreeting.userId === userId ? settledGreeting.text : ''
+  useEffect(() => {
+    if (greetingReady && userId) settledGreeting = { userId, text: greeting }
+  }, [greetingReady, userId, greeting])
 
   return (
     <div className="relative flex h-full min-h-0 w-full flex-1 flex-col lg:h-auto lg:min-h-full">
@@ -8462,8 +8471,8 @@ function EmptyState({
             <div className="flex max-w-full flex-col items-center justify-center gap-3 text-center lg:flex-row">
               <img src="/assets/brand/mark.png" alt="" className="h-9 w-9 flex-none object-contain lg:h-8 lg:w-8" />
               <h1 className="dashboard-greeting flex min-w-0 items-center justify-center text-balance text-center text-[1.65rem] font-semibold leading-tight tracking-[-0.03em] whitespace-normal lg:text-[clamp(1.25rem,2.1vw,1.75rem)] lg:tracking-[-0.02em] lg:whitespace-nowrap">
-                <span key={greeting} className={greetingContext ? 'greeting-fade-in min-w-0' : 'min-w-0'}>
-                  {greeting}
+                <span key={greeting} className={greeting && !greetingWasShown ? 'greeting-fade-in min-w-0' : 'min-w-0'}>
+                  {greeting || '\u00a0'}
                 </span>
               </h1>
             </div>

@@ -1160,7 +1160,7 @@ private async initializePaymentPaystack(
             },
           })
 
-      await this.creditMerchantLedger(tenant.id, order.id, grossAmount, reference)
+      await prisma.$transaction((db) => this.creditMerchantLedger(tenant.id, order.id, grossAmount, reference, db))
       void this.tenantEvents.recordForTenant(tenant.id, 'payment_received', {
         orderId: order.id,
         reference,
@@ -1280,7 +1280,7 @@ private async initializePaymentPaystack(
       },
     })
 
-    await this.creditMerchantLedger(tenant.id, order.id, grossAmount, reference)
+    await prisma.$transaction((db) => this.creditMerchantLedger(tenant.id, order.id, grossAmount, reference, db))
     if (!wasAlreadyCredited) {
       void this.tenantEvents.recordForTenant(tenant.id, 'payment_received', {
         orderId: order.id,
@@ -1660,6 +1660,13 @@ private async initializePaymentPaystack(
         throw new BadRequestException('Ledger balance is no longer enough for this disbursement')
       }
 
+      // Claim the request first: of two confirms arriving together, only one may send money.
+      const claimed = await prisma.disbursement.updateMany({
+        where: { id: disbursement.id, status: 'pending_otp' },
+        data: { status: 'sending' },
+      })
+      if (!claimed.count) throw new BadRequestException('This disbursement is already being processed')
+
       const method = this.normalizePayoutMethod(disbursement.tenant.payoutMethod || undefined)
       const transfer = await this.moolreService.initiateTransfer({
         method,
@@ -1670,7 +1677,10 @@ private async initializePaymentPaystack(
         reference: `Seltra payout ${disbursement.tenant.name}`,
         receiverName: disbursement.accountName || undefined,
       })
-      if (!transfer.success) throw new BadRequestException(transfer.error || 'Disbursement transfer failed')
+      if (!transfer.success) {
+        await prisma.disbursement.update({ where: { id: disbursement.id }, data: { status: 'pending_otp' } })
+        throw new BadRequestException(transfer.error || 'Disbursement transfer failed')
+      }
 
       transactionId = transfer.transactionid ?? null
       transferRaw = transfer.raw as Prisma.InputJsonValue
