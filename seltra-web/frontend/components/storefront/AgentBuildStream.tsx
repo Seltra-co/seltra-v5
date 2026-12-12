@@ -61,15 +61,15 @@ function describeProgress(step: string | null, images: string[], storeName: stri
   }
   const key = (step ?? '').toLowerCase()
   if (!step || /blueprint|dna|plan/.test(key)) {
-    return { phase: 'planning', cardTitle: 'Planning your application...', previewLabel: 'Planning your storefront', images, galleryTitle: '' }
+    return { phase: 'planning', cardTitle: 'Planning your store...', previewLabel: 'Planning your storefront', images, galleryTitle: '' }
   }
   if (/compile|deploy/.test(key)) {
-    return { phase: 'finishing', cardTitle: 'Building your application...', previewLabel: 'Almost done building...', images, galleryTitle: images.length ? 'Adding finishing touches' : '' }
+    return { phase: 'finishing', cardTitle: 'Building your store...', previewLabel: 'Almost done building...', images, galleryTitle: images.length ? 'Adding finishing touches' : '' }
   }
   if (images.length) {
-    return { phase: 'designing', cardTitle: 'Building your application...', previewLabel: 'Designing the experience', images, galleryTitle: 'Designing the experience' }
+    return { phase: 'designing', cardTitle: 'Building your store...', previewLabel: 'Designing the experience', images, galleryTitle: 'Designing the experience' }
   }
-  return { phase: 'building', cardTitle: 'Building your application...', previewLabel: 'Now loading preview...', images, galleryTitle: '' }
+  return { phase: 'building', cardTitle: 'Building your store...', previewLabel: 'Now loading preview...', images, galleryTitle: '' }
 }
 
 function eventSourceUrl(buildId: string) {

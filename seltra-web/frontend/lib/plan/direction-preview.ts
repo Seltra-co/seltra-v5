@@ -117,15 +117,20 @@ const SPACING = { airy: { section: 72, gap: 22, radius: 14 }, balanced: { sectio
 const SAMPLE_PRODUCTS = ['Signature piece', 'Best seller', 'New arrival', 'Gift set', 'Limited edition', 'Everyday classic']
 const SAMPLE_PRICES = ['GH₵ 180', 'GH₵ 245', 'GH₵ 95', 'GH₵ 320', 'GH₵ 450', 'GH₵ 130']
 
+const LAYOUT_WORDS = /\b(logo|left|right|centre|center|centred|centered|aligned|icons?|sidebar|header|footer|hamburger|drawer|sticky|collapses?|links?|bar|menu|nav|navigation|mobile|desktop|top|bottom|rail|count|item)\b/i
+
 function navFrom(text: string): PreviewModel['nav'] {
   const lower = text.toLowerCase()
-  const placement = /bottom|tab bar/.test(lower) ? 'bottom' : /left|side|rail|drawer/.test(lower) ? 'side' : 'top'
-  // "Top bar: Shop, Story, Cart" or "Top bar with Shop, Our story and Cart" → the named items.
-  const named = text.split(/[:]/).slice(1).join(':') || text.replace(/^.*?\bwith\b/i, '')
+  // "logo left" or "cart right" describe a top bar, not a side menu; only a real sidebar or rail is one.
+  const placement = /\bbottom\b|tab bar/.test(lower) ? 'bottom' : /\b(sidebar|side menu|side nav|side rail|rail|left column|left menu)\b/.test(lower) ? 'side' : 'top'
+  // A listed set wins: "category links (Shea Butter, Black Soap, Oils) centre" → those links.
+  const listed = [...text.matchAll(/\(([^()]*[,·|][^()]*)\)/g)].map((match) => match[1])[0]
+  // Otherwise "Top bar: Shop, Story, Cart" or "Top bar with Shop, Our story and Cart" → the named items.
+  const named = listed ?? (text.split(/[:]/).slice(1).join(':') || text.replace(/^.*?\bwith\b/i, ''))
   const items = named
-    .split(/,|·|\band\b|\||\//i)
-    .map((part) => part.replace(/[.()]/g, '').trim())
-    .filter((part) => part && part.length <= 18 && !/\b(bar|menu|nav|navigation|sticky|mobile|top|bottom|rail)\b/i.test(part))
+    .split(/,|·|\band\b|\||\/|;/i)
+    .map((part) => part.replace(/[.()]/g, '').replace(/^\s*(the|a|an|plus)\s+/i, '').trim())
+    .filter((part) => part && part.length <= 18 && !LAYOUT_WORDS.test(part))
     .slice(0, 5)
   return { items: items.length >= 2 ? items : ['Shop', 'About', 'Cart'], placement }
 }

@@ -45,6 +45,17 @@ export type StreamPlan = {
 const FAILED = /error|failed|aborted/i
 const FINISHED = /finished|complete/i
 
+/**
+ * Words about how the store is built, which a merchant should never see in a progress line ("Now the shell and
+ * design tokens."). The model is told this too, but it does not always listen, so the line is dropped here.
+ */
+const BUILDER_JARGON = /\b(shell|design system|design tokens?|tokens|components?|scaffold\w*|starter|codebase|project structure|boilerplate|router|routing|routes?|hooks?|state management|props|schema|api|endpoints?|typescript|tsx?|jsx|react|tailwind|shadcn|vite|npm|dependenc(?:y|ies)|imports?|refactor\w*|type ?checks?|lint\w*|build passed|data layer|context provider|app\.tsx|src\/|\.tsx?\b|files?|folders?)\b/i
+
+/** True when a progress sentence talks about the build's internals rather than the merchant's store. */
+export function isBuilderJargon(sentence: string): boolean {
+  return BUILDER_JARGON.test(sentence)
+}
+
 /** One short plain sentence for the chat: first paragraph, no markdown furniture, cut at a sentence end. */
 export function shortNarration(text: string, max = 240): string {
   const paragraph = text
@@ -88,18 +99,18 @@ const MEANINGFUL_LAST = (category: string) => !/^Understanding/.test(category)
 const DESIGN_WORDING: Record<string, string> = {
   'Looking at your store so far': 'Reading your design',
   'Looked at your store so far': 'Read your design',
-  'Establishing your design system': 'Matching your colours and fonts',
-  'Established your design system': 'Matched your colours and fonts',
-  'Building navigation and shared components': 'Building your header and footer',
-  'Built navigation and shared components': 'Built your header and footer',
-  'Creating application components': 'Building the sections of your design',
-  'Created application components': 'Built the sections of your design',
-  'Setting up application pages': 'Laying out your page',
-  'Set up application pages': 'Laid out your page',
-  'Refining application components': 'Matching the details of your design',
-  'Refined application components': 'Matched the details of your design',
-  'Checking your application': 'Comparing it with your design',
-  'Checked your application': 'Compared it with your design',
+  'Choosing your colours and fonts': 'Matching your colours and fonts',
+  'Chose your colours and fonts': 'Matched your colours and fonts',
+  'Building your menu and footer': 'Building your header and footer',
+  'Built your menu and footer': 'Built your header and footer',
+  'Building the parts of your store': 'Building the sections of your design',
+  'Built the parts of your store': 'Built the sections of your design',
+  'Laying out your pages': 'Laying out your page',
+  'Laid out your pages': 'Laid out your page',
+  'Polishing your store': 'Matching the details of your design',
+  'Polished your store': 'Matched the details of your design',
+  'Checking your store': 'Comparing it with your design',
+  'Checked your store': 'Compared it with your design',
 }
 const designWording = (label: string) => DESIGN_WORDING[label] ?? label
 
@@ -140,7 +151,7 @@ export function planStream(blocks: RawBlock[], options: { running: boolean; awai
       else {
         const sentence = shortNarration(text)
         // One narration per phase: a second sentence with no work in between adds nothing.
-        if (sentence && items.at(-1)?.kind !== 'narration') items.push({ kind: 'narration', key: `narration-${items.length}`, text: sentence })
+        if (sentence && !isBuilderJargon(sentence) && items.at(-1)?.kind !== 'narration') items.push({ kind: 'narration', key: `narration-${items.length}`, text: sentence })
       }
       return
     }

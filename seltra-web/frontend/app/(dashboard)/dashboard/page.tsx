@@ -6078,7 +6078,10 @@ const send = async () => {
   // The mode of the newest reply: a Plan or Chat reply changed nothing, so nothing it says counts as a build.
   const latestReplyMode = msgs.findLast((message) => message.role === 'assistant')?.mode ?? coreLastPromptRef.current?.mode
   const latestReplyIsBuild = latestReplyMode !== 'plan' && latestReplyMode !== 'chat'
-  const buildRunComplete = runMeta.complete && latestReplyIsBuild
+  // A build round that only asked questions wrote nothing: it is not a finished build, so it must not reveal the
+  // starter or turn on Publish. A finished build has stopped and has written the store.
+  const latestReplyWrote = /<dyad-(?:write|search-replace|edit)\s/.test(latestAssistantContent)
+  const buildRunComplete = runMeta.complete && latestReplyIsBuild && !sending && !awaitingUser && latestReplyWrote
   const finishedChips = useMemo(() => {
     if (sending || awaitingUser || !latestAssistantContent.trim() || !latestReplyIsBuild) return []
     // A reply that shows an error and changed nothing counts as failed too, e.g. a chat reopened without its run.
@@ -6244,7 +6247,7 @@ const handleAgentAttach = async (f: File) => {
     if (!buildId) return
     setBuildProgress({
       phase: 'planning',
-      cardTitle: 'Planning your application...',
+      cardTitle: 'Planning your store...',
       previewLabel: 'Planning your storefront',
       images: [],
       galleryTitle: '',
@@ -6777,7 +6780,7 @@ const handleAgentAttach = async (f: File) => {
                           planNote={isLatestAssistant && workflowBlueprint ? [workflowBlueprint.designDirection, workflowBlueprint.primaryColor ? `Brand colour ${workflowBlueprint.primaryColor}` : ''].filter(Boolean).join(' · ') : undefined}
                         />
                         {isLatestAssistant && coreFrameError && !runMeta.failure && <section className="my-3 rounded-xl border border-red-400/25 bg-red-400/[0.06] px-3.5 py-3" role="alert"><p className="text-sm font-medium text-red-100">That did not finish</p><p className="mt-1 text-[13px] leading-5 text-white/70">{plainFailureMessage({ error: coreFrameError })}</p></section>}
-                        {!structuredWorkflow && isLatestAssistant && builderMode === 'plan' && !sending && message.content.trim() && activeStore && <button type="button" onClick={() => { setBuilderMode('build'); void runCorePrompt('Use the plan above as the specification and continue to build this app.', 'build', activeStore) }} className="mt-3 inline-flex items-center gap-2 rounded-xl bg-[#22c55e] px-4 py-2.5 text-sm font-semibold text-[#07210f] shadow-sm hover:bg-[#4ade80]">Continue to build <ArrowRight className="h-4 w-4" /></button>}
+                        {!structuredWorkflow && isLatestAssistant && builderMode === 'plan' && !sending && !coreQuestionnaire && message.content.trim() && activeStore && <button type="button" onClick={() => { setBuilderMode('build'); void runCorePrompt('Build my store from the plan above.', 'build', activeStore) }} className="mt-3 inline-flex items-center gap-2 rounded-xl bg-[#22c55e] px-4 py-2.5 text-sm font-semibold text-[#07210f] shadow-sm hover:bg-[#4ade80]">Continue to build <ArrowRight className="h-4 w-4" /></button>}
                         {!structuredWorkflow && isLatestAssistant && builderMode === 'plan' && !sending && activeStore && typeof planAppId === 'number' && (
                           <DirectionCards
                             key={`directions-${planAppId}`}

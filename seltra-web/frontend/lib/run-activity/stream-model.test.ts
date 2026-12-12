@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { planStream, shortNarration, versionTitle, type RawBlock } from './stream-model.ts'
+import { isBuilderJargon, planStream, shortNarration, versionTitle, type RawBlock } from './stream-model.ts'
 
 const tool = (label: string, target?: string, state = 'finished'): RawBlock => ({ kind: 'tool', label, target, detail: target ? 'file body' : '', state })
 const text = (content: string): RawBlock => ({ kind: 'text', content })
@@ -9,9 +9,9 @@ const asset = (n: number): RawBlock => ({ kind: 'asset', prompt: `brief ${n}`, p
 test('a phase becomes a muted past-tense line only once something follows it; the open group is the live status', () => {
   const running = planStream([text('Planning the store.'), tool('Read file', 'src/App.tsx'), tool('Wrote file', 'src/globals.css', 'pending')], { running: true })
   assert.deepEqual(running.items.map((item) => item.kind), ['narration'])
-  assert.match(running.live ?? '', /design system/i)
+  assert.match(running.live ?? '', /colours and fonts/i)
 
-  const next = planStream([tool('Read file', 'src/App.tsx'), text('Now the design system and data.'), tool('Wrote file', 'src/globals.css', 'pending')], { running: true })
+  const next = planStream([tool('Read file', 'src/App.tsx'), text('Now your colours and the products.'), tool('Wrote file', 'src/globals.css', 'pending')], { running: true })
   assert.deepEqual(next.items.map((item) => item.kind), ['phase', 'narration'])
   assert.equal((next.items[0] as { label: string }).label, 'Looked at your store so far')
 })
@@ -62,7 +62,7 @@ test('narration is one short plain sentence; the version title follows the spec'
   assert.equal(shortNarration('**Now** the design system.\n\n- a\n- b'), 'Now the design system.')
   assert.ok(shortNarration('Sentence one is here. '.repeat(30)).length <= 241)
   assert.equal(versionTitle({ appName: 'Glow Circle', firstBuild: true, firstPhase: null }), 'Built Glow Circle')
-  assert.equal(versionTitle({ firstBuild: false, firstPhase: 'Refined application components' }), 'Refined application components')
+  assert.equal(versionTitle({ firstBuild: false, firstPhase: 'Polished your store' }), 'Polished your store')
 })
 
 import { suggestionChips } from './stream-model.ts'
@@ -77,4 +77,12 @@ test('chips follow what the closing message says is still open, and publishing i
 test('a failed build offers nothing to publish', () => {
   assert.deepEqual(suggestionChips('The build stopped before any app code was written.', { failed: true }), [])
   assert.equal(suggestionChips('Your store is ready.')[0].label, 'Publish your store')
+})
+
+test('a progress line about the build internals is not shown to the merchant', () => {
+  assert.equal(isBuilderJargon('Now the shell and design tokens.'), true)
+  assert.equal(isBuilderJargon('Now the design system and data.'), true)
+  assert.equal(isBuilderJargon('Setting up the router and components.'), true)
+  assert.equal(isBuilderJargon("Next I'll add your products and the basket."), false)
+  assert.equal(isBuilderJargon('Your photos are ready, now the shop page.'), false)
 })

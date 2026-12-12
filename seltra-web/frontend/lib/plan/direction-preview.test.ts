@@ -100,3 +100,16 @@ test('the shop name the merchant gave in the conversation beats the store record
   assert.equal(previewModel(named, { storeName: 'In Accra Selling Project' }).storeName, 'Nkuto Naturals')
   assert.equal(previewModel(market, { storeName: 'In Accra Selling Project' }).storeName, 'In Accra Selling Project')
 })
+
+test('a menu described in a sentence shows only its links, as a top bar', () => {
+  const model = previewModel({
+    ...editorial,
+    navigation: 'Sticky top bar with the logo left, category links (Shea Butter, Black Soap, Oils, Hair, Gifts) centre, and a search icon plus cart with item count right. On mobile it collapses to a hamburger with the',
+  }, merchant)
+  assert.equal(model.nav.placement, 'top')
+  assert.deepEqual(model.nav.items, ['Shea Butter', 'Black Soap', 'Oils', 'Hair', 'Gifts'])
+})
+
+test('a real sidebar is still a side menu', () => {
+  assert.equal(previewModel({ ...editorial, navigation: 'Left sidebar with Shop, Story, Journal and Cart' }, merchant).nav.placement, 'side')
+})

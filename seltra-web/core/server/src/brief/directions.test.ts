@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
-  anotherDirection, colourDistance, difference, directionsPatch, DirectionsError, extractJson, MAX_REGENERATIONS,
+  anotherDirection, clipText, colourDistance, difference, directionsPatch, DirectionsError, extractJson, MAX_REGENERATIONS,
   normaliseCopy, normaliseDirection, proposeDirections, replyDiagnosis, quality, refineDirection, type Complete, type DesignDirection, type DirectionContext,
 } from "./directions.js";
 
@@ -255,5 +255,14 @@ describe("preview copy (real words for the preview)", () => {
     expect(many.headline.length).toBeLessThanOrEqual(80);
     expect(many.products).toHaveLength(6);
     expect(many.categories).toHaveLength(6);
+  });
+});
+
+describe("clipText", () => {
+  it("cuts long direction text at a sentence end, not mid-thought", () => {
+    const nav = "Sticky top bar with the logo left, category links (Shea Butter, Black Soap, Oils, Hair, Gifts) centre, and a search icon plus cart with item count right. On mobile it collapses to a hamburger with the categories and a bottom cart button.";
+    expect(clipText(nav, 200)).toBe("Sticky top bar with the logo left, category links (Shea Butter, Black Soap, Oils, Hair, Gifts) centre, and a search icon plus cart with item count right.");
+    expect(clipText("short", 200)).toBe("short");
+    expect(clipText("one two three four five six seven eight nine ten", 20)).toBe("one two three four…");
   });
 });

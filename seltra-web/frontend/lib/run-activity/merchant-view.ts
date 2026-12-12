@@ -23,7 +23,7 @@ export type MerchantRunStatus =
   | 'preparing' | 'running' | 'waiting_for_user' | 'interrupted' | 'resuming'
   | 'finished_with_issues' | 'completed' | 'failed' | 'cancelled'
 
-const VERIFYING_ACTIVITIES = new Set(['Checking your application', 'Starting your preview', 'Resolving implementation issues'])
+const VERIFYING_ACTIVITIES = new Set(['Checking your store', 'Starting your preview', 'Fixing a few details'])
 
 /** A run nobody is driving, silent for this long, is shown as stopped rather than "working". */
 export const STOPPED_AFTER_SILENT_SECONDS = 90
@@ -43,9 +43,9 @@ export const PHASE_LABEL: Record<MerchantPhaseId, string> = {
 
 export const PHASE_HEADLINE: Record<MerchantPhaseId, string> = {
   understanding: 'Understanding your business',
-  planning: 'Planning your application',
+  planning: 'Planning your store',
   preparing: 'Preparing your workspace',
-  building: 'Building your application',
+  building: 'Building your store',
   refining: 'Refining your application',
   verifying: 'Testing your application',
   ready: 'Your application is ready',
@@ -95,17 +95,17 @@ function toolPath(payload: Record<string, unknown>): string {
 /** What a file is for, in merchant terms. Generic across business types (not store-specific). */
 export function classifyPath(path: string): string {
   const p = path.replace(/\\/g, '/').toLowerCase()
-  if (!p) return 'Creating application components'
-  if (/(^|\/)(globals?\.css|tailwind\.config|theme|tokens?)(\.|\/|$)/.test(p) || /(^|\/)styles?\//.test(p)) return 'Establishing your design system'
+  if (!p) return 'Building the parts of your store'
+  if (/(^|\/)(globals?\.css|tailwind\.config|theme|tokens?)(\.|\/|$)/.test(p) || /(^|\/)styles?\//.test(p)) return 'Choosing your colours and fonts'
   if (/(cart|checkout|payment|order|basket)/.test(p)) return 'Setting up checkout and shopping'
   if (/(^|\/)(data|catalog|products?|services?|inventory|menu|listings?|content)(\/|\.|$)/.test(p)) return 'Building your catalog'
   if (/(account|auth|sign-?in|sign-?up|login|profile|dashboard)/.test(p)) return 'Building customer accounts'
   if (/(contact|quote|enquir|booking|appointment|form)/.test(p)) return 'Building forms and contact flows'
-  if (/(layout|navbar|nav|header|footer|sidebar|shell)/.test(p)) return 'Building navigation and shared components'
-  if (/(^|\/)(pages|routes|app)\//.test(p) || /(^|\/)(app|router|routes|main)\.(tsx?|jsx?)$/.test(p)) return 'Setting up application pages'
+  if (/(layout|navbar|nav|header|footer|sidebar|shell)/.test(p)) return 'Building your menu and footer'
+  if (/(^|\/)(pages|routes|app)\//.test(p) || /(^|\/)(app|router|routes|main)\.(tsx?|jsx?)$/.test(p)) return 'Laying out your pages'
   if (/(^|\/)public\//.test(p) || /\.(png|jpe?g|svg|webp|gif)$/.test(p)) return 'Preparing your assets'
-  if (/(^|\/)components\//.test(p)) return 'Creating application components'
-  return 'Building your application'
+  if (/(^|\/)components\//.test(p)) return 'Building the parts of your store'
+  return 'Building your store'
 }
 
 /** One merchant-facing label for a single internal operation, or null when it should stay quiet. */
@@ -115,41 +115,41 @@ export function classifyActivity(record: MerchantRecord): string | null {
   if (type === 'tool.started' || type === 'tool.finished') {
     const key = toolKey(record.payload.name)
     if (QUIET_TOOLS.test(key)) return null
-    if (key === 'write_app_blueprint') return 'Planning your application'
+    if (key === 'write_app_blueprint') return 'Planning your store'
     if (key === 'generate_image') return 'Creating your visual assets'
-    if (key === 'add_dependency') return 'Setting up project dependencies'
+    if (key === 'add_dependency') return 'Adding what your store needs'
     if (key === 'restart_app') return 'Starting your preview'
-    if (key === 'run_type_checks' || key === 'run_pre_commit') return 'Checking your application'
+    if (key === 'run_type_checks' || key === 'run_pre_commit') return 'Checking your store'
     if (READ_TOOLS.test(key)) return 'Looking at your store so far'
-    if (EDIT_TOOLS.test(key)) return 'Refining application components'
+    if (EDIT_TOOLS.test(key)) return 'Polishing your store'
     if (WRITE_TOOLS.test(key)) return classifyPath(toolPath(record.payload))
     return null
   }
-  if (type === 'edit.retry' || type === 'edit.failed') return 'Resolving implementation issues'
+  if (type === 'edit.retry' || type === 'edit.failed') return 'Fixing a few details'
   if (type === 'image.generation' || type === 'asset.updated' || type === 'asset.generated' || type === 'asset.planned') return 'Creating your visual assets'
-  if (type === 'build.result' || type === 'browser.qa' || type === 'verify.result') return 'Checking your application'
+  if (type === 'build.result' || type === 'browser.qa' || type === 'verify.result') return 'Checking your store'
   if (type.startsWith('preview.') || type === 'terminal.output') return 'Starting your preview'
   return null
 }
 
 const PAST_TENSE: Record<string, string> = {
   'Looking at your store so far': 'Looked at your store so far',
-  'Creating application components': 'Created application components',
+  'Building the parts of your store': 'Built the parts of your store',
   'Building your catalog': 'Built your catalog',
   'Setting up checkout and shopping': 'Set up checkout and shopping',
-  'Establishing your design system': 'Established your design system',
+  'Choosing your colours and fonts': 'Chose your colours and fonts',
   'Building customer accounts': 'Built customer accounts',
   'Building forms and contact flows': 'Built forms and contact flows',
-  'Building navigation and shared components': 'Built navigation and shared components',
-  'Setting up application pages': 'Set up application pages',
+  'Building your menu and footer': 'Built your menu and footer',
+  'Laying out your pages': 'Laid out your pages',
   'Preparing your assets': 'Prepared your assets',
-  'Refining application components': 'Refined application components',
-  'Resolving implementation issues': 'Resolved implementation issues',
+  'Polishing your store': 'Polished your store',
+  'Fixing a few details': 'Fixed a few details',
   'Creating your visual assets': 'Created your visual assets',
-  'Checking your application': 'Checked your application',
+  'Checking your store': 'Checked your store',
   'Starting your preview': 'Started your preview',
-  'Setting up project dependencies': 'Set up project dependencies',
-  'Planning your application': 'Planned your application',
+  'Adding what your store needs': 'Added what your store needs',
+  'Planning your store': 'Planned your store',
 }
 
 /** The finished form of a present-tense activity label ("Building your catalog" -> "Built your catalog"). */
@@ -165,12 +165,12 @@ export function classifyToolBlock(label: string, target?: string): string | null
   const text = label.trim().toLowerCase()
   if (/^(read file|listed files|searched code|searched the web|read a web page|read app logs)/.test(text)) return 'Looking at your store so far'
   if (/^(wrote file|copied file|renamed file)/.test(text)) return classifyPath(target ?? '')
-  if (/^(edited file|deleted file)/.test(text)) return 'Refining application components'
+  if (/^(edited file|deleted file)/.test(text)) return 'Polishing your store'
   if (/^generated an image/.test(text)) return 'Creating your visual assets'
-  if (/^added a package/.test(text)) return 'Setting up project dependencies'
+  if (/^added a package/.test(text)) return 'Adding what your store needs'
   if (/^restarted the app/.test(text)) return 'Starting your preview'
-  if (/^(checked types|ran checks)/.test(text)) return 'Checking your application'
-  if (/^wrote the app plan/.test(text)) return 'Planning your application'
+  if (/^(checked types|ran checks)/.test(text)) return 'Checking your store'
+  if (/^wrote the app plan/.test(text)) return 'Planning your store'
   return null
 }
 
@@ -367,7 +367,7 @@ export function buildMerchantView(
     understanding: 'Understanding your requirements',
     planning: 'Structuring pages and functionality',
     preparing: 'Setting up the project and assets',
-    building: 'Building your application',
+    building: 'Building your store',
     refining: 'Refining your application',
     verifying: 'Testing your application',
     ready: 'Preview it, keep editing, or publish',

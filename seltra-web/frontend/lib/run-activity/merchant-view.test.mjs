@@ -86,17 +86,17 @@ test('file operations are grouped into merchant activities, never listed per fil
   for (let i = 0; i < 30; i++) records.push(write(`src/components/home/Section${i}.tsx`))
   const view = buildMerchantView(records, { status: 'running', active: true })
   assert.equal(view.technical.fileOperations, 30)
-  assert.equal(view.current.title, 'Creating application components')
+  assert.equal(view.current.title, 'Building the parts of your store')
   assert.ok(!JSON.stringify(view).includes('Section1.tsx'), 'raw file names must stay in Technical activity')
   assert.equal(classifyPath('src/lib/store/cart.ts'), 'Setting up checkout and shopping')
   assert.equal(classifyPath('src/data/services.ts'), 'Building your catalog')
-  assert.equal(classifyPath('src/globals.css'), 'Establishing your design system')
+  assert.equal(classifyPath('src/globals.css'), 'Choosing your colours and fonts')
   assert.equal(classifyPath('src/pages/Account.tsx'), 'Building customer accounts')
   assert.equal(classifyPath('src/pages/Contact.tsx'), 'Building forms and contact flows')
-  assert.equal(classifyPath('src/components/layout/SiteHeader.tsx'), 'Building navigation and shared components')
-  assert.equal(classifyPath('src/pages/Home.tsx'), 'Setting up application pages')
+  assert.equal(classifyPath('src/components/layout/SiteHeader.tsx'), 'Building your menu and footer')
+  assert.equal(classifyPath('src/pages/Home.tsx'), 'Laying out your pages')
   assert.equal(classifyActivity({ seq: 1, ts: '', type: 'tool.finished', payload: { name: 'read_file' } }), 'Looking at your store so far')
-  assert.equal(classifyActivity({ seq: 1, ts: '', type: 'tool.finished', payload: { name: 'search_replace' } }), 'Refining application components')
+  assert.equal(classifyActivity({ seq: 1, ts: '', type: 'tool.finished', payload: { name: 'search_replace' } }), 'Polishing your store')
   assert.equal(classifyActivity({ seq: 1, ts: '', type: 'tool.finished', payload: { name: 'update_todos' } }), null)
 })
 
@@ -108,7 +108,7 @@ test('the current activity is the active plan step, framed by what is being done
     write('src/lib/cart.ts'),
   ], { status: 'running', active: true })
   assert.deepEqual(view.current, { title: 'Implement cart', detail: 'Setting up checkout and shopping' })
-  assert.equal(view.subhead, 'Building your application · Step 2 of 3')
+  assert.equal(view.subhead, 'Building your store · Step 2 of 3')
   assert.equal(view.headline, 'Building Acme')
   assert.equal(view.plan.done, 1)
 })
@@ -167,7 +167,7 @@ test('finished work becomes dim past-tense lines in order; the active step is th
   const view = buildMerchantView(records, { status: 'running', active: true })
   assert.deepEqual(view.history, [
     'Understood your business', 'Planned Acme',
-    'Looked at your store so far', 'Established your design system', 'Built your catalog',
+    'Looked at your store so far', 'Chose your colours and fonts', 'Built your catalog',
   ])
   assert.equal(view.current.title, 'Setting up checkout and shopping')
   // Same activity repeated later does not duplicate a history line.
@@ -182,8 +182,8 @@ test('finished work becomes dim past-tense lines in order; the active step is th
 test('thread tool rows become one merchant line each, in past tense; quiet rows never appear', () => {
   assert.equal(toPastTense(classifyToolBlock('Read file', 'src/App.tsx')), 'Looked at your store so far')
   assert.equal(toPastTense(classifyToolBlock('Wrote file', 'src/data/services.ts')), 'Built your catalog')
-  assert.equal(toPastTense(classifyToolBlock('Wrote file', 'src/globals.css')), 'Established your design system')
-  assert.equal(toPastTense(classifyToolBlock('Edited file', 'src/pages/Home.tsx')), 'Refined application components')
+  assert.equal(toPastTense(classifyToolBlock('Wrote file', 'src/globals.css')), 'Chose your colours and fonts')
+  assert.equal(toPastTense(classifyToolBlock('Edited file', 'src/pages/Home.tsx')), 'Polished your store')
   assert.equal(toPastTense(classifyToolBlock('Generated an image')), 'Created your visual assets')
   assert.equal(classifyToolBlock('Updated the plan'), null)
   assert.equal(classifyToolBlock('Named the chat'), null)

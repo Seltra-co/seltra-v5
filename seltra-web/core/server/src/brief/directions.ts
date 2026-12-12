@@ -99,7 +99,18 @@ export const MAX_REGENERATIONS = 2;
 const HEX = /^#[0-9a-fA-F]{6}$/;
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const isObject = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === "object" && !Array.isArray(v);
-const str = (v: unknown, max: number): string | undefined => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : undefined);
+/** Trimmed text of at most `max` characters, cut at the last sentence (or word) end so it never stops mid-thought. */
+export function clipText(text: string, max: number): string {
+  const clean = text.trim()
+  if (clean.length <= max) return clean
+  const head = clean.slice(0, max)
+  const sentence = Math.max(head.lastIndexOf(". "), head.lastIndexOf("; "), head.lastIndexOf("! "), head.lastIndexOf("? "))
+  if (sentence > max * 0.4) return head.slice(0, sentence + 1)
+  const room = head.slice(0, max - 1)
+  const word = room.lastIndexOf(" ")
+  return `${(word > max * 0.6 ? room.slice(0, word) : room).replace(/[\s,;:–-]+$/, "")}…`
+}
+const str = (v: unknown, max: number): string | undefined => (typeof v === "string" && v.trim() ? clipText(v, max) : undefined);
 const pick = <T extends readonly string[]>(v: unknown, list: T): T[number] | undefined =>
   typeof v === "string" ? list.find((item) => item.toLowerCase() === v.trim().toLowerCase()) : undefined;
 
