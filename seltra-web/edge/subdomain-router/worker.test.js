@@ -227,3 +227,12 @@ test('a store that sets its own frame-ancestors keeps it', async () => {
   const response = await worker.fetch(new Request('https://shop.seltra.co/'), env())
   assert.equal(response.headers.get('content-security-policy'), "frame-ancestors 'none'")
 })
+
+test('builder preview hosts go straight to their own origin, never a store or the legacy app', async () => {
+  globalThis.fetch = async (request) => { calls.push(request.url); return new Response('core preview') }
+  for (const url of ['https://preview.seltra.co/', 'https://ws-a56ac12574d2-app-1.preview.seltra.co/x?y=1']) {
+    const response = await worker.fetch(new Request(url), env())
+    assert.equal(await response.text(), 'core preview')
+  }
+  assert.deepEqual(calls, ['https://preview.seltra.co/', 'https://ws-a56ac12574d2-app-1.preview.seltra.co/x?y=1'])
+})

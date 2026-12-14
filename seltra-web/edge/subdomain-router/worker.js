@@ -1,4 +1,5 @@
 const ROOT_DOMAIN = 'seltra.co'
+const PREVIEW_DOMAIN = `preview.${ROOT_DOMAIN}`
 const LEGACY_ORIGIN = 'https://seltra-merchant.vercel.app'
 const RESERVED = new Set([
   'www', 'web', 'api', 'admin', 'app', 'mail', 'send', 'dashboard', 'login', 'auth',
@@ -443,6 +444,9 @@ export default {
     }
     if (host !== ROOT_DOMAIN && !host.endsWith(`.${ROOT_DOMAIN}`)) return hardenStoreResponse(await customHostRequest(request, env, ctx, url, host))
     if (host === ROOT_DOMAIN) return fetch(request)
+    // Builder previews (preview.seltra.co and <workspace>-app-<n>.preview.seltra.co) belong to Core on Render, which DNS
+    // points at directly. The *.seltra.co route also matches them, so hand them straight to their origin.
+    if (host === PREVIEW_DOMAIN || host.endsWith(`.${PREVIEW_DOMAIN}`)) return fetch(request)
     const subdomain = host.slice(0, -(ROOT_DOMAIN.length + 1))
     const reserved = RESERVED.has(subdomain) || subdomain.includes('.')
     const isStatic = STATIC_PREFIXES.some((prefix) => url.pathname.startsWith(prefix))
