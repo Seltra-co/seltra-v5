@@ -941,7 +941,8 @@ export class StoreService {
   async siteVisits(id: string, days: number, authorization?: string) {
     const ownerId = await this.getUserIdFromAuth(authorization, true)
     const tenant = await prisma.tenant.findUnique({ where: { id }, select: { id: true, ownerId: true, slug: true } })
-    if (!tenant || (tenant.ownerId && tenant.ownerId !== ownerId)) {
+    // Only the owner: a store without an owner is never readable or claimable by whoever asks first.
+    if (!tenant || !tenant.ownerId || tenant.ownerId !== ownerId) {
       throw new NotFoundException(`Store "${id}" not found`)
     }
     return fetchSiteVisits({ slug: tenant.slug, days })
@@ -954,7 +955,8 @@ export class StoreService {
   async delivery(id: string, authorization?: string) {
     const ownerId = await this.getUserIdFromAuth(authorization, true)
     const tenant = await prisma.tenant.findUnique({ where: { id }, select: { id: true, ownerId: true, deliveryRules: true } })
-    if (!tenant || (tenant.ownerId && tenant.ownerId !== ownerId)) {
+    // Only the owner: a store without an owner is never readable or claimable by whoever asks first.
+    if (!tenant || !tenant.ownerId || tenant.ownerId !== ownerId) {
       throw new NotFoundException(`Store "${id}" not found`)
     }
     const [rules, products, orders] = await Promise.all([
@@ -995,7 +997,8 @@ export class StoreService {
   ) {
     const ownerId = await this.getUserIdFromAuth(authorization, true)
     const tenant = await prisma.tenant.findUnique({ where: { id } })
-    if (!tenant || (tenant.ownerId && tenant.ownerId !== ownerId)) {
+    // Only the owner: a store without an owner is never readable or claimable by whoever asks first.
+    if (!tenant || !tenant.ownerId || tenant.ownerId !== ownerId) {
       throw new NotFoundException(`Store "${id}" not found`)
     }
     if (data.disabledConnectors !== undefined && (
@@ -1065,7 +1068,6 @@ export class StoreService {
       payoutProvider: data.payoutProvider,
       payoutProviderCode: data.payoutProviderCode,
       payoutAccount: data.payoutAccount,
-      ownerId: tenant.ownerId ?? ownerId,
       ...fulfillmentFields,
       ...(nextSlug ? { slug: nextSlug, storeUrl: `${nextSlug}.seltra.co` } : {}),
     }

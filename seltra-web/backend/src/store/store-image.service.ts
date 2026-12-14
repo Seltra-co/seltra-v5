@@ -4,6 +4,10 @@ import { prisma } from '../db'
 import { PublishPublicationStatus } from '@prisma/client'
 import { requestShowcaseRefresh } from '../showcase/showcase-refresh'
 import { validateImageUrl } from '../common/image-validation'
+import { readLimited, safeFetch, UnsafeUrlError } from '../common/safe-fetch'
+
+/** Largest merchant image we copy to Cloudinary. */
+const MAX_REHOST_BYTES = 15 * 1024 * 1024
 import { uploadImageBuffer } from './cloudinary.service'
 import { generateHeroImage, generateProductImage } from '../ai/providers/cloudflare-images'
 import { buildImagePromptPrefix } from '../ai/agents/dna.agent'
@@ -305,16 +309,17 @@ export class StoreImageService {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS)
     try {
-      const res = await fetch(requestedUrl, { signal: controller.signal })
+      const res = await safeFetch(requestedUrl, { signal: controller.signal })
       if (!res.ok) {
         throw new BadRequestException(`Could not download that image (HTTP ${res.status}).`)
       }
-      const buffer = Buffer.from(await res.arrayBuffer())
+      const buffer = await readLimited(res, MAX_REHOST_BYTES)
       const mimeType = res.headers.get('content-type') ?? validation.contentType ?? 'image/jpeg'
       const upload = await uploadImageBuffer(buffer.toString('base64'), mimeType, publicId)
       return upload.secure_url
     } catch (err) {
       if (err instanceof BadRequestException) throw err
+      if (err instanceof UnsafeUrlError) throw new BadRequestException(`That image link cannot be used (${err.message}).`)
       const message = err instanceof Error ? err.message : String(err)
       this.logger.warn(`Re-hosting image failed for ${requestedUrl}: ${message}`)
       throw new BadRequestException('Could not fetch that image link — please try a different one.')

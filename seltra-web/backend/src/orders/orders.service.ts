@@ -7,6 +7,28 @@ import { TenantEventsService } from '../internal-ops/events/tenant-events.servic
 import { OrderAgentService } from './order-agent.service'
 import { decrementStock } from '../store/products.service'
 
+/**
+ * Prices a cart from the store's own catalogue. The browser only names products and quantities: whatever price or
+ * total it sends is ignored, so a shopper can never choose what they pay.
+ */
+async function priceCartFromCatalogue(tenantId: string, cart: VerifyOrderPayload['cart']) {
+  if (!tenantId || !Array.isArray(cart) || !cart.length || cart.length > 50) return null
+  const ids = [...new Set(cart.map((line) => String(line?.product?.id ?? '')))].filter(Boolean)
+  const products = await prisma.product.findMany({ where: { tenantId, status: 'active', id: { in: ids } }, select: { id: true, name: true, price: true } })
+  const byId = new Map(products.map((product) => [product.id, product]))
+  const lines: VerifyOrderPayload['cart'] = []
+  let totalMinor = 0
+  for (const line of cart) {
+    const product = byId.get(String(line?.product?.id ?? ''))
+    const quantity = Math.trunc(Number(line?.quantity))
+    if (!product || !Number.isFinite(quantity) || quantity < 1 || quantity > 999) return null
+    totalMinor += Math.round(Number(product.price) * 100) * quantity
+    lines.push({ product: { id: product.id, name: product.name, price: product.price.toString() }, quantity })
+  }
+  if (!Number.isFinite(totalMinor) || totalMinor <= 0) return null
+  return { lines, totalMinor }
+}
+
 interface VerifyOrderPayload {
   reference: string
   tenantId: string
@@ -37,6 +59,9 @@ export class OrdersService {
       }
     }
 
+    const priced = await priceCartFromCatalogue(payload.tenantId, payload.cart)
+    if (!priced) return { success: false, message: 'Cart does not match this store' }
+
     const reference =
       payload.reference ||
       `seltra_${payload.tenantId}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
@@ -49,7 +74,7 @@ export class OrdersService {
       },
       body: JSON.stringify({
         email: payload.customerEmail,
-        amount: Math.round(payload.totalAmount * 100),
+        amount: priced.totalMinor,
         currency: payload.currency === 'GHS' ? 'GHS' : 'NGN',
         reference,
         callback_url: payload.callbackUrl,
@@ -57,7 +82,7 @@ export class OrdersService {
           customerName: payload.customerName,
           customerPhone: payload.customerPhone,
           tenantId: payload.tenantId,
-          cart: payload.cart.map((item) => ({
+          cart: priced.lines.map((item) => ({
             productId: item.product.id,
             productName: item.product.name,
             quantity: item.quantity,
@@ -85,8 +110,11 @@ export class OrdersService {
   }
 
   async verifyAndSave(payload: VerifyOrderPayload) {
-    // 1. Verify with Paystack
-    if (this.paystackSecretKey) try {
+    // 1. Verify with Paystack. Fail closed: no key, a network error or any mismatch means no order is saved.
+    if (!this.paystackSecretKey) return { success: false, message: 'Payment verification is not configured', reference: payload.reference }
+    const priced = await priceCartFromCatalogue(payload.tenantId, payload.cart)
+    if (!priced) return { success: false, message: 'Cart does not match this store', reference: payload.reference }
+    try {
       const verifyRes = await fetch(
         `https://api.paystack.co/transaction/verify/${encodeURIComponent(payload.reference)}`,
         {
@@ -96,15 +124,20 @@ export class OrdersService {
           },
         },
       )
-
-      const verifyData = await verifyRes.json()
-
-      if (!verifyData.status || verifyData.data?.status !== 'success') {
+      const verifyData = await verifyRes.json() as { status?: boolean; data?: { status?: string; reference?: string; amount?: number; currency?: string; metadata?: { tenantId?: string } } }
+      const paid = verifyData.data
+      if (!verifyRes.ok || !verifyData.status || paid?.status !== 'success' || paid.reference !== payload.reference) {
         return { success: false, message: 'Payment verification failed', reference: payload.reference }
       }
+      // The payment must be for this store and for exactly what this cart costs in the store's own catalogue.
+      if (paid.metadata?.tenantId !== payload.tenantId || paid.amount !== priced.totalMinor) {
+        console.warn(JSON.stringify({ level: 'warn', event: 'order_verify_mismatch', reference: payload.reference, tenantId: payload.tenantId }))
+        return { success: false, message: 'Payment does not match this order', reference: payload.reference }
+      }
+      payload = { ...payload, cart: priced.lines, totalAmount: priced.totalMinor / 100, currency: paid.currency || payload.currency }
     } catch (err) {
-      // In test mode with no key, skip strict verification but still save order
-      console.warn('[OrdersService] Paystack verification skipped (test mode or no key):', err)
+      console.error(JSON.stringify({ level: 'error', event: 'order_verify_failed', reference: payload.reference, error: err instanceof Error ? err.message : String(err) }))
+      return { success: false, message: 'Payment verification failed', reference: payload.reference }
     }
 
     // 2. Save order to Postgres

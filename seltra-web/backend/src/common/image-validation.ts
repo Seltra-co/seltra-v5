@@ -1,4 +1,5 @@
 //common/image-validation.ts
+import { safeFetch, UnsafeUrlError } from './safe-fetch'
 export interface ImageValidationResult {
   valid: boolean
   reason?: string
@@ -31,9 +32,9 @@ export async function validateImageUrl(url: string): Promise<ImageValidationResu
   try {
     // Some CDNs (e.g. certain S3 configs) reject HEAD — fall back to a
     // ranged GET so we don't download the whole file just to check it.
-    let res = await fetch(url, { method: 'HEAD', signal: controller.signal })
+    let res = await safeFetch(url, { method: 'HEAD', signal: controller.signal })
     if (!res.ok || !res.headers.get('content-type')) {
-      res = await fetch(url, {
+      res = await safeFetch(url, {
         method: 'GET',
         headers: { Range: 'bytes=0-2048' },
         signal: controller.signal,
@@ -48,6 +49,7 @@ export async function validateImageUrl(url: string): Promise<ImageValidationResu
     }
     return { valid: true, contentType }
   } catch (err) {
+    if (err instanceof UnsafeUrlError) return { valid: false, reason: err.message }
     const message = err instanceof Error ? err.message : String(err)
     return { valid: false, reason: `Could not reach that URL (${message})` }
   } finally {
