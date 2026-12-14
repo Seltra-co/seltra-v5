@@ -14,6 +14,9 @@ const SELTRA_LOGO = '/assets/brand/logo.png'
 
 type VerificationState = 'idle' | 'checking' | 'confirmed' | 'pending' | 'failed'
 
+// Check again soon at first (a customer who just paid is usually confirmed within seconds), then every 8 s; about a minute in all.
+const RETRY_DELAYS_MS = [2000, 3000, 4000, 6000, 8000, 8000, 8000, 8000, 8000, 8000]
+
 type VerifiedOrder = {
   id?: string
   totalAmount?: string | number
@@ -64,15 +67,16 @@ export default function OrderStatusPage() {
 
         if (data?.success) {
           setState('confirmed')
-          setOrder(data.order ?? null)
+          setOrder(data.amount ? { totalAmount: data.amount, currency: data.currency } : data.order ?? null)
           setMessage('Payment received. Your order is being prepared.')
           return
         }
 
-        if (data?.status === 'pending' && attempts < 8) {
+        if (data?.status === 'pending' && attempts <= RETRY_DELAYS_MS.length) {
           setState('pending')
           setMessage('Payment is being confirmed. This page will update automatically.')
-          setTimeout(() => { if (!cancelled) void verify() }, 8000)
+          const retryAfterMs = Number(data?.retryAfter) > 0 ? Number(data.retryAfter) * 1000 : 0
+          setTimeout(() => { if (!cancelled) void verify() }, Math.max(RETRY_DELAYS_MS[attempts - 1], retryAfterMs))
           return
         }
 

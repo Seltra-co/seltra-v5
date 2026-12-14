@@ -580,7 +580,7 @@ import { rangeBounds, type Range } from '../insights/insights-calc'
 import { platformFeeRecord, splitPayment } from './platform-fee'
 import { JwtService } from '@nestjs/jwt'
 import { Prisma } from '@prisma/client'
-import { createHash, createHmac, randomBytes, randomInt, randomUUID } from 'crypto'
+import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'crypto'
 import { prisma } from '../db'
 import { PaystackService } from './paystack.service'
 import { MoolreService, verifyMoolreSignature, type MoolreWebhookBody } from './moolre.service'
@@ -681,8 +681,56 @@ export const isStorefrontReference = (reference: string) => reference.startsWith
 export function confirmationPageUrl(storeSlug: string, reference: string, returnUrl?: string) {
   const url = new URL(`${seltraFrontendUrl()}/store/${encodeURIComponent(storeSlug)}/order/success`)
   url.searchParams.set('reference', reference)
-  if (returnUrl) url.searchParams.set('return', withReturnParams(returnUrl, reference))
+  if (returnUrl) {
+    const back = withReturnParams(returnUrl, reference)
+    url.searchParams.set('return', back)
+    const signature = returnUrlSignature(reference, back)
+    if (signature) url.searchParams.set(RETURN_SIGNATURE_PARAM, signature)
+  }
   return url.toString()
+}
+
+/**
+ * The confirmation page only links back to a return address this backend issued for this reference: an edited link
+ * cannot turn Seltra's page into a "Continue shopping" button that leads somewhere else.
+ */
+export const RETURN_SIGNATURE_PARAM = 'rsig'
+
+function returnUrlSignature(reference: string, returnUrl: string): string | null {
+  const secret = process.env.JWT_SECRET
+  if (!secret) return null
+  return createHmac('sha256', `seltra-return-url:v1:${secret}`).update(`${reference}\n${returnUrl}`).digest('base64url')
+}
+
+export function verifiedReturnUrl(reference: string, returnUrl?: string, signature?: string): string | null {
+  if (!returnUrl || !signature || returnUrl.length > 2048 || signature.length > 100) return null
+  const expected = returnUrlSignature(reference, returnUrl)
+  if (!expected) return null
+  const given = Buffer.from(signature)
+  const wanted = Buffer.from(expected)
+  return given.length === wanted.length && timingSafeEqual(given, wanted) ? returnUrl : null
+}
+
+/**
+ * What the public confirmation endpoint may say about a payment. Anyone holding the link can call it, so it carries
+ * no customer details: only the outcome, the amount and currency the page shows, and a verified way back.
+ */
+export type PublicPaymentStatus = {
+  success: boolean
+  status: 'paid' | 'pending' | 'failed' | string
+  message?: string
+  reference: string
+  amount?: string
+  currency?: string
+  /** Same two fields under the shape the confirmation pages already read. */
+  order?: { totalAmount: string; currency: string }
+  returnUrl: string | null
+}
+
+function paidStatus(reference: string, order: { totalAmount: Prisma.Decimal | number | string; currency: string | null }, returnUrl: string | null): PublicPaymentStatus {
+  const amount = new Prisma.Decimal(order.totalAmount).toFixed(2)
+  const currency = order.currency || 'GHS'
+  return { success: true, status: 'paid', reference, amount, currency, order: { totalAmount: amount, currency }, returnUrl }
 }
 
 /** Send the customer back to the app with the reference under both names apps read (reference, trxref). */
@@ -700,10 +748,15 @@ export function activeProvider(): 'moolre' | 'paystack' {
 
 // POST callback and GET redirect (the backend bounces the customer to the frontend) share one address.
 const moolreWebhookUrl = () => `${seltraApiOrigin()}/api/v5/webhooks/moolre`
+// Crediting a payment runs ~7 sequential queries in one transaction. Prisma's 5 s default is too short when the
+// database is far away (each round trip can take 200-500 ms), and a timeout rolls the whole credit back.
+// Same budget as the credits transactions.
+const LEDGER_TRANSACTION_OPTIONS = { maxWait: 10_000, timeout: 20_000 }
 
 @Injectable()
 export class PaymentService implements OnModuleInit, OnModuleDestroy {
   private reconcileTimer?: NodeJS.Timeout
+  private readonly verifyInFlight = new Map<string, Promise<PublicPaymentStatus>>()
 
   constructor(
     private readonly paystackService: PaystackService,
@@ -929,7 +982,7 @@ private async initializePaymentPaystack(
           timeline: [...timeline, { status: 'paid', at: new Date().toISOString(), by: 'moolre' }] as Prisma.InputJsonValue,
         },
       })
-    })
+    }, LEDGER_TRANSACTION_OPTIONS)
     if (!settled) {
       const current = await prisma.order.findUnique({ where: { id: order.id } })
       return { state: 'paid', order: current ?? order }
@@ -1053,17 +1106,11 @@ private async initializePaymentPaystack(
   }
 
   // ── MOOLRE: verify a payment by reference (called by success page) ────────
-  async verifyMoolrePayment(reference: string) {
+  // Settling an already-paid order is one indexed lookup (settleMoolreOrder returns before asking Moolre).
+  async verifyMoolrePayment(reference: string): Promise<PublicPaymentStatus> {
     if (!reference) throw new BadRequestException('Missing payment reference')
-    const before = await prisma.order.findFirst({ where: { paystackRef: reference }, select: { merchantAmount: true } })
     const result = await this.settleMoolreOrder(reference, 'verify')
-    if (result.state === 'paid' && result.order) {
-      return {
-        success: true,
-        source: before?.merchantAmount != null ? 'ledger' : 'polled',
-        order: { ...result.order, items: this.parseJsonItems(result.order.items) },
-      }
-    }
+    if (result.state === 'paid' && result.order) return paidStatus(reference, result.order, null)
     return {
       success: false,
       status: result.state === 'pending' ? 'pending' : 'failed',
@@ -1071,6 +1118,8 @@ private async initializePaymentPaystack(
         result.state === 'pending'
           ? 'Payment is being confirmed. Receipt details will follow by email.'
           : 'Payment verification failed.',
+      reference,
+      returnUrl: null,
     }
   }
 
@@ -1160,7 +1209,7 @@ private async initializePaymentPaystack(
             },
           })
 
-      await prisma.$transaction((db) => this.creditMerchantLedger(tenant.id, order.id, grossAmount, reference, db))
+      await prisma.$transaction((db) => this.creditMerchantLedger(tenant.id, order.id, grossAmount, reference, db), LEDGER_TRANSACTION_OPTIONS)
       void this.tenantEvents.recordForTenant(tenant.id, 'payment_received', {
         orderId: order.id,
         reference,
@@ -1176,27 +1225,39 @@ private async initializePaymentPaystack(
     return { received: true }
   }
 
-  async verifyPayment(reference: string) {
+  /**
+   * Public: the confirmation pages call this with only the reference. Calls for the same reference that arrive
+   * together (two tabs, a page and its retry) share one check instead of each asking the provider.
+   */
+  async verifyPayment(reference: string, returnUrl?: string, returnSignature?: string): Promise<PublicPaymentStatus> {
     if (!reference) throw new BadRequestException('Missing payment reference')
+    const back = verifiedReturnUrl(reference, returnUrl, returnSignature)
 
-    if (activeProvider() === 'moolre') {
-      return this.verifyMoolrePayment(reference)
+    let check = this.verifyInFlight.get(reference)
+    if (!check) {
+      check = (activeProvider() === 'moolre' ? this.verifyMoolrePayment(reference) : this.verifyPaystackPayment(reference))
+        .finally(() => this.verifyInFlight.delete(reference))
+      this.verifyInFlight.set(reference, check)
     }
-
-    return this.verifyPaystackPayment(reference)
+    return { ...(await check), returnUrl: back }
   }
 
-  private async verifyPaystackPayment(reference: string) {
+  private async verifyPaystackPayment(reference: string): Promise<PublicPaymentStatus> {
+    const existingOrder = await prisma.order.findFirst({ where: { paystackRef: reference } })
+    // Already credited: nothing left to confirm, so answer without another round trip to Paystack.
+    if (existingOrder && existingOrder.merchantAmount !== null) return paidStatus(reference, existingOrder, null)
+
     const verification = await this.paystackService.verifyTransaction(reference)
     if (!verification.status || verification.data?.status !== 'success') {
       return {
         success: false,
         status: verification.data?.status || 'unknown',
         message: verification.message || 'Payment has not been confirmed by Paystack',
+        reference,
+        returnUrl: null,
       }
     }
 
-    const existingOrder = await prisma.order.findFirst({ where: { paystackRef: reference } })
     const parsed = this.parseReference(reference)
     const tenant = existingOrder
       ? await prisma.tenant.findUnique({ where: { id: existingOrder.tenantId } })
@@ -1280,7 +1341,7 @@ private async initializePaymentPaystack(
       },
     })
 
-    await prisma.$transaction((db) => this.creditMerchantLedger(tenant.id, order.id, grossAmount, reference, db))
+    await prisma.$transaction((db) => this.creditMerchantLedger(tenant.id, order.id, grossAmount, reference, db), LEDGER_TRANSACTION_OPTIONS)
     if (!wasAlreadyCredited) {
       void this.tenantEvents.recordForTenant(tenant.id, 'payment_received', {
         orderId: order.id,
@@ -1293,12 +1354,7 @@ private async initializePaymentPaystack(
       })
       void this.orderAgent.onPaymentConfirmed(order, 'paystack').catch(() => null)
     }
-    const refreshedOrder = await prisma.order.findUnique({ where: { id: order.id } })
-
-    return {
-      success: true,
-      order: refreshedOrder ? { ...refreshedOrder, items: this.parseJsonItems(refreshedOrder.items) } : order,
-    }
+    return paidStatus(reference, order, null)
   }
 
   // ── Shared: ledger credit — unchanged ────────────────────────────────────

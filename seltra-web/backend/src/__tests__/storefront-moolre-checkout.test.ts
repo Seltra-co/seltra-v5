@@ -68,7 +68,7 @@ jest.mock('../store/products.service', () => ({
 }))
 
 import { verifyMoolreSignature } from '../payment/moolre.service'
-import { confirmationPageUrl, PaymentService, withReturnParams } from '../payment/payment.service'
+import { confirmationPageUrl, PaymentService, RETURN_SIGNATURE_PARAM, verifiedReturnUrl, withReturnParams } from '../payment/payment.service'
 import { paymentUrlFields, safeReturnUrl, StorefrontService } from '../storefront/storefront.service'
 
 const moolre = {
@@ -131,6 +131,24 @@ describe('return addresses and payment URL fields', () => {
     const url = new URL(confirmationPageUrl('kente', 'sf_abc'))
     delete process.env.FRONTEND_URL
     expect(url.toString()).toBe('https://seltra.co/store/kente/order/success?reference=sf_abc')
+  })
+
+  it('signs the return address so the confirmation page only links back where this backend sent it', () => {
+    const savedSecret = process.env.JWT_SECRET
+    process.env.JWT_SECRET = 'test-secret-for-return-signature-0123456789'
+    try {
+      const page = new URL(confirmationPageUrl('kente', 'sf_abc', 'https://kente.seltra.co/checkout'))
+      const back = page.searchParams.get('return')!
+      const signature = page.searchParams.get(RETURN_SIGNATURE_PARAM)!
+      expect(signature).toBeTruthy()
+      expect(verifiedReturnUrl('sf_abc', back, signature)).toBe(back)
+      expect(verifiedReturnUrl('sf_abc', 'https://evil.example/phish', signature)).toBeNull()
+      expect(verifiedReturnUrl('sf_other', back, signature)).toBeNull()
+      expect(verifiedReturnUrl('sf_abc', back, undefined)).toBeNull()
+      expect(verifiedReturnUrl('sf_abc', back, 'x'.repeat(signature.length))).toBeNull()
+    } finally {
+      if (savedSecret === undefined) delete process.env.JWT_SECRET; else process.env.JWT_SECRET = savedSecret
+    }
   })
 
   it('names the payment address every way the stored apps look for it', () => {

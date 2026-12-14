@@ -1,6 +1,12 @@
 //seltra-web/backend/src/payment/payment.controller.ts
-import { Body, Controller, Get, Headers, Post, Query } from '@nestjs/common'
+import { BadRequestException, Body, Controller, Get, Headers, HttpException, HttpStatus, Ip, Post, Query, Res } from '@nestjs/common'
+import type { Response } from 'express'
+import { RateLimiter } from '../project-services/rate-limiter'
 import { PaymentService } from './payment.service'
+
+const VERIFY_REFERENCE = /^[A-Za-z0-9_-]{1,200}$/
+const verifyByReference = new RateLimiter(20, 60_000)
+const verifyByAddress = new RateLimiter(120, 60_000)
 import { ConfirmDisbursementDto, RequestDisbursementDto, ValidatePayoutDto } from './payout.dto'
 
 class InitializePaymentDto {
@@ -125,8 +131,23 @@ export class PaymentController {
     return this.paymentService.getMerchantCustomers(authorization, tenantId, Number(page) || 1, Number(perPage) || 10)
   }
 
+  // Public, so it is throttled: per reference (a confirmation page polls about 8 times a minute at most) and per
+  // address (generous, since many shoppers share one mobile-network address).
   @Get('verify')
-  verify(@Query('reference') reference: string) {
-    return this.paymentService.verifyPayment(reference)
+  verify(
+    @Query('reference') reference: string,
+    @Query('return') returnUrl: string | undefined,
+    @Query('rsig') returnSignature: string | undefined,
+    @Ip() ip: string,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    if (typeof reference !== 'string' || !VERIFY_REFERENCE.test(reference)) throw new BadRequestException('Invalid payment reference')
+    const wait = verifyByReference.take(reference) || verifyByAddress.take(ip || 'unknown')
+    if (wait) {
+      res.setHeader('Retry-After', String(wait))
+      // Shaped like a pending answer so a confirmation page keeps waiting instead of reporting a failed payment.
+      throw new HttpException({ success: false, status: 'pending', message: 'Still confirming your payment. This page will update automatically.', retryAfter: wait }, HttpStatus.TOO_MANY_REQUESTS)
+    }
+    return this.paymentService.verifyPayment(reference, typeof returnUrl === 'string' ? returnUrl : undefined, typeof returnSignature === 'string' ? returnSignature : undefined)
   }
 }
