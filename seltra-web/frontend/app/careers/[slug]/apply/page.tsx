@@ -4,7 +4,7 @@
 import { useRef, useState, type DragEvent, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useParams, useRouter } from 'next/navigation'
-import { ArrowLeft, FileText, Loader2, Upload, X } from 'lucide-react'
+import { ArrowLeft, CheckCircle2, FileText, Loader2, Upload, X } from 'lucide-react'
 import { z } from 'zod'
 import { toast } from 'sonner'
 import { CareersShell, RoleFacts, roleFacts } from '@/components/marketing/CareersShell'
@@ -62,6 +62,8 @@ export default function RoleApplyPage() {
   const [resume, setResume] = useState<File | null>(null)
   const [dragging, setDragging] = useState(false)
   const [loading, setLoading] = useState(false)
+  const [submitted, setSubmitted] = useState(false)
+  const hasAssessment = Boolean(job?.assessment)
   const formRef = useRef<HTMLFormElement>(null)
 
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) => {
@@ -141,7 +143,13 @@ export default function RoleApplyPage() {
       } catch {
         /* storage unavailable: the assessment page asks for the email instead */
       }
-      router.push(`/careers/${slug}/apply/assessment`)
+      if (hasAssessment) {
+        router.push(`/careers/${slug}/apply/assessment`)
+      } else {
+        setSubmitted(true)
+        setLoading(false)
+        window.scrollTo({ top: 0, behavior: 'smooth' })
+      }
     } catch (error) {
       toast.error(
         error instanceof Error && error.message !== 'Failed to fetch'
@@ -160,6 +168,25 @@ export default function RoleApplyPage() {
             This role is <span className="text-[#4ade80]">not open.</span>
           </h1>
           <Link href="/careers#roles" className="btn btn-lg btn-primary mt-8">See open roles</Link>
+        </main>
+      </CareersShell>
+    )
+  }
+
+  if (submitted) {
+    const firstName = data.full_name.trim().split(/\s+/)[0]
+    return (
+      <CareersShell marks={false}>
+        <main className="relative z-10 mx-auto max-w-xl px-5 pb-24 pt-40 text-center">
+          <CheckCircle2 className="mx-auto h-10 w-10 text-[#4ade80]" />
+          <h1 className="mt-5 text-balance text-3xl font-semibold tracking-tight">
+            {firstName ? `Thanks, ${firstName}.` : 'Thank you.'} <span className="text-[#4ade80]">Application received.</span>
+          </h1>
+          <p className="mt-4 text-[15px] leading-relaxed text-white/65">
+            We read every application ourselves. If there is a fit for {job.title}, we will email you to set up an
+            introductory conversation.
+          </p>
+          <Link href="/careers#roles" className="btn btn-lg btn-glass-dark mt-8">See other roles</Link>
         </main>
       </CareersShell>
     )
@@ -193,8 +220,10 @@ export default function RoleApplyPage() {
             <div className="site-dark-card rounded-[1.5rem] p-6 sm:p-8">
               <h2 className="text-lg font-semibold">About this application</h2>
               <p className="mt-2 text-[15px] leading-relaxed text-white/65">
-                Written in English, please. We read every application ourselves, and as soon as you submit you will see
-                your technical assessment - so you can start straight away.
+                Written in English, please. We read every application ourselves.{' '}
+                {hasAssessment
+                  ? 'As soon as you submit you will see your technical assessment - so you can start straight away.'
+                  : 'There is no take-home assessment for this role - if there is a fit, we will invite you to interview.'}
               </p>
             </div>
 
