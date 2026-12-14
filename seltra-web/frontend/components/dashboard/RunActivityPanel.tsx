@@ -54,7 +54,7 @@ export function RunActivityPanel({ startupLabel, events, active, liveItems = [],
   // Before the first run event there is one steady line driven by real client milestones, so the
   // thread never goes blank between "request sent" and the first agent output.
   const shimmerText = active && records.length === 0 ? (startupLabel ?? 'Getting started') : view.state === 'running' && active
-    ? view.phase === 'understanding' ? 'Understanding your business' : view.phase === 'planning' ? 'Planning your application' : view.current?.detail ?? view.current?.title ?? 'Thinking…'
+    ? view.phase === 'understanding' ? 'Understanding your business' : view.phase === 'planning' ? 'Planning your store' : view.current?.detail ?? view.current?.title ?? 'Thinking…'
     : null
   const stalled = active && silentSeconds >= 120
   const qa = records.findLast((event) => event.type === 'browser.qa')

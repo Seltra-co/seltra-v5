@@ -357,3 +357,28 @@ describe("Durability.restoreIfNeeded", () => {
     expect(restoreSourceMock.mock.calls[0][1]).toMatchObject({ destination: "/workspace/apps/beeju-service" });
   });
 });
+
+describe("Durability onSaved (last-good preview hook)", () => {
+  it("reports each saved app's revision after the save, and only after it succeeded", async () => {
+    const { github } = fakeGithub();
+    const { api } = backend();
+    saveSourceMock.mockResolvedValue({ sha: SHA_A, changed: true });
+    const onSaved = vi.fn();
+    await durability(github, api, { onSaved }).saveNow(target([app1]));
+    expect(onSaved).toHaveBeenCalledTimes(1);
+    expect(onSaved.mock.calls[0][1]).toEqual([expect.objectContaining({ appId: 1, sha: SHA_A, status: "saved", app: app1 })]);
+
+    saveSourceMock.mockRejectedValue(new SandboxGitError("PUSH_FAILED", "push failed"));
+    onSaved.mockClear();
+    await expect(durability(github, api, { onSaved }).saveNow(target([app1]))).rejects.toThrow();
+    expect(onSaved).not.toHaveBeenCalled();
+  });
+
+  it("never lets a failing hook fail the save", async () => {
+    const { github } = fakeGithub();
+    const { api } = backend();
+    saveSourceMock.mockResolvedValue({ sha: SHA_B, changed: true });
+    const outcome = await durability(github, api, { onSaved: () => { throw new Error("hook broke"); } }).saveNow(target([app1]));
+    expect(outcome[0]).toMatchObject({ status: "saved", sha: SHA_B });
+  });
+});

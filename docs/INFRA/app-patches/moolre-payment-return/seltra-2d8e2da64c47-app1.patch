@@ -1,0 +1,148 @@
+From 599b9772e8f0d2e1ea751dbb5bfa5b87ee881fcc Mon Sep 17 00:00:00 2001
+From: Seltra <noreply@seltra.co>
+Date: Thu, 10 Dec 2026 17:57:07 +0000
+Subject: [PATCH] Take payments through Seltra Payments (Moolre)
+
+Confirm the payment with the store when the customer returns from the
+secure payment page, show the result, and clear the cart only once the
+payment is verified.
+---
+ src/lib/seltra-payment-return.ts | 112 +++++++++++++++++++++++++++++++
+ src/main.tsx                     |   3 +
+ 2 files changed, 115 insertions(+)
+ create mode 100644 src/lib/seltra-payment-return.ts
+
+diff --git a/src/lib/seltra-payment-return.ts b/src/lib/seltra-payment-return.ts
+new file mode 100644
+index 0000000..abbab5a
+--- /dev/null
++++ b/src/lib/seltra-payment-return.ts
+@@ -0,0 +1,112 @@
++// Seltra Payments: when a customer comes back from the secure payment page, confirm the payment with the
++// store before showing it as paid. The order is only marked paid once Seltra has verified it.
++const API = import.meta.env.VITE_SELTRA_API_URL as string | undefined;
++const STORE = import.meta.env.VITE_SELTRA_STORE_SLUG as string | undefined;
++const DONE_KEY = "seltra.payment.confirmed";
++const NOTICE_ID = "seltra-payment-notice";
++
++type ConfirmAnswer = { success?: boolean; status?: string; message?: string; orderId?: string };
++type Tone = "info" | "ok" | "error";
++
++function showNotice(text: string, tone: Tone) {
++  let box = document.getElementById(NOTICE_ID);
++  if (!box) {
++    box = document.createElement("div");
++    box.id = NOTICE_ID;
++    box.setAttribute("role", tone === "error" ? "alert" : "status");
++    box.setAttribute("aria-live", "polite");
++    Object.assign(box.style, {
++      position: "fixed",
++      left: "50%",
++      bottom: "24px",
++      transform: "translateX(-50%)",
++      zIndex: "2147483000",
++      width: "max-content",
++      maxWidth: "min(92vw, 440px)",
++      padding: "14px 44px 14px 18px",
++      borderRadius: "12px",
++      font: "500 14px/1.45 system-ui, -apple-system, 'Segoe UI', sans-serif",
++      boxShadow: "0 10px 30px rgba(0, 0, 0, 0.18)",
++    } satisfies Partial<CSSStyleDeclaration>);
++    document.body.appendChild(box);
++  }
++  const background = { info: "#1f2937", ok: "#065f46", error: "#991b1b" }[tone];
++  box.style.background = background;
++  box.style.color = "#ffffff";
++  box.textContent = text;
++  if (tone !== "info") {
++    const close = document.createElement("button");
++    close.type = "button";
++    close.setAttribute("aria-label", "Dismiss");
++    close.textContent = "×";
++    Object.assign(close.style, {
++      position: "absolute",
++      top: "8px",
++      right: "10px",
++      background: "transparent",
++      border: "0",
++      color: "inherit",
++      font: "600 20px/1 system-ui, sans-serif",
++      cursor: "pointer",
++    } satisfies Partial<CSSStyleDeclaration>);
++    close.addEventListener("click", () => box?.remove());
++    box.appendChild(close);
++  }
++}
++
++async function confirmPayment(reference: string): Promise<ConfirmAnswer> {
++  const res = await fetch(`${API}/storefront/${encodeURIComponent(STORE ?? "")}/orders/confirm`, {
++    method: "POST",
++    headers: { "Content-Type": "application/json" },
++    body: JSON.stringify({ reference }),
++  });
++  return ((await res.json().catch(() => ({}))) ?? {}) as ConfirmAnswer;
++}
++
++/** Call once at start-up with the localStorage keys that hold this app's cart. */
++export function handlePaymentReturn(cartKeys: string[]) {
++  if (typeof window === "undefined") return;
++  const start = () => {
++    if (sessionStorage.getItem(DONE_KEY)) {
++      sessionStorage.removeItem(DONE_KEY);
++      showNotice("Payment received. Your order is confirmed and a receipt is on its way to your email.", "ok");
++      return;
++    }
++    const url = new URL(window.location.href);
++    const reference = url.searchParams.get("reference") ?? url.searchParams.get("trxref");
++    if (!API || !STORE || !reference || !reference.startsWith("sf_")) return;
++    url.searchParams.delete("reference");
++    url.searchParams.delete("trxref");
++    const cleanAddress = `${url.pathname}${url.search}${url.hash}`;
++    const startedAt = Date.now();
++
++    const check = async () => {
++      showNotice("Confirming your payment…", "info");
++      let answer: ConfirmAnswer;
++      try {
++        answer = await confirmPayment(reference);
++      } catch {
++        answer = { status: "pending" };
++      }
++      if (answer.success) {
++        for (const key of cartKeys) localStorage.removeItem(key);
++        sessionStorage.setItem(DONE_KEY, answer.orderId ?? "1");
++        window.location.replace(cleanAddress);
++        return;
++      }
++      if (answer.status === "pending" && Date.now() - startedAt < 120_000) {
++        window.setTimeout(() => void check(), 5_000);
++        return;
++      }
++      window.history.replaceState(window.history.state, "", cleanAddress);
++      if (answer.status === "pending") {
++        showNotice("Your payment is still being confirmed. We will email you as soon as it is through.", "info");
++      } else {
++        showNotice(answer.message || "The payment did not go through. Your bag is saved, so you can try again.", "error");
++      }
++    };
++    void check();
++  };
++  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start, { once: true });
++  else start();
++}
+diff --git a/src/main.tsx b/src/main.tsx
+index f8b6a38..0e658be 100644
+--- a/src/main.tsx
++++ b/src/main.tsx
+@@ -1,5 +1,8 @@
+ import { createRoot } from "react-dom/client";
+ import App from "./App.tsx";
+ import "./globals.css";
++import { handlePaymentReturn } from "./lib/seltra-payment-return";
++
++handlePaymentReturn(["naya.cart.v1"]);
+ 
+ createRoot(document.getElementById("root")!).render(<App />);
+-- 
+2.49.0.windows.1
+

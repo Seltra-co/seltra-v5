@@ -19,10 +19,32 @@ const knownChannels = new Set([
   'chat:response:end',
   'chat:response:error',
   'distributed-machine:snapshot',
+  'plan:update',
 ])
 
 export function isKnownCoreChannel(channel) {
   return typeof channel === 'string' && (knownChannels.has(channel) || channel.startsWith('chat:stream:'))
+}
+
+/**
+ * The text of a Plan-mode plan (`plan:update` from write_plan), shown as the assistant's reply. Empty when the
+ * payload carries no plan.
+ */
+export function planUpdateText(payload) {
+  const value = payload !== null && typeof payload === 'object' ? payload : {}
+  const plan = typeof value.plan === 'string' ? value.plan.trim() : ''
+  if (!plan) return ''
+  const title = typeof value.title === 'string' ? value.title.trim() : ''
+  const summary = typeof value.summary === 'string' ? value.summary.trim() : ''
+  const startsWithTitle = title && plan.replace(/^#+\s*/, '').startsWith(title)
+  return [title && !startsWithTitle ? `## ${title}` : '', summary && !plan.includes(summary) ? summary : '', plan].filter(Boolean).join('\n\n')
+}
+
+/** The reply with the plan after it, once: a plan already in the reply is not added again. */
+export function withPlanText(reply, planText) {
+  const text = String(reply ?? '').trimEnd()
+  if (!planText || text.includes(planText)) return text
+  return text ? `${text}\n\n${planText}` : planText
 }
 
 export function parseCoreEventFrame(source) {

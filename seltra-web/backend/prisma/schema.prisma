@@ -196,6 +196,8 @@ model Tenant {
   deliveryFeeNote    String? // e.g. "Affordable rates based on your location"
   // Array<{ id: string, label: string, description: string, priceFrom: number, currency: string, areas?: string[], etaLabel?: string }>
   deliveryTiers      Json?
+  /// How this store charges for delivery (see storefront/delivery-rules.ts). The merchant's own settings; checkout applies them.
+  deliveryRules      Json?
 
   @@index([ownerId])
 }
@@ -251,12 +253,34 @@ model TenantApp {
   servicesStatus            String                   @default("NOT_REQUIRED")
   servicesErrorCode         String?
   deployments               Deployment[]
+  briefs                    ProjectBrief[]
   updateNotices             AppUpdateNotice[]
   createdAt                 DateTime                 @default(now())
   updatedAt                 DateTime                 @updatedAt
 
   @@unique([tenantId, coreAppId])
   @@index([tenantId])
+}
+
+/// One version of an app's Project Brief (Plan ↔ Build hand-off). Append-only: content is never rewritten;
+/// only status/approval columns change. The authoritative copy; `.seltra/brief.json` in the app repo mirrors it.
+model ProjectBrief {
+  id          String    @id @default(uuid())
+  tenantAppId String
+  tenantApp   TenantApp @relation(fields: [tenantAppId], references: [id], onDelete: Cascade)
+  version     Int
+  /// draft | approved | superseded
+  status      String    @default("draft")
+  content     Json
+  /// merchant | seltra
+  createdBy   String
+  approvedAt  DateTime?
+  approvedBy  String?
+  createdAt   DateTime  @default(now())
+
+  @@unique([tenantAppId, version])
+  @@index([tenantAppId, status])
+  @@map("project_briefs")
 }
 
 model WorkspacePersistenceOperation {
@@ -459,9 +483,11 @@ model Conversation {
   userId    String    @map("user_id")
   createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+  storeId   String?   @map("store_id")
   messages  Message[]
 
   @@index([userId, updatedAt(sort: Desc)], map: "Conversation_user_updated_idx")
+  @@index([userId, storeId, updatedAt(sort: Desc)], map: "Conversation_user_store_updated_idx")
   @@map("Conversation")
 }
 
@@ -471,6 +497,7 @@ model Message {
   userId         String       @map("user_id")
   role           String
   content        String
+  mode           String?
   createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
   conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
 
@@ -595,6 +622,8 @@ model Order {
   disbursedAt     DateTime?
   seltraFee       Decimal?            @db.Decimal(10, 2)
   merchantAmount  Decimal?            @db.Decimal(10, 2)
+  /// Delivery charge included in totalAmount (the products are totalAmount minus this).
+  shippingFee     Decimal?            @db.Decimal(10, 2)
   lastReminderAt  DateTime?
   fulfilledBy     String?
   trackingNumber  String?

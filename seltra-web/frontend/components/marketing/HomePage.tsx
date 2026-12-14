@@ -36,6 +36,7 @@ import { SiteFooter } from '@/components/marketing/SiteFooter'
 import { SlashDivider } from '@/components/marketing/SlashDivider'
 import { RefreshCw, Globe } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { showcaseStores } from '@/lib/marketing/showcase-stores'
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? 'http://localhost:3001'
 
@@ -93,81 +94,6 @@ const logos: BrandLogo[] = [
   { name: 'Favera', img: '/seltra/favera.jpeg' },
   { name: 'I&R Kicks', img: '/seltra/i&R.jpeg' },
   { name: 'Stacey’s Ts', img: '/seltra/stacey_ts.jpg'},
-]
-
-const showcaseStores = [
-  {
-    name: 'Sweet Crumb Bakehouse',
-    category: 'Bakery',
-    image: '/seltra/showcase-sweet-crumb-bakehouse.webp',
-    url: 'https://sweet-crumb-bakehouse.seltra.co/',
-  },
-  {
-    name: 'LORAE Beauty',
-    category: 'Hair & Wigs',
-    image: '/seltra/showcase-lorae-beauty.webp',
-    url: 'https://lorae-beauty.seltra.co/',
-  },
-  {
-    name: 'Sika Botanics',
-    category: 'Skincare',
-    image: '/seltra/showcase-sika-botanics.webp',
-    url: 'https://sika-botanics.seltra.co/',
-  },
-  {
-    name: 'Naya Skin',
-    category: 'Skincare',
-    image: '/seltra/showcase-naya-skin.webp',
-    url: 'https://naya-skin.seltra.co/',
-  },
-  {
-    name: 'Munchr',
-    category: 'Food & Drink',
-    image: '/seltra/showcase-bolt-food.webp',
-    url: 'https://bolt-food-clone-project.seltra.co/',
-  },
-  {
-    name: 'Marginalia',
-    category: 'Reading Journal',
-    image: '/seltra/showcase-marginalia.webp',
-    url: 'https://act-as-world-project.seltra.co/',
-  },
-  {
-    name: 'Adwoa’s Shea',
-    category: 'Beauty',
-    image: '/seltra/showcase-adwoas-shea.webp',
-    url: 'https://adwoa-s-shea.seltra.co/',
-  },
-  {
-    name: 'Bloom & Brew',
-    category: 'Food & Drink',
-    image: '/seltra/showcase-bloom-and-brew.webp',
-    url: 'https://bloomnbrew.seltra.co/',
-  },
-  {
-    name: 'Nexus Rig',
-    category: 'Gaming & Electronics',
-    image: '/seltra/showcase-gaming-store.webp',
-    url: 'https://storefront-selling-gaming-project.seltra.co/',
-  },
-  {
-    name: 'Vespera',
-    category: 'Home & Lighting',
-    image: '/seltra/showcase-vespera.webp',
-    url: 'https://vespera.seltra.co/',
-  },
-  {
-    name: 'TOV Grace',
-    category: 'Farm & Wholesale',
-    image: '/seltra/showcase-tov-grace.webp',
-    url: 'https://act-as-experienced-project.seltra.co/',
-  },
-  {
-    name: 'CashTrack',
-    category: 'Personal Finance',
-    image: '/seltra/showcase-cashtrack.webp',
-    url: 'https://can-split-bills-project.seltra.co/',
-  },
 ]
 
 const features = [
@@ -491,11 +417,19 @@ function Showcase() {
     let velocity = 0
     let nudge = 0
 
-    const cardStep = () => {
+    // Measured once and on resize, not every frame: reading layout each frame forced a reflow while scrolling.
+    let stepCache = 0
+    const measureStep = () => {
       const card = node.querySelector<HTMLElement>('[data-store-card]')
       const gap = parseFloat(getComputedStyle(node).columnGap || getComputedStyle(node).gap) || 32
-      return (card?.offsetWidth ?? 387) + gap
+      stepCache = (card?.offsetWidth ?? 387) + gap
     }
+    const cardStep = () => {
+      if (!stepCache) measureStep()
+      return stepCache
+    }
+    const resizeObserver = new ResizeObserver(() => { stepCache = 0 })
+    resizeObserver.observe(node)
 
     const loopWidth = () => cardStep() * showcaseStores.length
 
@@ -576,6 +510,7 @@ function Showcase() {
     return () => {
       running = false
       io.disconnect()
+      resizeObserver.disconnect()
       window.cancelAnimationFrame(raf)
       node.removeEventListener('mouseenter', onEnter)
       node.removeEventListener('mouseleave', onLeave)

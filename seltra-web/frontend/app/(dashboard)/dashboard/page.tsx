@@ -1,13 +1,13 @@
 //seltra-web/frontend/app/(dashboard)/dashboard/page.tsx
 'use client'
-import { useEffect, useRef, useState, useCallback, useMemo } from 'react'
+import { createContext, memo, useContext, useEffect, useRef, useState, useCallback, useMemo } from 'react'
 import { createPortal } from 'react-dom'
 import { flushSync } from 'react-dom'
 import { useRouter } from 'next/navigation'
 import { useTheme } from 'next-themes'
 import Image from 'next/image'
 import {
-  Send, Plus, LogOut, Package, BarChart3, Home, ArrowUp,
+  Send, Plus, LogOut, Package, BarChart3, Home, ArrowUp, ArrowDown, Minus,
   Store as StoreIcon, ShoppingBag, Users, Mail,
   ChevronLeft, ChevronRight,
   TrendingUp, Wallet, Menu, X, Trash2, Copy,
@@ -18,6 +18,10 @@ import {
   MoreHorizontal, Expand, MessageSquare, Monitor, Smartphone, Asterisk, Circle, Loader2, CheckCircle2, MousePointer2, ExternalLink, Type, Terminal,
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { useMerchantActivityTick } from '@/lib/use-merchant-activity'
+import { directionRequest } from '@/lib/plan/directions-flow'
+import { conversationStoreId, preferThread, rememberConversationStore, replyCanUndo, type ThreadMode } from '@/lib/conversation-memory'
+import { DirectionCards } from '@/components/plan/DirectionCards'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Aurora } from '@/components/marketing/Aurora'
 import { TypewriterPlaceholder } from '@/components/marketing/TypewriterPlaceholder'
@@ -43,7 +47,7 @@ import { terminalCoreFailure } from '@/lib/core/core-run-terminal.mjs'
 import { isPriorityRunEvent } from '@/lib/core/run-event-priority.mjs'
 import { CoreEvents } from '@/lib/core/events'
 import { builderSessionError } from '@/lib/core/core-connection-errors.mjs'
-import { isKnownCoreChannel, projectCoreEvent } from '@/lib/core/core-event.mjs'
+import { isKnownCoreChannel, planUpdateText, projectCoreEvent, withPlanText } from '@/lib/core/core-event.mjs'
 import { coreFrameActivity, mergeCoreActivity, type CoreActivity } from '@/lib/core/core-activity'
 import { isSilentCoreChannel } from '@/lib/core/core-silent-channels.mjs'
 import { isSourceTelemetryEvent } from '@/lib/core/core-source-evidence.mjs'
@@ -204,7 +208,13 @@ function adoptRestoredThread<T extends { role: string; content: string }>(curren
   if (!lastUser) return restored
   const wanted = lastUser.content.trim()
   // Core may keep the prompt wrapped in instructions; the merchant's words inside it still identify the thread.
-  return restored.some((message) => message.role === 'user' && message.content.trim().includes(wanted)) ? restored : current
+  if (!restored.some((message) => message.role === 'user' && message.content.trim().includes(wanted))) return current
+  // Core's chat does not hold a Plan turn's plan (it arrives as plan:update), so its copy can lack the latest reply
+  // the saved conversation shows; never swap the merchant's plan away for it.
+  const lastReply = [...current].reverse().find((message) => message.role === 'assistant')?.content.trim()
+  if (!lastReply) return restored
+  const probe = lastReply.slice(-200)
+  return restored.some((message) => message.role === 'assistant' && message.content.includes(probe)) ? restored : current
 }
 
 function rememberRecentStore(store: StoreData) {
@@ -328,6 +338,56 @@ function fetchStoreList() {
   return request
 }
 
+// Tab data survives leaving a tab and coming back: the last answer shows straight away and a fresh one replaces it
+// quietly, so pages do not blank out and re-render from scratch. Keyed by request path.
+const tabCache = new Map<string, unknown>()
+const tabInflight = new Map<string, Promise<unknown>>()
+
+/** Cached GET for a dashboard tab. `tick` re-fetches (live activity); `path` null means nothing to load. */
+function useTabData<T>(path: string | null, tick = 0): { data: T | null; loading: boolean; refreshing: boolean; reload: () => void } {
+  const [, force] = useState(0)
+  const [refreshing, setRefreshing] = useState(false)
+  const data = path ? ((tabCache.get(path) as T | undefined) ?? null) : null
+  const run = useCallback(async () => {
+    if (!path) return
+    setRefreshing(true)
+    try {
+      let request = tabInflight.get(path) as Promise<{ data: T | null }> | undefined
+      if (!request) {
+        request = apiFetch<T>(path).finally(() => { tabInflight.delete(path) }) as Promise<{ data: T | null }>
+        tabInflight.set(path, request)
+      }
+      const result = await request
+      if (result.data) { tabCache.set(path, result.data); force((n) => n + 1) }
+    } finally { setRefreshing(false) }
+  }, [path])
+  useEffect(() => { void run() }, [run, tick])
+  return { data, loading: !data && refreshing, refreshing, reload: () => { void run() } }
+}
+
+type InsightsRange = '7d' | '30d' | '90d' | '6m' | '12m' | 'all'
+type InsightSuggestion = { id: string; title: string; detail: string; tone: 'good' | 'attention' | 'info'; action?: { label: string; tab: string } }
+type InsightsOverview = {
+  range: InsightsRange
+  revenue: { today: number; yesterday: number; todayChangePct: number | null; period: number; previous: number; changePct: number | null; gross: number; seltraFees: number; allTime: number }
+  orders: { paid: number; previous: number; changePct: number | null; today: number; yesterday: number; todayChangePct: number | null; averageValue: number; toFulfil: number; awaitingPayment: number; invoicesDue: number; byStatus: Record<string, number> }
+  customers: { total: number; newInPeriod: number; changePct: number | null; marketingOptIn: number }
+  series: Array<{ date: string; revenue: number; orders: number }>
+  seriesUnit: 'day' | 'month'
+  topProducts: Array<{ name: string; units: number; revenue: number }>
+  ledgerBalance: number
+  payoutReady: boolean
+  productCount: number
+  suggestions: InsightSuggestion[]
+}
+const insightsPath = (tenantId: string | undefined, range: InsightsRange) => tenantId ? `/api/v5/insights/overview?tenantId=${encodeURIComponent(tenantId)}&range=${range}` : null
+const seriesPoints = (overview: InsightsOverview | null) => (overview?.series ?? []).map((point) => ({
+  label: overview?.seriesUnit === 'month'
+    ? new Date(`${point.date}-01T00:00:00Z`).toLocaleDateString(undefined, { month: 'short', year: '2-digit', timeZone: 'UTC' })
+    : new Date(`${point.date}T00:00:00Z`).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' }),
+  value: point.revenue,
+}))
+
 function storefrontUrl(store: StoreData | null): string {
   if (!store) return ''
   return `https://${store.slug}.${ROOT_DOMAIN}`
@@ -382,20 +442,33 @@ const ORDER_STATUSES = ['pending', 'processing', 'shipped', 'delivered', 'cancel
 const hasConfirmedPayment = (order: OrderRecord) => order.merchantAmount !== null && order.merchantAmount !== undefined
 const storeIdOf = (store: StoreData | null) => store?.id ?? store?.slug
 
-async function createConversation(title: string, signal?: AbortSignal) {
+async function createConversation(title: string, signal?: AbortSignal, storeId?: string) {
   const { data, error, aborted } = await apiFetch<Conversation>('/api/v5/conversations', {
     method: 'POST',
-    body: JSON.stringify({ title: title.slice(0, 60) || 'New store' }),
+    body: JSON.stringify({ title: title.slice(0, 60) || 'New store', ...(storeId ? { storeId } : {}) }),
     signal,
   })
   return { data, error, aborted }
 }
 
-async function saveMessage(conversationId: string | undefined, role: 'user' | 'assistant', content: string) {
+async function saveMessage(conversationId: string | undefined, role: 'user' | 'assistant', content: string, mode?: ThreadMode) {
   if (!conversationId) return
   await apiFetch<MessageRecord>(`/api/v5/conversations/${encodeURIComponent(conversationId)}/messages`, {
     method: 'POST',
-    body: JSON.stringify({ role, content: clampUtf8Text(content, 28_000) }),
+    body: JSON.stringify({ role, content: clampUtf8Text(content, 28_000), ...(mode ? { mode } : {}) }),
+  })
+}
+
+/** Older conversations were saved without their store; the first prompt sent in one with a store open links it. */
+function linkConversationStore(conversationId: string, storeId: string) {
+  rememberConversationStore(conversationId, storeId)
+  void apiFetch(`/api/v5/conversations/${encodeURIComponent(conversationId)}/store`, { method: 'PATCH', body: JSON.stringify({ storeId }) })
+}
+
+function threadFromRecords(records: MessageRecord[] | null | undefined): Array<Msg & { role: 'user' | 'assistant' }> {
+  return (records ?? []).flatMap((message) => {
+    const content = projectCoreConversationMessage(message.role, message.content)
+    return content ? [{ role: message.role, content, createdAt: message.created_at, ...(message.mode ? { mode: message.mode } : {}) }] : []
   })
 }
 
@@ -666,7 +739,7 @@ function merchantFacingAgentReply(reply: string): string {
 
 // Msg now supports an inline 'planner-question' role so clarifying questions
 // render as part of the normal chat thread instead of a blocking modal.
-type Msg = { role: 'user' | 'assistant' | 'planner-question' | 'stopped'; content: string; question?: PlannerQuestion; attachments?: MessageAttachment[]; createdAt?: string; dismissed?: boolean }
+type Msg = { role: 'user' | 'assistant' | 'planner-question' | 'stopped'; content: string; question?: PlannerQuestion; attachments?: MessageAttachment[]; createdAt?: string; dismissed?: boolean; mode?: ThreadMode }
 
 function formatChatTime(iso?: string) {
   if (!iso) return ''
@@ -694,7 +767,7 @@ function UserPromptBubble({ content, attachments, createdAt, onEdit }: { content
           </div>
         ) : null}
         {content && (
-          <div className={cn('break-words [overflow-wrap:anywhere] rounded-xl border border-white/[0.07] bg-white/[0.05] px-4 py-3 text-[16px] leading-6 text-white/60', isLong && !expanded && 'line-clamp-4')}>
+          <div className={cn('whitespace-pre-line break-words [overflow-wrap:anywhere] rounded-xl border border-white/[0.07] bg-white/[0.05] px-4 py-3 text-[16px] leading-6 text-white/60', isLong && !expanded && 'line-clamp-4')}>
             {content}
           </div>
         )}
@@ -1028,10 +1101,11 @@ type UserRecord = {
   preferences?: Record<string, unknown>
   user_metadata?: Record<string, string | undefined>
 }
-type Conversation = { id: string; title: string; created_at?: string; updated_at?: string; user_id?: string }
-type MessageRecord = { id: string; conversation_id: string; role: 'user' | 'assistant'; content: string; created_at: string; user_id: string }
+type Conversation = { id: string; title: string; created_at?: string; updated_at?: string; user_id?: string; store_id?: string | null }
+type MessageRecord = { id: string; conversation_id: string; role: 'user' | 'assistant'; content: string; created_at: string; user_id: string; mode?: ThreadMode | null }
 
 type OrderRecord = {
+  shippingFee?: string | number | null
   id: string; customerEmail: string; customerName?: string; customerPhone?: string | null
   shippingAddress?: string | null; shippingCity?: string | null; shippingCountry?: string | null
   totalAmount: string | number; currency: string; status: string; paystackRef?: string
@@ -1122,18 +1196,11 @@ const GHANA_TELCOS: PayoutOption[] = [
   { label: 'AT Money', code: '7' },
 ]
 
+// Fallback only: the real list is loaded from Moolre (codes are Moolre's own bank codes).
 const GHANA_BANKS: PayoutOption[] = [
-  { label: 'GCB Bank', code: 'gcb' },
-  { label: 'Ecobank Ghana', code: 'ecobank' },
-  { label: 'Absa Bank Ghana', code: 'absa' },
-  { label: 'Stanbic Bank Ghana', code: 'stanbic' },
-  { label: 'Standard Chartered Bank Ghana', code: 'standard-chartered' },
-  { label: 'Fidelity Bank Ghana', code: 'fidelity' },
-  { label: 'CalBank', code: 'calbank' },
-  { label: 'Republic Bank Ghana', code: 'republic' },
-  { label: 'Access Bank Ghana', code: 'access' },
-  { label: 'Zenith Bank Ghana', code: 'zenith' },
-  { label: 'United Bank for Africa Ghana', code: 'uba' },
+  { label: 'ABSA BANK GHANA', code: '030100' },
+  { label: 'ACCESS BANK GHANA', code: '030402' },
+  { label: 'ADB BANK GHANA', code: '030301' },
 ]
 
 function buildFeedback(store?: StoreData | null): string {
@@ -1289,9 +1356,19 @@ export default function DashboardPage() {
   const coreRetryAssetRef = useRef<(prompt: string) => Promise<void>>(async () => undefined)
   const coreMessageRef = useRef<number>()
   const coreReplyRef = useRef('')
+  /** A Plan-mode plan written this run (write_plan); shown as the reply and counted as the run's result. */
+  const corePlanTextRef = useRef('')
+  /** The plan reply was saved to the conversation (once per run). */
+  const corePlanSavedRef = useRef(false)
+  /** A Chat or Plan turn writes no code, so the preview does not pop open for it (the merchant can still open it). */
+  // True when the plan's design cards opened the Core connection: nothing was built, so the preview stays shut.
+  const quietConnectRef = useRef(false)
+  const isQuietTurn = () => quietConnectRef.current || coreLastPromptRef.current?.mode === 'chat' || coreLastPromptRef.current?.mode === 'plan'
   // When the agent's turn continues after a question (same Core message), a new bubble starts below the answers; it
   // shows only the text after this offset so the opening line is not repeated.
   const coreReplyShownOffsetRef = useRef(0)
+  // The text already shown when the offset was taken. A reply that does not start with it is a new reply, shown whole.
+  const coreReplyShownPrefixRef = useRef('')
   const coreDashboardConversationRef = useRef<string>()
   const coreEventsRef = useRef<CoreEvents | null>(null)
   const [corePreviewUrl, setCorePreviewUrl] = useState('')
@@ -1415,6 +1492,8 @@ export default function DashboardPage() {
       coreSessionCacheRef.current = cache
     }
     if (refresh) { cache.session = undefined; cache.pending = undefined }
+    // A cached token is reused only while it has more than a minute left; then one fresh session replaces it.
+    if (cache.session && (cache.session.expiresAt ?? 0) - Date.now() < 60_000) cache.session = undefined
     if (cache.session) return cache.session
     if (cache.pending) return cache.pending
     const sessionOpenTimer = beginRunTiming('session_open', { tenantId })
@@ -1422,6 +1501,7 @@ export default function DashboardPage() {
     const pending = apiFetch<CoreSession>('/api/v5/builder/session', { method: 'POST', body: JSON.stringify({ tenantId }) }).then(({ data, error, status }) => {
       // Keep the HTTP status: CoreEvents stops reconnecting on 404/403 only if it can see it.
       if (!data) throw builderSessionError(error, status)
+      data.expiresAt = Date.now() + Math.max(1, data.expiresIn) * 1_000
       cache!.session = data
       logCorePhase('project session response')
       sessionOpenTimer({ tenantId, status: 'connected' })
@@ -1571,6 +1651,7 @@ export default function DashboardPage() {
     }
     // "Skip" used to send no answers at all, which ended the agent's turn with no blueprint. Treat it as
     // accepting Seltra's pick (the preselected first option) for every question that has options.
+    const skipped = answers === null
     if (answers === null && questionnaire?.questions.length) {
       const defaults = Object.fromEntries(questionnaire.questions.flatMap((question) => question.options?.length ? [[question.id, question.options[0]]] : []))
       if (Object.keys(defaults).length) answers = defaults
@@ -1586,6 +1667,17 @@ export default function DashboardPage() {
       setCoreStartupStatus('')
       coreMessageRef.current = undefined
       coreReplyShownOffsetRef.current = coreReplyRef.current.length
+      coreReplyShownPrefixRef.current = coreReplyRef.current
+      // The answers are the merchant's turn: they go into the conversation where they were given (before the reply
+      // they lead to) and are saved with it, instead of a card drawn below everything.
+      const answered = answers
+      const answerText = ['Your answers', ...questionnaire.questions.map((item) => {
+        const answer = answered[item.id] || 'No answer'
+        return `- ${item.question} ${skipped ? `${answer} (Seltra's pick)` : answer}`
+      })].join('\n')
+      const answerMode = coreLastPromptRef.current?.mode
+      setMsgs((current) => [...current, { role: 'user', content: answerText, createdAt: new Date().toISOString(), ...(answerMode ? { mode: answerMode } : {}) }])
+      void saveMessage(coreDashboardConversationRef.current, 'user', answerText, answerMode)
     }
     try {
       await client.invoke('user-input:respond', [{ requestId: questionnaire.requestId, response: { kind: 'questionnaire', answers } }], runtime)
@@ -1608,7 +1700,6 @@ export default function DashboardPage() {
           })
         }
         setCoreStartupStatus('')
-        setCoreQuestionnaireSummary(questionnaire.questions.map((item) => ({ question: item.question, answer: answers[item.id] || 'Skipped' })))
       }
     } catch {
       setCoreQuestionnaire((current) => current?.requestId === questionnaire.requestId ? { ...current, isResponding: false } : current)
@@ -1919,7 +2010,7 @@ export default function DashboardPage() {
       const payloadHash = Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('')
       coreIntentRef.current = intentId
       coreCompletedIntentRef.current = undefined
-      coreReplyRef.current = ''; coreReplyShownOffsetRef.current = 0
+      coreReplyRef.current = ''; coreReplyShownOffsetRef.current = 0; corePlanTextRef.current = ''; corePlanSavedRef.current = false
       shouldFollowStreamRef.current = true
       setMsgs((current) => {
         // The merchant's request is already in the thread (it started this plan), so approval adds only the
@@ -2008,14 +2099,15 @@ export default function DashboardPage() {
 
   const updateCoreAssistantMessage = (content: string) => {
     const offset = coreReplyShownOffsetRef.current
-    const visibleContent = projectAssistantStreamText(offset > 0 && content.length >= offset ? content.slice(offset) : content)
+    const continues = offset > 0 && content.length >= offset && content.startsWith(coreReplyShownPrefixRef.current)
+    const visibleContent = projectAssistantStreamText(continues ? content.slice(offset) : content)
     setMsgs((current) => {
       const activeIndex = coreMessageRef.current
       if (typeof activeIndex === 'number' && current[activeIndex]?.role === 'assistant') {
         return current.map((message, index) => index === activeIndex ? { ...message, content: visibleContent } : message)
       }
       coreMessageRef.current = current.length
-      return [...current, { role: 'assistant', content: visibleContent }]
+      return [...current, { role: 'assistant', content: visibleContent, mode: coreLastPromptRef.current?.mode }]
     })
   }
 
@@ -2274,9 +2366,10 @@ export default function DashboardPage() {
   const projectIsPublished = Boolean(publishedProjectUrl || ['published', 'deployed'].includes(activeStore?.dashboardApp?.status?.toLowerCase() ?? ''))
   const getPublishCoreSession = useCallback(async (): Promise<CoreSession> => {
     if (!activeStore?.id) throw new Error('Select an app before publishing.')
-    const result = await apiFetch<CoreSession>('/api/v5/builder/session', { method: 'POST', body: JSON.stringify({ tenantId: activeStore.id }) })
-    if (!result.data) throw new Error(result.error || 'Could not connect to Seltra Core.')
-    return result.data
+    // The Publish panel asks for a session on every status poll (two per 2 s). Minting a new one each time sent a
+    // Backend session request every second while the panel was open; the shared cache reuses one until it expires.
+    return getCoreSession(activeStore.id)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeStore?.id])
 
   // Visits to the published site for the publish panel's eye icon (Backend reads Cloudflare Analytics Engine).
@@ -2378,6 +2471,15 @@ export default function DashboardPage() {
   const [hasNewActivity, setHasNewActivity] = useState(false)
   const [input, setInput] = useState('')
   const [builderMode, setBuilderMode] = useState<'build' | 'plan' | 'chat'>('build')
+  // Plan direction cards talk to the gateway through the current Core client; one stable function for their effects.
+  const planBriefCall = useMemo(() => async <T,>(route: 'get' | 'patch' | 'choose-direction' | 'directions' | 'approve', body: Record<string, unknown>, timeoutMs?: number): Promise<T> => {
+    // A reopened conversation has not connected to Core yet (that happens on the first prompt): connect now and wait briefly.
+    if (!coreClientRef.current) { quietConnectRef.current = true; setCoreWorkspaceOpened(true) }
+    for (let waited = 0; !coreClientRef.current && waited < 15_000; waited += 250) await new Promise((resolve) => setTimeout(resolve, 250))
+    const client = coreClientRef.current
+    if (!client) throw Object.assign(new Error('The builder is still connecting. Try again in a moment.'), { code: 'CORE_NOT_READY' })
+    return client.brief<T>(route, body, timeoutMs)
+  }, [])
   const approveBlueprintRef = useRef(approveCoreBlueprint)
   approveBlueprintRef.current = approveCoreBlueprint
   useEffect(() => {
@@ -2821,7 +2923,7 @@ export default function DashboardPage() {
           logCorePhase('preview ready')
           setCorePreviewLoaded(false)
           setCorePreviewUrl(previewUrl)
-          setPreviewOpen(true)
+          if (!isQuietTurn()) setPreviewOpen(true)
         }
         else await client.invoke('restart-app', [{ appId }], runtimeId)
         if (app?.name && coreRuntimeRef.current === runtimeId) {
@@ -3052,7 +3154,7 @@ export default function DashboardPage() {
           setAgentStreamPhase('verifying')
           setCoreStartupStatus('Restoring preview')
         }
-        setPreviewOpen(true)
+        if (!isQuietTurn()) setPreviewOpen(true)
         void (async () => {
           void persistRunEvent('preview.restoring', 'verifying', undefined, { attempt: 1 })
           const outcome = await waitForPreview({
@@ -3542,6 +3644,7 @@ export default function DashboardPage() {
           setCoreStartupStatus('')
           coreMessageRef.current = undefined
           coreReplyShownOffsetRef.current = coreReplyRef.current.length
+          coreReplyShownPrefixRef.current = coreReplyRef.current
         }
       }
       if (frame.channel === 'app-blueprint:approved') {
@@ -3578,7 +3681,8 @@ export default function DashboardPage() {
                 return content ? [{ role: message.role, content, createdAt: safeISOString(message.createdAt, Date.now()) }] : []
               })
               setMsgs((current) => adoptRestoredThread(current, visibleMessages))
-              setConvId(undefined)
+              // The same chat reconnected: keep its dashboard conversation. Clearing it here (as this used to) left
+              // every reply after a reconnect, including the run's own reply, with nowhere to be saved.
               coreReplyRef.current = visibleMessages.filter((message) => message.role === 'assistant').at(-1)?.content ?? ''
             }).catch(() => undefined)
             void client.invoke<Array<{
@@ -3614,7 +3718,7 @@ export default function DashboardPage() {
                 }
                 coreQuestionnaireRef.current = questionnaire
                 setCoreQuestionnaire(questionnaire)
-                setPreviewOpen(true)
+                if (!isQuietTurn()) setPreviewOpen(true)
               }
               const otherInputs = currentRequests.flatMap((request) => {
                 const descriptor = request.descriptor
@@ -3702,10 +3806,24 @@ export default function DashboardPage() {
           queueWorkbenchTokenText(coreReplyRef.current, updateCoreAssistantMessage)
         }
       }
+      if (frame.channel === 'plan:update') {
+        const payload = frame.payload as { chatId?: number }
+        const planText = planUpdateText(frame.payload)
+        if (planText && (payload.chatId === undefined || payload.chatId === coreChatRef.current)) {
+          corePlanTextRef.current = planText
+          updateCoreAssistantMessage(withPlanText(coreReplyRef.current, planText))
+        }
+      }
       if (frame.channel === 'chat:response:end') {
         const payload = frame.payload as { chatId?: number }
         if (payload.chatId === coreChatRef.current) {
           coreReplyRef.current = coreReplyRef.current.trim()
+          // A plan is the turn's whole result: keep it in the conversation even if the run's completion is not matched.
+          if (process.env.NODE_ENV !== 'production') console.info('[agent-stream] response end ' + JSON.stringify({ plan: Boolean(corePlanTextRef.current), planSaved: corePlanSavedRef.current, conversation: Boolean(coreDashboardConversationRef.current) }))
+          if (corePlanTextRef.current && !corePlanSavedRef.current) {
+            corePlanSavedRef.current = true
+            void saveMessage(coreDashboardConversationRef.current, 'assistant', projectAssistantStreamText(withPlanText(coreReplyRef.current, corePlanTextRef.current)), 'plan')
+          }
           notifyWhenBackgrounded('Response complete', 'Seltra has finished your response.', 'responseAlerts')
         }
       }
@@ -3796,9 +3914,11 @@ export default function DashboardPage() {
           // were missed (a reconnect, or a page reload mid-build) that is still proof the code exists: a run that wrote files and
           // then paused at its step limit is resumable, not "nothing was built".
           const replyWroteSource = /<dyad-write\s[^>]*path="[^"]+\.(?:tsx?|jsx?|vue|svelte|html)"/i.test(coreReplyRef.current)
+          // A Plan-mode run's result is its plan: keep it in the reply that is saved and shown.
+          if (corePlanTextRef.current) coreReplyRef.current = withPlanText(coreReplyRef.current, corePlanTextRef.current)
           const terminalFailure = terminalCoreFailure({
             outcome: completionOutcome,
-            hasBlueprint: Boolean(coreBlueprintRef.current),
+            hasBlueprint: Boolean(coreBlueprintRef.current) || Boolean(corePlanTextRef.current),
             hasSource: coreAppSourceWrittenRef.current || coreSourceEditsRef.current > 0 || replyWroteSource || Boolean(corePreviewUrlRef.current),
             awaitingUser,
             expectedBuild: coreBuildActiveRef.current,
@@ -3846,9 +3966,11 @@ export default function DashboardPage() {
                 })
               }
               if (completion.outcome === 'completed' && !terminalFailure) {
-                // A Chat turn changes nothing: the preview stays as it is (no reload, no restart) and there is no
-                // build sound, "build finished" notice or build summary.
-                const chatTurn = coreLastPromptRef.current?.mode === 'chat'
+                // A Chat or Plan turn changes no code: the preview stays as it is (no reload, no restart), there is no
+                // build sound, "build finished" notice or build summary, and the app's build state is left alone. A
+                // Plan turn used to pass as a finished build (the starter preview counted as source), which bumped the
+                // version, lit Publish and made a new store look like an existing app.
+                const chatTurn = coreLastPromptRef.current?.mode === 'chat' || coreLastPromptRef.current?.mode === 'plan'
                 if (!chatTurn) {
                   setPreviewOpen(true)
                   if (!corePreviewUrlRef.current) void recoverMissedPreview()
@@ -3907,9 +4029,9 @@ export default function DashboardPage() {
                   coreReplyRef.current = `${coreReplyRef.current.trimEnd()}\n\n${summary}`
                   updateCoreAssistantMessage(coreReplyRef.current)
                 }
-                if (!buildDone && remainingTodos.length > 0) notifyBuildNeedsAttention(localStorage, getUser()?.id, coreBlueprintRef.current?.appName || '', 'paused with work left. Send "continue" to resume.')
+                if (!chatTurn && !buildDone && remainingTodos.length > 0) notifyBuildNeedsAttention(localStorage, getUser()?.id, coreBlueprintRef.current?.appName || '', 'paused with work left. Send "continue" to resume.')
                 setResumeProjectAvailable(remainingTodos.length > 0)
-                persistAppState(buildDone ? 'app.build.completed' : 'app.build.incomplete', {
+                if (!chatTurn) persistAppState(buildDone ? 'app.build.completed' : 'app.build.incomplete', {
                   status: buildDone ? 'preview_ready' : 'building',
                   name: coreBlueprintRef.current?.appName,
                   ...(!buildDone && decision.reason ? { errorDetail: decision.reason.slice(0, 200) } : {}),
@@ -3939,7 +4061,9 @@ export default function DashboardPage() {
             setSending(false)
           }
           const visibleReply = projectAssistantStreamText(coreReplyRef.current)
-          if (visibleReply && !awaitingUser) void saveMessage(coreDashboardConversationRef.current, 'assistant', visibleReply)
+          if (process.env.NODE_ENV !== 'production') console.info('[agent-stream] completion ' + JSON.stringify({ outcome: completion.outcome, awaitingUser, questionnaire: Boolean(coreQuestionnaireRef.current), blueprint: Boolean(coreBlueprintRef.current), plan: Boolean(corePlanTextRef.current), planSaved: corePlanSavedRef.current, replyChars: visibleReply.length, conversation: Boolean(coreDashboardConversationRef.current) }))
+          if (visibleReply && !awaitingUser && !corePlanSavedRef.current) void saveMessage(coreDashboardConversationRef.current, 'assistant', visibleReply, coreLastPromptRef.current?.mode)
+          if (corePlanTextRef.current) corePlanSavedRef.current = true
           if (terminalFailure) {
             dispatchWorkbench({ type: 'failed', friendlyMessage: terminalFailure.reason })
             captureWorkbenchEvent({ type: 'failed', friendlyMessage: terminalFailure.reason })
@@ -3950,14 +4074,14 @@ export default function DashboardPage() {
             if (!coreReplyRef.current.trim()) {
               const fallback = 'Build stopped. You can continue by sending another prompt.'
               updateCoreAssistantMessage(fallback)
-              void saveMessage(coreDashboardConversationRef.current, 'assistant', fallback)
+              void saveMessage(coreDashboardConversationRef.current, 'assistant', fallback, coreLastPromptRef.current?.mode)
             }
             toast.message('Build stopped.')
           }
           if (completion.outcome === 'completed' && !terminalFailure && !awaitingUser && !coreReplyRef.current.trim()) {
             const fallback = 'Core finished this run without a response message. Check your preview or send another prompt to continue.'
             updateCoreAssistantMessage(fallback)
-            void saveMessage(coreDashboardConversationRef.current, 'assistant', fallback)
+            void saveMessage(coreDashboardConversationRef.current, 'assistant', fallback, coreLastPromptRef.current?.mode)
           }
           if (completion.outcome === 'completed' && !terminalFailure && completion.targetAppId && coreLastPromptRef.current?.mode !== 'chat' && coreBlueprintRef.current?.chatId !== value.encodedKey?.chatId) {
             const appId = completion.targetAppId
@@ -4243,7 +4367,7 @@ export default function DashboardPage() {
     onEvent: (event) => {
       if (event.type === 'preview_state' && event.payload.state === 'ready' && previewOpenedForRunRef.current !== event.runId) {
         previewOpenedForRunRef.current = event.runId
-        setPreviewOpen(true)
+        if (!isQuietTurn()) setPreviewOpen(true)
       }
     },
   })
@@ -4456,6 +4580,22 @@ export default function DashboardPage() {
           }
           const hasUnfinishedTodos = hasUnfinishedRunTodos(data.events) ?? Boolean(coreTodosRef.current?.chatId === coreChatRef.current && coreTodosRef.current?.todos.some((todo) => todo.status !== 'completed'))
           setResumeProjectAvailable(Boolean(hasUnfinishedTodos))
+        } else if (data.state === 'running' || data.state === 'queued') {
+          // After a reload or a dropped connection the stream that would end this run may be gone. The gateway records
+          // the end of the agent's turn on the run (even with no browser attached), so a turn that ended a while ago is
+          // a finished build; a run that has written nothing for minutes has no live worker. Neither should keep the
+          // merchant on "Thinking" until the 15-minute reaper.
+          const finishedAt = data.events?.findLast((event) => event.type === 'run.worker.completed')?.ts
+          const workerFinished = Boolean(finishedAt && Date.now() - Date.parse(finishedAt) > 20_000)
+          if (workerFinished || isRunSilent(data.state, data.events)) {
+            if (coreRunHeartbeatRef.current) window.clearInterval(coreRunHeartbeatRef.current)
+            coreRunHeartbeatRef.current = undefined
+            coreRunRef.current = undefined
+            setSending(false)
+            setCoreStartupStatus('')
+            setCoreTodoOutcomeState({ runId, chatId: coreChatRef.current ?? -1, outcome: runTodoOutcome(data.events) ?? (workerFinished ? 'ready' : 'failed') })
+            setResumeProjectAvailable(!workerFinished || Boolean(hasUnfinishedRunTodos(data.events)))
+          }
         }
       } finally {
         checking = false
@@ -4481,9 +4621,14 @@ export default function DashboardPage() {
       // Each photo tag carries its whole ~800 character brief, so ten photos are about 9.6k characters and a plain cut at 8000
       // dropped the last two tiles when a chat was reopened. Keep the first part of each brief (enough for the caption) so every tile fits.
       // File bodies and raw model reasoning are what make a long build message huge; the reopened thread only needs the tags and the prose.
-      .map((message) => ({ role: message.role, content: message.content.replace(/(<dyad-write\b[^>]*>)[\s\S]*?(<\/dyad-write>)/g, '$1$2').replace(/<think>[\s\S]*?(<\/think>|$)/g, '').replace(/(<dyad-image-generation prompt=")([^"]*)(")/g, (_all, open: string, prompt: string, close: string) => open + prompt.slice(0, 140).replace(/&[a-z]*$/, '') + close).slice(0, 48000), createdAt: message.createdAt }))
+      .map((message) => ({ role: message.role, content: message.content.replace(/(<dyad-write\b[^>]*>)[\s\S]*?(<\/dyad-write>)/g, '$1$2').replace(/<think>[\s\S]*?(<\/think>|$)/g, '').replace(/(<dyad-image-generation prompt=")([^"]*)(")/g, (_all, open: string, prompt: string, close: string) => open + prompt.slice(0, 140).replace(/&[a-z]*$/, '') + close).slice(0, 48000), createdAt: message.createdAt, ...(message.mode ? { mode: message.mode } : {}) }))
     if (plain.length) writeCache(cacheKey(`thread:${projectId}`, user?.id), plain)
-  }, [msgs, sending, workbenchRestoring, activeStore?.id, user?.id])
+    // The same copy per conversation, so a conversation reopened from Recents paints at once in this browser.
+    if (plain.length && convId) {
+      writeCache(cacheKey(`conv:${convId}`, user?.id), plain)
+      rememberConversationStore(convId, projectId)
+    }
+  }, [msgs, sending, workbenchRestoring, activeStore?.id, user?.id, convId])
   const userIdRef = useRef<string | undefined>(undefined)
   userIdRef.current = user?.id
   const wasSendingRef = useRef(false)
@@ -4534,18 +4679,24 @@ export default function DashboardPage() {
     setConversations(data ?? [])
   }
 
+  // Opening a conversation opens the store it belongs to. This browser's copy paints at once; the database copy
+  // (the lasting record, also for other devices) replaces it when it arrives, unless this browser holds more of it.
   const loadConversationMessages = async (conversation: Conversation) => {
+    const storeId = conversationStoreId(conversation)
+    const store = storeId ? stores.find((candidate) => candidate.id === storeId) : undefined
+    if (store && store.id !== activeStore?.id) openStoreProject(store, { conversationId: conversation.id })
+    const cached = readCache<Msg[]>(cacheKey(`conv:${conversation.id}`, user?.id), Number.MAX_SAFE_INTEGER)?.value
+    setConvId(conversation.id)
+    coreDashboardConversationRef.current = conversation.id
+    if (Array.isArray(cached) && cached.length) setMsgs(cached)
+    setProjectSessionActive(true)
+    setTab('home')
     const { data, error } = await apiFetch<MessageRecord[]>(
       `/api/v5/conversations/${encodeURIComponent(conversation.id)}/messages?order=created_at:asc`
     )
-    if (error) { toast.error(error); return }
-    setConvId(conversation.id)
-    setMsgs((data ?? []).flatMap((message) => {
-      const content = projectCoreConversationMessage(message.role, message.content)
-      return content ? [{ role: message.role, content, createdAt: message.created_at }] : []
-    }))
-    setProjectSessionActive(true)
-    setTab('home')
+    if (error) { if (!cached?.length) toast.error(error); return }
+    if (coreDashboardConversationRef.current !== conversation.id) return
+    setMsgs((current) => preferThread(current.filter((message): message is Msg & { role: 'user' | 'assistant' } => message.role === 'user' || message.role === 'assistant'), threadFromRecords(data)))
   }
 
   // beginBuild now accepts an optional plannerAnswersSnapshot so structured
@@ -4758,7 +4909,7 @@ export default function DashboardPage() {
     if (aborted || signal?.aborted || stoppedRef.current) return
     if (conversation) { setConvId(conversation.id); setConversations((c) => [conversation, ...c]) }
     setMsgs([{ role: 'user', content: prompt, createdAt: new Date().toISOString() }])
-    await saveMessage(conversation?.id, 'user', prompt)
+    await saveMessage(conversation?.id, 'user', prompt, 'build')
     if (signal?.aborted || stoppedRef.current) return
 
     const plan = await runPlanner(prompt, signal)
@@ -4827,6 +4978,7 @@ export default function DashboardPage() {
     unlockCompletionTone()
     const tenantId = store.id
     coreLastPromptRef.current = { text, mode: requestedMode, store }
+    quietConnectRef.current = false
     if (!tenantId) {
       corePromptInFlightRef.current = false
       setSending(false)
@@ -4982,13 +5134,13 @@ export default function DashboardPage() {
       return { type: 'image' as const, name: file.name, url }
     })
     const userMessageCreatedAt = new Date().toISOString()
-    const row = { role: 'user' as const, content: `${text}${otherFiles.length ? `${text ? '\n' : ''}Attached: ${otherFiles.map((file) => file.name).join(', ')}` : ''}`, attachments: imageAttachments, createdAt: userMessageCreatedAt }
-    coreReplyRef.current = ''; coreReplyShownOffsetRef.current = 0
+    const row = { role: 'user' as const, content: `${text}${otherFiles.length ? `${text ? '\n' : ''}Attached: ${otherFiles.map((file) => file.name).join(', ')}` : ''}`, attachments: imageAttachments, createdAt: userMessageCreatedAt, mode: requestedMode }
+    coreReplyRef.current = ''; coreReplyShownOffsetRef.current = 0; corePlanTextRef.current = ''; corePlanSavedRef.current = false
     setCoreFrameError('')
     setCoreNoResponse(false)
     if (!optimistic) setMsgs((current) => {
       coreMessageRef.current = current.length + 1
-      return [...current, row, { role: 'assistant', content: '' }]
+      return [...current, row, { role: 'assistant', content: '', mode: requestedMode }]
     })
     const unsentFiles = coreFiles
     setCoreFiles([])
@@ -5033,9 +5185,13 @@ export default function DashboardPage() {
       })
     }).catch(() => undefined)
     let dashboardConversationId = coreDashboardConversationRef.current
+    if (dashboardConversationId && store.id) {
+      const known = conversations.find((conversation) => conversation.id === dashboardConversationId)
+      if (!known?.store_id) linkConversationStore(dashboardConversationId, store.id)
+    }
     const dashboardConversationPromise = (async () => {
       if (dashboardConversationId) return dashboardConversationId
-      const createdConversation = await createConversation(stripFigmaContext(text) || store.name)
+      const createdConversation = await createConversation(stripFigmaContext(text) || store.name, undefined, store.id)
       if (createdConversation.error || !createdConversation.data) throw new Error(createdConversation.error || 'Could not save this conversation.')
       dashboardConversationId = createdConversation.data.id
       logCorePhase('dashboard conversation ready')
@@ -5045,7 +5201,7 @@ export default function DashboardPage() {
       return dashboardConversationId
     })()
     void dashboardConversationPromise
-      .then((conversationId) => saveMessage(conversationId, 'user', row.content))
+      .then((conversationId) => { if (store.id) rememberConversationStore(conversationId, store.id); return saveMessage(conversationId, 'user', row.content, requestedMode) })
       .catch(() => toast.error('Seltra could not sync this conversation yet. Your request is still being prepared.'))
     try {
       const runtimeStarted = Date.now()
@@ -5359,8 +5515,19 @@ export default function DashboardPage() {
         setInput((current) => current || stripFigmaContext(text))
         setCoreFiles((current) => (current.length ? current : unsentFiles))
       }
-      // Upload and file-check refusals say what to change; anything else stays generic.
-      const explained = safeError.errorCode === 'UPLOAD_LIMIT' || safeError.errorKind === 'validation' || safeError.errorMessage?.startsWith("You've reached today")
+      // The gateway's preflight refused the prompt before any work started (no credits, or an earlier build still
+      // holds them). Its message says why and what to do; refresh the balance so the credits card matches.
+      const creditRefusal = ['CREDIT_LIMIT', 'CREDITS_HELD', 'CREDIT_CHECK_UNAVAILABLE'].includes(safeError.errorCode ?? '')
+      if (creditRefusal) {
+        void apiFetch<NonNullable<typeof credits>>('/api/v5/builder/credits', { cache: 'no-store' }).then((fresh) => {
+          if (!fresh.data) return
+          setCredits(fresh.data)
+          writeCache(cacheKey('credits', user?.id), fresh.data)
+        })
+        if (safeError.errorCode === 'CREDIT_LIMIT' && user?.plan !== 'premium') setBillingPlansOpen(true)
+      }
+      // Upload, file-check and credit refusals say what to change; anything else stays generic.
+      const explained = creditRefusal || safeError.errorCode === 'UPLOAD_LIMIT' || safeError.errorKind === 'validation' || safeError.errorMessage?.startsWith("You've reached today")
       const message = explained && safeError.errorMessage ? safeError.errorMessage : 'Something went wrong on our side. Your message is back in the box; try again.'
       dispatchWorkbench({ type: 'failed', friendlyMessage: message })
       captureWorkbenchEvent({ type: 'failed', friendlyMessage: message })
@@ -5591,7 +5758,7 @@ const send = async () => {
     if (figma.file) coreMessageAttachmentUrlsRef.current.push(url)
     attachments.push({ type: 'image' as const, name: figma.fileName, url })
   }
-  coreReplyRef.current = ''; coreReplyShownOffsetRef.current = 0
+  coreReplyRef.current = ''; coreReplyShownOffsetRef.current = 0; corePlanTextRef.current = ''; corePlanSavedRef.current = false
   flushSync(() => setMsgs((current) => {
     coreMessageRef.current = current.length + 1
     return [...current, { role: 'user', content: figma ? withFigmaContext(text, figma) : text || 'Use the attached files as context for my app.', attachments, createdAt }, { role: 'assistant', content: '' }]
@@ -5609,7 +5776,8 @@ const send = async () => {
     : figma
     ? 'Got your design. I’m getting your workspace ready, then I’ll rebuild it section by section.'
     : 'Got it. I’m getting your workspace ready, then I’ll ask a couple of quick questions so I build exactly what you need.'
-  const intent = { name: existingProject && activeStore?.name ? activeStore.name : deterministicProjectName(corePrompt), intent: fallbackIntent() }
+  // A follow-up in an open store keeps that store's name; only a brand-new project is named from its first prompt.
+  const intent = { name: activeStore?.name ? activeStore.name : deterministicProjectName(corePrompt), intent: fallbackIntent() }
   fastIntentPromiseRef.current = Promise.resolve(intent)
   const intentEvent = { type: 'intent' as const, name: intent.name, sentence: intent.intent }
   captureWorkbenchEvent(intentEvent)
@@ -5754,7 +5922,7 @@ const send = async () => {
     return () => { if (!idle) window.clearTimeout(handle) }
   }, [storesLoading, coreWorkspaceOpened, stores, warmStoreSandbox])
 
-  const openStoreProject = (store: StoreData) => {
+  const openStoreProject = (store: StoreData, options: { conversationId?: string } = {}) => {
     rememberRecentStore(store)
     // Coming back to the project that is already loaded (for example from Store or Payments): the thread,
     // plan, preview and runtime connection are all still in memory, so show them as they are. No reset,
@@ -5768,7 +5936,8 @@ const send = async () => {
       return
     }
     setWorkbenchRestoring(true)
-    setPreviewOpen(true)
+    // An app that was never built has only the starter page to show, so its preview stays shut.
+    setPreviewOpen((store.apps ?? []).some((app) => app.version > 0 || Boolean(app.publishedUrl)))
     setCoreWorkspaceOpened(true)
     setProjectSessionActive(true)
     const sameWorkspace = coreTenantRef.current === store.id
@@ -5780,7 +5949,22 @@ const send = async () => {
     coreChatRef.current = undefined
     // Paint the last known thread immediately (text only, no tokens); the live conversation replaces it.
     const cachedThread = readCache<Array<{ role: 'user' | 'assistant'; content: string; createdAt?: string }>>(cacheKey(`thread:${store.id}`, user?.id), Number.MAX_SAFE_INTEGER)
-    if (cachedThread && Array.isArray(cachedThread.value) && cachedThread.value.length) setMsgs(cachedThread.value)
+    if (!options.conversationId && cachedThread && Array.isArray(cachedThread.value) && cachedThread.value.length) setMsgs(cachedThread.value)
+    // Where the merchant left off: the store's latest conversation from the database (any device), unless a particular one is opening.
+    if (!options.conversationId && store.id) {
+      const storeId = store.id
+      void (async () => {
+        const latest = await apiFetch<Conversation[]>(`/api/v5/conversations?storeId=${encodeURIComponent(storeId)}&limit=1`)
+        const conversation = latest.data?.[0]
+        if (!conversation || activeStoreRef.current?.id !== storeId || sendingRef.current || coreDashboardConversationRef.current) return
+        const records = await apiFetch<MessageRecord[]>(`/api/v5/conversations/${encodeURIComponent(conversation.id)}/messages?order=created_at:asc`)
+        if (records.error || activeStoreRef.current?.id !== storeId || sendingRef.current || coreDashboardConversationRef.current) return
+        rememberConversationStore(conversation.id, storeId)
+        coreDashboardConversationRef.current = conversation.id
+        setConvId(conversation.id)
+        setMsgs((current) => preferThread(current.filter((message): message is Msg & { role: 'user' | 'assistant' } => message.role === 'user' || message.role === 'assistant'), threadFromRecords(records.data)))
+      })().catch(() => undefined)
+    }
     try {
       const saved = JSON.parse(localStorage.getItem(`seltra:core:last-app:${store.id}`) ?? 'null') as { appId?: number; chatId?: number } | null
       if (saved?.appId && Number.isSafeInteger(saved.appId)) coreAppRef.current = saved.appId
@@ -5805,7 +5989,7 @@ const send = async () => {
               }
               return [{ role: message.role, content, createdAt: normalized }]
             })
-            setMsgs(visibleMessages)
+            setMsgs((current) => adoptRestoredThread(current, visibleMessages))
             coreReplyRef.current = visibleMessages.filter((message) => message.role === 'assistant').at(-1)?.content ?? ''
           }).catch(() => { setWorkbenchRestoring(false); console.warn('[agent-stream] saved conversation restore failed'); toast.error('Seltra could not restore this conversation. Retry from the project.') })
           // Preview startup is independent from agent-run completion. Opening a
@@ -5935,13 +6119,20 @@ const send = async () => {
     return planStream(parseMessage(latestAssistantContent) as RawBlock[], { running: true, fromDesign: buildingFromDesign }).live ?? 'Thinking…'
   }, [sending, awaitingUser, latestAssistantContent, buildingFromDesign])
   const runFailed = Boolean(runMeta.failure) || runMeta.interrupted
+  // The mode of the newest reply: a Plan or Chat reply changed nothing, so nothing it says counts as a build.
+  const latestReplyMode = msgs.findLast((message) => message.role === 'assistant')?.mode ?? coreLastPromptRef.current?.mode
+  const latestReplyIsBuild = latestReplyMode !== 'plan' && latestReplyMode !== 'chat'
+  // A build round that only asked questions wrote nothing: it is not a finished build, so it must not reveal the
+  // starter or turn on Publish. A finished build has stopped and has written the store.
+  const latestReplyWrote = /<dyad-(?:write|search-replace|edit)\s/.test(latestAssistantContent)
+  const buildRunComplete = runMeta.complete && latestReplyIsBuild && !sending && !awaitingUser && latestReplyWrote
   const finishedChips = useMemo(() => {
-    if (sending || awaitingUser || !latestAssistantContent.trim()) return []
+    if (sending || awaitingUser || !latestAssistantContent.trim() || !latestReplyIsBuild) return []
     // A reply that shows an error and changed nothing counts as failed too, e.g. a chat reopened without its run.
     const stream = planStream(parseMessage(latestAssistantContent) as RawBlock[], { running: false })
     const failed = runFailed || (!stream.changedApp && stream.items.some((item) => item.kind === 'error'))
     return suggestionChips(latestAssistantContent, { failed })
-  }, [sending, awaitingUser, latestAssistantContent, runFailed])
+  }, [sending, awaitingUser, latestAssistantContent, runFailed, latestReplyIsBuild])
   // Projects whose first runnable version has already appeared (or that were reopened): the preview never waits again.
   const firstVersionSeenRef = useRef(new Set<string>())
   const appBuiltRef = useRef(new Set<string>())
@@ -6011,7 +6202,7 @@ const send = async () => {
     setRev((v) => v + 1)
     const reply = buildFeedback(confirmedStore)
     setMsgs((prev) => [...prev, { role: 'assistant', content: reply }])
-    await saveMessage(buildConversationId ?? convId, 'assistant', reply)
+    await saveMessage(buildConversationId ?? convId, 'assistant', reply, 'build')
     setSending(false)
     setBuildId(null)
     setBuildLaunchStarted(false)
@@ -6100,7 +6291,7 @@ const handleAgentAttach = async (f: File) => {
     if (!buildId) return
     setBuildProgress({
       phase: 'planning',
-      cardTitle: 'Planning your application...',
+      cardTitle: 'Planning your store...',
       previewLabel: 'Planning your storefront',
       images: [],
       galleryTitle: '',
@@ -6274,6 +6465,32 @@ const handleAgentAttach = async (f: File) => {
   // Hooks must run on every render, so this one lives above the `tab !== 'home'` early return below. Declared
   // after it, React saw fewer hooks on every non-Home tab and crashed with "Rendered fewer hooks than expected".
   const revealedPreviewProjectsRef = useRef(new Set<string>())
+  // Last-known-good preview: the newest saved version that built, served by Core straight from R2. Shown at once when a
+  // merchant opens a project, while the sandbox wakes (or is recreated) and the live preview starts; replaced by the
+  // live preview the moment it is on screen. It never wakes a sandbox and is read-only.
+  const [lastGoodPreview, setLastGoodPreview] = useState<{ storeId: string; url: string; sourceSha: string; createdAt: string } | null>(null)
+  const lastGoodAppId = activeStore?.dashboardApp?.coreAppId ?? activeStore?.apps?.[0]?.coreAppId
+  useEffect(() => {
+    const storeId = activeStore?.id
+    const coreUrl = process.env.NEXT_PUBLIC_CORE_URL?.replace(/\/$/, '').replace('//localhost', '//127.0.0.1')
+    if (!storeId || !lastGoodAppId || !coreUrl || !getToken()) return
+    let cancelled = false
+    const startedAt = performance.now()
+    void (async () => {
+      try {
+        const session = await getCoreSession(storeId)
+        const response = await fetch(`${coreUrl}/api/preview/last-good?appId=${encodeURIComponent(String(lastGoodAppId))}`, { headers: { authorization: `Bearer ${session.coreToken}` }, cache: 'no-store', signal: AbortSignal.timeout(8_000) })
+        const body = await response.json().catch(() => null) as { available?: boolean; url?: string; sourceSha?: string; createdAt?: string } | null
+        if (cancelled || !response.ok || !body?.available || !body.url) return
+        setLastGoodPreview({ storeId, url: body.url, sourceSha: body.sourceSha ?? '', createdAt: body.createdAt ?? '' })
+        console.info(JSON.stringify({ event: 'core_project_phase', projectId: storeId, phase: 'last-good preview available', durationMs: Math.round(performance.now() - startedAt) }))
+      } catch {
+        /* the live preview still comes; this is only a head start */
+      }
+    })()
+    return () => { cancelled = true }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeStore?.id, lastGoodAppId])
 
   if (tab !== 'home') {
     return (
@@ -6389,22 +6606,25 @@ const handleAgentAttach = async (f: File) => {
   const projectKey = activeStore?.id ?? ''
   if (projectKey && firstVersionWritten && sending && !firstVersionWriteBaselineRef.current.has(projectKey)) firstVersionWriteBaselineRef.current.set(projectKey, workflowEvents.length)
   if (projectKey && !sending) firstVersionWriteBaselineRef.current.delete(projectKey)
-  if (projectKey && (firstVersionWritten || runMeta.complete || workbenchRestoring || (activeStore?.dashboardApp?.version ?? 0) > 0)) firstVersionSeenRef.current.add(projectKey)
+  if (projectKey && (firstVersionWritten || buildRunComplete || workbenchRestoring || (activeStore?.dashboardApp?.version ?? 0) > 0)) firstVersionSeenRef.current.add(projectKey)
   // Settled with files actually written: from now on this project has an app, whatever its saved version says.
   // (Questions and restores alone do not count, so a real first build still shows its tips.)
-  if (projectKey && !sending && (firstVersionWritten || runMeta.complete || /<dyad-(?:write|search-replace|edit)\s/.test(latestAssistantText))) appBuiltRef.current.add(projectKey)
+  if (projectKey && !sending && (firstVersionWritten || buildRunComplete || /<dyad-(?:write|search-replace|edit)\s/.test(latestAssistantText))) appBuiltRef.current.add(projectKey)
   // Publish stays off until there is something of the merchant's own to put live.
   const canPublish = hasPublishableVersion({
     version: projectApp?.version,
     publishedUrl: projectApp?.publishedUrl,
-    runComplete: runMeta.complete,
+    runComplete: buildRunComplete,
     building: sending,
     replies: msgs.filter((message) => message.role === 'assistant').map((message) => message.content),
   })
+  const visibleChips = canPublish ? finishedChips : finishedChips.filter((chip) => chip.kind !== 'publish')
   const publishBlockedTitle = canPublish ? undefined : 'Publish is available once your first version is built'
   const holdForFirstVersion = Boolean(sending && coreLastPromptRef.current?.mode === 'build' && projectKey && !firstVersionSeenRef.current.has(projectKey))
   const previewPaneOpen = previewOpen && !holdForFirstVersion
   const previewRevealed = corePreviewLoaded && !firstBuildHold
+  const livePreviewVisible = Boolean(corePreviewUrl && corePreviewUrl !== 'about:blank#seltra-replay' && activeStore?.id && previewShownFor === activeStore.id && previewRevealed && previewSettled && !previewRecovering)
+  const showLastGoodPreview = Boolean(lastGoodPreview && lastGoodPreview.storeId === activeStore?.id && !livePreviewVisible && !firstBuildHold)
   // Reopening an app that already has a saved screenshot (no build running): show it while the live preview starts.
   const previewSnapshotUrl = !sending && !previewSettled && !coreQuestionnaire && !coreBlueprint ? (activeStore?.dashboardApp?.heroSnapshotUrl || activeStore?.heroSnapshotUrl || '') : ''
   if (activeStore?.id && previewPaneOpen && corePreviewLoaded) revealedPreviewProjectsRef.current.add(activeStore.id)
@@ -6571,6 +6791,8 @@ const handleAgentAttach = async (f: File) => {
                       )
                     }
                     const isLatestAssistant = index === msgs.map((item) => item.role).lastIndexOf('assistant')
+                    // After a reload Core attaches the app later; the store's own record names it already, so the plan's design cards show at once.
+                    const planAppId = coreAppRef.current ?? activeStore?.apps?.find((app) => Number.isSafeInteger(app.coreAppId) && app.coreAppId > 0)?.coreAppId
                     const firstAssistantIndex = msgs.findIndex((item) => item.role === 'assistant')
                     const messageKey = `m${index}-${String(message.createdAt ?? '').replace(/[^0-9A-Za-z]/g, '')}`
                     const activeBlueprint = structuredWorkflow ? workflowBlueprint : coreBlueprint
@@ -6598,11 +6820,21 @@ const handleAgentAttach = async (f: File) => {
                           onAddImageToChat={(file) => setCoreFiles((current) => mergePromptFiles(current, [file]))}
                           rating={ratings[messageKey] ?? null}
                           onRate={(value) => rateMessage(messageKey, value)}
-                          onUndo={isLatestAssistant && index !== firstAssistantIndex && !sending && activeStore && message.content !== ATTACHMENT_REFUSED_REPLY && coreLastPromptRef.current?.mode !== 'chat' ? () => { void runCorePrompt('Undo the last change you made and put the store back exactly as it was before it. Then tell me in one sentence what you reverted.', 'build', activeStore, [], false, false) } : undefined}
+                          onUndo={isLatestAssistant && index !== firstAssistantIndex && !sending && activeStore && message.content !== ATTACHMENT_REFUSED_REPLY && replyCanUndo(message.mode, coreLastPromptRef.current?.mode) ? () => { void runCorePrompt('Undo the last change you made and put the store back exactly as it was before it. Then tell me in one sentence what you reverted.', 'build', activeStore, [], false, false) } : undefined}
                           planNote={isLatestAssistant && workflowBlueprint ? [workflowBlueprint.designDirection, workflowBlueprint.primaryColor ? `Brand colour ${workflowBlueprint.primaryColor}` : ''].filter(Boolean).join(' · ') : undefined}
                         />
                         {isLatestAssistant && coreFrameError && !runMeta.failure && <section className="my-3 rounded-xl border border-red-400/25 bg-red-400/[0.06] px-3.5 py-3" role="alert"><p className="text-sm font-medium text-red-100">That did not finish</p><p className="mt-1 text-[13px] leading-5 text-white/70">{plainFailureMessage({ error: coreFrameError })}</p></section>}
-                        {!structuredWorkflow && isLatestAssistant && builderMode === 'plan' && !sending && message.content.trim() && activeStore && <button type="button" onClick={() => { setBuilderMode('build'); void runCorePrompt('Use the plan above as the specification and continue to build this app.', 'build', activeStore) }} className="mt-3 inline-flex items-center gap-2 rounded-xl bg-[#22c55e] px-4 py-2.5 text-sm font-semibold text-[#07210f] shadow-sm hover:bg-[#4ade80]">Continue to build <ArrowRight className="h-4 w-4" /></button>}
+                        {!structuredWorkflow && isLatestAssistant && builderMode === 'plan' && !sending && !coreQuestionnaire && message.content.trim() && activeStore && <button type="button" onClick={() => { setBuilderMode('build'); void runCorePrompt('Build my store from the plan above.', 'build', activeStore) }} className="mt-3 inline-flex items-center gap-2 rounded-xl bg-[#22c55e] px-4 py-2.5 text-sm font-semibold text-[#07210f] shadow-sm hover:bg-[#4ade80]">Continue to build <ArrowRight className="h-4 w-4" /></button>}
+                        {!structuredWorkflow && isLatestAssistant && builderMode === 'plan' && !sending && activeStore && typeof planAppId === 'number' && (
+                          <DirectionCards
+                            key={`directions-${planAppId}`}
+                            appId={planAppId}
+                            briefCall={planBriefCall}
+                            isNewApp={!(activeStore.apps ?? []).some((app) => app.coreAppId === planAppId && (app.version > 0 || Boolean(app.publishedUrl)))}
+                            request={directionRequest(msgs.slice(0, index).filter((item) => item.role === 'user').map((item) => stripFigmaContext(item.content)))}
+                            content={{ storeName: activeStore.name || 'Your store' }}
+                          />
+                        )}
                       </div>
                     )
                   })}
@@ -6686,7 +6918,7 @@ const handleAgentAttach = async (f: File) => {
                   )}
                   <RunNotices meta={runMeta} active={sending} onRetry={retryCoreTodoRun} onOpenLogs={() => { setPreviewOpen(true); setCorePreviewConsoleOpen(true) }} onContinue={() => { const last = coreLastPromptRef.current; if (last?.store) void runCorePrompt(last.text, last.mode, last.store, [], true, true) }} />
                   {coreQuestionnaire && coreQuestionnaire.questions.length > 0 && <button type="button" onClick={() => document.querySelector("[aria-label='Build questionnaire']")?.scrollIntoView({ block: "nearest", behavior: "smooth" })} className="flex w-fit items-center gap-1 rounded-md px-1 py-0.5 text-[13px] text-white/55 hover:text-white/85" aria-label="Waiting for answers">Waiting for answers<ChevronRight className="h-3.5 w-3.5" /></button>}
-                  {coreQuestionnaireSummary?.length && !structuredWorkflow ? <section className="w-full max-w-[680px] rounded-xl border border-white/[0.08] bg-[#171b19] p-3" aria-label="Answered questions"><p className="mb-2 text-xs font-medium text-white/55">Your answers</p>{coreQuestionnaireSummary.map((item) => <p key={item.question} className="py-1 text-sm text-white/75"><span className="text-white/45">{item.question} </span>{item.answer}</p>)}</section> : null}
+                  
         {workbench.phase === 'error' && !runMeta.failure && !attachmentRefusalText(workbench.error) && <section className="w-full max-w-[680px] rounded-xl border border-rose-300/15 bg-[#171b19] p-3" role="alert"><p className="text-sm text-white/75">{workbench.error || 'Seltra couldn’t finish this request. Retry to continue.'}</p><button type="button" className="mt-2 rounded-lg bg-emerald-400 px-3 py-1.5 text-sm font-semibold text-[#082012]" onClick={() => { const last = coreLastPromptRef.current; if (last?.store) { dispatchWorkbench({ type: 'send', keepSplit: Boolean(corePreviewUrl) }); void runCorePrompt(last.text, last.mode, last.store, [], false, true) } }}>Retry</button></section>}
                   {!structuredWorkflow && workbench.phase === 'planReady' && !coreBlueprint && <section className="w-full max-w-[680px] rounded-2xl border border-emerald-400/20 bg-[#171b19] p-4" aria-label="App plan"><p className="font-semibold text-white">Your app plan is ready</p><p className="mt-1 text-sm text-white/55">A focused services catalog with clear tiers and contact details.</p><button type="button" onClick={() => { setAgentStreamPhase('building'); setPreviewOpen(true); setSidebarOpen(false); replayApprovalResolveRef.current?.(); replayApprovalResolveRef.current = null }} className="mt-3 rounded-xl bg-emerald-400 px-4 py-2.5 text-sm font-semibold text-[#082012]">Approve and build</button></section>}
                   {!structuredWorkflow && (buildProgress && (buildId || buildProgress.phase === 'ready' || buildProgress.phase === 'error')) && (
@@ -6710,8 +6942,8 @@ const handleAgentAttach = async (f: File) => {
                       void runCorePrompt(last.text, last.mode, last.store, [], false, true)
                     }
                   }} /></div>}
-                  {finishedChips.length > 0 && <div className="mb-2 flex gap-2 overflow-x-auto px-1 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" aria-label="Suggestions" data-testid="suggestion-chips">
-                    {finishedChips.map((chip, chipIndex) => <button key={chip.label} type="button" onClick={() => { if (chip.kind === 'publish') { setPublishPanelOpen(true); return } const last = coreLastPromptRef.current; const store = last?.store ?? activeStore; if (store && chip.prompt) void runCorePrompt(chip.prompt, 'build', store, [], false, false) }} className={cn('shrink-0 whitespace-nowrap rounded-full px-3 py-1.5 text-[13px] font-medium', chipIndex === 0 ? 'bg-[#16a34a] text-white hover:bg-[#15803d]' : 'border border-white/[0.14] text-white/80 hover:bg-white/[0.06]')}>{chip.label}</button>)}
+                  {visibleChips.length > 0 && <div className="mb-2 flex gap-2 overflow-x-auto px-1 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" aria-label="Suggestions" data-testid="suggestion-chips">
+                    {visibleChips.map((chip, chipIndex) => <button key={chip.label} type="button" onClick={() => { if (chip.kind === 'publish') { setPublishPanelOpen(true); return } const last = coreLastPromptRef.current; const store = last?.store ?? activeStore; if (store && chip.prompt) void runCorePrompt(chip.prompt, 'build', store, [], false, false) }} className={cn('shrink-0 whitespace-nowrap rounded-full px-3 py-1.5 text-[13px] font-medium', chipIndex === 0 ? 'bg-[#16a34a] text-white hover:bg-[#15803d]' : 'border border-white/[0.14] text-white/80 hover:bg-white/[0.06]')}>{chip.label}</button>)}
                   </div>}
                   <ChatInput
                     input={input}
@@ -6841,6 +7073,12 @@ const handleAgentAttach = async (f: File) => {
                       ) : (
                         corePreviewUrl === 'about:blank#seltra-replay' ? <ReplayPreviewMock /> : <WorkbenchPreviewSurface snapshotUrl={previewSnapshotUrl} questionnaire={Boolean(coreQuestionnaire)} planReady={Boolean(coreBlueprint)} replay={(sending || Boolean(workflowRunId)) && !coreQuestionnaire && !coreBlueprint} tip={previewTipIndex} paused={previewTipPaused} dismissed={previewTipsDismissed} onPause={() => setPreviewTipPaused((value) => !value)} onDismiss={() => setPreviewTipsDismissed(true)} onTip={setPreviewTipIndex} previewState={previewActivityState} previewMessage={typeof previewActivityPayload.error === 'string' ? previewActivityPayload.error : undefined} previewAttempt={typeof previewActivityPayload.attempt === 'number' ? previewActivityPayload.attempt : typeof previewActivityPayload.attempts === 'number' ? previewActivityPayload.attempts : undefined} onRetryPreview={() => setPreviewReloadKey((key) => key + 1)} onOpenLogs={() => setCorePreviewConsoleOpen(true)} />
                       )}
+                          {showLastGoodPreview && lastGoodPreview && <div className="absolute inset-0 z-[15] bg-[oklch(0.2474_0.002_107)]" data-testid="last-good-preview">
+                            <iframe title="Your last saved version" src={lastGoodPreview.url} sandbox="allow-same-origin allow-scripts allow-forms allow-popups" className="h-full w-full border-0 bg-white" />
+                            <div className="pointer-events-none absolute left-1/2 top-3 -translate-x-1/2 rounded-full border border-white/15 bg-[#141615]/85 px-3 py-1.5 text-[12px] text-white/80 shadow-lg backdrop-blur" role="status">
+                              <span className="inline-flex items-center gap-2"><Loader2 className="h-3.5 w-3.5 animate-spin" />Your last saved version · the live preview is starting</span>
+                            </div>
+                          </div>}
                           {/* Publish panel: available while the preview is still loading too. */}
                           {publishPanelOpen && FF_PUBLISH && activeStore && <div className="absolute inset-0 z-30 flex items-start justify-end p-3 sm:p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) setPublishPanelOpen(false) }}>
                             <PublishPanel open store={activeStore} builderCoreAppId={coreAppRef.current} isAgentBusy={sending} getCoreSession={getPublishCoreSession} beforePublish={async () => { await coreRunEventQueueRef.current.catch(() => undefined); await coreRunFinalizationRef.current?.promise.catch(() => undefined) }} onClose={() => setPublishPanelOpen(false)} onRenameSubdomain={renameStoreSubdomain} onSlugChanged={applyRenamedSubdomain} getVisits={getSiteVisits} onOpenAnalytics={() => { setPublishPanelOpen(false); setTab('site-analytics') }} onAskSeltra={(prompt) => { void runCorePrompt(prompt, 'build', activeStore) }} onFixWithSeltra={(logTail) => {
@@ -7059,6 +7297,12 @@ function NotificationBell({ activeStore, tone = 'dark', runActive = false }: { a
     runWasActiveRef.current = false
     void loadNotifications(justEnded)
   }, [loadNotifications, runActive])
+
+  // Live activity (a paid order, a status change, a payout) refreshes the bell at once; no timer.
+  const notificationTick = useMerchantActivityTick(tenantId, 'all')
+  useEffect(() => {
+    if (notificationTick) void loadNotifications(true)
+  }, [notificationTick, loadNotifications])
 
   const unreadCount = items.filter((item) => !item.readAt).length
   const markAllRead = async () => {
@@ -8687,7 +8931,60 @@ function ChatInput({ input, setInput, send, sending, onAttach, compact = false, 
 }
 
 // ── Tab content router ─────────────────────────────────────────────────────────
-function TabContent({
+const TabActiveContext = createContext(true)
+/** Live-activity tick for a dashboard tab: only the tab on screen reacts; a tab you left refreshes once when you come back. */
+function useTabTick(tenantId: string | undefined) {
+  const active = useContext(TabActiveContext)
+  const tick = useMerchantActivityTick(tenantId)
+  const seen = useRef(tick)
+  if (active) seen.current = tick
+  return seen.current
+}
+
+// Commerce tabs stay mounted once opened and are only hidden when you leave them, so coming back shows exactly what
+// you left (data, scroll, filters) with no reload or re-render. They re-render only when the store changes or live
+// activity arrives, never because some unrelated part of the dashboard updated.
+const KEEP_ALIVE_TABS = ['mission', 'orders', 'sales', 'payments', 'products', 'invoices', 'analytics'] as const
+type KeepAliveTab = (typeof KEEP_ALIVE_TABS)[number]
+const KEEP_ALIVE_VIEWS: Record<KeepAliveTab, (props: { activeStore: StoreData | null; onNavigate?: (tab: string) => void }) => React.ReactElement> = {
+  mission: ({ activeStore, onNavigate }) => <MissionControlTab activeStore={activeStore} onNavigate={onNavigate} />,
+  orders: ({ activeStore, onNavigate }) => <OrdersTab activeStore={activeStore} onCreateStore={() => onNavigate?.('home')} />,
+  sales: ({ activeStore }) => <SalesTab activeStore={activeStore} />,
+  payments: ({ activeStore, onNavigate }) => <PaymentsTab activeStore={activeStore} onNavigate={onNavigate} />,
+  products: ({ activeStore }) => <ProductsTab activeStore={activeStore} />,
+  invoices: ({ activeStore, onNavigate }) => <InvoicesTab activeStore={activeStore} onCreateStore={() => onNavigate?.('home')} />,
+  analytics: ({ activeStore }) => <AnalyticsTab activeStore={activeStore} />,
+}
+const KeptTab = memo(function KeptTab({ name, activeStore, onNavigate }: { name: KeepAliveTab; activeStore: StoreData | null; onNavigate?: (tab: string) => void }) {
+  return KEEP_ALIVE_VIEWS[name]({ activeStore, onNavigate })
+}, (a, b) => a.activeStore === b.activeStore && a.name === b.name)
+
+function TabContent(props: Parameters<typeof TabContentView>[0]) {
+  const { tab, activeStore, onNavigate } = props
+  const [opened, setOpened] = useState<KeepAliveTab[]>(() => (KEEP_ALIVE_TABS as readonly string[]).includes(tab) ? [tab as KeepAliveTab] : [])
+  const isKept = (KEEP_ALIVE_TABS as readonly string[]).includes(tab)
+  useEffect(() => {
+    if (isKept) setOpened((current) => current.includes(tab as KeepAliveTab) ? current : [...current, tab as KeepAliveTab])
+  }, [tab, isKept])
+  const navigateRef = useRef(onNavigate)
+  navigateRef.current = onNavigate
+  const stableNavigate = useCallback((next: string) => navigateRef.current?.(next), [])
+  const visited = isKept && !opened.includes(tab as KeepAliveTab) ? [...opened, tab as KeepAliveTab] : opened
+  return (
+    <>
+      {visited.map((name) => (
+        <div key={name} hidden={name !== tab} className={name === tab ? 'flex min-h-0 flex-1 flex-col' : undefined}>
+          <TabActiveContext.Provider value={name === tab}>
+            <KeptTab name={name} activeStore={activeStore} onNavigate={stableNavigate} />
+          </TabActiveContext.Provider>
+        </div>
+      ))}
+      {!isKept && <TabContentView {...props} />}
+    </>
+  )
+}
+
+function TabContentView({
   tab, activeStore, stores, onSelectStore, onStoreDeleted, deleteStoreAppsFromCore, onStoreUpdated, reloadStores, user, credits, merchantProfile, coreSettingsApi, onProfileUpdated, onPreferencesUpdated, onUpgradePro, sessions, sessionsLoading, onSessionsUpdated, onNavigate, onCloseSettings,
 }: {
   tab: string; activeStore: StoreData | null; stores: StoreData[]
@@ -8708,14 +9005,7 @@ function TabContent({
   onCloseSettings?: () => void
 }) {
   if (tab === 'store') return <StoreTab stores={stores} activeStore={activeStore} onSelectStore={onSelectStore} onStoreDeleted={onStoreDeleted} deleteStoreAppsFromCore={deleteStoreAppsFromCore} reloadStores={reloadStores} />
-  if (tab === 'mission') return <MissionControlTab activeStore={activeStore} onNavigate={onNavigate} />
-  if (tab === 'orders') return <OrdersTab activeStore={activeStore} onCreateStore={() => onNavigate?.('home')} />
-  if (tab === 'sales') return <SalesTab activeStore={activeStore} />
-  if (tab === 'payments') return <PaymentsTab activeStore={activeStore} />
-  if (tab === 'products') return <ProductsTab activeStore={activeStore} />
-  if (tab === 'invoices') return <InvoicesTab activeStore={activeStore} onCreateStore={() => onNavigate?.('home')} />
   if (tab === 'customers' || tab === 'marketing') return <CustomersTab activeStore={activeStore} mode={tab} onCreateStore={() => onNavigate?.('home')} />
-  if (tab === 'analytics') return <AnalyticsTab activeStore={activeStore} />
   if (['account', 'billing', 'domains', 'help', 'agent', 'advanced', 'site-analytics', 'settings', 'danger'].includes(tab)) {
     return (
       <ProfileCenterTab
@@ -8754,19 +9044,36 @@ function PageHeader({ title, subtitle, action }: { tab?: string; title: string; 
   )
 }
 
-function MetricCard({ label, value, delta }: { label: string; value: string; delta?: string }) {
+/** A real percentage change: green up arrow, red down arrow, flat dash; "new" when there was nothing before to compare with. */
+function ChangeBadge({ pct, fresh }: { pct: number | null | undefined; fresh?: boolean }) {
+  // Always an icon: green up / red down for a real change, a flat dash when unchanged or there is nothing earlier to compare with.
+  const value = pct ?? null
+  if (value === null && fresh) return <span className="inline-flex items-center gap-0.5 text-[12px] font-medium text-[#3ddc84] lg:mb-0.5 lg:text-[11px]" title="Nothing earlier to compare with yet">new <ArrowUp aria-hidden className="h-3 w-3" /></span>
+  const up = value !== null && value > 0
+  const down = value !== null && value < 0
+  return (
+    <span className={cn('inline-flex items-center gap-0.5 text-[12px] font-medium lg:mb-0.5 lg:text-[11px]', up ? 'text-[#3ddc84]' : down ? 'text-red-400' : 'text-white/45')} title={value === null ? 'Nothing earlier to compare with yet' : undefined}>
+      {value === null ? '0%' : `${up ? '+ ' : ''}${value}%`}
+      {up ? <ArrowUp aria-hidden className="h-3 w-3" /> : down ? <ArrowDown aria-hidden className="h-3 w-3" /> : <Minus aria-hidden className="h-3 w-3" />}
+    </span>
+  )
+}
+
+function MetricCard({ label, value, delta, change, hint, fresh }: { label: string; value: string; delta?: string; change?: number | null; hint?: string; fresh?: boolean }) {
   const language = useDashboardLanguage()
   return (
     <div className="dash-metric-card rounded-2xl border border-[#3a3a38] bg-[#21211f] px-3.5 py-4 lg:rounded-xl lg:px-3 lg:py-2.5">
       <div className="text-[10px] font-medium uppercase tracking-[0.08em] text-white/45">{translateDashboardText(label, language)}</div>
       <div className="mt-3 flex flex-col items-start gap-1.5 lg:mt-1.5 lg:flex-row lg:items-end lg:gap-1.5">
         <div className={cn('max-w-full break-words font-semibold leading-tight tracking-tight text-white lg:text-[1.15rem] lg:leading-none', value.length > 10 ? 'text-[1.2rem]' : 'text-[1.65rem]')}>{value}</div>
-        {delta != null && (
+        {change !== undefined && <ChangeBadge pct={change} fresh={fresh} />}
+        {change === undefined && delta != null && (
           <span className="inline-flex items-center gap-0.5 text-[12px] font-medium text-[#3ddc84] lg:mb-0.5 lg:text-[11px]">
             + {delta} <ArrowUp aria-hidden className="h-3 w-3" />
           </span>
         )}
       </div>
+      {hint && <div className="mt-1 text-[11px] text-white/40">{hint}</div>}
     </div>
   )
 }
@@ -8828,7 +9135,7 @@ function dashActionClass(extra = '') {
   return cn('inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#1f8f4a] px-3 text-[13px] font-medium text-white hover:bg-[#187a3e]', extra)
 }
 
-function RevenueChart({ orders, range }: { orders: OrderRecord[]; range: '12m' | '6m' | '30d' | '7d' }) {
+function RevenueChart({ orders, range, series }: { orders?: OrderRecord[]; range?: '12m' | '6m' | '30d' | '7d'; series?: Array<{ label: string; value: number }> }) {
   const [hover, setHover] = useState<number | null>(null)
   const [box, setBox] = useState<HTMLDivElement | null>(null)
   const [boxWidth, setBoxWidth] = useState(0)
@@ -8839,6 +9146,8 @@ function RevenueChart({ orders, range }: { orders: OrderRecord[]; range: '12m' |
     return () => observer.disconnect()
   }, [box])
   const points = useMemo(() => {
+    if (series) return series
+    if (!orders || !range) return []
     const now = new Date()
     const buckets: { label: string; value: number }[] = []
     const paidValue = (created: Date) => orders
@@ -8867,7 +9176,7 @@ function RevenueChart({ orders, range }: { orders: OrderRecord[]; range: '12m' |
       }
     }
     return buckets
-  }, [orders, range])
+  }, [orders, range, series])
 
   if (points.every((point) => point.value === 0)) return null
   const height = 168
@@ -8974,46 +9283,23 @@ function OrderList({ rows, amountField }: { rows: OrderRecord[]; amountField?: '
 
 // ── Tab components ─────────────────────────────────────────────────────────────
 function MissionControlTab({ activeStore, onNavigate }: { activeStore: StoreData | null; onNavigate?: (tab: string) => void }) {
-  const [orders, setOrders] = useState<OrderRecord[]>([])
-  const [customers, setCustomers] = useState<CustomerRecord[]>([])
-  const [invoices, setInvoices] = useState<InvoiceRecord[]>([])
-  const [range, setRange] = useState<'12m' | '6m' | '30d' | '7d'>('12m')
-
-  useEffect(() => {
-    let cancelled = false
-    const load = async () => {
-      const tenantId = storeIdOf(activeStore)
-      if (!tenantId) { setOrders([]); setCustomers([]); setInvoices([]); return }
-      const search = new URLSearchParams({ page: '1', perPage: '100', tenantId })
-      const [o, c, i] = await Promise.all([
-        apiFetch<Paginated<OrderRecord>>(`/api/v5/orders?${search.toString()}`),
-        apiFetch<Paginated<CustomerRecord>>(`/api/v5/payment/customers?tenantId=${encodeURIComponent(tenantId)}&page=1&perPage=100`),
-        apiFetch<Paginated<InvoiceRecord>>(`/api/v5/invoices?tenantId=${encodeURIComponent(tenantId)}&page=1&perPage=100`),
-      ])
-      if (cancelled) return
-      setOrders(o.data?.data ?? [])
-      setCustomers(c.data?.data ?? [])
-      setInvoices(i.data?.data ?? [])
-    }
-    void load()
-    return () => { cancelled = true }
-  }, [activeStore])
-
-  const paid = orders.filter(hasConfirmedPayment)
-  const pending = orders.filter((order) => order.status === 'pending')
-  const revenue = paid.reduce((s, o) => s + Number(o.merchantAmount ?? o.totalAmount ?? 0), 0)
-  const dueInvoices = invoices.filter((invoice) => !/paid/i.test(invoice.status))
-  const optedIn = customers.filter((c) => c.marketingOptIn).length
+  const [range, setRange] = useState<InsightsRange>('12m')
+  const tenantId = storeIdOf(activeStore)
+  const liveTick = useTabTick(tenantId)
+  const { data: overview } = useTabData<InsightsOverview>(insightsPath(tenantId, range), liveTick)
+  const { data: latest } = useTabData<Paginated<OrderRecord>>(tenantId ? `/api/v5/orders?page=1&perPage=5&tenantId=${encodeURIComponent(tenantId)}` : null, liveTick)
+  const orders = latest?.data ?? []
+  const series = useMemo(() => seriesPoints(overview), [overview])
 
   return (
     <div className="flex-1 overflow-y-auto">
       <div className="mx-auto max-w-6xl px-4 py-5 sm:px-5">
         <PageHeader title="Dashboard" subtitle="Revenue, fulfillment, invoices, customer signals, and agent recommendations." />
         <div className="mt-4 grid grid-cols-2 gap-2.5 lg:grid-cols-4">
-          <MetricCard label="today revenue" value={money(revenue)} delta="0%" />
-          <MetricCard label="pending orders" value={String(pending.length)} delta="0%" />
-          <MetricCard label="customers" value={String(customers.length)} delta="0%" />
-          <MetricCard label="invoices due" value={String(dueInvoices.length)} delta="0%" />
+          <MetricCard label="today revenue" value={money(overview?.revenue.today ?? 0)} change={overview ? overview.revenue.todayChangePct : null} fresh={(overview?.revenue.today ?? 0) > 0} />
+          <MetricCard label="pending orders" value={String(overview?.orders.toFulfil ?? 0)} change={overview ? overview.orders.todayChangePct : null} />
+          <MetricCard label="customers" value={String(overview?.customers.total ?? 0)} change={overview ? overview.customers.changePct : null} fresh={(overview?.customers.total ?? 0) > 0} />
+          <MetricCard label="invoices due" value={String(overview?.orders.invoicesDue ?? 0)} change={null} />
         </div>
         <div className="mt-3 flex flex-col gap-3 lg:grid lg:grid-cols-[1.35fr_.75fr]">
         <DashPanel className="order-2 lg:order-1 lg:col-span-2">
@@ -9033,8 +9319,8 @@ function MissionControlTab({ activeStore, onNavigate }: { activeStore: StoreData
               </button>
             </div>
           </div>
-          <RevenueChart orders={orders} range={range} />
-          {orders.filter(hasConfirmedPayment).length === 0 && <EmptyArtwork size="home" icon={DASH_ICONS.database} text="No data available" />}
+          <RevenueChart series={series} />
+          {overview && overview.revenue.allTime === 0 && <EmptyArtwork size="home" icon={DASH_ICONS.database} text="No data available" />}
         </DashPanel>
           <DashPanel className="order-3 lg:order-2">
             <div className="flex items-start justify-between gap-3 px-4 py-3">
@@ -9046,14 +9332,14 @@ function MissionControlTab({ activeStore, onNavigate }: { activeStore: StoreData
                 See All Transactions <ChevronRight className="h-3.5 w-3.5" />
               </button>
             </div>
-            {orders.length === 0 ? <EmptyArtwork size="home" icon={DASH_ICONS.store} text={activeStore ? 'Orders will appear here after checkout.' : 'Select or create a store first.'} /> : <OrderList rows={orders.slice(0, 5)} />}
+            {orders.length === 0 ? <EmptyArtwork size="home" icon={DASH_ICONS.store} text={activeStore ? 'Orders will appear here after checkout.' : 'Select or create a store first.'} /> : <OrderList rows={orders} />}
           </DashPanel>
           <DashPanel className="order-1 p-3.5 lg:order-3">
             <h2 className="text-[13px] font-semibold text-white">Agent suggestions</h2>
             <div className="mt-2.5 space-y-2">
-              {[pending.length ? `${pending.length} pending orders need fulfillment.` : 'No pending orders right now.', dueInvoices.length ? `${dueInvoices.length} invoices are still open.` : 'Invoices are clear.', optedIn ? `${optedIn} customers can receive marketing updates.` : 'Collect opt-ins at checkout before bulk marketing.'].map((item) => (
-                <div key={item} className="flex items-start gap-2 rounded-lg border border-[#3a3a38] bg-[#21211f] px-2.5 py-2 text-[13px] text-white/85">
-                  <Sparkles className="mt-0.5 h-3.5 w-3.5 flex-shrink-0 text-[#3ddc84]" /><span className="leading-snug">{item}</span>
+              {(overview?.suggestions.length ? overview.suggestions.slice(0, 3) : [{ id: 'none', title: overview ? 'Nothing needs your attention right now.' : 'Reading your store…', detail: '', tone: 'info' as const }]).map((item) => (
+                <div key={item.id} title={item.detail} role={'action' in item && item.action ? 'button' : undefined} onClick={() => { const action = 'action' in item ? item.action : undefined; if (action) onNavigate?.(action.tab) }} className={cn('flex items-start gap-2 rounded-lg border border-[#3a3a38] bg-[#21211f] px-2.5 py-2 text-[13px] text-white/85', 'action' in item && item.action && 'cursor-pointer hover:border-[#3ddc84]/40')}>
+                  <Sparkles className="mt-0.5 h-3.5 w-3.5 flex-shrink-0 text-[#3ddc84]" /><span className="leading-snug">{item.title}</span>
                 </div>
               ))}
             </div>
@@ -9466,20 +9752,32 @@ function OrderDetailModal({ order, productImages, updating, onStatusChange, onCl
             </div>
 
             <div className="mt-5 space-y-1.5 rounded-xl border border-border bg-background/60 p-3 text-sm">
+              {order.shippingFee != null && Number(order.shippingFee) > 0 && (
+                <>
+                  <div className="flex items-center justify-between text-xs text-muted-foreground">
+                    <span>Products</span>
+                    <span>{money(Number(order.totalAmount) - Number(order.shippingFee), order.currency)}</span>
+                  </div>
+                  <div className="flex items-center justify-between text-xs text-muted-foreground">
+                    <span>Delivery</span>
+                    <span>{money(order.shippingFee, order.currency)}</span>
+                  </div>
+                </>
+              )}
               <div className="flex items-center justify-between">
                 <span className="text-muted-foreground">Order total</span>
                 <span className="font-semibold">{money(order.totalAmount, order.currency)}</span>
               </div>
               {order.seltraFee != null && (
                 <div className="flex items-center justify-between text-xs text-muted-foreground">
-                  <span>Seltra fee</span>
-                  <span>{money(order.seltraFee, order.currency)}</span>
+                  <span>Seltra fee{Number(order.totalAmount) > 0 ? ` (${Math.round((Number(order.seltraFee) / Number(order.totalAmount)) * 1000) / 10}%)` : ''}</span>
+                  <span>- {money(order.seltraFee, order.currency)}</span>
                 </div>
               )}
               {order.merchantAmount != null && (
-                <div className="flex items-center justify-between text-xs text-muted-foreground">
-                  <span>Merchant proceeds</span>
-                  <span>{money(order.merchantAmount, order.currency)}</span>
+                <div className="flex items-center justify-between border-t border-border pt-1.5 text-sm">
+                  <span className="text-muted-foreground">You receive</span>
+                  <span className="font-semibold text-[#3ddc84]">{money(order.merchantAmount, order.currency)}</span>
                 </div>
               )}
             </div>
@@ -9500,6 +9798,7 @@ function OrdersTab({ activeStore, onCreateStore }: { activeStore: StoreData | nu
   const [productImages, setProductImages] = useState<Record<string, string>>({})
   const pageSize = 8
   const visibleRows = rows
+  const liveTick = useTabTick(storeIdOf(activeStore))
 
   useEffect(() => {
     let cancelled = false
@@ -9513,7 +9812,7 @@ function OrdersTab({ activeStore, onCreateStore }: { activeStore: StoreData | nu
     }
     void load()
     return () => { cancelled = true }
-  }, [activeStore, page])
+  }, [activeStore, page, liveTick])
   useEffect(() => { setPage(1) }, [activeStore])
 
   // Load product images once per store so the order detail modal can show product photos.
@@ -9642,42 +9941,20 @@ function OrdersTab({ activeStore, onCreateStore }: { activeStore: StoreData | nu
 }
 
 function SalesTab({ activeStore }: { activeStore: StoreData | null }) {
-  const [range, setRange] = useState('Last 7 days')
-  const [rows, setRows] = useState<OrderRecord[]>([])
-  const [ledgerBalance, setLedgerBalance] = useState(0)
+  const [range, setRange] = useState<InsightsRange>('7d')
   const [page, setPage] = useState(1)
-  const [total, setTotal] = useState(0)
   const pageSize = 8
+  const tenantId = storeIdOf(activeStore)
+  const liveTick = useTabTick(tenantId)
+  const { data: overview } = useTabData<InsightsOverview>(insightsPath(tenantId, range), liveTick)
+  const listPath = tenantId ? `/api/v5/payment/sales?tenantId=${encodeURIComponent(tenantId)}&page=${page}&perPage=${pageSize}&range=${range}` : null
+  const { data: list } = useTabData<Paginated<OrderRecord>>(listPath, liveTick)
+  useEffect(() => { setPage(1) }, [tenantId, range])
 
-  useEffect(() => {
-    let cancelled = false
-    const load = async () => {
-      const tenantId = storeIdOf(activeStore)
-      const search = new URLSearchParams({ page: String(page), perPage: String(pageSize) })
-      if (tenantId) search.set('tenantId', tenantId)
-      const [s, l] = await Promise.all([
-        apiFetch<Paginated<OrderRecord>>(`/api/v5/payment/sales?${search.toString()}`),
-        apiFetch<Ledger>(`/api/v5/payment/ledger${tenantId ? `?tenantId=${encodeURIComponent(tenantId)}` : ''}`),
-      ])
-      if (cancelled) return
-      setRows(s.data?.data ?? [])
-      setTotal(s.data?.total ?? 0)
-      setLedgerBalance(Number(l.data?.balance ?? 0))
-    }
-    void load()
-    return () => { cancelled = true }
-  }, [activeStore, page])
-  useEffect(() => { setPage(1) }, [activeStore])
-
-  const filteredRows = useMemo(() => {
-    if (range === 'All time') return rows
-    const days = range === 'Last 7 days' ? 7 : range === '30 days' ? 30 : 90
-    const cutoff = Date.now() - days * 86400000
-    return rows.filter((o) => new Date(o.createdAt).getTime() >= cutoff)
-  }, [range, rows])
-  const revenue = filteredRows.reduce((s, o) => s + Number(o.merchantAmount ?? o.totalAmount ?? 0), 0)
-  const average = filteredRows.length ? revenue / filteredRows.length : 0
+  const filteredRows = list?.data ?? []
+  const total = list?.total ?? 0
   const storeUrl = storefrontUrl(activeStore)
+  const SALES_RANGES: Array<[InsightsRange, string]> = [['7d', 'Last 7 days'], ['30d', '30 days'], ['90d', '90 days'], ['all', 'All time']]
 
   return (
     <div className="flex-1 overflow-y-auto">
@@ -9685,16 +9962,16 @@ function SalesTab({ activeStore }: { activeStore: StoreData | null }) {
         <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
           <PageHeader title="Sales" subtitle="Paid orders, revenue, and merchant proceeds." />
           <div className="hidden flex-wrap gap-2 lg:flex">
-            {['Last 7 days', '30 days', '90 days', 'All time'].map((item) => (
-              <Button key={item} size="sm" className="rounded-lg" variant={range === item ? 'default' : 'outline'} onClick={() => setRange(item)}>{item}</Button>
+            {SALES_RANGES.map(([id, label]) => (
+              <Button key={id} size="sm" className="rounded-lg" variant={range === id ? 'default' : 'outline'} onClick={() => setRange(id)}>{label}</Button>
             ))}
           </div>
         </div>
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <MetricCard label="today revenue" value={money(revenue)} delta="0%" />
-          <MetricCard label="orders count" value={String(filteredRows.length)} delta="0%" />
-          <MetricCard label="avg order value" value={money(average)} delta="0%" />
-          <MetricCard label="pending disbursement" value={money(ledgerBalance)} />
+          <MetricCard label="revenue" value={money(overview?.revenue.period ?? 0)} change={overview ? overview.revenue.changePct : undefined} hint={overview ? `${money(overview.revenue.today)} today` : undefined} />
+          <MetricCard label="orders count" value={String(overview?.orders.paid ?? 0)} change={overview ? overview.orders.changePct : undefined} />
+          <MetricCard label="avg order value" value={money(overview?.orders.averageValue ?? 0)} />
+          <MetricCard label="pending disbursement" value={money(overview?.ledgerBalance ?? 0)} hint={overview && overview.revenue.seltraFees > 0 ? `${money(overview.revenue.seltraFees)} Seltra fees this period` : undefined} />
         </div>
         <DashPanel className="mt-5">
           {filteredRows.length === 0 ? (
@@ -9715,7 +9992,7 @@ function SalesTab({ activeStore }: { activeStore: StoreData | null }) {
   )
 }
 
-function PaymentsTab({ activeStore }: { activeStore: StoreData | null }) {
+function PaymentsTab({ activeStore, onNavigate }: { activeStore: StoreData | null; onNavigate?: (tab: string) => void }) {
   const [balance, setBalance] = useState(0)
   const [currency, setCurrency] = useState('GHS')
   const [transactions, setTransactions] = useState<LedgerTransaction[]>([])
@@ -9728,15 +10005,17 @@ function PaymentsTab({ activeStore }: { activeStore: StoreData | null }) {
   const [txPage, setTxPage] = useState(1)
   const [txTotal, setTxTotal] = useState(0)
   const txPageSize = 8
+  const liveTick = useTabTick(storeIdOf(activeStore))
 
   const loadLedger = useCallback(async () => {
+      void liveTick
       const tenantId = storeIdOf(activeStore)
       const search = new URLSearchParams({ page: String(txPage), perPage: String(txPageSize) })
       if (tenantId) search.set('tenantId', tenantId)
       const { data } = await apiFetch<Ledger>(`/api/v5/payment/ledger?${search.toString()}`)
       if (!data) return
       setBalance(Number(data.balance ?? 0)); setCurrency(data.currency ?? 'GHS'); setTransactions(data.transactions ?? []); setTxTotal(data.total ?? 0)
-  }, [activeStore, txPage])
+  }, [activeStore, txPage, liveTick])
 
   useEffect(() => {
     let cancelled = false
@@ -9754,7 +10033,6 @@ function PaymentsTab({ activeStore }: { activeStore: StoreData | null }) {
     if (!tenantId || processing) return
     const numericAmount = Number(amount)
     if (!Number.isFinite(numericAmount) || numericAmount <= 0) { toast.error('Enter the amount you want to disburse'); return }
-    if (balance - numericAmount < 50) { toast.error('At least GHS 50.00 must remain in your Seltra balance'); return }
     setProcessing(true)
     const { data, error } = await apiFetch<{ success: boolean; disbursementId: string }>('/api/v5/payment/disbursement/request', {
       method: 'POST',
@@ -9785,8 +10063,12 @@ function PaymentsTab({ activeStore }: { activeStore: StoreData | null }) {
   }
 
   const openDisbursementModal = () => {
-    const max = Math.max(0, balance - 50)
-    setAmount(max > 0 ? max.toFixed(2) : '')
+    if (payoutInfo && !payoutInfo.payoutReady) {
+      const open = () => { try { sessionStorage.setItem(SETTINGS_SECTION_KEY, 'workflow') } catch { /* ignore */ } onNavigate?.('settings') }
+      toast.error(`Add a payout account for ${activeStore?.name ?? 'this store'}`, { description: 'Payout details are saved per store. Add a Mobile Money or bank account in Settings, then come back.', action: { label: 'Open store settings', onClick: open } })
+      return
+    }
+    setAmount(balance > 0 ? balance.toFixed(2) : '')
     setOtp('')
     setDisbursementId('')
     setStep('amount')
@@ -9794,6 +10076,7 @@ function PaymentsTab({ activeStore }: { activeStore: StoreData | null }) {
   }
 
   const visibleTransactions = transactions
+  const { data: payoutInfo } = useTabData<InsightsOverview>(insightsPath(storeIdOf(activeStore), '7d'))
 
   return (
     <div className="flex-1 overflow-y-auto">
@@ -9807,7 +10090,7 @@ function PaymentsTab({ activeStore }: { activeStore: StoreData | null }) {
               <div className="text-sm text-[#3ddc84]">Subsidiary account</div>
             </div>
           </div>
-          <Button disabled={!activeStore || balance <= 50 || processing} onClick={openDisbursementModal} className={dashActionClass()}>
+          <Button disabled={!activeStore || balance <= 0 || processing} onClick={openDisbursementModal} className={dashActionClass()}>
             {processing ? 'Working...' : 'Request Disbursement'} <Plus className="h-4 w-4" />
           </Button>
         </div>
@@ -9931,11 +10214,16 @@ function ProductsTab({ activeStore }: { activeStore: StoreData | null }) {
 
   const load = useCallback(async () => {
     if (!storeId) { setProducts([]); setTotal(0); return }
-    setLoading(true)
-    const { data } = await apiFetch<Paginated<ProductRecord>>(`/api/v5/seltra/store/${encodeURIComponent(storeId)}/products?page=${page}&perPage=${pageSize}${debouncedSearch ? `&q=${encodeURIComponent(debouncedSearch)}` : ''}${statusFilter !== 'all' ? `&status=${statusFilter}` : ''}`)
+    const path = `/api/v5/seltra/store/${encodeURIComponent(storeId)}/products?page=${page}&perPage=${pageSize}${debouncedSearch ? `&q=${encodeURIComponent(debouncedSearch)}` : ''}${statusFilter !== 'all' ? `&status=${statusFilter}` : ''}`
+    // Show the last answer for this exact view straight away (no blank flash on returning to the tab), then refresh quietly.
+    const cached = tabCache.get(path) as Paginated<ProductRecord> | undefined
+    if (cached) { setProducts(cached.data ?? []); setTotal(cached.total ?? 0) } else setLoading(true)
+    const { data } = await apiFetch<Paginated<ProductRecord>>(path)
     setLoading(false)
-    setProducts(data?.data ?? [])
-    setTotal(data?.total ?? 0)
+    if (!data) return
+    tabCache.set(path, data)
+    setProducts((current) => JSON.stringify(current) === JSON.stringify(data.data) ? current : (data.data ?? []))
+    setTotal(data.total ?? 0)
   }, [page, pageSize, storeId, debouncedSearch, statusFilter])
 
   useEffect(() => { void load() }, [load])
@@ -10371,6 +10659,7 @@ function CustomersTab({ activeStore, mode, onCreateStore }: { activeStore: Store
   const pageSize = 8
   const historyPageSize = 8
   const templatesPageSize = 9
+  const liveTick = useTabTick(storeIdOf(activeStore))
 
   useEffect(() => {
     let cancelled = false
@@ -10387,7 +10676,7 @@ function CustomersTab({ activeStore, mode, onCreateStore }: { activeStore: Store
     }
     void load()
     return () => { cancelled = true }
-  }, [activeStore, page])
+  }, [activeStore, page, liveTick])
 
   const loadMarketing = useCallback(async () => {
     const tenantId = storeIdOf(activeStore)
@@ -10715,53 +11004,73 @@ function CustomersTab({ activeStore, mode, onCreateStore }: { activeStore: Store
   )
 }
 
+type SiteVisits = { configured?: boolean; unavailable?: boolean; total?: number; daily?: Array<{ date: string; visits: number }>; sources?: Array<{ name: string; visits: number }>; pages?: Array<{ path: string; visits: number }> }
+
 function AnalyticsTab({ activeStore }: { activeStore: StoreData | null }) {
-  const [orders, setOrders] = useState<OrderRecord[]>([])
-  const [customers, setCustomers] = useState<CustomerRecord[]>([])
-
-  useEffect(() => {
-    let cancelled = false
-    const load = async () => {
-      const tenantId = storeIdOf(activeStore)
-      const search = new URLSearchParams({ page: '1', perPage: '100' })
-      if (tenantId) search.set('tenantId', tenantId)
-      const [o, c] = await Promise.all([
-        apiFetch<Paginated<OrderRecord>>(`/api/v5/orders?${search.toString()}`),
-        tenantId ? apiFetch<Paginated<CustomerRecord>>(`/api/v5/payment/customers?tenantId=${encodeURIComponent(tenantId)}&page=1&perPage=100`) : Promise.resolve({ data: { data: [], total: 0, page: 1, perPage: 100 } as Paginated<CustomerRecord>, error: null }),
-      ])
-      if (cancelled) return
-      setOrders(o.data?.data ?? []); setCustomers(c.data?.data ?? [])
-    }
-    void load()
-    return () => { cancelled = true }
-  }, [activeStore])
-
-  const paid = orders.filter(hasConfirmedPayment)
-  const revenue = paid.reduce((s, o) => s + Number(o.merchantAmount ?? o.totalAmount ?? 0), 0)
-  const conversionHint = customers.length ? Math.min(18, Math.max(2, Math.round((paid.length / customers.length) * 100))) : 0
+  const [range, setRange] = useState<InsightsRange>('30d')
+  const tenantId = storeIdOf(activeStore)
+  const liveTick = useTabTick(tenantId)
+  const { data: overview } = useTabData<InsightsOverview>(insightsPath(tenantId, range), liveTick)
+  const visitDays = range === '7d' ? 7 : range === '30d' ? 30 : 90 // visit history is kept for 90 days
+  const { data: visits } = useTabData<SiteVisits>(tenantId ? `/api/v5/seltra/store/${encodeURIComponent(tenantId)}/visits?days=${visitDays}` : null, liveTick)
+  const series = useMemo(() => seriesPoints(overview), [overview])
+  const visitCount = visits && !visits.unavailable && visits.configured !== false ? Number(visits.total ?? 0) : null
+  const paidOrders = overview?.orders.paid ?? 0
+  // Real conversion only: paid orders out of real visits. No visits recorded means no number, never a guess.
+  const conversion = visitCount && visitCount > 0 && range !== '12m' ? Math.min(100, Math.round((paidOrders / visitCount) * 1000) / 10) : null
+  const topMax = Math.max(1, ...(overview?.topProducts ?? []).map((p) => p.revenue))
+  const RANGES: Array<[InsightsRange, string]> = [['7d', '7 Days'], ['30d', '30 Days'], ['90d', '90 Days'], ['12m', '12 Months']]
 
   return (
     <div className="flex-1 overflow-y-auto">
       <div className="mx-auto max-w-6xl px-4 py-5 sm:px-5">
-        <PageHeader title="Analytics" subtitle="Revenue, customer, catalog, and conversion signals." />
-        <div className="mt-4 grid grid-cols-2 gap-2.5 lg:grid-cols-4">
-          <MetricCard label="paid revenue" value={money(revenue)} />
-          <MetricCard label="paid orders" value={String(paid.length)} />
-          <MetricCard label="store visits" value="0" />
-          <MetricCard label="catalog items" value={String(activeStore?.products?.length ?? 0)} />
-        </div>
-        <DashPanel className="mt-5 px-5 py-4">
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[11px] font-medium uppercase tracking-[0.08em] text-white/70">
-            <span className="min-w-0">Estimated checkout conversion</span>
-            <div className="flex min-w-[8rem] flex-1 items-center gap-3">
-              <div className="h-[3px] min-w-0 flex-1 rounded-full bg-white/15">
-                <div className="h-full rounded-full bg-white/70" style={{ width: `${Math.max(conversionHint, 0)}%` }} />
-              </div>
-              <span className="shrink-0 text-sm normal-case tracking-normal text-white/80">{conversionHint}%</span>
-            </div>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <PageHeader title="Analytics" subtitle="Revenue, customer, catalog, and conversion signals." />
+          <div className="flex flex-wrap items-center gap-1.5">
+            {RANGES.map(([id, label]) => (
+              <button key={id} type="button" onClick={() => setRange(id)} className={cn('rounded-md px-2.5 py-1 text-[13px]', range === id ? 'bg-[#1f8f4a] text-white' : 'text-white/55 hover:text-white')}>{label}</button>
+            ))}
           </div>
-          <p className="mt-3 text-xs text-white/40">This becomes more accurate as storefront visits and checkout events accumulate.</p>
+        </div>
+        <div className="mt-4 grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+          <MetricCard label="paid revenue" value={money(overview?.revenue.period ?? 0)} change={overview ? overview.revenue.changePct : undefined} hint={overview ? `${money(overview.revenue.gross)} paid by customers` : undefined} />
+          <MetricCard label="paid orders" value={String(paidOrders)} change={overview ? overview.orders.changePct : undefined} hint={overview ? `${money(overview.orders.averageValue)} average` : undefined} />
+          <MetricCard label="store visits" value={visitCount === null ? '—' : String(visitCount)} hint={visitCount === null ? 'visit tracking not available yet' : range === '12m' ? 'last 90 days' : undefined} />
+          <MetricCard label="catalog items" value={String(overview?.productCount ?? 0)} hint={overview ? `${overview.customers.total} customers` : undefined} />
+        </div>
+        <DashPanel className="mt-5">
+          <div className="px-4 pt-3.5"><h2 className="text-[15px] font-semibold text-white">Revenue</h2></div>
+          <RevenueChart series={series} />
+          {overview && overview.revenue.period === 0 && <p className="px-4 pb-4 text-[13px] text-white/45">No paid orders in this period yet.</p>}
         </DashPanel>
+        <div className="mt-3 grid gap-3 lg:grid-cols-2">
+          <DashPanel className="px-5 py-4">
+            <h2 className="text-[13px] font-semibold text-white">Top products</h2>
+            {(overview?.topProducts.length ?? 0) === 0 ? <p className="mt-3 text-[13px] text-white/45">Best sellers show here after your first sales.</p> : (
+              <div className="mt-3 space-y-2.5">
+                {overview!.topProducts.map((product) => (
+                  <div key={product.name}>
+                    <div className="flex items-center justify-between gap-3 text-[13px]"><span className="truncate text-white/85">{product.name}</span><span className="shrink-0 text-white/60">{product.units} sold · {money(product.revenue)}</span></div>
+                    <div className="mt-1 h-1 rounded-full bg-white/10"><div className="h-full rounded-full bg-[#3ddc84]" style={{ width: `${Math.max(4, (product.revenue / topMax) * 100)}%` }} /></div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </DashPanel>
+          <DashPanel className="px-5 py-4">
+            <h2 className="text-[13px] font-semibold text-white">Checkout conversion</h2>
+            <div className="mt-3 flex items-center gap-3">
+              <div className="h-[3px] min-w-0 flex-1 rounded-full bg-white/15"><div className="h-full rounded-full bg-white/70" style={{ width: `${conversion ?? 0}%` }} /></div>
+              <span className="shrink-0 text-sm text-white/80">{conversion === null ? '—' : `${conversion}%`}</span>
+            </div>
+            <p className="mt-3 text-xs text-white/40">{conversion === null ? 'Needs recorded store visits. It shows once customers start visiting your store.' : `${paidOrders} paid order${paidOrders === 1 ? '' : 's'} from ${visitCount} visit${visitCount === 1 ? '' : 's'}.`}</p>
+            {overview && Object.keys(overview.orders.byStatus).length > 0 && (
+              <div className="mt-4 flex flex-wrap gap-1.5">
+                {Object.entries(overview.orders.byStatus).map(([status, count]) => <span key={status} className={`rounded-full border px-2.5 py-1 font-mono text-[10px] ${statusClass(status)}`}>{status} · {count}</span>)}
+              </div>
+            )}
+          </DashPanel>
+        </div>
       </div>
     </div>
   )
@@ -10872,6 +11181,16 @@ const SETTINGS_NAV: { id: SettingsSection; label: string; icon: typeof Settings 
   { id: 'danger', label: 'Danger zone', icon: AlertTriangle },
   { id: 'help', label: 'Help', icon: HelpCircle },
 ]
+
+/** Lets another tab open Settings on a given section (read once, then cleared). */
+const SETTINGS_SECTION_KEY = 'seltra:open-settings-section'
+function takeRequestedSettingsSection(fallback: SettingsSection): SettingsSection {
+  try {
+    const wanted = sessionStorage.getItem(SETTINGS_SECTION_KEY)
+    if (wanted) { sessionStorage.removeItem(SETTINGS_SECTION_KEY); return wanted as SettingsSection }
+  } catch { /* storage unavailable */ }
+  return fallback
+}
 
 function sectionForMode(mode: 'account' | 'billing' | 'domains' | 'help' | 'agent' | 'advanced' | 'site-analytics' | 'settings' | 'danger'): SettingsSection {
   if (mode === 'danger') return 'danger'
@@ -11233,6 +11552,123 @@ function SiteAnalyticsSettings({ store }: { store: StoreData | null }) {
   )
 }
 
+type DeliveryRulesForm = { mode: 'free' | 'flat' | 'zones' | 'pickup'; fee?: number; freeOver?: number; zones?: Array<{ id?: string; label: string; fee: number; areas?: string[] }>; otherFee?: number; source?: 'planner' | 'merchant' }
+
+/** The merchant's delivery pricing for one store. Saved per store; the server applies it at checkout. */
+function DeliveryPricingCard({ store, onStoreUpdated }: { store: StoreData | null; onStoreUpdated: (store: StoreData) => void }) {
+  const saved = (store as unknown as { deliveryRules?: DeliveryRulesForm | null } | null)?.deliveryRules ?? null
+  const [mode, setMode] = useState<DeliveryRulesForm['mode']>(saved?.mode ?? 'flat')
+  const [fee, setFee] = useState(saved?.fee !== undefined ? String(saved.fee) : '')
+  const [freeOver, setFreeOver] = useState(saved?.freeOver !== undefined ? String(saved.freeOver) : '')
+  const [otherFee, setOtherFee] = useState(saved?.otherFee !== undefined ? String(saved.otherFee) : '')
+  const [zones, setZones] = useState<Array<{ label: string; fee: string }>>(saved?.zones?.length ? saved.zones.map((zone) => ({ label: zone.label, fee: String(zone.fee) })) : [{ label: '', fee: '' }])
+  const [saving, setSaving] = useState(false)
+  const [testBasket, setTestBasket] = useState('100')
+  const [testTown, setTestTown] = useState('')
+  const [quote, setQuote] = useState<string>('')
+  const storeId = storeIdOf(store)
+  const field = 'h-9 w-full rounded-lg border border-white/10 bg-[#141414] px-3 text-[13px] text-white caret-white outline-none placeholder:text-white/35 focus:ring-1 focus:ring-[#1f8f4a]'
+
+  useEffect(() => {
+    const rules = (store as unknown as { deliveryRules?: DeliveryRulesForm | null } | null)?.deliveryRules ?? null
+    setMode(rules?.mode ?? 'flat')
+    setFee(rules?.fee !== undefined ? String(rules.fee) : '')
+    setFreeOver(rules?.freeOver !== undefined ? String(rules.freeOver) : '')
+    setOtherFee(rules?.otherFee !== undefined ? String(rules.otherFee) : '')
+    setZones(rules?.zones?.length ? rules.zones.map((zone) => ({ label: zone.label, fee: String(zone.fee) })) : [{ label: '', fee: '' }])
+    setQuote('')
+  }, [storeId, store])
+
+  const payload = () => ({
+    mode,
+    ...(mode === 'flat' ? { fee: Number(fee) } : {}),
+    ...(mode === 'flat' || mode === 'zones' ? { freeOver: freeOver === '' ? undefined : Number(freeOver) } : {}),
+    ...(mode === 'zones' ? { zones: zones.filter((zone) => zone.label.trim() && zone.fee !== '').map((zone) => ({ label: zone.label.trim(), fee: Number(zone.fee) })), otherFee: otherFee === '' ? undefined : Number(otherFee) } : {}),
+  })
+
+  const save = async () => {
+    if (!storeId || saving) return
+    if (mode === 'flat' && (fee === '' || !(Number(fee) >= 0))) { toast.error('Enter the delivery fee'); return }
+    if (mode === 'zones' && !zones.some((zone) => zone.label.trim() && zone.fee !== '')) { toast.error('Add at least one area with a price'); return }
+    setSaving(true)
+    const { data, error } = await apiFetch<StoreData>(`/api/v5/seltra/store/${encodeURIComponent(storeId)}/fulfillment`, {
+      method: 'PATCH',
+      body: JSON.stringify({ deliveryRules: payload(), fulfillmentMode: mode === 'pickup' ? 'pickup' : 'delivery' }),
+    })
+    setSaving(false)
+    if (error || !data) { toast.error(error || 'Could not save delivery pricing'); return }
+    onStoreUpdated(data)
+    toast.success('Delivery pricing saved. Customers are charged this at checkout.')
+  }
+
+  const test = async () => {
+    if (!store?.slug) return
+    const params = new URLSearchParams({ subtotal: String(Number(testBasket) || 0), town: testTown })
+    const { data } = await apiFetch<{ fee: number; label: string }>(`/api/v5/storefront/${encodeURIComponent(store.slug)}/delivery-quote?${params.toString()}`)
+    setQuote(data ? `${data.fee === 0 ? 'Free' : money(data.fee)} - ${data.label}` : 'Could not get a quote')
+  }
+
+  const MODES: Array<[DeliveryRulesForm['mode'], string, string]> = [
+    ['flat', 'One fee', 'The same price everywhere'],
+    ['zones', 'By area', 'A price for each town or region'],
+    ['free', 'Free delivery', 'You cover delivery'],
+    ['pickup', 'Pickup only', 'Customers collect from you'],
+  ]
+
+  return (
+    <section className="mt-6 rounded-xl border border-white/10 bg-[#1a1a19] p-4 lg:max-w-3xl">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h3 className="text-[14px] font-semibold">Delivery &amp; pricing</h3>
+          <p className="mt-0.5 text-[12px] text-white/45">How {store?.name ?? 'this store'} charges for delivery. Added to the order at checkout.</p>
+        </div>
+        {saved && <span className="rounded-full border border-white/10 px-2 py-0.5 text-[11px] text-white/50">{saved.source === 'merchant' ? 'Set by you' : 'From your store questions'}</span>}
+      </div>
+      <div className="mt-3 grid gap-2 sm:grid-cols-4">
+        {MODES.map(([id, label, hint]) => (
+          <button key={id} type="button" onClick={() => setMode(id)} className={cn('rounded-lg border px-3 py-2 text-left', mode === id ? 'border-[#3ddc84] bg-[#3ddc84]/10' : 'border-white/10 hover:bg-white/5')}>
+            <div className="text-[13px] font-medium">{label}</div>
+            <div className="mt-0.5 text-[11px] text-white/45">{hint}</div>
+          </button>
+        ))}
+      </div>
+      {mode === 'flat' && (
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <label className="grid gap-1 text-[12px] text-white/60">Delivery fee (GH₵)<input value={fee} onChange={(event) => setFee(event.target.value)} inputMode="decimal" placeholder="e.g. 30" className={field} /></label>
+          <label className="grid gap-1 text-[12px] text-white/60">Free when products reach (GH₵, optional)<input value={freeOver} onChange={(event) => setFreeOver(event.target.value)} inputMode="decimal" placeholder="e.g. 300" className={field} /></label>
+        </div>
+      )}
+      {mode === 'zones' && (
+        <div className="mt-3 space-y-2">
+          {zones.map((zone, index) => (
+            <div key={index} className="grid grid-cols-[1fr_7rem_auto] gap-2">
+              <input value={zone.label} onChange={(event) => setZones((current) => current.map((item, i) => i === index ? { ...item, label: event.target.value } : item))} placeholder="Area, e.g. Accra" className={field} />
+              <input value={zone.fee} onChange={(event) => setZones((current) => current.map((item, i) => i === index ? { ...item, fee: event.target.value } : item))} inputMode="decimal" placeholder="GH₵" className={field} />
+              <button type="button" aria-label="Remove area" onClick={() => setZones((current) => current.length > 1 ? current.filter((_, i) => i !== index) : [{ label: '', fee: '' }])} className="grid h-9 w-9 place-items-center rounded-lg border border-white/10 text-white/60 hover:bg-white/5"><Trash2 className="h-3.5 w-3.5" /></button>
+            </div>
+          ))}
+          <button type="button" onClick={() => setZones((current) => [...current, { label: '', fee: '' }])} className="inline-flex items-center gap-1 text-[12px] text-[#3ddc84]"><Plus className="h-3.5 w-3.5" /> Add area</button>
+          <div className="grid gap-3 pt-1 sm:grid-cols-2">
+            <label className="grid gap-1 text-[12px] text-white/60">Everywhere else (GH₵, optional)<input value={otherFee} onChange={(event) => setOtherFee(event.target.value)} inputMode="decimal" placeholder="e.g. 50" className={field} /></label>
+            <label className="grid gap-1 text-[12px] text-white/60">Free when products reach (GH₵, optional)<input value={freeOver} onChange={(event) => setFreeOver(event.target.value)} inputMode="decimal" placeholder="e.g. 300" className={field} /></label>
+          </div>
+        </div>
+      )}
+      <div className="mt-4 flex flex-wrap items-end gap-2">
+        <button type="button" onClick={() => void save()} disabled={saving || !storeId} className="h-9 rounded-lg bg-[#1f8f4a] px-4 text-[13px] text-white hover:bg-[#187a3e] disabled:opacity-50">{saving ? 'Saving...' : 'Save delivery pricing'}</button>
+        {saved && (
+          <div className="ml-auto flex flex-wrap items-end gap-2">
+            <label className="grid gap-1 text-[11px] text-white/45">Try a basket (GH₵)<input value={testBasket} onChange={(event) => setTestBasket(event.target.value)} inputMode="decimal" className={cn(field, 'w-24')} /></label>
+            <label className="grid gap-1 text-[11px] text-white/45">Town<input value={testTown} onChange={(event) => setTestTown(event.target.value)} placeholder="optional" className={cn(field, 'w-32')} /></label>
+            <button type="button" onClick={() => void test()} className="h-9 rounded-lg border border-white/15 px-3 text-[13px] text-white/80 hover:bg-white/5">Check price</button>
+          </div>
+        )}
+      </div>
+      {quote && <p className="mt-2 text-[12px] text-[#3ddc84]">{quote}</p>}
+    </section>
+  )
+}
+
 function ProfileCenterTab({ mode, activeStore: activeStoreProp, user, stores, credits, merchantProfile, coreSettingsApi, onStoreUpdated, onProfileUpdated, onPreferencesUpdated, onUpgradePro, sessions, sessionsLoading, onSessionsUpdated, onClose }: {
   mode: 'account' | 'billing' | 'domains' | 'help' | 'agent' | 'advanced' | 'site-analytics' | 'settings' | 'danger'
   activeStore: StoreData | null
@@ -11281,7 +11717,8 @@ function ProfileCenterTab({ mode, activeStore: activeStoreProp, user, stores, cr
   const [domainError, setDomainError] = useState('')
   const [editDomainOpen, setEditDomainOpen] = useState(false)
   const [settingsQuery, setSettingsQuery] = useState('')
-  const [settingsSection, setSettingsSection] = useState<SettingsSection>(sectionForMode(mode))
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>(() => takeRequestedSettingsSection(sectionForMode(mode)))
+  const [bankOptions, setBankOptions] = useState<PayoutOption[]>([])
   const [mobileMenu, setMobileMenu] = useState(mode === 'settings')
   const [connectorQuery, setConnectorQuery] = useState('')
   const settingsBodyRef = useRef<HTMLDivElement>(null)
@@ -11353,9 +11790,15 @@ function ProfileCenterTab({ mode, activeStore: activeStoreProp, user, stores, cr
   }, [mode, activeStore?.id])
   const [publishPromptOpen, setPublishPromptOpen] = useState(false)
   const domainPublished = Boolean(activeStore?.dashboardApp?.publishedUrl || ['published', 'deployed'].includes(activeStore?.dashboardApp?.status?.toLowerCase() ?? ''))
-  const payoutOptions = payout.method === 'bank' ? GHANA_BANKS : GHANA_TELCOS
   useEffect(() => {
-    setSettingsSection(sectionForMode(mode))
+    let cancelled = false
+    void apiFetch<{ banks?: PayoutOption[] }>('/api/v5/payment/payout-options').then(({ data }) => { if (!cancelled && data?.banks?.length) setBankOptions(data.banks) })
+    return () => { cancelled = true }
+  }, [])
+  const bankChoices = bankOptions.length ? bankOptions : GHANA_BANKS
+  const payoutOptions = payout.method === 'bank' ? bankChoices : GHANA_TELCOS
+  useEffect(() => {
+    setSettingsSection(takeRequestedSettingsSection(sectionForMode(mode)))
     setMobileMenu(mode === 'settings')
   }, [mode])
   useEffect(() => {
@@ -11918,8 +12361,16 @@ function ProfileCenterTab({ mode, activeStore: activeStoreProp, user, stores, cr
                 <label className="grid gap-1 text-[13px] text-white">{tx('Country')}
                   <input value={country} onChange={(event) => setCountry(event.target.value)} placeholder={tx('Country')} className={fieldClass} style={{ color: '#fff', WebkitTextFillColor: '#fff' }} />
                 </label>
+                {stores.filter((other) => other.id !== activeStore?.id && other.payoutAccount && other.payoutProviderCode).length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2 text-[12px] text-white/55 lg:col-span-2">
+                    <span>{tx('Payout details belong to each store. Reuse one from another store:')}</span>
+                    {stores.filter((other) => other.id !== activeStore?.id && other.payoutAccount && other.payoutProviderCode).map((other) => (
+                      <button key={other.id} type="button" onClick={() => setPayout({ method: other.payoutMethod ?? 'mobile_money', account: other.payoutAccount ?? '', providerCode: other.payoutProviderCode ?? '1', accountName: '' })} className="rounded-md border border-white/15 px-2 py-1 text-white/80 hover:bg-white/5">{other.name}</button>
+                    ))}
+                  </div>
+                )}
                 <label className="grid gap-1 text-[13px]">{tx('Payout method')}
-                  <select value={payout.method} onChange={(event) => setPayout((current) => ({ ...current, method: event.target.value, providerCode: event.target.value === 'bank' ? GHANA_BANKS[0].code : GHANA_TELCOS[0].code, accountName: '' }))} className={fieldClass}>
+                  <select value={payout.method} onChange={(event) => setPayout((current) => ({ ...current, method: event.target.value, providerCode: event.target.value === 'bank' ? bankChoices[0].code : GHANA_TELCOS[0].code, accountName: '' }))} className={fieldClass}>
                     <option value="mobile_money">{tx('Mobile money')}</option>
                     <option value="bank">{tx('Bank transfer')}</option>
                   </select>
@@ -11940,6 +12391,7 @@ function ProfileCenterTab({ mode, activeStore: activeStoreProp, user, stores, cr
               <p className="mt-3 text-[12px] text-white/40">{tx('Changing payout details will require phone OTP verification before disbursement.')}</p>
               <button type="button" onClick={() => void saveAccount()} disabled={saving} className="mt-4 h-11 w-full rounded-xl bg-[#1f8f4a] text-[14px] text-white hover:bg-[#187a3e] disabled:opacity-50 lg:h-8 lg:w-auto lg:rounded-lg lg:px-3 lg:text-[13px]">{tx(saving ? 'Saving...' : 'Save')}</button>
             </section>
+            <DeliveryPricingCard store={activeStore} onStoreUpdated={onStoreUpdated} />
           </div>
         )}
 

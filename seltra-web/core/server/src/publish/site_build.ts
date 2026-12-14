@@ -56,6 +56,13 @@ export class SiteBuildError extends Error {
 
 export const SITE_LIMITS = { maxFiles: 3000, maxBytes: 150 * 1024 * 1024, maxFileBytes: 25 * 1024 * 1024 } as const;
 export const ARTIFACT_KEY = /^sites\/[A-Za-z0-9_-]{1,64}\/[A-Za-z0-9_-]{6,80}$/;
+/**
+ * The last-known-good preview partition: `previews/<workspaceKey>-app<id>/<sha>`. Same layout as a site, but never
+ * bound to a hostname (the subdomain router only serves `sites/` keys) and never touched by `pruneSites`. Core serves
+ * it to the project's owner on the authenticated preview host while the sandbox wakes or is recreated.
+ */
+export const PREVIEW_ARTIFACT_KEY = /^previews\/[a-f0-9]{12}-app[1-9]\d{0,14}\/[a-f0-9]{12,64}$/;
+const servableKey = (key: string) => ARTIFACT_KEY.test(key) || PREVIEW_ARTIFACT_KEY.test(key);
 const APP_DIR = /^\/workspace\/apps\/[A-Za-z0-9][A-Za-z0-9._-]{0,100}$/;
 const STAGE_DIR = /^\/workspace\/\.seltra-publish\/[A-Za-z0-9_-]{6,80}$/;
 const SHA = /^[a-f0-9]{40,64}$/i;
@@ -211,7 +218,7 @@ export async function buildSite(input: BuildSiteInput): Promise<SiteArtifact> {
   const now = input.now ?? Date.now;
   const { workspace, store, appDir, artifactKey } = input;
   if (!APP_DIR.test(appDir)) throw new SiteBuildError("APP_PATH_INVALID", "The app directory is not inside the sandbox apps folder.");
-  if (!ARTIFACT_KEY.test(artifactKey)) throw new SiteBuildError("ARTIFACT_KEY_INVALID", "The deployment identity is invalid.");
+  if (!servableKey(artifactKey)) throw new SiteBuildError("ARTIFACT_KEY_INVALID", "The deployment identity is invalid.");
   if (!SHA.test(input.sourceSha)) throw new SiteBuildError("SHA_MISMATCH", "The source revision is invalid.");
   const stageDir = `/workspace/.seltra-publish/${input.deploymentId}`;
   if (!STAGE_DIR.test(stageDir)) throw new SiteBuildError("ARTIFACT_KEY_INVALID", "The deployment identity is invalid.");
@@ -328,7 +335,7 @@ export async function buildSite(input: BuildSiteInput): Promise<SiteArtifact> {
 
 /** The manifest of a stored artifact, or undefined when it is missing or malformed (never servable then). */
 export async function readSiteManifest(store: SiteStore, artifactKey: string): Promise<SiteManifest | undefined> {
-  if (!ARTIFACT_KEY.test(artifactKey)) return undefined;
+  if (!servableKey(artifactKey)) return undefined;
   try {
     const manifest = JSON.parse((await store.get(`${artifactKey}/manifest.json`)).toString("utf8")) as SiteManifest;
     if (manifest?.version !== 1 || manifest.artifactKey !== artifactKey || !manifest.files?.["index.html"] || !manifest.files[manifest.entry]) return undefined;

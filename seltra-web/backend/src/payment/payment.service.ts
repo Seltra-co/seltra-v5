@@ -576,6 +576,7 @@
 // }
 // seltra/backend/src/payment/payment.service.ts
 import { BadGatewayException, BadRequestException, Injectable, NotFoundException, OnModuleDestroy, OnModuleInit, UnauthorizedException } from '@nestjs/common'
+import { rangeBounds, type Range } from '../insights/insights-calc'
 import { JwtService } from '@nestjs/jwt'
 import { Prisma } from '@prisma/client'
 import { createHash, createHmac, randomBytes, randomInt, randomUUID } from 'crypto'
@@ -586,6 +587,7 @@ import { decrementStock } from '../store/products.service'
 import { TenantEventsService } from '../internal-ops/events/tenant-events.service'
 import { OrderAgentService } from '../orders/order-agent.service'
 import { ResendService } from '../resend/resend.service'
+import { seltraApiOrigin, seltraFrontendUrl } from '../common/public-urls'
 
 type CheckoutItem = {
   productId?: string
@@ -659,18 +661,11 @@ const GHANA_TELCOS = new Map([
   ['at', { label: 'AT Money', code: '7' }],
 ])
 
+// Used only if Moolre's bank list cannot be reached. Codes are the ones Moolre's docs publish.
 const GHANA_BANKS = new Map([
-  ['gcb', { label: 'GCB Bank', code: 'gcb' }],
-  ['ecobank', { label: 'Ecobank Ghana', code: 'ecobank' }],
-  ['absa', { label: 'Absa Bank Ghana', code: 'absa' }],
-  ['stanbic', { label: 'Stanbic Bank Ghana', code: 'stanbic' }],
-  ['standard-chartered', { label: 'Standard Chartered Bank Ghana', code: 'standard-chartered' }],
-  ['fidelity', { label: 'Fidelity Bank Ghana', code: 'fidelity' }],
-  ['calbank', { label: 'CalBank', code: 'calbank' }],
-  ['republic', { label: 'Republic Bank Ghana', code: 'republic' }],
-  ['access', { label: 'Access Bank Ghana', code: 'access' }],
-  ['zenith', { label: 'Zenith Bank Ghana', code: 'zenith' }],
-  ['uba', { label: 'United Bank for Africa Ghana', code: 'uba' }],
+  ['030100', { label: 'ABSA BANK GHANA', code: '030100' }],
+  ['030402', { label: 'ACCESS BANK GHANA', code: '030402' }],
+  ['030301', { label: 'ADB BANK GHANA', code: '030301' }],
 ])
 
 /** Payment references of checkouts started by generated apps (POST /storefront/:slug/checkout). */
@@ -683,8 +678,7 @@ export const isStorefrontReference = (reference: string) => reference.startsWith
  * back to the app (`return`, which carries the reference so the app can clear its cart).
  */
 export function confirmationPageUrl(storeSlug: string, reference: string, returnUrl?: string) {
-  const base = (process.env.FRONTEND_URL || 'http://localhost:3000').replace(/\/$/, '')
-  const url = new URL(`${base}/store/${encodeURIComponent(storeSlug)}/order/success`)
+  const url = new URL(`${seltraFrontendUrl()}/store/${encodeURIComponent(storeSlug)}/order/success`)
   url.searchParams.set('reference', reference)
   if (returnUrl) url.searchParams.set('return', withReturnParams(returnUrl, reference))
   return url.toString()
@@ -703,9 +697,8 @@ export function activeProvider(): 'moolre' | 'paystack' {
   return (process.env.PAYMENT_PROVIDER || 'moolre') === 'paystack' ? 'paystack' : 'moolre'
 }
 
-const baseUrl = process.env.SELTRA_BASE_URL || 'http://localhost:3001'
-const moolreCallbackUrl = `${baseUrl}/api/v5/webhooks/moolre`   // POST webhook
-const moolreRedirectUrl = `${baseUrl}/api/v5/webhooks/moolre`   // GET redirect (backend bounces to frontend)
+// POST callback and GET redirect (the backend bounces the customer to the frontend) share one address.
+const moolreWebhookUrl = () => `${seltraApiOrigin()}/api/v5/webhooks/moolre`
 
 @Injectable()
 export class PaymentService implements OnModuleInit, OnModuleDestroy {
@@ -763,8 +756,6 @@ export class PaymentService implements OnModuleInit, OnModuleDestroy {
     const reference = this.generateReference(tenant.slug)
 
     // Build our callback URL for Moolre to POST to when payment completes
-    const baseUrl = process.env.SELTRA_BASE_URL || 'http://localhost:3001'
-    const moolreCallbackUrl = `${baseUrl}/api/v5/webhooks/moolre`
 
     // Store metadata in the reference lookup — we can't pass arbitrary metadata
     // to Moolre's payment link, so we persist the order as pending immediately
@@ -800,8 +791,8 @@ export class PaymentService implements OnModuleInit, OnModuleDestroy {
     const result = await this.moolreService.generatePaymentLink({
       amount: totalAmount,
       reference,
-      callbackUrl: moolreCallbackUrl,
-      redirectUrl: moolreRedirectUrl,   // same host, but handled by @Get() above
+      callbackUrl: moolreWebhookUrl(),
+      redirectUrl: moolreWebhookUrl(),   // same host, but handled by the controller's @Get()
     })
 
     if (!result.success || !result.paymentUrl) {
@@ -931,7 +922,11 @@ private async initializePaymentPaystack(
       const timeline = Array.isArray(fresh.timeline) ? fresh.timeline : []
       return tx.order.update({
         where: { id: fresh.id },
-        data: { timeline: [...timeline, { status: 'paid', at: new Date().toISOString(), by: 'moolre' }] as Prisma.InputJsonValue },
+        data: {
+          // An unpaid checkout is "pending"; once the money is in, the merchant sees it as "paid" (ready to fulfil).
+          ...(fresh.status === 'pending' ? { status: 'paid' } : {}),
+          timeline: [...timeline, { status: 'paid', at: new Date().toISOString(), by: 'moolre' }] as Prisma.InputJsonValue,
+        },
       })
     })
     if (!settled) {
@@ -968,6 +963,9 @@ private async initializePaymentPaystack(
     storeSlug: string
     cart: Array<{ productId: string; productName: string; quantity: number; price: string }>
     totalAmount: number
+    shippingFee?: number
+    shippingTown?: string
+    shippingAddress?: string
     currency: 'GHS' | 'NGN'
     customerEmail: string
     customerName?: string
@@ -982,6 +980,9 @@ private async initializePaymentPaystack(
         customerName: input.customerName || '',
         customerPhone: input.customerPhone,
         totalAmount: input.totalAmount,
+        shippingFee: input.shippingFee ?? null,
+        shippingCity: input.shippingTown?.slice(0, 120),
+        shippingAddress: input.shippingAddress?.slice(0, 500),
         currency: input.currency,
         status: 'pending',
         paystackRef: reference, // the column holds every provider's payment reference
@@ -989,11 +990,13 @@ private async initializePaymentPaystack(
         timeline: [{ status: 'checkout_started', at: new Date().toISOString(), by: 'storefront' }] as Prisma.InputJsonValue,
       },
     })
+    const confirmationPage = confirmationPageUrl(input.storeSlug, reference, input.returnUrl)
+    console.log(JSON.stringify({ level: 'info', event: 'moolre_checkout_started', tenantId: input.tenantId, reference, confirmationOrigin: new URL(confirmationPage).origin, callbackOrigin: seltraApiOrigin(), hasReturn: Boolean(input.returnUrl) }))
     const link = await this.moolreService.generatePaymentLink({
       amount: input.totalAmount,
       reference,
-      callbackUrl: moolreCallbackUrl,
-      redirectUrl: confirmationPageUrl(input.storeSlug, reference, input.returnUrl),
+      callbackUrl: moolreWebhookUrl(),
+      redirectUrl: confirmationPage,
       currency: input.currency,
       expirationMinutes: 60,
       metadata: { tenantId: input.tenantId, orderId: order.id },
@@ -1370,11 +1373,13 @@ private async initializePaymentPaystack(
     return { ...ledger, transactions, total, page, perPage }
   }
 
-  getPayoutOptions() {
+  async getPayoutOptions() {
+    // Banks come from Moolre itself so every code is one Moolre will accept as the payout's sublistid.
+    const live = await this.moolreService.listBanks()
     return {
       country: 'Ghana',
       mobileMoney: Array.from(GHANA_TELCOS.values()),
-      banks: Array.from(GHANA_BANKS.values()),
+      banks: live.length ? live : Array.from(GHANA_BANKS.values()),
     }
   }
 
@@ -1387,7 +1392,7 @@ private async initializePaymentPaystack(
     if (!tenant) throw new NotFoundException('Store not found')
 
     const method = this.normalizePayoutMethod(body.method)
-    const provider = this.resolvePayoutProvider(method, body.providerCode)
+    const provider = await this.resolvePayoutProvider(method, body.providerCode)
     const account = this.normalizeAccount(body.account)
     const result = await this.moolreService.validateReceiverName({ method, providerCode: provider.code, account })
     if (!result.success || !result.accountName) {
@@ -1738,10 +1743,12 @@ private async initializePaymentPaystack(
   }
   
 
-  async getMerchantSales(authorization: string | undefined, page = 1, perPage = 20, tenantId?: string) {
+  async getMerchantSales(authorization: string | undefined, page = 1, perPage = 20, tenantId?: string, range?: string) {
     const resolvedTenantId = await this.resolveTenantId(authorization, tenantId)
     const skip = (page - 1) * perPage
-    const where = { tenantId: resolvedTenantId, merchantAmount: { not: null } }
+    // The same window the Dashboard and Analytics totals use, so the list and the numbers above it always agree.
+    const bounds = range && range !== 'all' ? rangeBounds(range as Range, new Date()) : null
+    const where = { tenantId: resolvedTenantId, merchantAmount: { not: null }, ...(bounds ? { createdAt: { gte: bounds.start, lt: bounds.end } } : {}) }
     const [orders, total] = await Promise.all([
       prisma.order.findMany({ where, orderBy: { createdAt: 'desc' }, skip, take: perPage }),
       prisma.order.count({ where }),
@@ -1901,8 +1908,12 @@ private async initializePaymentPaystack(
     throw new BadRequestException('Unsupported payout method')
   }
 
-  private resolvePayoutProvider(method: PayoutMethod, providerCode?: string) {
+  private async resolvePayoutProvider(method: PayoutMethod, providerCode?: string) {
     const key = (providerCode || '').toLowerCase()
+    if (method === 'bank') {
+      const live = (await this.moolreService.listBanks()).find((bank) => bank.code.toLowerCase() === key)
+      if (live) return live
+    }
     const direct = method === 'bank' ? GHANA_BANKS.get(key) : GHANA_TELCOS.get(key)
     const byCode = Array.from(method === 'bank' ? GHANA_BANKS.values() : GHANA_TELCOS.values())
       .find((provider) => provider.code.toLowerCase() === key)

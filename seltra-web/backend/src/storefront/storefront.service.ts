@@ -4,6 +4,7 @@ import { DeploymentStatus, prisma } from '../db'
 import { OrdersService } from '../orders/orders.service'
 import { activeProvider, isStorefrontReference, PaymentService } from '../payment/payment.service'
 import { StorefrontCheckoutDto } from './storefront.dto'
+import { deliveryRulesFromMessages, describeDeliveryRules, quoteDelivery, type DeliveryRules } from './delivery-rules'
 
 type RateBucket = { count: number; resetAt: number }
 
@@ -48,8 +49,46 @@ export class StorefrontService {
         deliveryEstimate: tenant.deliveryEstimate,
         deliveryFeeNote: tenant.deliveryFeeNote,
         tiers: tenant.deliveryTiers,
+        /** The store's own delivery pricing, as applied at checkout. Stores should read the fee from here or from delivery-quote, not hardcode it. */
+        rules: await this.deliveryRulesFor(tenant),
+        summary: describeDeliveryRules(await this.deliveryRulesFor(tenant)),
       },
     }
+  }
+
+  /**
+   * The store's delivery pricing: what the merchant saved, otherwise what they told Seltra while planning or in later
+   * chat (read from their own messages, newest first, then saved so it is not read again).
+   */
+  async deliveryRulesFor(tenant: { id: string; deliveryRules?: unknown }): Promise<DeliveryRules | null> {
+    const saved = tenant.deliveryRules as DeliveryRules | null | undefined
+    if (saved && typeof saved === 'object' && (saved as DeliveryRules).source === 'merchant') return saved
+    const conversations = await prisma.conversation.findMany({ where: { storeId: tenant.id }, select: { id: true }, take: 20 }).catch(() => [])
+    if (conversations.length) {
+      const messages = await prisma.message.findMany({
+        where: { conversationId: { in: conversations.map((c) => c.id) }, role: 'user' },
+        orderBy: { createdAt: 'desc' },
+        take: 40,
+        select: { content: true },
+      }).catch(() => [])
+      const derived = deliveryRulesFromMessages(messages.map((m) => m.content))
+      if (derived) {
+        if (JSON.stringify({ ...derived, updatedAt: undefined }) !== JSON.stringify({ ...(saved ?? {}), updatedAt: undefined })) {
+          await prisma.tenant.update({ where: { id: tenant.id }, data: { deliveryRules: { ...derived, updatedAt: new Date().toISOString() } as unknown as object } }).catch(() => null)
+        }
+        return derived
+      }
+    }
+    return saved && typeof saved === 'object' ? saved : null
+  }
+
+  /** What delivery would cost for a basket, using the store's own rules. Generated pages show this, checkout charges it. */
+  async deliveryQuote(slug: string, subtotal: number, town?: string, address?: string) {
+    const tenant = await this.findTenant(slug)
+    const rules = await this.deliveryRulesFor(tenant)
+    const safeSubtotal = Number.isFinite(subtotal) && subtotal >= 0 ? subtotal : 0
+    const quote = quoteDelivery(rules, { subtotal: safeSubtotal, town, address })
+    return { ...quote, currency: 'GHS', subtotal: safeSubtotal, total: Number((safeSubtotal + quote.fee).toFixed(2)), summary: describeDeliveryRules(rules), rules }
   }
 
   async getProducts(slug: string, category?: string) {
@@ -113,19 +152,25 @@ export class StorefrontService {
       const product = byId.get(line.productId)!
       return { product: { id: product.id, name: product.name, price: product.price.toString() }, quantity: line.quantity }
     })
-    const totalAmount = cart.reduce((sum, line) => sum + Number(line.product.price) * line.quantity, 0)
-    if (!Number.isFinite(totalAmount) || totalAmount <= 0) throw new BadRequestException('Invalid checkout total')
+    const productsTotal = cart.reduce((sum, line) => sum + Number(line.product.price) * line.quantity, 0)
+    if (!Number.isFinite(productsTotal) || productsTotal <= 0) throw new BadRequestException('Invalid checkout total')
+    // Delivery is priced here, from the store's own rules and the address, so the amount charged is the amount the customer was shown.
+    const delivery = quoteDelivery(await this.deliveryRulesFor(tenant), { subtotal: productsTotal, town: payload.delivery?.town, address: payload.delivery?.address })
+    const totalAmount = productsTotal + delivery.fee
     const currencies = new Set(products.map((product) => product.currency))
     if (currencies.size !== 1) throw new BadRequestException('Products with different currencies cannot be checked out together')
     const currency = products[0].currency.toUpperCase()
     if (currency !== 'GHS' && currency !== 'NGN') throw new BadRequestException(`Checkout is not available for ${currency} yet`)
-    const totals = { totalAmount: Number(totalAmount.toFixed(2)), currency, items: cart.map(({ product, quantity }) => ({ productId: product.id, name: product.name, unitPrice: product.price, quantity })) }
+    const totals = { totalAmount: Number(totalAmount.toFixed(2)), subtotal: Number(productsTotal.toFixed(2)), deliveryFee: delivery.fee, currency, items: cart.map(({ product, quantity }) => ({ productId: product.id, name: product.name, unitPrice: product.price, quantity })) }
     if (activeProvider() === 'moolre') {
       const started = await this.payments.startStorefrontMoolreCheckout({
         tenantId: tenant.id,
         storeSlug: tenant.slug,
         cart: cart.map(({ product, quantity }) => ({ productId: product.id, productName: product.name, quantity, price: product.price })),
         totalAmount: totals.totalAmount,
+        shippingFee: delivery.fee,
+        shippingTown: payload.delivery?.town,
+        shippingAddress: payload.delivery?.address,
         currency,
         customerEmail: payload.customerEmail,
         customerName: payload.customerName,
@@ -171,7 +216,7 @@ export class StorefrontService {
         id: true, name: true, slug: true, businessType: true, country: true,
         status: true, fulfillmentMode: true, contactPhone: true, pickupAddress: true,
         pickupInstructions: true, deliveryDays: true, deliveryEstimate: true,
-        deliveryFeeNote: true, deliveryTiers: true,
+        deliveryFeeNote: true, deliveryTiers: true, deliveryRules: true,
     } as const
     let tenant = await prisma.tenant.findUnique({ where: { slug }, select })
     if (!tenant) {

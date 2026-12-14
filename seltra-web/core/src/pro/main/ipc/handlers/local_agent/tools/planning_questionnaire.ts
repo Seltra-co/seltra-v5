@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { describesAppStructure, offersSimulatedPayment, SELTRA_PAYMENTS_NOTE } from "./merchant_language";
 import crypto from "node:crypto";
 import log from "electron-log";
 import { ToolDefinition, AgentContext } from "./types";
@@ -144,6 +145,17 @@ export function isStackQuestion(question: { question: string; options?: string[]
   return (question.options ?? []).some((option) => TECH_NAMES.test(option));
 }
 
+const MAX_QUESTIONS_PER_ROUND = 3;
+
+function questionText(question: { question: string; options?: string[] }): string {
+  return [question.question, ...(question.options ?? [])].join("\n");
+}
+
+export function isUnfitForMerchant(question: { question: string; options?: string[] }): boolean {
+  const text = questionText(question);
+  return offersSimulatedPayment(text) || describesAppStructure(text);
+}
+
 export const STACK_QUESTION_NOTE =
   "Seltra is the platform: it always builds a React app and hosts it, so never ask the user about platforms, CMSs, frameworks, hosting, deployment or which devices to support (every site works on all of them). Those questions were removed.";
 
@@ -164,9 +176,20 @@ export const planningQuestionnaireTool: ToolDefinition<
       return "The imported Figma design is the specification, so no questions are shown to the user. Build exactly what the design shows, keep its wording as written, and make buttons and links behave sensibly without adding pages.";
     const removed = args.questions.filter(isStackQuestion);
     if (removed.length) logger.log(`Removed ${removed.length} platform/stack question(s) from the questionnaire`);
-    const kept = args.questions.filter((question) => !isStackQuestion(question));
+    const merchantSafe = args.questions.filter((question) => !isStackQuestion(question));
+    // A question offering a pretend checkout or talking about the app's insides never reaches the merchant.
+    const unsafe = merchantSafe.filter(isUnfitForMerchant);
+    if (unsafe.length) logger.log(`Removed ${unsafe.length} question(s) offering a simulated payment or describing the app's structure`);
+    const fit = merchantSafe.filter((question) => !isUnfitForMerchant(question));
+    // At most three questions a round: the rest wait for the next round or become stated defaults in the plan.
+    const kept = fit.slice(0, MAX_QUESTIONS_PER_ROUND);
+    const notes = [
+      ...(removed.length ? [STACK_QUESTION_NOTE] : []),
+      ...(unsafe.some((question) => offersSimulatedPayment(questionText(question))) ? [SELTRA_PAYMENTS_NOTE] : []),
+      ...(fit.length > kept.length ? [`Only ${MAX_QUESTIONS_PER_ROUND} questions are asked a round; choose sensible defaults for the rest and state them in the plan.`] : []),
+    ];
     if (kept.length === 0)
-      return `${STACK_QUESTION_NOTE} Nothing else needed asking: continue with the next step using your own best choices.`;
+      return `${notes.join(" ") || STACK_QUESTION_NOTE} Nothing else needed asking: continue with the next step using your own best choices.`;
     // Auto-generate missing IDs
     const questions = kept.map((q) => ({
       ...q,
@@ -241,6 +264,6 @@ export const planningQuestionnaireTool: ToolDefinition<
       `<dyad-questionnaire count="${questions.length}">\n${qaEntries}\n</dyad-questionnaire>`,
     );
 
-    return `${COMPLETED_PLANNING_QUESTIONNAIRE_RESULT_PREFIX}${formattedAnswers}`;
+    return `${COMPLETED_PLANNING_QUESTIONNAIRE_RESULT_PREFIX}${formattedAnswers}${notes.length ? `\n\n${notes.join(" ")}` : ""}`;
   },
 };

@@ -9,6 +9,7 @@ import { prisma } from '../db'
 import { UnauthorizedException, NotFoundException } from '@nestjs/common'
 import { TenantEventsService } from '../internal-ops/events/tenant-events.service'
 import { ProductsService } from './products.service'
+import { linkPublishedProductImages } from './product-images'
 
 class BulkProductActionDto {
   action!: 'increase_prices_percent' | 'premium_names' | 'set_category'
@@ -38,6 +39,11 @@ export class ProductsController {
     const tenant = await this.assertOwner(storeId, auth)
     const page = Math.max(1, Number(pageQuery) || 1)
     const perPage = Math.min(500, Math.max(1, Number(perPageQuery) || 12))
+    // Products made from a plan have no photo records until the store's own photos are linked: do it once here for stores that are already live.
+    if (page === 1 && !search) {
+      const live = await prisma.tenantApp.findFirst({ where: { tenantId: tenant.id, publicationStatus: 'PUBLISHED' }, select: { publishedUrl: true } })
+      if (live?.publishedUrl) await linkPublishedProductImages(tenant.id, live.publishedUrl).catch(() => 0)
+    }
     return this.products.list(tenant.id, { page, perPage, search, status, category })
   }
 

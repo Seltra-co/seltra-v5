@@ -27,6 +27,11 @@ export class BuilderController {
     return this.builder.promptIntent(authorization, body.prompt)
   }
 
+  @Get('preview-photos')
+  previewPhotos(@Headers('authorization') authorization: string | undefined, @Query('q') q?: string, @Query('count') count?: string) {
+    return this.builder.previewPhotos(authorization, q, count)
+  }
+
   @Get('credits')
   getCredits(@Headers('authorization') authorization: string | undefined, @Query('tenantId') tenantId?: string) {
     return this.builder.getCredits(authorization, tenantId)

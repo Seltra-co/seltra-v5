@@ -13,7 +13,7 @@ import { creditSummary, nextUtcCreditReset } from '../common/credit-plan'
 import type { ModelRole } from '../ai/model-router'
 import { provisionEngineKey } from '../engine/engine-key'
 import { deterministicPromptIntent, resolvePromptIntent } from './prompt-intent'
-import { sourceStockImage } from './stock-image'
+import { searchPreviewPhotos, sourceStockImage } from './stock-image'
 import { ProjectServicesService } from '../project-services/project-services.service'
 import { ProductsService } from '../store/products.service'
 import { blueprintClassifierText } from '../project-services/capabilities'
@@ -167,6 +167,13 @@ export class BuilderService {
     const result = await resolvePromptIntent({ prompt, baseUrl, model, apiKey, timeoutMs: 1_200 })
     this.logger.log(JSON.stringify({ event: 'builder_intent_ready', durationMs: Date.now() - startedAt, modelConfigured: Boolean(model && apiKey && baseUrl), source: result.intent ? 'model' : 'fallback' }))
     return result ?? deterministicPromptIntent(prompt)
+  }
+
+  /** Real photos for Plan design-direction previews. Signed-in merchants only; links, never stored bytes. */
+  async previewPhotos(authorization: string | undefined, query: string | undefined, count?: string) {
+    const userId = await resolveUserIdFromAuthorization(authorization, this.jwt)
+    if (!userId) throw new ForbiddenException('Authentication is required.')
+    return { photos: await searchPreviewPhotos(String(query ?? ''), Number(count ?? 6)) }
   }
 
   async getCredits(authorization: string | undefined, tenantId?: string) {

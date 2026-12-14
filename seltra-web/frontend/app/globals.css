@@ -683,19 +683,24 @@
 }
 
 .landing-header {
-  transition: background-color 0.35s ease, border-color 0.35s ease, box-shadow 0.35s ease;
+  /* The glass layer exists from the start (at zero blur) so the first scroll does not pay to create it. */
+  -webkit-backdrop-filter: blur(0px);
+  backdrop-filter: blur(0px);
+  transition: background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, backdrop-filter 0.2s ease;
   border-bottom: 1px solid transparent;
 }
 
+/* Opaque enough that large page headings passing underneath do not show through as a dark smudge. */
 .landing-header.is-scrolled {
-  background-color: rgba(247, 251, 248, 0.72);
-  backdrop-filter: blur(20px) saturate(1.8);
+  background-color: rgba(247, 251, 248, 0.94);
+  -webkit-backdrop-filter: blur(12px) saturate(1.4);
+  backdrop-filter: blur(12px) saturate(1.4);
   border-bottom-color: rgba(15, 40, 24, 0.07);
   box-shadow: 0 1px 0 rgba(255, 255, 255, 0.6) inset, 0 8px 24px -18px rgba(15, 40, 24, 0.25);
 }
 
 .landing-header.is-dark.is-scrolled {
-  background-color: rgba(30, 32, 31, 0.72);
+  background-color: rgba(30, 32, 31, 0.94);
   border-bottom-color: rgba(255, 255, 255, 0.07);
   box-shadow: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 8px 24px -18px rgba(0, 0, 0, 0.6);
 }
@@ -2640,4 +2645,38 @@ html.light .tile-shimmer {
   select {
     font-size: 16px !important;
   }
+}
+
+/* Businesses page: tool tiles rise in one after another, then float gently. */
+@keyframes biz-rise {
+  from { opacity: 0; transform: translate3d(0, 14px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+@keyframes biz-float {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  50% { transform: translate3d(0, -5px, 0); }
+}
+.biz-tile {
+  animation:
+    biz-rise 600ms cubic-bezier(0.22, 1, 0.36, 1) var(--biz-delay, 0ms) both,
+    biz-float 7s ease-in-out calc(var(--biz-delay, 0ms) + 700ms) infinite;
+}
+/* The line above the open use case fills while it plays. */
+@keyframes biz-progress {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+.biz-progress {
+  transform-origin: left center;
+  animation-name: biz-progress;
+  animation-timing-function: linear;
+  animation-fill-mode: both;
+}
+.biz-progress.is-static {
+  animation: none;
+  transform: scaleX(1);
+}
+@media (prefers-reduced-motion: reduce) {
+  .biz-tile { animation: none; }
+  .biz-progress { animation: none; transform: scaleX(1); }
 }

@@ -9,6 +9,8 @@ export type CoreSession = {
   storeSlug: string
   plan: string
   limits: Record<string, unknown>
+  /** Set by the dashboard when the session arrives: when this token really expires (epoch ms). */
+  expiresAt?: number
 }
 
 type CoreIpcEnvelope<T> = {
@@ -84,7 +86,8 @@ export class CoreClient {
     if (!this.coreSessionValue || session.coreToken !== this.coreSessionToken) {
       this.coreSessionValue = session
       this.coreSessionToken = session.coreToken
-      this.coreSessionExpiresAt = Date.now() + Math.max(1, session.expiresIn) * 1_000
+      // A cached session may be minutes old: use its real expiry, not "expiresIn from now".
+      this.coreSessionExpiresAt = session.expiresAt ?? Date.now() + Math.max(1, session.expiresIn) * 1_000
     }
     if (Date.now() + 30_000 < this.coreSessionExpiresAt) return session
 
@@ -177,6 +180,33 @@ export class CoreClient {
     const result = await response.json().catch(() => ({})) as { ready?: unknown; status?: unknown; previewUrl?: unknown; error?: { message?: string } }
     if (!response.ok || typeof result.ready !== 'boolean' || typeof result.status !== 'number') throw new Error(result.error?.message || 'Could not verify the app preview.')
     return { ready: result.ready, status: result.status, ...(typeof result.previewUrl === 'string' ? { previewUrl: result.previewUrl } : {}) }
+  }
+
+  /**
+   * Project Brief routes on the gateway (/api/brief/get|patch|choose-direction|directions|approve). Errors keep the
+   * gateway's code and, for BRIEF_CONFLICT, the latest version, so the screen can reload only what changed.
+   */
+  async brief<T>(route: 'get' | 'patch' | 'choose-direction' | 'directions' | 'approve', body: Record<string, unknown>, timeoutMs = 20_000): Promise<T> {
+    const session = await this.currentSession()
+    const get = route === 'get'
+    const query = get ? `?${new URLSearchParams(Object.entries(body).map(([k, v]) => [k, String(v)])).toString()}` : ''
+    const response = await fetch(`${this.baseUrl}/api/brief/${route}${query}`, {
+      method: get ? 'GET' : 'POST',
+      headers: { authorization: `Bearer ${session.coreToken}`, ...(get ? {} : { 'content-type': 'application/json' }), 'x-seltra-run-id': this.traceId },
+      ...(get ? {} : { body: JSON.stringify(body) }),
+      cache: 'no-store',
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+    const result = await response.json().catch(() => ({})) as T & { error?: { code?: string; message?: string; latestVersion?: number; diagnosis?: string } }
+    if (!response.ok) {
+      throw Object.assign(new Error(result.error?.message || 'The plan could not be updated.'), {
+        status: response.status,
+        code: result.error?.code,
+        ...(typeof result.error?.latestVersion === 'number' ? { latestVersion: result.error.latestVersion } : {}),
+        ...(typeof result.error?.diagnosis === 'string' ? { diagnosis: result.error.diagnosis } : {}),
+      })
+    }
+    return result
   }
 
   /** Ask the gateway to start this project's sandbox in the background; resolves as soon as it is accepted. */

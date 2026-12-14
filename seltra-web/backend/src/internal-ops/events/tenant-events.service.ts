@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common'
 import { Prisma } from '@prisma/client'
 import { prisma } from '../../db'
+import { liveMeta, publishMerchantEvent } from '../../notifications/merchant-live'
 
 export type TenantEventType =
   | 'product_added'
@@ -50,6 +51,7 @@ export class TenantEventsService {
         })
       }
     })
+    publishMerchantEvent(tenant.ownerId, { type, tenantId, meta: liveMeta(meta) })
   }
 
   async recordForUser(userId: string, type: TenantEventType, meta?: Prisma.InputJsonValue, requestedTenantId?: string | null) {
@@ -74,6 +76,7 @@ export class TenantEventsService {
         },
       })
     })
+    publishMerchantEvent(userId, { type, tenantId: tenant?.id ?? null, meta: liveMeta(meta) })
   }
 
 }

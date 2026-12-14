@@ -45,6 +45,8 @@ export class SeltraBackendError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    /** Safe recovery details the Backend returned (for example `latestVersion` after a plan conflict). */
+    readonly details: { latestVersion?: number } = {},
   ) {
     super(message);
   }
@@ -516,6 +518,11 @@ export class SeltraBackendClient {
     return this.request<T>(`publish/${route}`, { method: "POST", body: JSON.stringify(payload) });
   }
 
+  /** Project Brief RPC (versions, approval, hand-off); the Backend is the authoritative store. */
+  async briefCall<T = Record<string, unknown>>(route: string, payload: Record<string, unknown>): Promise<T> {
+    return this.request<T>(`brief/${route}`, { method: "POST", body: JSON.stringify(payload) });
+  }
+
   private async request<T>(
     route: string,
     init: { method: "GET" | "POST"; body?: string },
@@ -547,6 +554,7 @@ export class SeltraBackendClient {
             typeof value.message === "string"
               ? value.message
               : "Backend rejected the request.",
+            Number.isSafeInteger(value.latestVersion) ? { latestVersion: value.latestVersion as number } : {},
           );
           if (response.status < 500 && response.status !== 408 && response.status !== 429)
             throw error;

@@ -1,5 +1,6 @@
 //server/src/main.ts
 import { RunBudgetError, RunBudgets, type Ticket } from "./run_budget.js";
+import { classifyDispatch } from "./dispatch_preflight.js";
 import "reflect-metadata";
 import {
   createHash,
@@ -69,6 +70,7 @@ import {
   type TenantRuntime,
 } from "./tenant_runtime_supervisor.js";
 import {
+  CloudflareSandboxProvider,
   createExecutionProvider,
   type ExecutionIntent,
 } from "./execution_provider.js";
@@ -82,8 +84,13 @@ import { PublishOrchestrator, PublishFailure } from "./publish/orchestrator.js";
 import { R2Store } from "./durability/r2.js";
 import { VercelPublisher, VercelApiError } from "./publish/vercel.js";
 import { createCloudflareHosting } from "./publish/cloudflare_hosting.js";
-import { SiteBuildError } from "./publish/site_build.js";
+import { SiteBuildError, buildSite, publicBuildEnv } from "./publish/site_build.js";
+import { LastGoodPreviews, lastGoodLabel, parseLastGoodLabel } from "./durability/last_good_preview.js";
+import { SNAPSHOT_SCRIPT } from "./durability/sandbox_git.js";
 import { parseAppearance } from "./publish/appearance.js";
+import { BriefGateway, sandboxBriefCopy } from "./brief/brief_gateway.js";
+import { InternalModelCalls, loopbackComplete } from "./brief/internal_model_calls.js";
+import { anotherDirection, currentDirections, DirectionsError, directionsPatch, proposeDirections, refineDirection, type DesignDirection } from "./brief/directions.js";
 
 const encoder = new TextEncoder();
 const COOKIE_NAME = "seltra_session";
@@ -133,6 +140,8 @@ class HttpError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    /** Safe extra fields for the client (for example `latestVersion` on a plan conflict). */
+    readonly details: Record<string, number | string> = {},
   ) {
     super(message);
   }
@@ -539,10 +548,62 @@ async function main(): Promise<void> {
   );
   // Build once, keep it durable: save a finished build to a private GitHub repository from inside
   // the sandbox, and restore it into a fresh sandbox, with no model call in either direction.
+  // Last-known-good preview (R2 partition `previews/`): after each save, the saved revision is built once into R2 so
+  // a returning merchant sees it at once while the sandbox wakes or is recreated. Off with LAST_GOOD_PREVIEW_ENABLED=0.
+  const lastGoodBucket = process.env.R2_BUCKET_PREVIEWS?.trim() || process.env.R2_BUCKET_SITES?.trim() || process.env.R2_BUCKET_ROUTES?.trim();
+  const lastGoodStore =
+    process.env.LAST_GOOD_PREVIEW_ENABLED?.trim() !== "0" && lastGoodBucket && executionProvider instanceof CloudflareSandboxProvider
+      ? R2Store.fromEnv({ ...process.env, R2_BUCKET_WORKSPACES: lastGoodBucket, R2_BUCKET_NAME: "" })
+      : undefined;
+  const lastGood =
+    lastGoodStore instanceof R2Store && executionProvider instanceof CloudflareSandboxProvider
+      ? new LastGoodPreviews({
+          store: lastGoodStore,
+          build: async ({ workspaceKey, appDir, artifactKey, sha, env }) => {
+            const provider = executionProvider;
+            const workspace = {
+              run: (argv: string[], cwd: string, timeoutMs?: number) => provider.exec(workspaceKey, argv, { cwd, timeoutMs }),
+              writeFiles: (files: Array<{ path: string; base64: string }>) => provider.writeFiles(workspaceKey, files),
+              readFiles: (paths: string[]) => provider.readFiles(workspaceKey, paths),
+            };
+            const artifact = await buildSite({ workspace, store: lastGoodStore, appDir, deploymentId: `lgp-${sha.slice(0, 12)}`, artifactKey, sourceSha: sha, env });
+            // The merchant may have started another change while this built: only a build of an unchanged tree counts.
+            const [expected, actual] = await Promise.all([
+              workspace.run(["git", "rev-parse", "--verify", `${sha}^{tree}`], appDir, 20_000),
+              workspace.run(["sh", "-c", SNAPSHOT_SCRIPT], appDir, 60_000),
+            ]);
+            if (expected.exitCode !== 0 || actual.exitCode !== 0 || actual.stdout.trim().split(/\s+/).pop() !== expected.stdout.trim())
+              throw Object.assign(new Error("The app changed while its preview was building."), { code: "SOURCE_CHANGED" });
+            return artifact;
+          },
+        })
+      : undefined;
+  console.info(JSON.stringify({ event: "last_good_preview_ready", enabled: Boolean(lastGood), bucket: lastGood ? lastGoodBucket : null }));
   const durability = createGatewayDurability({
     env: process.env,
     provider: executionProvider,
     backend: seltraBackend,
+    ...(lastGood
+      ? {
+          onSaved: (runtime: TenantRuntime, saved: Array<{ appId: number; sha: string; appDir: string }>) => {
+            void (async () => {
+              for (const app of saved) {
+                // The same public build variables a publish would use, so the preview talks to the same services.
+                let env: Record<string, string> = {};
+                try {
+                  const services = seltraBackend
+                    ? await seltraBackend.publishCall<{ required?: boolean; ready?: boolean; env?: Record<string, string> }>("services-config", { userId: runtime.claims.sub, workspaceKey: runtime.workspaceKey, coreAppId: app.appId })
+                    : undefined;
+                  env = publicBuildEnv(process.env.PUBLISH_PUBLIC_API_URL?.trim() ?? "", runtime.claims.storeSlug, services?.required && services.ready ? services.env ?? {} : {});
+                } catch {
+                  env = {};
+                }
+                await lastGood.capture({ workspaceKey: runtime.workspaceKey, appId: app.appId, appDir: app.appDir, sha: app.sha, env });
+              }
+            })();
+          },
+        }
+      : {}),
   });
   // Step 3E: publish from the sha-verified GitHub save. Off unless PUBLISH_ENABLED=true and the Backend client and
   // durability are present. PUBLISH_PROVIDER=cloudflare builds in the workspace sandbox and serves from R2 through the
@@ -595,6 +656,8 @@ async function main(): Promise<void> {
           : {}),
       })
     : undefined;
+  // Model calls the gateway makes for a merchant without a sandbox (Plan design directions).
+  const internalModelCalls = new InternalModelCalls<SeltraSessionClaims>();
   const localClaims: SessionClaims = {
     sub: "dev-admin",
     email: config.GATEWAY_ADMIN_EMAIL,
@@ -835,7 +898,7 @@ async function main(): Promise<void> {
         } else {
           sendJson(response, err.status, {
             ok: false,
-            error: { code: err.code, message: err.message },
+            error: { code: err.code, message: err.message, ...err.details },
           });
         }
       } else response.destroy();
@@ -1458,11 +1521,15 @@ async function main(): Promise<void> {
       request.headers.authorization?.match(/^Bearer (.+)$/)?.[1] ?? "";
     let modelClaims = localClaims;
     if (seltraBackend) {
-      const tenantRuntime = bearer
-        ? (tenantRuntimes?.getByModelToken(bearer) ??
-          // The image tool authenticates with the tenant's engine key rather than the model token.
-          (imagesOnly ? tenantRuntimes?.getByEngineApiKey(bearer) : undefined))
-        : undefined;
+      // A gateway-made call (no sandbox) carries a single-use internal token for the merchant's own session.
+      const internalClaims = bearer && !modelsOnly && !imagesOnly ? internalModelCalls.take(bearer) : undefined;
+      const tenantRuntime = internalClaims
+        ? { claims: internalClaims }
+        : bearer
+          ? (tenantRuntimes?.getByModelToken(bearer) ??
+            // The image tool authenticates with the tenant's engine key rather than the model token.
+            (imagesOnly ? tenantRuntimes?.getByEngineApiKey(bearer) : undefined))
+          : undefined;
       if (!tenantRuntime) {
         console.warn(
           JSON.stringify({
@@ -2406,6 +2473,33 @@ async function main(): Promise<void> {
           "Preview access token is missing or expired.",
         );
       }
+      const lastGoodTarget = parseLastGoodLabel(label);
+      if (lastGoodTarget) {
+        // The last-known-good build, straight from R2: no sandbox is woken or needed. Same auth as the live preview.
+        if (
+          !lastGood ||
+          previewSession.authType !== "seltra" ||
+          previewSession.coreWorkspaceKey !== lastGoodTarget.workspaceKey
+        )
+          throw new HttpError(404, "PREVIEW_NOT_FOUND", "Preview not found.");
+        if (request.method !== "GET" && request.method !== "HEAD")
+          throw new HttpError(405, "METHOD_NOT_ALLOWED", "This saved preview is read-only.");
+        const file = await lastGood.file(lastGoodTarget.workspaceKey, lastGoodTarget.appId, url.pathname);
+        response.removeHeader("X-Frame-Options");
+        const refreshedCookie = previewCookieRefreshes.get(request);
+        if (refreshedCookie) response.setHeader("Set-Cookie", refreshedCookie);
+        if (!file) throw new HttpError(404, "PREVIEW_NOT_FOUND", "This saved preview has no such file.");
+        response.writeHead(200, {
+          "content-type": file.type,
+          "content-length": String(file.body.length),
+          // Hashed assets never change; the page itself is re-read so a newer saved version shows on refresh.
+          "cache-control": file.immutable ? "private, max-age=31536000, immutable" : "private, no-cache",
+          "x-seltra-preview": "last-good",
+          "x-seltra-source-sha": file.sourceSha.slice(0, 12),
+        });
+        response.end(request.method === "HEAD" ? undefined : file.body);
+        return;
+      }
       const upstream = await resolvePreviewPort(label, previewSession);
       if (upstream.kind === "remote") {
         // Rewrite onto the signed sandbox preview route; sign the final path + query.
@@ -2636,6 +2730,31 @@ async function main(): Promise<void> {
       }
       if (request.method !== "GET" && request.method !== "HEAD")
         checkOrigin(request);
+      if (url.pathname === "/api/preview/last-good" && request.method === "GET") {
+        // Where the merchant can see this app's last-known-good build right now (no sandbox involved).
+        const appId = Number(url.searchParams.get("appId"));
+        if (!Number.isSafeInteger(appId) || appId < 1) throw new HttpError(400, "APP_ID_INVALID", "A valid app id is required.");
+        if (!lastGood || claims.authType !== "seltra" || !claims.coreWorkspaceKey) {
+          sendJson(response, 200, { available: false, reason: "not_configured" });
+          return;
+        }
+        const current = await lastGood.current(claims.coreWorkspaceKey, appId);
+        if (!current) {
+          sendJson(response, 200, { available: false, reason: "none_saved" });
+          return;
+        }
+        const label = lastGoodLabel(claims.coreWorkspaceKey, appId);
+        const port = config.previewPort === undefined ? "" : `:${config.previewPort}`;
+        const previewUrl = new URL(`${config.previewScheme}://${label}.${config.PREVIEW_BASE_DOMAIN}${port}/`);
+        previewUrl.searchParams.set("preview_token", await issuePreviewToken(label, claims));
+        sendJson(response, 200, {
+          available: true,
+          url: previewUrl.toString(),
+          sourceSha: current.pointer.sourceSha,
+          createdAt: current.pointer.createdAt,
+        });
+        return;
+      }
       if (url.pathname === "/api/runtime/warm" && request.method === "POST") {
         // Start (or find) this workspace's sandbox without waiting for it, so a project the user is
         // about to open does not pay the cold start after the click. Allocation is idempotent per
@@ -2843,6 +2962,134 @@ async function main(): Promise<void> {
         }
         throw new HttpError(404, "NOT_FOUND", "Not found.");
       }
+      if (url.pathname.startsWith("/api/brief/")) {
+        // Project Brief: the Backend holds the versions; the copy goes to a sandbox only if one is already running.
+        if (!seltraBackend || !hasSeltraIdentity(claims)) throw new HttpError(404, "NOT_FOUND", "Not found.");
+        const backend = seltraBackend;
+        const briefs = new BriefGateway(
+          (route, payload) => backend.briefCall(route, payload),
+          async (identity) => {
+            const runtime = tenantRuntimes?.running(claims);
+            if (!runtime || !durability) return undefined;
+            const appDir = await durability.appDir(runtime, identity.coreAppId);
+            if (!appDir) return undefined;
+            return sandboxBriefCopy((argv, options) => durability.exec(runtime, argv, options), appDir, () => durability.scheduleSave(runtime));
+          },
+        );
+        const readJson = async (): Promise<Record<string, unknown>> => {
+          try { return JSON.parse((await readBody(request, 96 * 1024)).toString("utf8")) as Record<string, unknown>; }
+          catch { throw new HttpError(400, "INVALID_REQUEST", "A valid plan request is required."); }
+        };
+        const positive = (value: unknown, name: string, min = 1): number => {
+          const number = typeof value === "string" ? Number(value) : value;
+          if (typeof number !== "number" || !Number.isSafeInteger(number) || number < min) throw new HttpError(400, "INVALID_REQUEST", `${name} must be a whole number.`);
+          return number;
+        };
+        const identity = (appId: unknown) => ({ userId: claims.sub, workspaceKey: claims.coreWorkspaceKey, coreAppId: positive(appId, "appId") });
+        try {
+          if (url.pathname === "/api/brief/get" && request.method === "GET") {
+            const version = url.searchParams.get("version");
+            sendJson(response, 200, await briefs.get(identity(url.searchParams.get("appId")), version ? positive(version, "version") : undefined));
+            return;
+          }
+          if (url.pathname === "/api/brief/patch" && request.method === "POST") {
+            const body = await readJson();
+            sendJson(response, 200, await briefs.patch(identity(body.appId), {
+              baseVersion: positive(body.baseVersion, "baseVersion", 0),
+              patch: body.patch,
+              by: "merchant",
+              ...(typeof body.originMode === "string" ? { originMode: body.originMode } : {}),
+              ...(typeof body.originRequest === "string" ? { originRequest: body.originRequest } : {}),
+            }));
+            return;
+          }
+          if (url.pathname === "/api/brief/choose-direction" && request.method === "POST") {
+            const body = await readJson();
+            if (typeof body.directionId !== "string") throw new HttpError(400, "INVALID_REQUEST", "directionId is required.");
+            sendJson(response, 200, await briefs.chooseDirection(identity(body.appId), { baseVersion: positive(body.baseVersion, "baseVersion"), directionId: body.directionId, by: "merchant" }));
+            return;
+          }
+          if (url.pathname === "/api/brief/directions" && request.method === "POST") {
+            // Plan design directions: one small model call through the gateway's own metered model path. No sandbox.
+            const body = await readJson();
+            const id = identity(body.appId);
+            const baseVersion = positive(body.baseVersion, "baseVersion", 0);
+            const action = body.action;
+            if (action !== "propose" && action !== "refine" && action !== "another") throw new HttpError(400, "INVALID_REQUEST", "action must be propose, refine or another.");
+            const { brief } = await backend.briefCall<{ brief: (Record<string, unknown> & { version: number; directions?: DesignDirection[]; selectedDirectionId?: string; origin?: { request?: string }; conversationFacts?: string[]; requirements?: Array<{ text: string }>; reuse?: string[] }) | null }>("get", id);
+            const latestVersion = brief?.version ?? 0;
+            // Checked before any model call, so a stale screen never spends credits.
+            if (latestVersion !== baseVersion) throw new HttpError(409, "BRIEF_CONFLICT", "The plan was changed by someone else. Reload it and try again.", { latestVersion });
+            const request = typeof body.request === "string" && body.request.trim() ? body.request.trim().slice(0, 4000) : brief?.origin?.request ?? "";
+            if (!request) throw new HttpError(400, "INVALID_REQUEST", "Describe the store first.");
+            const context = {
+              request,
+              storeName: claims.storeSlug,
+              facts: [...(brief?.conversationFacts ?? []), ...(brief?.requirements ?? []).map((r) => r.text)].slice(0, 10),
+              reuse: brief?.reuse ?? [],
+            };
+            const complete = loopbackComplete({
+              baseUrl: `http://127.0.0.1:${config.GATEWAY_PORT}`,
+              mint: () => internalModelCalls.mint(claims as SeltraSessionClaims),
+              runId: `plan-directions-${randomUUID()}`,
+            });
+            const all = brief?.directions ?? [];
+            const current = currentDirections(all);
+            let patch: ReturnType<typeof directionsPatch>;
+            let calls: number;
+            try {
+              if (action === "propose") {
+                const result = await proposeDirections({ complete, context });
+                patch = directionsPatch(all, { kind: "propose", directions: result.directions }, brief?.selectedDirectionId);
+                calls = result.calls;
+              } else {
+                const target = current.find((d) => d.id === body.directionId);
+                if (!target) throw new DirectionsError("DIRECTION_NOT_FOUND", "That direction is no longer on the plan. Reload and try again.");
+                const other = current.find((d) => d.id !== target.id);
+                if (action === "refine") {
+                  if (typeof body.instruction !== "string" || !body.instruction.trim()) throw new HttpError(400, "INVALID_REQUEST", "Say what to change.");
+                  const result = await refineDirection({ complete, context, target, ...(other ? { other } : {}), instruction: body.instruction });
+                  patch = directionsPatch(all, { kind: "replace", replacedId: target.id, direction: result.direction }, brief?.selectedDirectionId);
+                  calls = result.calls;
+                } else {
+                  if (!other) throw new DirectionsError("DIRECTION_NOT_FOUND", "Choose the direction to keep first.");
+                  const result = await anotherDirection({ complete, context, keep: other, replace: target });
+                  patch = directionsPatch(all, { kind: "replace", replacedId: target.id, direction: result.direction }, brief?.selectedDirectionId);
+                  calls = result.calls;
+                }
+              }
+            } catch (error) {
+              if (error instanceof DirectionsError) {
+                // The diagnosis describes the reply's shape only (lengths, missing fields), never its words.
+                const diagnosis = error.detail?.join(" || ").slice(0, 600);
+                if (diagnosis) console.info(JSON.stringify({ event: "brief_directions_unusable", action, code: error.code, diagnosis }));
+                throw new HttpError(error.code === "DIRECTION_NOT_FOUND" ? 404 : 422, error.code, error.message, diagnosis ? { diagnosis } : {});
+              }
+              const failure = error as { status?: number; code?: string; message?: string };
+              if (typeof failure.status === "number" && typeof failure.code === "string") throw new HttpError(failure.status, failure.code, failure.message ?? "The design model is unavailable right now.");
+              throw error;
+            }
+            const saved = await briefs.patch(id, {
+              baseVersion,
+              patch,
+              by: "seltra",
+              ...(latestVersion === 0 ? { originMode: "plan", originRequest: request } : {}),
+            });
+            console.info(JSON.stringify({ event: "plan_directions", action, app: id.coreAppId, version: saved.brief.version, calls }));
+            sendJson(response, 200, { ...saved, calls });
+            return;
+          }
+          if (url.pathname === "/api/brief/approve" && request.method === "POST") {
+            const body = await readJson();
+            sendJson(response, 200, await briefs.approve(identity(body.appId), { version: positive(body.version, "version") }));
+            return;
+          }
+        } catch (error) {
+          if (error instanceof SeltraBackendError) throw new HttpError(error.status, error.code, error.message, error.details.latestVersion !== undefined ? { latestVersion: error.details.latestVersion } : {});
+          throw error;
+        }
+        throw new HttpError(404, "NOT_FOUND", "Not found.");
+      }
       if (url.pathname === "/api/queue/status" && request.method === "GET") {
         // Is this merchant's build waiting for a model? The dashboard says so instead of looking stuck.
         sendJson(response, 200, modelQueue.status(claims.workspaceId));
@@ -2954,8 +3201,39 @@ async function main(): Promise<void> {
             "Runtime session does not belong to this user.",
           );
         const body = await readBody(request, MAX_RPC_BODY_BYTES);
+        // Preflight order: identity and entitlement (above), mode, attachment limits, then the atomic credit hold,
+        // and only then does anything reach the sandbox. A metered prompt (Plan or Build) refused here never wakes
+        // the sandbox's agent, calls a model or parses an attachment. Chat stays on its own free policy.
+        const preflight = classifyDispatch(channel, body);
         const uploadRefusal = uploadQuota.take(claims.sub, measureAttachments(body));
         if (uploadRefusal) throw new HttpError(429, "UPLOAD_LIMIT", uploadRefusal);
+        if (preflight.kind === "prompt" && preflight.metered && claims.authType === "seltra" && runBudgets) {
+          const preflightStartedAt = Date.now();
+          try {
+            await runBudgets.hold({
+              tenantId: claims.workspaceId,
+              workspaceId: (claims as { creditWorkspaceId?: string }).creditWorkspaceId ?? claims.workspaceId,
+              userId: claims.sub,
+              // The key the model proxy uses for a runtime's calls, so its first call reuses this hold.
+              runId: claims.workspaceId + "-" + utcDay(),
+            });
+            console.info(JSON.stringify({ event: "prompt_preflight", outcome: "accepted", mode: preflight.mode, attachments: preflight.attachments, durationMs: Date.now() - preflightStartedAt }));
+          } catch (error) {
+            const status =
+              (error instanceof RunBudgetError || error instanceof SeltraBackendError) && error.status < 500
+                ? error.status
+                : 503;
+            console.warn(JSON.stringify({ event: "prompt_preflight", outcome: "refused", mode: preflight.mode, status, durationMs: Date.now() - preflightStartedAt }));
+            logStatus = status;
+            throw new HttpError(
+              status,
+              status === 402 ? "CREDIT_LIMIT" : status === 409 ? "CREDITS_HELD" : "CREDIT_CHECK_UNAVAILABLE",
+              status < 500 && error instanceof Error && error.message
+                ? error.message
+                : "Seltra could not check your credits just now, so nothing was started. Please send it again in a moment.",
+            );
+          }
+        }
         const runtimeTarget = await runtimeFor(claims);
         const abort = new AbortController();
         request.once("aborted", () => abort.abort());
@@ -3285,6 +3563,23 @@ async function main(): Promise<void> {
           let closed = false;
           let queuedRuntimeBytes = 0;
           let runtimeMessageQueue = Promise.resolve();
+          // A build turn is running in the sandbox (started, not yet ended or failed).
+          let turnActive = false;
+          // The browser left during a running turn: the gateway keeps listening to the runtime (forwarding nothing) so the
+          // turn's end still saves the app to GitHub/R2 and closes the run. Before this, a merchant who reloaded or closed
+          // the tab mid-build left the work unsaved and the run "running" until the 15-minute reaper.
+          let detached = false;
+          let detachedTimer: NodeJS.Timeout | undefined;
+          let released = false;
+          const releaseOnce = () => {
+            if (released) return;
+            released = true;
+            if (detachedTimer) clearTimeout(detachedTimer);
+            detachedTimer = undefined;
+            eventSessions.delete(pair);
+            if (pair.tenantRuntime)
+              tenantRuntimes?.release(pair.tenantRuntime);
+          };
           const closeBoth = (
             who: "browser" | "runtime" | "gateway",
             code = 1001,
@@ -3301,15 +3596,35 @@ async function main(): Promise<void> {
                 browserBufferedBytes: browser.bufferedAmount,
                 runtimeBufferedBytes: runtime.bufferedAmount,
                 queuedRuntimeBytes,
+                ...(detached ? { detached: true, turnActive } : {}),
               }),
             );
-            if (closed) return;
+            if (closed) {
+              // The detached watch ends: the turn finished, the runtime closed (or a resumed browser took the session
+              // over), or the resume window ran out.
+              if (detached && who !== "browser") {
+                detached = false;
+                // No end frame was seen: save whatever the agent wrote so far rather than nothing.
+                if (turnActive && tenantRuntime?.remote && durability)
+                  durability.scheduleSave(tenantRuntime);
+                if (runtime.readyState < WebSocket.CLOSING)
+                  runtime.close(1000, reason.slice(0, 120));
+                releaseOnce();
+              }
+              return;
+            }
             closed = true;
+            const keepWatching =
+              who === "browser" &&
+              turnActive &&
+              Boolean(tenantRuntime?.remote) &&
+              Boolean(durability) &&
+              runtime.readyState === WebSocket.OPEN;
             const forwardedCode =
               code === 1005 || code === 1006 || code === 1015 ? 1011 : code;
             if (browser.readyState < WebSocket.CLOSING)
               browser.close(forwardedCode, reason.slice(0, 120));
-            if (runtime.readyState < WebSocket.CLOSING)
+            if (!keepWatching && runtime.readyState < WebSocket.CLOSING)
               runtime.close(forwardedCode, reason.slice(0, 120));
             if (runtimeSessionId) {
               if (tenantRuntime?.remote) {
@@ -3338,9 +3653,23 @@ async function main(): Promise<void> {
                 sessionOwners.delete(runtimeSessionId);
               }
             }
-            eventSessions.delete(pair);
-            if (pair.tenantRuntime)
-              tenantRuntimes?.release(pair.tenantRuntime);
+            if (keepWatching) {
+              detached = true;
+              detachedTimer = setTimeout(
+                () => closeBoth("gateway", 1000, "Detached turn watch expired"),
+                RESUME_WINDOW_MS,
+              );
+              detachedTimer.unref?.();
+              console.info(
+                JSON.stringify({
+                  event: "websocket_turn_watch_detached",
+                  workspace: tenantRuntime?.workspaceKey,
+                  windowMs: RESUME_WINDOW_MS,
+                }),
+              );
+              return;
+            }
+            releaseOnce();
           };
           runtime.on("message", (data, isBinary) => {
             const size = isBinary
@@ -3360,7 +3689,8 @@ async function main(): Promise<void> {
             runtimeMessageQueue = runtimeMessageQueue
               .then(async () => {
                 try {
-                  if (closed || browser.readyState !== WebSocket.OPEN) return;
+                  const forward = !closed && browser.readyState === WebSocket.OPEN;
+                  if (!forward && !detached) return;
                   let outgoing: Buffer | string = isBinary
                     ? Buffer.isBuffer(data)
                       ? data
@@ -3377,6 +3707,15 @@ async function main(): Promise<void> {
                         seq?: unknown;
                       };
                       if (typeof frame.seq === "number") frameSeq = frame.seq;
+                      if (
+                        frame.channel === "chat:stream:start" ||
+                        frame.channel === "chat:response:ack" ||
+                        frame.channel === "chat:response:chunk"
+                      )
+                        turnActive = true;
+                      const turnFinished =
+                        frame.channel === "chat:response:end" || frame.channel === "chat:response:error";
+                      if (turnFinished) turnActive = false;
                       // A build turn finished, or stopped on an error: save the app once (debounced, never blocks the
                       // frame), so whatever the agent wrote is in GitHub before the sandbox can idle out or be replaced.
                       if (
@@ -3408,6 +3747,14 @@ async function main(): Promise<void> {
                           workspaceId: claims.workspaceId,
                         });
                       }
+                      if (!forward) {
+                        // Detached: the save and the run record above are all this frame was needed for.
+                        if (turnFinished) {
+                          console.info(JSON.stringify({ event: "detached_turn_finished", workspace: tenantRuntime?.workspaceKey, channel: frame.channel }));
+                          closeBoth("gateway", 1000, "Turn finished while detached");
+                        }
+                        return;
+                      }
                       outgoing = JSON.stringify(
                         await rewriteWithPreviewTokens(frame, claims),
                       );
@@ -3415,7 +3762,7 @@ async function main(): Promise<void> {
                       /* forward opaque engine events unchanged */
                     }
                   }
-                  if (browser.readyState === WebSocket.OPEN) {
+                  if (forward && browser.readyState === WebSocket.OPEN) {
                     browser.send(outgoing, { binary: isBinary });
                     if (frameSeq !== undefined)
                       lastForwardedSeq = Math.max(lastForwardedSeq, frameSeq);

@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client'
 import { prisma } from '../db'
 import { R2Store } from '../project-services/r2-store'
 import { accountId, cf, CloudflareError, cloudflareConfigured } from './cloudflare'
+import { requestShowcaseRefresh } from '../showcase/showcase-refresh'
 
 // Attaches a registered/transferred domain to ONE Seltra project, with no DNS knowledge asked of the merchant.
 //
@@ -159,7 +160,7 @@ export async function disconnectHostnames(domainId: string) {
 /** Cron helper: moves a domain forward and records the outcome. */
 export async function advanceConnection(domainId: string, opts: { confirmReplace?: boolean } = {}) {
   const result = await connectDomain(domainId, opts)
-  const domain = await prisma.domain.findUnique({ where: { id: domainId }, select: { connectAttempts: true } })
+  const domain = await prisma.domain.findUnique({ where: { id: domainId }, select: { connectAttempts: true, connection: true, tenantId: true } })
   const attempts = (domain?.connectAttempts ?? 0) + 1
   const exhausted = result.state === 'setting_up' && attempts >= MAX_ATTEMPTS
   await prisma.domain.update({
@@ -171,6 +172,8 @@ export async function advanceConnection(domainId: string, opts: { confirmReplace
       connectedAt: result.state === 'connected' ? new Date() : null,
     },
   })
+  // A store's own domain just went live: its showcase card should link there. Only on the change, not every cron pass.
+  if (result.state === 'connected' && domain?.connection !== 'connected' && domain?.tenantId) requestShowcaseRefresh('domain connected')
   return result
 }
 

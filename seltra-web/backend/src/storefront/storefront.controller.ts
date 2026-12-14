@@ -24,6 +24,12 @@ export class StorefrontController {
   @Get('shipping')
   getShipping(@Param('slug') slug: string) { return this.storefront.getShipping(slug) }
 
+  @Get('delivery-quote')
+  @ApiOperation({ summary: 'Delivery fee for a basket, from the store\'s own delivery rules' })
+  deliveryQuote(@Param('slug') slug: string, @Query('subtotal') subtotal = '0', @Query('town') town?: string, @Query('address') address?: string) {
+    return this.storefront.deliveryQuote(slug, Number(subtotal), town, address)
+  }
+
   @Post('checkout')
   @ApiOperation({ summary: 'Initialize checkout using server-authoritative product prices' })
   checkout(@Param('slug') slug: string, @Body() body: StorefrontCheckoutDto, @Ip() ip: string, @Headers('origin') origin?: string) {

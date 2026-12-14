@@ -43,9 +43,13 @@ export default function OrderSuccessPage() {
 
   useEffect(() => {
     const search = new URLSearchParams(window.location.search)
-    setReference(search.get('reference') || search.get('trxref') || '')
-    setReturnUrl(safeReturnUrl(search.get('return')))
-  }, [])
+    const ref = search.get('reference') || search.get('trxref') || ''
+    setReference(ref)
+    // Without an address from the app, go back to the store's published site (production hosts only).
+    const local = ['localhost', '127.0.0.1'].includes(window.location.hostname)
+    const fallback = !local && params.slug ? `https://${params.slug}.seltra.co/` : null
+    setReturnUrl(safeReturnUrl(search.get('return')) ?? (fallback && ref ? `${fallback}?reference=${encodeURIComponent(ref)}&trxref=${encodeURIComponent(ref)}` : fallback))
+  }, [params.slug])
 
   useEffect(() => {
     if (reference === null) return
@@ -102,11 +106,11 @@ export default function OrderSuccessPage() {
 
   return (
     <div className="flex min-h-screen flex-col items-center justify-center bg-background px-4">
-      <div className="mb-0 flex w-full justify-center">
+      <div className="mb-6 flex w-full justify-center">
         <img
           src={SELTRA_LOGO}
           alt="Seltra"
-          className="h-46 w-auto object-contain sm:h-24 md:h-32"
+          className="h-7 w-auto object-contain sm:h-8"
         />
       </div>
 

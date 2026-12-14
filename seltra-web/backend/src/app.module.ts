@@ -20,10 +20,13 @@ import { InvoicesModule } from './invoices/invoices.module'
 import { MarketingModule } from './marketing/marketing.module'
 import { BuilderModule } from './builder/builder.module'
 import { CoreInternalModule } from './core-internal/core-internal.module'
+import { ProjectBriefModule } from './project-brief/project-brief.module'
 import { StorefrontModule } from './storefront/storefront.module'
 import { SeltraEngineModule } from './engine/engine.module'
 import { PublishModule } from './publish/publish.module'
 import { CareersModule } from './careers/careers.module'
+import { ShowcaseModule } from './showcase/showcase.module'
+import { InsightsModule } from './insights/insights.module'
 import { ProjectServicesModule } from './project-services/project-services.module'
 import { BillingModule } from './billing/billing.module'
 
@@ -47,6 +50,7 @@ import { IntegrationsModule } from './integrations/integrations.module'
     MarketingModule,
     BuilderModule,
     CoreInternalModule,
+    ProjectBriefModule,
     StorefrontModule,
     InternalOpsModule,
     HealthModule,
@@ -54,6 +58,8 @@ import { IntegrationsModule } from './integrations/integrations.module'
     SeltraEngineModule,
     PublishModule,
     CareersModule,
+    ShowcaseModule,
+    InsightsModule,
     ProjectServicesModule,
     BillingModule,
     IntegrationsModule,

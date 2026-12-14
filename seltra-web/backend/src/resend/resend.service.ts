@@ -483,6 +483,50 @@ export class ResendService {
     })
   }
 
+  /** The customer's receipt after a storefront payment is confirmed. */
+  async sendOrderConfirmation(input: OrderEmailInput) {
+    if (!input.to) return
+    await resend.emails.send({
+      from: FROM,
+      to: input.to,
+      subject: `Order confirmed: ${input.storeName} (${input.currency} ${input.amount})`,
+      html: emailShell(`
+        <tr><td style="background:#18181b;border-left:3px solid #22c55e;padding:20px 40px">
+          <p style="margin:0;font-size:11px;color:#71717a;font-family:monospace;letter-spacing:1px;text-transform:uppercase">// order confirmed</p>
+          <p style="margin:6px 0 0;font-size:18px;font-weight:600;color:#ffffff">${escapeHtml(input.storeName)}</p>
+        </td></tr>
+        <tr><td style="background:#ffffff;padding:36px 40px">
+          <p style="margin:0 0 8px;font-size:15px;font-weight:600;color:#0a0a0a">Hello ${escapeHtml(input.customerName || 'there')},</p>
+          <p style="margin:0 0 20px;font-size:13px;color:#71717a;line-height:1.7">Your payment was received and your order is being prepared. ${escapeHtml(input.storeName)} will contact you about delivery.</p>
+          ${orderTable(input)}
+          ${input.storeUrl ? `<p style="margin:0"><a href="${escapeHtml(input.storeUrl)}" style="display:inline-block;background:#0a0a0a;color:#ffffff;text-decoration:none;font-size:13px;font-weight:600;padding:10px 18px;border-radius:6px">Back to ${escapeHtml(input.storeName)}</a></p>` : ''}
+          <p style="margin:24px 0 0;font-size:11px;color:#71717a">Checkout and receipt by Seltra.</p>
+        </td></tr>
+      `),
+    })
+  }
+
+  /** The merchant's alert for a newly paid order. */
+  async sendNewOrderAlert(input: OrderEmailInput & { dashboardUrl: string; customerEmail?: string | null; customerPhone?: string | null }) {
+    if (!input.to) return
+    await resend.emails.send({
+      from: FROM,
+      to: input.to,
+      subject: `New paid order on ${input.storeName}: ${input.currency} ${input.amount}`,
+      html: emailShell(`
+        <tr><td style="background:#18181b;border-left:3px solid #22c55e;padding:20px 40px">
+          <p style="margin:0;font-size:11px;color:#71717a;font-family:monospace;letter-spacing:1px;text-transform:uppercase">// new paid order</p>
+          <p style="margin:6px 0 0;font-size:18px;font-weight:600;color:#ffffff">${escapeHtml(input.storeName)}</p>
+        </td></tr>
+        <tr><td style="background:#ffffff;padding:36px 40px">
+          <p style="margin:0 0 20px;font-size:13px;color:#71717a;line-height:1.7">${escapeHtml(input.customerName || 'A customer')} paid for an order. It is waiting for you in Orders.</p>
+          ${orderTable(input, [['Customer email', input.customerEmail], ['Customer phone', input.customerPhone]])}
+          <p style="margin:0"><a href="${escapeHtml(input.dashboardUrl)}" style="display:inline-block;background:#0a0a0a;color:#ffffff;text-decoration:none;font-size:13px;font-weight:600;padding:10px 18px;border-radius:6px">Open Orders</a></p>
+        </td></tr>
+      `),
+    })
+  }
+
   async sendMerchantReceipt(input: {
     to: string
     merchantName?: string | null
@@ -546,6 +590,32 @@ export class ResendService {
 }
 
 // ─── Shared helpers ────────────────────────────────────────────────────────────
+
+export type OrderEmailInput = {
+  to: string
+  storeName: string
+  customerName?: string | null
+  amount: string
+  currency: string
+  reference?: string | null
+  items: Array<{ name: string; quantity: number; price?: string }>
+  storeUrl?: string | null
+}
+
+function orderTable(input: OrderEmailInput, extra: Array<[string, string | null | undefined]> = []) {
+  const lines = input.items.slice(0, 30).map((item) =>
+    row(escapeHtml(`${item.quantity} × ${item.name}`), item.price ? escapeHtml(`${input.currency} ${item.price}`) : '—'),
+  ).join('')
+  return `
+    <table width="100%" cellpadding="0" cellspacing="0" style="background:#f9fafb;border:1px solid #e4e4e7;border-radius:8px;margin-bottom:24px">
+      <tr><td style="padding:20px 24px"><table width="100%" cellpadding="0" cellspacing="0">
+        ${lines}
+        ${row('Total', escapeHtml(`${input.currency} ${input.amount}`))}
+        ${row('Reference', input.reference ? escapeHtml(input.reference) : null)}
+        ${extra.map(([label, value]) => row(label, value ? escapeHtml(value) : null)).join('')}
+      </table></td></tr>
+    </table>`
+}
 
 function row(label: string, value: string | null | undefined) {
   if (!value) return ''

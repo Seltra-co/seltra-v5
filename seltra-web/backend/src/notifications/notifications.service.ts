@@ -148,6 +148,11 @@ export class NotificationsService {
     return { success: result.count === 1 }
   }
 
+  /** The signed-in merchant's id (used by the live stream, which answers before any database read). */
+  userIdFor(authorization?: string) {
+    return this.userIdFromAuth(authorization)
+  }
+
   private async userIdFromAuth(authorization?: string) {
     const token = authorization?.replace(/^Bearer\s+/i, '')
     if (!token) throw new UnauthorizedException('Missing bearer token')
