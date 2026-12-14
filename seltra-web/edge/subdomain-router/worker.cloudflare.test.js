@@ -127,8 +127,9 @@ test('a malformed Cloudflare route record is ignored (never serves an arbitrary 
   routes.shop = cfRoute({ site: 'routes/../secrets' })
   let legacy = 0
   globalThis.fetch = async () => { legacy += 1; return new Response('legacy') }
-  await worker.fetch(new Request('https://shop.seltra.co/'), env())
-  assert.equal(legacy, 1)
+  const response = await worker.fetch(new Request('https://shop.seltra.co/'), env())
+  assert.equal(response.status, 404)
+  assert.equal(legacy, 0)
 })
 
 test('a custom domain serves a Cloudflare-hosted project', async () => {

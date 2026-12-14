@@ -111,6 +111,19 @@ function hardenStoreResponse(response) {
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers })
 }
 
+// An unknown store name gets a real 404. The old V4 storefront rendered a demo shop for any name, which let anyone
+// mint a convincing <anything>.seltra.co page. V4 stores that still need it are listed in LEGACY_STORE_SLUGS.
+function legacyStoreSlugs(env) {
+  return new Set(String(env.LEGACY_STORE_SLUGS || '').split(',').map((slug) => slug.trim().toLowerCase()).filter(Boolean))
+}
+
+function storeNotFound() {
+  return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Store not found · Seltra</title><body style="margin:0;min-height:100vh;display:grid;place-items:center;font-family:system-ui,-apple-system,sans-serif;background:#0b0b0c;color:#f4f4f5;text-align:center;padding:2rem"><main><p style="letter-spacing:.2em;font-size:.75rem;color:#a1a1aa;margin:0 0 1rem">SELTRA</p><h1 style="font-size:2rem;margin:0 0 .75rem">This store isn't here.</h1><p style="color:#a1a1aa;max-width:28rem;margin:0 auto 2rem">Check the address, or the store may have moved. Seltra stores only live at addresses their owners publish.</p><a href="https://seltra.co" style="display:inline-block;background:#f4f4f5;color:#0b0b0c;padding:.75rem 1.25rem;border-radius:999px;text-decoration:none;font-weight:600">Go to Seltra</a></main></body></html>`, {
+    status: 404,
+    headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-seltra-host': '1' },
+  })
+}
+
 function plainPage(status, title, text) {
   return new Response(`<!doctype html><meta charset="utf-8"><title>${title}</title><body style="font-family:system-ui;text-align:center;padding:4rem"><h1>${title}</h1><p>${text}</p></body>`, {
     status,
@@ -443,6 +456,7 @@ export default {
         return hardenStoreResponse(response)
       }
     }
+    if (!reserved && env.ROUTES && !legacyStoreSlugs(env).has(subdomain)) return hardenStoreResponse(storeNotFound())
     return hardenStoreResponse(await legacyRequest(request, url, host, subdomain))
   },
 }

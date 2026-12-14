@@ -16,8 +16,8 @@ beforeEach(() => {
 afterEach(() => { globalThis.fetch = originalFetch })
 
 let hosts = {}
-function env() {
-  return { ROUTES: { async get(key) {
+function env(extra = {}) {
+  return { ...extra, ROUTES: { async get(key) {
     if (key.startsWith('hosts/')) { const rec = hosts[key.slice(6, -5)]; return rec ? { json: async () => rec } : null }
     assert.equal(key, 'routes/shop.json'); return route ? { json: async () => route } : null
   } } }
@@ -63,18 +63,29 @@ test('a custom domain whose project is not published shows a friendly 503, and a
   assert.equal((await worker.fetch(new Request('https://other.com/'), env())).status, 404)
 })
 
-test('reserved and invalid subdomains keep the legacy mapping', async () => {
+test('reserved subdomains keep the legacy mapping; allow-listed V4 stores keep their store path', async () => {
   globalThis.fetch = async (request) => { calls.push(request.url); return new Response('legacy') }
   await worker.fetch(new Request('https://dashboard.seltra.co/'), env())
   assert.equal(calls[0], 'https://seltra-merchant.vercel.app/')
-  await worker.fetch(new Request('https://bad_slug.seltra.co/a?b=1'), env())
+  await worker.fetch(new Request('https://bad_slug.seltra.co/a?b=1'), env({ LEGACY_STORE_SLUGS: 'bad_slug' }))
   assert.equal(calls[1], 'https://seltra-merchant.vercel.app/store/bad_slug/a?b=1')
+})
+
+test('an unknown store name is a 404, never the legacy demo storefront', async () => {
+  globalThis.fetch = async (request) => { calls.push(request.url); return new Response('legacy') }
+  for (const host of ['no-such-store.seltra.co', 'bad_slug.seltra.co']) {
+    const response = await worker.fetch(new Request(`https://${host}/`), env())
+    assert.equal(response.status, 404)
+    assert.equal(response.headers.get('cache-control'), 'no-store')
+    assert.match(response.headers.get('content-security-policy'), /frame-ancestors/)
+  }
+  assert.deepEqual(calls, [])
 })
 
 test('missing or invalid slug-mismatch route falls back to the legacy store path', async () => {
   globalThis.fetch = async (request) => { calls.push(request.url); return new Response('legacy') }
   route = validRoute({ slug: 'someone-else' })
-  await worker.fetch(new Request('https://shop.seltra.co/products'), env())
+  await worker.fetch(new Request('https://shop.seltra.co/products'), env({ LEGACY_STORE_SLUGS: 'shop' }))
   assert.equal(calls[0], 'https://seltra-merchant.vercel.app/store/shop/products')
 })
 
@@ -144,7 +155,7 @@ test('legacy fallback strips spoofed control/forwarding headers and sanitizes pr
     calls.push({ seltra: request.headers.get('x-seltra-admin'), vercel: request.headers.get('x-vercel-client'), forwarded: request.headers.get('x-forwarded-for') })
     return new Response('legacy', { headers: { 'x-vercel-id': 'private', 'x-seltra-deployment': 'forged', 'set-cookie': 'session=1; Domain=.seltra.co; Path=/' } })
   }
-  const response = await worker.fetch(new Request('https://shop.seltra.co/', { headers: { 'x-seltra-admin': 'forged', 'x-vercel-client': 'forged', 'x-forwarded-for': '198.51.100.99' } }), env())
+  const response = await worker.fetch(new Request('https://shop.seltra.co/', { headers: { 'x-seltra-admin': 'forged', 'x-vercel-client': 'forged', 'x-forwarded-for': '198.51.100.99' } }), env({ LEGACY_STORE_SLUGS: 'shop' }))
   assert.deepEqual(calls[0], { seltra: null, vercel: null, forwarded: null })
   assert.equal(response.headers.get('x-vercel-id'), null)
   assert.equal(response.headers.get('x-seltra-deployment'), null)
