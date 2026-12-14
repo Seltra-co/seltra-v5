@@ -3,60 +3,16 @@
 
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
-import {
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  CreditCard,
-  Github,
-  ImageIcon,
-  Menu,
-  Mic,
-  Plus,
-  Sparkles,
-  Twitter,
-  X,
-  ArrowUpRight,
-  Star,
-} from 'lucide-react'
-import { Button } from '@/components/ui/button'
-import { MessageSquare } from 'lucide-react'
-import { Linkedin } from "lucide-react";
-import { SiX } from "@icons-pack/react-simple-icons";
-import { Input } from '@/components/ui/input'
-import { toast } from '@/hooks/use-toast'
+import { ArrowRight, ArrowUp, Check, ChevronDown, Clock, CreditCard, ImageIcon, LineChart, MessageSquare, Mic, Pause, Play, Plus, ShieldCheck, Sparkles, Store, Wallet, type LucideIcon } from 'lucide-react'
 import { PromptCTA } from '@/components/marketing/PromptCTA'
 import { MarketingComposer } from '@/components/marketing/MarketingComposer'
 import { TypewriterPlaceholder } from '@/components/marketing/TypewriterPlaceholder'
-import { AuthFlowModal } from '@/components/marketing/AuthFlowModal'
-import { Aurora } from '@/components/marketing/Aurora'
 import { SiteHeader } from '@/components/marketing/SiteHeader'
 import { SiteFooter } from '@/components/marketing/SiteFooter'
-import { SlashDivider } from '@/components/marketing/SlashDivider'
-import { RefreshCw, Globe } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { showcaseStores } from '@/lib/marketing/showcase-stores'
+import { showcaseStores, type ShowcaseStore } from '@/lib/marketing/showcase-stores'
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? 'http://localhost:3001'
-
-function getToken() {
-  return typeof window !== 'undefined' ? localStorage.getItem('seltra:token') : null
-}
-
-async function listStores() {
-  const token = getToken()
-  if (!token) return []
-  try {
-    const res = await fetch(`${API_BASE}/api/v5/seltra/store`, {
-      headers: { Authorization: `Bearer ${token}` },
-    })
-    const json = await res.json().catch(() => [])
-    return Array.isArray(json) ? json : []
-  } catch {
-    return []
-  }
-}
 
 const composerPrompts = [
   'Ask Seltra to launch a premium coffee brand for...',
@@ -74,51 +30,446 @@ const composerPrompts = [
   'Ask Seltra to launch a digital agency storefront that...',
 ]
 
-// ─── Merchant logos ────────────────────────────────────────────────────────
-// Trust strip: grayscale by default, full color/visible on
-// hover. Real merchant logos for Kem's Outlet and De-Yogo Bar; the rest are
-// styled text wordmarks treated the same way.
-type BrandLogo = {
-  name: string
-  img?: string
-  font?: string
+const heading = 'text-balance text-[2rem] font-semibold leading-[1.08] tracking-[-0.035em] text-[#141815] sm:text-[2.75rem]'
+const shell = 'mx-auto w-full max-w-[1200px] px-5 sm:px-8'
+const soft = 'rounded-[28px] bg-[#f5f3ee]'
+
+// ─── Hero ─────────────────────────────────────────────────────────────────────
+function Hero() {
+  return (
+    <section className="landing-hero-wash relative flex min-h-[58svh] items-center justify-center overflow-visible px-4 py-12 sm:min-h-[78svh] sm:px-6 sm:py-16 lg:min-h-[100svh]">
+      <div className="relative z-10 mx-auto w-full max-w-3xl text-center">
+        <div className="fade-in w-full">
+          <h1 className="text-balance text-[clamp(1.75rem,8vw,2.1rem)] font-semibold leading-[1.12] tracking-[-0.035em] text-neutral-900 sm:text-[2.1rem]">
+            Build your online store
+          </h1>
+
+          <p className="text-balance mx-auto mt-2 max-w-[22rem] px-2 text-[15px] font-normal leading-relaxed text-[#555b59] sm:max-w-xl sm:px-0 sm:text-base">
+            Create a storefront by describing what you need.
+          </p>
+
+          <div className="mx-auto mt-8 w-full sm:mt-[38px]"><MarketingComposer prompts={composerPrompts} hero /></div>
+        </div>
+      </div>
+    </section>
+  )
 }
 
-const logos: BrandLogo[] = [
-  { name: 'Amy Beats',  img: '/seltra/Amy_Beats.jpg' },
-  { name: 'Colossals', font: 'font-sans font-bold uppercase tracking-tight' },
-  { name: "Kem's Outlet", img: '/seltra/kems-outlet.jpg' },
-  { name: "Jay's Collection", font: 'font-sans font-medium tracking-wide' },
-  { name: 'Waffles & Co.', font: 'font-serif font-light tracking-widest uppercase' },
-  { name: 'De-Yogo Bar', img: '/seltra/deyogo-bar.jpg' },
-  { name: 'Favera', img: '/seltra/favera.jpeg' },
-  { name: 'I&R Kicks', img: '/seltra/i&R.jpeg' },
-  { name: 'Stacey’s Ts', img: '/seltra/stacey_ts.jpg'},
+function SectionHead({ eyebrow, title, children }: { eyebrow: string; title: string; children?: React.ReactNode }) {
+  return (
+    <div data-reveal className="flex flex-wrap items-end justify-between gap-x-8 gap-y-4">
+      <div>
+        <p className="text-[12px] font-semibold uppercase tracking-[0.16em] text-[#15803d]">{eyebrow}</p>
+        <h2 className={cn(heading, 'mt-3 max-w-[20ch]')}>{title}</h2>
+      </div>
+      {children}
+    </div>
+  )
+}
+
+// ─── Showcase ─────────────────────────────────────────────────────────────────
+
+/** A row that drifts by itself, can still be swiped or scrolled, and loops without an end. */
+function StoreRow({ stores, direction, paused }: { stores: ShowcaseStore[]; direction: 1 | -1; paused: boolean }) {
+  const scroller = useRef<HTMLDivElement>(null)
+  const pausedRef = useRef(paused)
+  pausedRef.current = paused
+
+  useEffect(() => {
+    const node = scroller.current
+    if (!node) return
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const canHover = window.matchMedia('(hover: hover)').matches
+
+    let visible = false
+    let hovering = false
+    let touching = false
+    let last = performance.now()
+    let raf = 0
+    let pos = node.scrollLeft
+    let applied = pos
+    let velocity = 0
+    let loop = 0
+
+    // Measured on resize only: reading layout every frame forces a reflow while scrolling.
+    const resizeObserver = new ResizeObserver(() => { loop = 0 })
+    resizeObserver.observe(node)
+    const loopWidth = () => {
+      if (!loop) {
+        const card = node.querySelector<HTMLElement>('[data-store-card]')
+        loop = card ? (card.offsetWidth + (parseFloat(getComputedStyle(node).columnGap) || 0)) * stores.length : 0
+      }
+      return loop
+    }
+
+    const tick = (now: number) => {
+      const dt = Math.min(48, now - last) / 1000
+      last = now
+      // Scrolled by hand (trackpad, wheel, swipe): carry on from where it was left.
+      if (Math.abs(node.scrollLeft - applied) > 2) pos = node.scrollLeft
+      const target = reduced || touching || pausedRef.current ? 0 : 36 * direction * (hovering ? 0.2 : 1)
+      velocity += (target - velocity) * Math.min(1, dt * 3)
+      if (!touching && Math.abs(velocity) > 0.5) {
+        pos += velocity * dt
+        const width = loopWidth()
+        if (width > 0) pos = ((pos % width) + width) % width
+        node.scrollLeft = pos
+        applied = node.scrollLeft
+      }
+      raf = visible ? window.requestAnimationFrame(tick) : 0
+    }
+
+    // No work at all while the section is off screen.
+    const seen = new IntersectionObserver(([entry]) => {
+      visible = entry.isIntersecting
+      if (visible && !raf) { last = performance.now(); raf = window.requestAnimationFrame(tick) }
+    })
+    seen.observe(node)
+
+    const enter = () => { hovering = canHover }
+    const leave = () => { hovering = false }
+    const start = () => { touching = true }
+    const end = () => { touching = false; pos = node.scrollLeft; applied = pos }
+    node.addEventListener('mouseenter', enter)
+    node.addEventListener('mouseleave', leave)
+    node.addEventListener('touchstart', start, { passive: true })
+    node.addEventListener('touchend', end)
+    node.addEventListener('touchcancel', end)
+    return () => {
+      window.cancelAnimationFrame(raf)
+      seen.disconnect()
+      resizeObserver.disconnect()
+      node.removeEventListener('mouseenter', enter)
+      node.removeEventListener('mouseleave', leave)
+      node.removeEventListener('touchstart', start)
+      node.removeEventListener('touchend', end)
+      node.removeEventListener('touchcancel', end)
+    }
+  }, [direction, stores.length])
+
+  return (
+    <div ref={scroller} className="flex gap-4 overflow-x-auto py-2 scrollbar-none sm:gap-5">
+      {/* Three copies so the loop never runs out of scroll range on wide screens. */}
+      {[...stores, ...stores, ...stores].map((store, index) => {
+        const copy = index >= stores.length
+        return (
+          <a
+            key={`${store.name}-${index}`}
+            data-store-card
+            href={store.url}
+            target="_blank"
+            rel="noreferrer"
+            aria-hidden={copy || undefined}
+            tabIndex={copy ? -1 : undefined}
+            aria-label={copy ? undefined : `${store.name}, ${store.category}. Opens in a new tab`}
+            className={cn(soft, 'group block w-[78vw] max-w-[420px] flex-shrink-0 p-2.5 transition-colors duration-300 hover:bg-[#ecf3e9] sm:w-[420px]')}
+          >
+            <div className="relative aspect-[16/10] overflow-hidden rounded-[20px] bg-white">
+              <img
+                src={store.image}
+                alt={copy ? '' : `${store.name} storefront`}
+                width={1200}
+                height={750}
+                loading="lazy"
+                decoding="async"
+                draggable={false}
+                className="h-full w-full object-cover object-top transition-transform duration-500 ease-out group-hover:scale-[1.04] motion-reduce:transition-none"
+              />
+            </div>
+            <div className="flex items-center justify-between gap-3 px-2.5 pb-1.5 pt-3">
+              <div className="min-w-0">
+                <h3 className="truncate text-[16px] font-semibold tracking-tight text-[#141815]">{store.name}</h3>
+                <p className="truncate text-[13px] text-[#6b716d]">{store.category}</p>
+              </div>
+              <span className="grid h-9 w-9 flex-shrink-0 place-items-center rounded-full bg-white text-[#141815] transition-colors duration-300 group-hover:bg-[#16a34a] group-hover:text-white">
+                <ArrowRight className="h-4 w-4 -rotate-45" />
+              </span>
+            </div>
+          </a>
+        )
+      })}
+    </div>
+  )
+}
+
+const half = Math.ceil(showcaseStores.length / 2)
+const firstRow = showcaseStores.slice(0, half)
+const secondRow = showcaseStores.slice(half)
+
+function Showcase() {
+  const [paused, setPaused] = useState(false)
+  return (
+    <section id="showcase" className="pt-20 sm:pt-28">
+      <div className={shell}>
+        <SectionHead eyebrow="Storefront showcase" title="Live stores built with Seltra.">
+          <div className="flex items-center gap-2">
+            <Link href="/businesses" className="inline-flex items-center gap-1.5 rounded-full bg-[#141815] px-5 py-2.5 text-[14px] font-medium text-white transition-colors hover:bg-[#15803d]">
+              All businesses <ArrowRight className="h-4 w-4" />
+            </Link>
+            <button type="button" onClick={() => setPaused((value) => !value)} aria-label={paused ? 'Play the showcase' : 'Pause the showcase'} className="grid h-10 w-10 place-items-center rounded-full bg-[#f5f3ee] text-[#141815] transition-colors hover:bg-[#e9e6de]">
+              {paused ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
+            </button>
+          </div>
+        </SectionHead>
+      </div>
+      <div className="mt-8 space-y-2 sm:mt-10 sm:space-y-3">
+        <StoreRow stores={firstRow} direction={1} paused={paused} />
+        <StoreRow stores={secondRow} direction={-1} paused={paused} />
+      </div>
+    </section>
+  )
+}
+
+// ─── How It Works ─────────────────────────────────────────────────────────────
+const stepComposerPrompts = [
+  'Ask Seltra to build an ice cream...',
+  'Ask Seltra to launch a bakery selling...',
+  'Ask Seltra to open a fashion store for...',
 ]
 
-const features = [
+function ComposerVisual() {
+  return (
+    <div className="grid h-full place-items-center bg-[radial-gradient(120%_100%_at_0%_100%,#86e879_0%,transparent_60%),radial-gradient(100%_90%_at_100%_0%,#8fe9d2_0%,transparent_65%),linear-gradient(135deg,#d9fae9,#e9ffd9)] px-5">
+      <div className="w-full rounded-[22px] bg-white p-4 text-left shadow-[0_18px_40px_-18px_rgba(10,60,30,0.35)]">
+        <div className="h-[42px] overflow-hidden">
+          <TypewriterPlaceholder prompts={stepComposerPrompts} typingSpeed={35} deleteSpeed={18} pauseDuration={1600} resumeDelay={200} className="text-[14px] leading-[21px] text-neutral-500" />
+        </div>
+        <div className="mt-3 flex items-center justify-between">
+          <span className="grid h-8 w-8 place-items-center rounded-full border border-black/10 text-neutral-500"><Plus className="h-4 w-4" /></span>
+          <span className="flex items-center gap-3 text-neutral-600">
+            <span className="flex items-center gap-1 text-[13px] font-medium">Build <ChevronDown className="h-3.5 w-3.5" /></span>
+            <Mic className="h-4 w-4" />
+            <span className="grid h-8 w-8 place-items-center rounded-full bg-[#16a34a] text-white"><ArrowUp className="h-4 w-4" /></span>
+          </span>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+const buildSteps = ['Writing your pages', 'Photographing your products', 'Setting up checkout', 'Choosing delivery prices']
+
+function BuildVisual() {
+  return (
+    <div className="grid h-full place-items-center bg-[radial-gradient(100%_90%_at_100%_100%,#7ee0c0_0%,transparent_60%),linear-gradient(160deg,#10241a,#1c4a31)] px-5">
+      <div className="w-full rounded-[22px] bg-white p-4 shadow-[0_18px_40px_-18px_rgba(0,0,0,0.6)]">
+        <p className="flex items-center gap-2 text-[13px] font-semibold text-neutral-900">
+          <img src="/assets/brand/mark.png" alt="" className="h-4 w-4 object-contain" /> Building your store
+        </p>
+        <ul className="mt-3 space-y-2.5">
+          {buildSteps.map((step, index) => {
+            const done = index < buildSteps.length - 1
+            return (
+              <li key={step} className="flex items-center gap-2.5 text-[13px] text-neutral-600">
+                <span className={cn('grid h-[18px] w-[18px] place-items-center rounded-full', done ? 'bg-[#16a34a] text-white' : 'border-2 border-[#16a34a]/30 border-t-[#16a34a] animate-spin motion-reduce:animate-none')}>
+                  {done && <Check className="h-3 w-3" strokeWidth={3} />}
+                </span>
+                {step}
+              </li>
+            )
+          })}
+        </ul>
+      </div>
+    </div>
+  )
+}
+
+function ShipVisual() {
+  return (
+    <div className="relative h-full overflow-hidden bg-[radial-gradient(100%_90%_at_0%_0%,#d9f99d_0%,transparent_60%),linear-gradient(135deg,#86efac,#34d399)]">
+      {/* Anchored to the top right, where the preview and Publish are. */}
+      <img
+        src="/seltra/snapshots/publish.webp"
+        alt="A store preview in Seltra with the Publish button"
+        width={2720}
+        height={1700}
+        loading="lazy"
+        className="absolute right-4 top-6 w-[128%] max-w-none rounded-[14px] shadow-[0_20px_40px_-18px_rgba(0,40,20,0.55)] transition-transform duration-500 ease-out group-hover:-translate-y-1 motion-reduce:transition-none"
+      />
+    </div>
+  )
+}
+
+const steps = [
+  { title: 'Describe your business', desc: "Type what you're selling, who you're selling to, and where. Seltra handles the rest.", icon: MessageSquare, Visual: ComposerVisual },
+  { title: 'Seltra builds your stack', desc: 'Products, images, storefront, domain, and payments scaffolded in under minutes.', icon: Sparkles, Visual: BuildVisual },
+  { title: 'Ship and scale', desc: 'Your store goes live on your subdomain. Seltra keeps it running and updated.', icon: LineChart, Visual: ShipVisual },
+]
+
+function HowItWorks() {
+  return (
+    <section id="pipeline" className={cn(shell, 'scroll-mt-20 pt-24 sm:pt-32')}>
+      <SectionHead eyebrow="How it works" title="One prompt to live store." />
+      <div className="mt-10 grid gap-5 md:grid-cols-3">
+        {steps.map(({ title, desc, icon: Icon, Visual }, index) => (
+          <article key={title} data-reveal style={{ ['--reveal-delay' as string]: `${index * 90}ms` }} className={cn(soft, 'group flex flex-col overflow-hidden p-2.5')}>
+            <div className="h-[240px] overflow-hidden rounded-[20px]" aria-hidden={index < 2 || undefined}><Visual /></div>
+            <div className="px-4 pb-4 pt-5">
+              <div className="flex items-center justify-between">
+                <Icon className="h-6 w-6 text-[#15803d]" strokeWidth={1.75} />
+                <span className="text-[13px] font-semibold tabular-nums text-[#15803d]/70">0{index + 1}</span>
+              </div>
+              <h3 className="mt-4 text-[18px] font-semibold tracking-tight text-[#141815]">{title}</h3>
+              <p className="mt-1.5 text-[15px] leading-relaxed text-[#5f6561]">{desc}</p>
+            </div>
+          </article>
+        ))}
+      </div>
+    </section>
+  )
+}
+
+// ─── Platform ─────────────────────────────────────────────────────────────────
+type Feature = { title: string; desc: string; shot: string; alt: string; points: Array<[LucideIcon, string]> }
+
+const features: Feature[] = [
   {
-    image: '/assets/home/hero.png',
-    title: 'AI Store Generation',
+    title: 'AI store generation',
     desc: 'Describe your business, get a full storefront with branded products, copy, and images. No templates. No drag-and-drop.',
+    shot: 'agent',
+    alt: 'The Seltra agent screen, ready for a description of a new store',
+    points: [[MessageSquare, 'Start with a sentence'], [Mic, 'Or say it out loud'], [Store, 'Your stores in one place']],
   },
   {
-    image: '/assets/home/Designing the experience (1).png',
-    title: 'Payments, built in',
+    title: 'Payments built in',
     desc: 'Cards, mobile money, and bank transfers wired up from day one. Ghana and Nigeria-ready.',
+    shot: 'payments',
+    alt: 'The Seltra payments page with a merchant balance and transactions',
+    points: [[CreditCard, 'Mobile Money and cards'], [Wallet, 'A balance you can follow'], [ShieldCheck, 'Payouts confirmed by code']],
   },
   {
-    image: '/assets/home/Designing the experience.png',
-    title: 'Product Image AI',
-    desc: 'Upload a photo or describe your product. Seltra generates studio-quality images automatically.',
-  },
-  {
-    image: '/assets/home/Chat agent 1.png',
     title: 'Agent-run operations',
     desc: 'Your store restocks, reprices, and updates itself. You focus on traffic. The agent handles the rest.',
+    shot: 'operations',
+    alt: 'The Seltra dashboard with revenue, latest orders and agent suggestions',
+    points: [[LineChart, 'Revenue as it happens'], [Sparkles, 'Suggestions from your agent'], [Clock, 'Orders waiting to go out']],
+  },
+  {
+    title: 'Product AI images',
+    desc: 'Upload a photo or describe your product. Seltra generates studio-quality images automatically.',
+    shot: 'products',
+    alt: 'The Seltra product catalogue with generated product photos',
+    points: [[ImageIcon, 'Studio-style photos'], [Store, 'Live on your store'], [Check, 'Edit anything yourself']],
   },
 ]
 
+/** The real dashboard: the phone layout on phones, the desktop layout everywhere else. */
+function Snapshot({ shot, alt }: { shot: string; alt: string }) {
+  return (
+    <picture className="block w-full sm:h-full">
+      <source media="(max-width: 639px)" srcSet={`/seltra/snapshots/${shot}-phone.webp`} width={1170} height={1800} />
+      <img src={`/seltra/snapshots/${shot}.webp`} alt={alt} width={2400} height={1520} loading="lazy" decoding="async" className="block h-auto w-full sm:h-full sm:object-cover sm:object-left-top" />
+    </picture>
+  )
+}
+
+function Platform() {
+  return (
+    <section id="features" className={cn(shell, 'scroll-mt-20 pt-24 sm:pt-32')}>
+      <SectionHead eyebrow="Seltra platform" title="Specialized agents that run your store." />
+      {/* On tall desktop screens each card pins under the header and the next one slides over it. */}
+      <div className="mt-10 space-y-5 lg:space-y-8">
+        {features.map((feature, index) => (
+          <article
+            key={feature.title}
+            style={{ ['--stack' as string]: `${88 + index * 16}px` }}
+            className="overflow-hidden rounded-[32px] border border-black/[0.05] bg-[#f5f3ee] shadow-[0_-14px_34px_-24px_rgba(20,30,20,0.3)] lg:grid lg:h-[500px] lg:grid-cols-[minmax(0,4fr)_minmax(0,7fr)] lg:[@media(min-height:700px)]:sticky lg:[@media(min-height:700px)]:top-[var(--stack)]"
+          >
+            <div className="flex flex-col p-6 sm:p-9 lg:justify-between">
+              <div>
+                <span className="text-[13px] font-semibold tabular-nums text-[#15803d]">0{index + 1}</span>
+                <h3 className="mt-3 text-[1.6rem] font-semibold leading-tight tracking-[-0.025em] text-[#141815] sm:text-[1.9rem]">{feature.title}</h3>
+                <p className="mt-3 max-w-[26rem] text-[15px] leading-relaxed text-[#5f6561]">{feature.desc}</p>
+              </div>
+              <ul className="mt-6 space-y-3">
+                {feature.points.map(([Icon, label]) => (
+                  <li key={label} className="flex items-center gap-3 text-[14px] font-medium text-[#2b312d]">
+                    <span className="grid h-8 w-8 flex-shrink-0 place-items-center rounded-full bg-white text-[#15803d]"><Icon className="h-4 w-4" /></span>
+                    {label}
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <div className="relative min-h-0 bg-[radial-gradient(100%_100%_at_100%_0%,#b6f0cf_0%,transparent_60%),radial-gradient(90%_90%_at_0%_100%,#d8f7a8_0%,transparent_65%),linear-gradient(135deg,#e6f6ea,#d9f2e3)] px-10 pt-8 sm:pl-10 sm:pr-0 lg:pt-10">
+              <div className="mx-auto h-[430px] max-w-[300px] overflow-hidden rounded-t-[34px] border-[7px] border-b-0 border-[#141615] bg-[#262626] shadow-[0_24px_50px_-24px_rgba(10,30,18,0.6)] sm:h-[380px] sm:max-w-none sm:rounded-none sm:rounded-tl-[18px] sm:border-0 sm:border-l sm:border-t sm:border-black/20 lg:h-full">
+                <Snapshot shot={feature.shot} alt={feature.alt} />
+              </div>
+            </div>
+          </article>
+        ))}
+      </div>
+    </section>
+  )
+}
+
+// ─── Traction ─────────────────────────────────────────────────────────────────
+function Traction() {
+  const [merchantCount, setMerchantCount] = useState(2)
+  useEffect(() => {
+    let alive = true
+    const refresh = async () => {
+      try {
+        const response = await fetch(`${API_BASE}/api/v5/public/metrics`, { cache: 'no-store' })
+        if (!response.ok) return
+        const metrics = await response.json()
+        if (alive && Number.isFinite(metrics.merchants)) setMerchantCount(metrics.merchants)
+      } catch { /* retain the loading value while the API is unavailable */ }
+    }
+    void refresh()
+    const refreshWhenVisible = () => { if (document.visibilityState === 'visible') void refresh() }
+    const timer = window.setInterval(refreshWhenVisible, 120_000)
+    document.addEventListener('visibilitychange', refreshWhenVisible)
+    return () => { alive = false; window.clearInterval(timer); document.removeEventListener('visibilitychange', refreshWhenVisible) }
+  }, [])
+
+  const stats: Array<[LucideIcon, string, string]> = [
+    [Store, `${merchantCount.toLocaleString()}+`, 'Merchants'],
+    [Clock, '15 min', 'Average time from prompt to live store'],
+    [Sparkles, '100%', 'Storefronts generated with zero manual design'],
+  ]
+  return (
+    <section id="stats" className={cn(shell, 'pt-24 sm:pt-32')}>
+      <SectionHead eyebrow="Traction" title="How far Seltra has come" />
+      <dl className="mt-10 grid gap-5 sm:grid-cols-3">
+        {stats.map(([Icon, value, label], index) => (
+          <div key={label} data-reveal style={{ ['--reveal-delay' as string]: `${index * 90}ms` }} className={cn(soft, 'flex flex-col p-7 sm:p-8')}>
+            <Icon className="h-6 w-6 text-[#15803d]" strokeWidth={1.75} />
+            <dt className="order-2 mt-2 max-w-[15rem] text-[15px] leading-snug text-[#5f6561]">{label}</dt>
+            <dd className="order-1 mt-8 text-[3rem] font-semibold leading-none tracking-[-0.045em] text-[#141815] sm:text-[3.4rem]">{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  )
+}
+
+// ─── Why ──────────────────────────────────────────────────────────────────────
+function WhySeltra() {
+  return (
+    <section id="why" className={cn(shell, 'scroll-mt-20 pt-24 sm:pt-32')}>
+      <div data-reveal className={cn(soft, 'grid gap-8 p-7 sm:p-12 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] lg:gap-14 lg:p-14')}>
+        <div>
+          <p className="text-[12px] font-semibold uppercase tracking-[0.16em] text-[#15803d]">Why Seltra exists.</p>
+          <h2 className={cn(heading, 'mt-4')}>“Commerce is becoming autonomous and AI-first.”</h2>
+        </div>
+        <div className="lg:border-l lg:border-black/10 lg:pl-14">
+          <p className="text-[15.5px] leading-[1.75] text-[#3d433f]">
+            Most small and medium businesses (SMEs) still run on a patchwork of DMs, spreadsheets, and disconnected tools selling through Instagram, taking orders on WhatsApp, tracking inventory in a notebook, with no real storefront and no way to scale past one person doing everything manually. Going from &quot;I sell things online&quot; to &quot;I run an online business&quot; has always required a developer, a designer, and weeks of setup. We built Seltra so that gap closes to one sentence.
+          </p>
+          <div className="mt-7 flex items-center gap-3">
+            <img src="/seltra/william.png" alt="William" width={48} height={48} loading="lazy" className="h-12 w-12 rounded-full object-cover" />
+            <div>
+              <p className="text-[15px] font-semibold text-[#141815]">William</p>
+              <p className="text-[13px] text-[#6b716d]">Co-Founder @ Seltra</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  )
+}
+
+// ─── Feedback ─────────────────────────────────────────────────────────────────
 const customerQuotes = [
   {
     quote: 'I described the brand and had a live storefront the same afternoon. Payments were already on.',
@@ -140,955 +491,23 @@ const customerQuotes = [
   },
 ]
 
-const seltraStats = [
-  { value: '0', label: 'Merchants' },
-  { value: '15 min', label: 'Average time from prompt to live store' },
-  { value: '100%', label: 'Storefronts generated with zero manual design' },
-]
-
-// ─── Dashboard proof-of-work showcases ──────────────────────────────────────
-type ShowcaseBullet = { lead: string; rest: string }
-
-type ShowcaseUI = {
-  eyebrow: string
-  title: React.ReactNode
-  desc: string
-  bullets: ShowcaseBullet[]
-  image: string
-  alt: string
-  url: string
-}
-
-const dashboardShowcases: ShowcaseUI[] = [
-{
-    eyebrow: '// live build',
-    title: (
-      <>
-        It doesn't pick a template. <span className="text-primary">It writes one, live.</span>
-      </>
-    ),
-    desc: 'Type one sentence and the agent starts working in front of you — parsing intent, generating a brand system, writing a catalog, streaming every decision to a visible blueprint as it happens.',
-    bullets: [
-      { lead: 'No developer required.', rest: 'The agent writes the brand, prices the products, and sets up your store while you watch it happen.' },
-      { lead: 'You actually see it working.', rest: "It's not a loading bar. You can read exactly what the agent is doing, step by step, as it does it." },
-      { lead: 'A store, priced and ready to sell.', rest: "By the time it's done there's a full catalog with real prices behind it, ready to sell." },
-    ],
-    image: '/seltra/dashboard-build-stream.png',
-    alt: 'Seltra agent live build stream generating a skincare brand storefront',
-    url: 'app.seltra.co/agent · building',
-  },
-  {
-    eyebrow: '// generated storefront',
-    title: (
-      <>
-        One sentence in. <span className="text-primary">A live store out.</span>
-      </>
-    ),
-    desc: '"A luxury skincare brand for young women, call it Deluxe" became Deluxe Skin — a fully priced, checkout-ready collection on its own subdomain, in the time it takes to read this sentence.',
-    bullets: [
-      { lead: 'Priced and photographed.', rest: 'Product names, descriptions, and imagery generated per catalog.' },
-      { lead: 'Checkout from minute one.', rest: 'Payments are wired the moment the store goes live, not bolted on after.' },
-      { lead: 'Still yours to shape.', rest: 'Keep chatting with the agent to push colors, copy, or the catalog in a new direction.' },
-    ],
-    image: '/seltra/dashboard-storefront.png',
-    alt: 'Deluxe Skin storefront generated by Seltra showing a live product collection',
-    url: 'deluxe-skin-care.seltra.co',
-  },
-{
-    eyebrow: '// merchant control',
-    title: (
-      <>
-        It runs the store. <span className="text-primary">You still hold the keys.</span>
-      </>
-    ),
-    desc: "Restocking, repricing, catalog updates — the agent keeps moving without waiting on you. But you're never locked out: everything it touches lives in a real dashboard you can override, or redirect with a single prompt.",
-    bullets: [
-      { lead: 'Step in anytime.', rest: 'Edit a price, swap an image, or delete a product directly — no need to ask the agent first.' },
-      { lead: 'Or let it keep going.', rest: 'Leave it alone and the agent restocks, prices, and updates the catalog on its own.' },
-      { lead: 'One source of truth.', rest: 'Whatever you change by hand or by prompt, chat and dashboard stay in sync automatically.' },
-    ],
-    image: '/seltra/dashboard-products.png',
-    alt: 'Seltra merchant dashboard showing the agent-generated product catalog',
-    url: 'app.seltra.co/products',
-  },
-]
-
-
-
-// ─── Everything on one platform (image carousel) ───────────────────────────
-
-// ─── One platform, not six tabs ────────────────────────────────────────────
-type PlatformCard = {
-  icon: React.ComponentType<{ className?: string }>
-  title: string
-  highlight: string
-  desc: string
-  prompt: string
-}
-
-const platformCards: PlatformCard[] = [
-  {
-    icon: Sparkles,
-    title: 'Describe it,',
-    highlight: 'watch it build.',
-    desc: "No theme picker, no drag-and-drop. Tell the agent what you're selling and it writes the brand, the copy, and the catalog itself.",
-    prompt: 'Launch a luxury skincare brand for young women, call it Deluxe.',
-  },
-  {
-    icon: ImageIcon,
-    title: 'Product photos,',
-    highlight: 'without a camera.',
-    desc: 'Upload one reference or just describe the product. The agent generates studio-quality shots that match your brand.',
-    prompt: 'Generate packshots for my new Vitamin C serum.',
-  },
-  {
-    icon: CreditCard,
-    title: 'Get paid,',
-    highlight: 'however they pay.',
-    desc: 'Cards, mobile money, and bank transfer — wired up the moment your store goes live. No separate integration to chase.',
-    prompt: 'Turn on MTN Mobile Money for checkout.',
-  },
-  {
-    icon: RefreshCw,
-    title: 'Restocks,',
-    highlight: 'before you run out.',
-    desc: "The agent watches inventory and flags what's running low, so you're not finding out from an angry DM.",
-    prompt: 'My Daily Essential moisturizer is almost out — reorder 50 units.',
-  },
-  {
-    icon: Globe,
-    title: 'Live on your domain,',
-    highlight: 'same day.',
-    desc: 'Your store ships on a real subdomain immediately, and moves to your own domain whenever you\'re ready.',
-    prompt: 'Point deluxeskincare.com at my store.',
-  },
-  {
-    icon: MessageSquare,
-    title: 'Change anything,',
-    highlight: 'just by asking.',
-    desc: 'Reorder your bestsellers, rewrite your homepage, adjust a price. No developer, no ticket, no waiting.',
-    prompt: 'Move the Starter Set to the top and darken the homepage.',
-  },
-]
-
-
-// ─── Simple modal that avoids all radix/forwardRef JSX issues ────────────────
-function SimpleModal({
-  open,
-  onClose,
-  children,
-}: {
-  open: boolean
-  onClose: () => void
-  children: React.ReactNode
-}) {
-  useEffect(() => {
-    if (!open) return
-    const handler = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
-    document.addEventListener('keydown', handler)
-    return () => document.removeEventListener('keydown', handler)
-  }, [open, onClose])
-
-  if (!open) return null
-
+function Feedback() {
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div
-        className="absolute inset-0 bg-black/80"
-        onClick={onClose}
-      />
-      <div className="relative z-10 w-full max-w-lg rounded-lg border border-border bg-card p-6 shadow-lg">
-        <button
-          onClick={onClose}
-          className="absolute right-4 top-4 rounded-sm opacity-70 transition-opacity hover:opacity-100"
-          aria-label="Close"
-        >
-          <X className="h-4 w-4" />
-        </button>
-        {children}
-      </div>
-    </div>
-  )
-}
-
-const sectionTitle = 'text-balance text-[2.1rem] font-semibold leading-[1.12] tracking-[-0.035em]'
-
-// ─── Hero ─────────────────────────────────────────────────────────────────────
-function Hero({ onNeedAuth: _onNeedAuth }: { onNeedAuth: () => void }) {
-  return (
-    <section className="landing-hero-wash relative flex min-h-[58svh] items-center justify-center overflow-visible px-4 py-12 sm:min-h-[78svh] sm:px-6 sm:py-16 lg:min-h-[100svh]">
-      <div className="relative z-10 mx-auto w-full max-w-3xl text-center">
-        <div className="fade-in w-full">
-          <h1 className="text-balance text-[clamp(1.75rem,8vw,2.1rem)] font-semibold leading-[1.12] tracking-[-0.035em] text-neutral-900 sm:text-[2.1rem]">
-            Build your online store
-          </h1>
-
-          <p className="text-balance mx-auto mt-2 max-w-[22rem] px-2 text-[15px] font-normal leading-relaxed text-[#555b59] sm:max-w-xl sm:px-0 sm:text-base">
-            Create a storefront by describing what you need.
-          </p>
-
-          <div className="mx-auto mt-8 w-full sm:mt-[38px]"><MarketingComposer prompts={composerPrompts} hero /></div>
-        </div>
-      </div>
-    </section>
-  )
-}
-
-// ─── Trust Logos ──────────────────────────────────────────────────────────────
-function TrustLogos() {
-  const repeated = [...logos, ...logos]
-
-  return (
-    <section className="border-y border-border bg-card/30 py-12 sm:py-16">
-      <div className="mx-auto max-w-7xl px-4 sm:px-6">
-        <div className="mx-auto mb-10 max-w-3xl text-center">
-          <p className="font-mono text-[11px] uppercase tracking-[0.25em] text-primary">merchant trust</p>
-          <h2 className={cn(sectionTitle, 'mt-4 text-foreground')}>
-            Seltra powers merchants everywhere, from first sale to scaling brand
-          </h2>
-        </div>
-
-        <div className="relative overflow-hidden">
-          <div className="pointer-events-none absolute inset-y-0 left-0 z-10 w-20 bg-gradient-to-r from-card/95 to-transparent" />
-          <div className="pointer-events-none absolute inset-y-0 right-0 z-10 w-20 bg-gradient-to-l from-card/95 to-transparent" />
-          <div className="trust-logo-track flex w-max items-center gap-6">
-            {repeated.map((brand, index) => (
-              <div
-                key={`${brand.name}-${index}`}
-                className="logo-fade group flex h-16 w-44 flex-shrink-0 items-center justify-center gap-2 rounded-md border border-border bg-background/70 px-5 text-center shadow-sm"
-                style={{ animationDelay: `${(index % logos.length) * 0.45}s` }}
-              >
-                {brand.img ? (
-                  <img
-                    src={brand.img}
-                    alt={brand.name}
-                    className="h-9 w-9 rounded-full object-cover grayscale transition-all duration-300 group-hover:grayscale-0"
-                  />
-                ) : null}
-                <span
-                  className={`truncate text-muted-foreground transition-colors duration-300 group-hover:text-foreground ${brand.font ?? 'font-sans font-medium'}`}
-                >
-                  {brand.name}
-                </span>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      <style jsx>{`
-        @keyframes logo-fade {
-          0%, 100% { opacity: 0.35; }
-          50% { opacity: 1; }
-        }
-        .logo-fade {
-          animation: logo-fade 4.5s ease-in-out infinite;
-        }
-      `}</style>
-    </section>
-  )
-}
-
-// ─── Showcase ─────────────────────────────────────────────────────────────────
-function Showcase() {
-  const scroller = useRef<HTMLDivElement>(null)
-  const hoverSlow = useRef(false)
-  const go = useRef<(direction: number) => void>(() => {})
-  // Four copies so the loop never runs out of scroll range on ultra-wide screens.
-  const stores = [...showcaseStores, ...showcaseStores, ...showcaseStores, ...showcaseStores]
-
-  useEffect(() => {
-    const node = scroller.current
-    if (!node) return
-
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    const canHover = window.matchMedia('(hover: hover)').matches
-
-    const SPEED = 90
-    const HOVER_FACTOR = 0.18
-
-    let running = true
-    let visible = true
-    let touching = false
-    let last = performance.now()
-    let raf = 0
-    let pos = node.scrollLeft
-    let applied = pos
-    let velocity = 0
-    let nudge = 0
-
-    // Measured once and on resize, not every frame: reading layout each frame forced a reflow while scrolling.
-    let stepCache = 0
-    const measureStep = () => {
-      const card = node.querySelector<HTMLElement>('[data-store-card]')
-      const gap = parseFloat(getComputedStyle(node).columnGap || getComputedStyle(node).gap) || 32
-      stepCache = (card?.offsetWidth ?? 387) + gap
-    }
-    const cardStep = () => {
-      if (!stepCache) measureStep()
-      return stepCache
-    }
-    const resizeObserver = new ResizeObserver(() => { stepCache = 0 })
-    resizeObserver.observe(node)
-
-    const loopWidth = () => cardStep() * showcaseStores.length
-
-    go.current = (direction: number) => {
-      nudge += direction * cardStep()
-    }
-
-    const tick = (now: number) => {
-      if (!running) return
-      if (!visible) {
-        last = now
-        raf = window.requestAnimationFrame(tick)
-        return
-      }
-      const dt = Math.min(48, now - last) / 1000
-      last = now
-
-      // The user scrolled by hand (trackpad, wheel, swipe): continue from where they left it.
-      if (Math.abs(node.scrollLeft - applied) > 2) pos = node.scrollLeft
-
-      const target = reduced || touching ? 0 : SPEED * (hoverSlow.current ? HOVER_FACTOR : 1)
-      velocity += (target - velocity) * Math.min(1, dt * 3)
-
-      let delta = velocity * dt
-      if (nudge !== 0) {
-        const step = nudge * Math.min(1, dt * 6)
-        if (Math.abs(nudge - step) < 0.5) {
-          delta += nudge
-          nudge = 0
-        } else {
-          delta += step
-          nudge -= step
-        }
-      }
-
-      if (!touching) {
-        pos += delta
-        const loop = loopWidth()
-        if (loop > 0) {
-          if (pos >= loop) pos -= loop
-          if (pos < 0) pos += loop
-        }
-        node.scrollLeft = pos
-        applied = node.scrollLeft
-      }
-
-      raf = window.requestAnimationFrame(tick)
-    }
-
-    const onEnter = () => {
-      if (canHover) hoverSlow.current = true
-    }
-    const onLeave = () => {
-      hoverSlow.current = false
-    }
-    const onTouchStart = () => {
-      touching = true
-    }
-    const onTouchEnd = () => {
-      touching = false
-      pos = node.scrollLeft
-      applied = pos
-    }
-
-    node.addEventListener('mouseenter', onEnter)
-    node.addEventListener('mouseleave', onLeave)
-    node.addEventListener('touchstart', onTouchStart, { passive: true })
-    node.addEventListener('touchend', onTouchEnd)
-    node.addEventListener('touchcancel', onTouchEnd)
-    raf = window.requestAnimationFrame(tick)
-
-    // Skip all scroll work while the section is off-screen.
-    const io = new IntersectionObserver(([entry]) => {
-      visible = entry.isIntersecting
-    })
-    io.observe(node)
-
-    return () => {
-      running = false
-      io.disconnect()
-      resizeObserver.disconnect()
-      window.cancelAnimationFrame(raf)
-      node.removeEventListener('mouseenter', onEnter)
-      node.removeEventListener('mouseleave', onLeave)
-      node.removeEventListener('touchstart', onTouchStart)
-      node.removeEventListener('touchend', onTouchEnd)
-      node.removeEventListener('touchcancel', onTouchEnd)
-      go.current = () => {}
-    }
-  }, [])
-
-  return (
-    <section
-      id="showcase"
-      className="relative overflow-hidden pb-20 pt-4 sm:pb-28 [--gutter:max(1.25rem,calc((100%-83rem)/2+1.25rem))] sm:[--gutter:max(2rem,calc((100%-83rem)/2+2rem))]"
-    >
-      <Aurora tone="light" />
-      <div className="relative z-10 px-[var(--gutter)]">
-        <h2 data-reveal className={cn(sectionTitle, 'text-[#15803d]')}>
-          Live stores built with Seltra.
-        </h2>
-      </div>
-
-      <div
-        ref={scroller}
-        data-reveal
-        className="relative z-10 mt-2 flex gap-6 overflow-x-auto pb-6 pl-[var(--gutter)] pr-5 pt-6 scroll-pl-[var(--gutter)] scrollbar-none sm:mt-4 sm:gap-8 sm:pr-8"
-      >
-        {stores.map((store, index) => {
-          const duplicate = index >= showcaseStores.length
-          return (
-            <a
-              key={`${store.name}-${index}`}
-              data-store-card
-              href={store.url}
-              target="_blank"
-              rel="noreferrer"
-              aria-hidden={duplicate || undefined}
-              tabIndex={duplicate ? -1 : undefined}
-              aria-label={duplicate ? undefined : `${store.name}, ${store.category}. Opens in a new tab`}
-              className="group relative flex w-[min(86vw,460px)] flex-shrink-0 flex-col sm:w-[clamp(420px,34vw,600px)]"
-            >
-              <div className="relative aspect-[16/10] overflow-hidden rounded-xl border border-black/[0.07] bg-white shadow-[0_1px_2px_rgba(0,0,0,0.04)] transition-shadow duration-300 group-hover:shadow-[0_18px_40px_-18px_rgba(0,0,0,0.35)]">
-                <img
-                  src={store.image}
-                  alt={duplicate ? '' : `${store.name} preview`}
-                  width={1200}
-                  height={750}
-                  loading={index < showcaseStores.length ? 'eager' : 'lazy'}
-                  decoding="async"
-                  draggable={false}
-                  className="h-full w-full object-cover object-top transition-transform duration-500 ease-out group-hover:scale-[1.03] motion-reduce:transition-none"
-                />
-                <div className="absolute inset-0 flex items-end justify-end bg-gradient-to-t from-black/35 via-transparent to-transparent p-4 opacity-0 transition-opacity duration-300 group-hover:opacity-100 group-focus-visible:opacity-100">
-                  <span className="inline-flex translate-y-3 items-center gap-1.5 rounded-full bg-[#16a34a] px-4 py-2 text-sm font-medium text-white shadow-lg transition-transform duration-500 group-hover:translate-y-0 group-focus-visible:translate-y-0">
-                    See store
-                    <ArrowUpRight className="h-4 w-4" />
-                  </span>
-                </div>
-              </div>
-              <div className="px-0.5 pt-5">
-                <h3 className="text-[1.6rem] font-semibold leading-none tracking-tight text-neutral-950 sm:text-[1.9rem]">{store.name}</h3>
-                <p className="mt-2.5 text-[13px] font-medium uppercase tracking-[0.14em] text-neutral-500">{store.category}</p>
-              </div>
-            </a>
-          )
-        })}
-      </div>
-
-      <div className="relative z-10 mt-4 flex justify-end gap-2.5 px-[var(--gutter)]">
-        <button type="button" onClick={() => go.current(-1)} aria-label="Previous store" className="btn-icon">
-          <ChevronLeft className="h-5 w-5" />
-        </button>
-        <button type="button" onClick={() => go.current(1)} aria-label="Next store" className="btn-icon">
-          <ChevronRight className="h-5 w-5" />
-        </button>
-      </div>
-    </section>
-  )
-}
-
-// ─── How It Works ─────────────────────────────────────────────────────────────
-const steps = [
-  {
-    title: 'Describe your business',
-    desc: "Type what you're selling, who you're selling to, and where. Seltra handles the rest.",
-    preview: 'composer',
-  },
-  {
-    title: 'Seltra builds your stack',
-    desc: 'Products, images, storefront, domain, and payments scaffolded in under minutes.',
-    preview: 'thinking',
-  },
-  {
-    title: 'Ship and scale',
-    desc: 'Your store goes live on your subdomain. Seltra keeps it running and updated.',
-    preview: 'browser',
-  },
-]
-
-const stepComposerPrompts = [
-  'Ask Seltra to build an ice cream...',
-  'Ask Seltra to launch a bakery selling...',
-  'Ask Seltra to open a fashion store for...',
-]
-
-function PreviewWell({
-  circle,
-  width = 'w-[88%]',
-  children,
-}: {
-  circle: string
-  width?: string
-  children: React.ReactNode
-}) {
-  return (
-    <div className="relative flex h-[158px] items-center justify-center overflow-hidden rounded-[1.75rem]">
-      <div className={cn('landing-blob absolute left-1/2 top-[55%] h-[220px] w-[220px] -translate-x-1/2 -translate-y-1/2 rounded-full', circle)} />
-      <div className={cn('relative z-10', width)}>{children}</div>
-    </div>
-  )
-}
-
-function StepPreview({ type }: { type: string }) {
-  if (type === 'composer') {
-    return (
-      <PreviewWell circle="bg-[#dcefe4]" width="w-[86%]">
-        <div className="flex h-[118px] flex-col justify-between rounded-[1.6rem] bg-white px-4 py-3.5 shadow-[0_10px_28px_-14px_rgba(15,23,15,0.28)]">
-          <TypewriterPlaceholder
-            prompts={stepComposerPrompts}
-            typingSpeed={35}
-            deleteSpeed={18}
-            pauseDuration={1600}
-            resumeDelay={200}
-            className="text-left text-[13px] leading-relaxed text-neutral-500"
-          />
-          <button type="button" className="flex h-7 w-7 items-center justify-center rounded-full border border-black/[0.1] bg-white text-neutral-500" aria-hidden>
-            <Plus className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      </PreviewWell>
-    )
-  }
-
-  if (type === 'thinking') {
-    return (
-      <PreviewWell circle="bg-[#e8ece8]" width="w-[90%]">
-        <div className="flex h-[118px] flex-col justify-between text-left">
-          <div>
-            <p className="text-[13px] leading-relaxed text-neutral-600">
-              You are Seltra AI, acting as a world-class designer, growth marketer, brand strategist, photographer, copywriter, and conversion...
-            </p>
-            <p className="mt-1.5 text-[12px] font-medium text-[#16a34a]">Show more</p>
-          </div>
-          <div className="relative inline-flex w-fit">
-            <span className="agent-glow-backdrop opacity-70" />
-            <p className="agent-thinking-text-light relative z-10 rounded-full bg-white px-3 py-1 text-[12px] font-medium shadow-[0_6px_16px_-8px_rgba(15,23,15,0.35)]">Thinking...</p>
-          </div>
-        </div>
-      </PreviewWell>
-    )
-  }
-
-  return (
-    <PreviewWell circle="bg-[#efe4d4]" width="w-[94%]">
-      <div className="flex h-[118px] flex-col overflow-hidden rounded-[1.2rem] bg-[#f7f1e8] shadow-[0_10px_28px_-14px_rgba(15,23,15,0.28)]">
-        <div className="flex items-center justify-end gap-1.5 bg-neutral-950 px-3 py-1.5">
-          <span className="h-2 w-2 rounded-full bg-[#22c55e]" />
-          <span className="h-2 w-2 rounded-full bg-white" />
-          <span className="relative inline-flex items-center rounded-full bg-[#16a34a] px-2.5 py-0.5 text-[10px] font-semibold text-white">
-            Open Store
-            <svg
-              viewBox="0 0 16 20"
-              className="pointer-to-store absolute -bottom-3 right-0 h-4 w-3.5 drop-shadow-sm"
-              aria-hidden
-            >
-              <path d="M1 1l13 9.2-6.1 1.4 2.2 6.2-2.6.9-2.2-6.1L1 16.2V1z" fill="white" stroke="#111" strokeWidth="1.1" strokeLinejoin="round" />
-            </svg>
-          </span>
-        </div>
-        <img src="/seltra/store-dwomohs.png" alt="" className="min-h-0 flex-1 object-cover object-top" />
-      </div>
-    </PreviewWell>
-  )
-}
-
-function HowItWorks() {
-  return (
-    <section id="pipeline" className="relative overflow-hidden pb-16 pt-16 sm:pb-24 sm:pt-20">
-      <Aurora tone="light" />
-      <div className="relative z-10 mx-auto max-w-[1328px] px-5 sm:px-8">
-        <h2 data-reveal className={cn(sectionTitle, 'mb-10 text-[#15803d] sm:mb-12')}>
-          One prompt to live store.
-        </h2>
-
-        <div className="relative">
-          <div className="relative z-10 grid gap-5 md:grid-cols-3">
-          {steps.map((step, index) => (
-            <article
-              key={step.title}
-              data-reveal
-              style={{ ['--reveal-delay' as string]: `${index * 90}ms` }}
-              className="landing-glass-card relative rounded-[2.25rem] p-4 pb-6 sm:p-5"
-            >
-              <div className="mb-5">
-                <StepPreview type={step.preview} />
-              </div>
-              <div className="flex items-end justify-between gap-4 px-1 pr-10">
-                <div>
-                  <h3 className="text-[1.15rem] font-bold tracking-tight text-neutral-950">{step.title}</h3>
-                  <p className="mt-2 max-w-[17rem] text-[13px] font-medium leading-relaxed text-neutral-700">{step.desc}</p>
-                </div>
-              </div>
-              <span className="absolute bottom-3.5 right-3.5 flex h-8 w-8 items-center justify-center rounded-full bg-[#22c55e] text-[11px] font-semibold text-white">
-                0{index + 1}
+    <section id="testimonials" className={cn(shell, 'scroll-mt-20 py-24 sm:py-32')}>
+      <SectionHead eyebrow="Merchant feedback" title="What customers say about Seltra." />
+      <div className="mt-10 grid gap-5 md:grid-cols-3">
+        {customerQuotes.map((item, index) => (
+          <figure key={item.name} data-reveal style={{ ['--reveal-delay' as string]: `${index * 90}ms` }} className="flex flex-col justify-between gap-6 rounded-[28px] bg-[#13271c] p-7 text-white transition-transform duration-300 hover:-translate-y-1 motion-reduce:transition-none">
+            <blockquote className="text-[16px] leading-relaxed text-white/90">“{item.quote}”</blockquote>
+            <figcaption className="flex items-center gap-3">
+              <img src={item.avatar} alt="" width={40} height={40} loading="lazy" className="h-10 w-10 rounded-full object-cover" />
+              <span>
+                <span className="block text-[14px] font-semibold">{item.name}</span>
+                <span className="block text-[12.5px] text-white/55">{item.role}</span>
               </span>
-            </article>
-          ))}
-          </div>
-        </div>
-      </div>
-      <img
-        src="/assets/brand/mark.png"
-        alt=""
-        aria-hidden
-        className="landing-diamond pointer-events-none z-0 ml-auto mt-2 block h-[220px] w-auto select-none sm:h-[300px]"
-      />
-    </section>
-  )
-}
-
-function PlatformCarousel() {
-  const cards = [...platformCards, ...platformCards]
-
-  return (
-    <section className="border-t border-border py-20 sm:py-28">
-      <div className="container mx-auto px-4 sm:px-6">
-        <div className="mb-12 max-w-2xl sm:mb-16">
-          <p className="mb-3 font-mono text-xs text-primary">{'// platform'}</p>
-          <h2 className={cn(sectionTitle, 'mb-4')}>
-            One platform, not six tabs.
-          </h2>
-          <p className="text-base text-muted-foreground sm:text-lg">
-            WhatsApp for orders, Instagram for sales, a notebook for stock, three separate ways to get paid. Seltra replaces the fragments with one agent that already knows your store — and does the work the moment you ask.
-          </p>
-        </div>
-      </div>
-
-      <div className="relative overflow-hidden">
-        <div className="pointer-events-none absolute inset-y-0 left-0 z-10 w-16 bg-gradient-to-r from-background to-transparent sm:w-28" />
-        <div className="pointer-events-none absolute inset-y-0 right-0 z-10 w-16 bg-gradient-to-l from-background to-transparent sm:w-28" />
-
-        <div className="platform-track flex w-max gap-5 px-4 sm:px-6">
-          {cards.map((card, i) => (
-            <div
-              key={`${card.title}-${i}`}
-              className="w-[300px] flex-shrink-0 rounded-2xl border border-border bg-card p-6 sm:w-[340px] sm:p-7"
-            >
-              <div className="mb-5 flex h-11 w-11 items-center justify-center rounded-xl border border-primary/20 bg-primary/10">
-                <card.icon className="h-5 w-5 text-primary" />
-              </div>
-              <h3 className="mb-2 text-lg font-semibold leading-snug text-foreground">
-                {card.title} <span className="text-primary">{card.highlight}</span>
-              </h3>
-              <p className="mb-5 text-sm leading-relaxed text-muted-foreground">{card.desc}</p>
-              <div className="rounded-lg border border-border bg-background/60 px-3.5 py-2.5">
-                <p className="font-mono text-xs italic leading-relaxed text-muted-foreground">"{card.prompt}"</p>
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      <style jsx>{`
-        .platform-track {
-          animation: platform-scroll 60s linear infinite;
-        }
-        .platform-track:hover {
-          animation-play-state: paused;
-        }
-        @keyframes platform-scroll {
-          0% {
-            transform: translateX(0);
-          }
-          100% {
-            transform: translateX(-50%);
-          }
-        }
-      `}</style>
-    </section>
-  )
-}
-// ─── Dashboard Proof ───────────────────────────────────────────────────────
-// Replaces the old "Investors / tile wall" section. Instead of unverifiable
-// numbers, this proves the product actually works with real screens from
-// the live agent + dashboard.
-function BrowserFrame({ image, alt, url }: { image: string; alt: string; url: string }) {
-  return (
-    <div className="relative">
-      <div
-        aria-hidden
-        className="pointer-events-none absolute -inset-6 -z-10 rounded-[2.5rem] bg-primary/[0.08] blur-3xl sm:-inset-10"
-      />
-      <div className="rounded-[1.75rem] border border-white/10 bg-gradient-to-b from-white/[0.05] to-white/[0.01] p-2.5 shadow-[0_60px_140px_-60px_rgba(0,0,0,0.9)] sm:p-3">
-        <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#0b0d0c]">
-          <div className="flex items-center gap-3 border-b border-white/10 bg-[#12140f]/80 px-4 py-3">
-            <div className="flex flex-shrink-0 gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-full bg-[#ff5f57]" />
-              <span className="h-2.5 w-2.5 rounded-full bg-[#febc2e]" />
-              <span className="h-2.5 w-2.5 rounded-full bg-[#28c840]" />
-            </div>
-            <div className="mx-auto flex max-w-xs flex-1 items-center justify-center truncate rounded-md border border-white/10 bg-black/30 px-3 py-1 font-mono text-[11px] text-white/45">
-              {url}
-            </div>
-            <div className="w-[52px] flex-shrink-0" />
-          </div>
-          <img src={image} alt={alt} loading="lazy" className="h-auto w-full" />
-        </div>
-      </div>
-    </div>
-  )
-}
-
-function DashboardProof() {
-  return (
-    <section id="proof" className="overflow-hidden border-t border-border py-20 sm:py-28">
-      <div className="container mx-auto px-4 sm:px-6">
-          <div className="mx-auto mb-16 max-w-3xl text-center sm:mb-24">
-                <p className="mb-3 font-mono text-xs text-primary">{'// inside seltra'}</p>
-                <h2 className={cn(sectionTitle, 'lg:whitespace-nowrap')}>
-                  Built by agents. Run by agents.
-                </h2>
-                <p className="mt-4 text-base text-muted-foreground sm:text-lg">
-                  The same agent behind these screens is the one running your store — writing the catalog, keeping it updated, without you touching a dashboard.
-                </p>
-              </div>
-
-        <div className="space-y-24 sm:space-y-32">
-          {dashboardShowcases.map((item, i) => {
-            const imageOnRight = i % 2 === 0
-            return (
-              <div key={item.eyebrow} className="grid items-center gap-10 lg:grid-cols-12 lg:gap-6">
-                <div
-                  className={`lg:col-span-4 ${imageOnRight ? 'lg:order-1' : 'lg:order-2'}`}
-                >
-                  <p className="mb-3 font-mono text-xs text-primary">{item.eyebrow}</p>
-                  <h3 className="mb-4 text-2xl font-semibold leading-tight tracking-[-0.02em] sm:text-3xl">
-                    {item.title}
-                  </h3>
-                  <p className="mb-6 text-sm leading-relaxed text-muted-foreground sm:text-base">{item.desc}</p>
-                  <ul className="space-y-4">
-                    {item.bullets.map((b) => (
-                      <li key={b.lead} className="flex items-start gap-2.5 text-sm text-muted-foreground">
-                        <span className="mt-1.5 h-1.5 w-1.5 flex-shrink-0 rounded-full bg-primary" />
-                        <span>
-                          <span className="font-medium text-foreground">{b.lead}</span> {b.rest}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-
-                <div
-                  className={`lg:col-span-8 ${imageOnRight ? 'lg:order-2 lg:-mr-6 xl:-mr-20' : 'lg:order-1 lg:-ml-6 xl:-ml-20'}`}
-                >
-                  <BrowserFrame image={item.image} alt={item.alt} url={item.url} />
-                </div>
-              </div>
-            )
-          })}
-        </div>
-      </div>
-    </section>
-  )
-}
-
-function WhySeltra() {
-  return (
-    <section id="why" className="px-4 py-4 sm:px-8 sm:py-6">
-      <div className="landing-stats-panel mx-auto max-w-[1264px] rounded-[2rem] px-5 py-14 sm:rounded-[2.5rem] sm:px-10 sm:py-20">
-      <Aurora tone="dark" />
-      <img
-        src="/assets/brand/mark.png"
-        alt=""
-        aria-hidden
-        className="landing-diamond pointer-events-none absolute left-0 top-6 z-0 h-[88px] w-auto select-none sm:top-8 sm:h-[120px]"
-      />
-      <div className="relative z-10">
-        <p data-reveal className="text-center text-[2.1rem] font-semibold leading-[1.12] tracking-[-0.035em] text-[#3ddc84]">
-          Why Seltra exists.
-        </p>
-        <h2 data-reveal className={cn(sectionTitle, 'mx-auto mt-4 max-w-[40rem] text-center text-white sm:mt-5')}>
-          “Commerce is becoming autonomous and AI-first.”
-        </h2>
-        <div data-reveal className="landing-glass-dark relative mx-auto mt-8 max-w-3xl overflow-hidden rounded-[1.5rem] px-6 py-7 sm:mt-10 sm:px-8 sm:py-8">
-          <img src="/seltra/william.png" className="h-12 w-12 rounded-full object-cover" alt="William" />
-          <p className="mt-5 text-[15px] leading-[1.65] text-white sm:text-[16.5px]">
-            Most small and medium businesses (SMEs) still run on a patchwork of DMs, spreadsheets, and disconnected tools selling through Instagram, taking orders on WhatsApp, tracking inventory in a notebook, with no real storefront and no way to scale past one person doing everything manually. Going from &quot;I sell things online&quot; to &quot;I run an online business&quot; has always required a developer, a designer, and weeks of setup. We built Seltra so that gap closes to one sentence.
-          </p>
-          <div className="mt-5">
-            <div className="text-sm font-semibold text-white">William</div>
-            <div className="text-[13px] text-white/45">Co-Founder @ Seltra</div>
-          </div>
-          <div aria-hidden className="absolute inset-x-0 bottom-0 h-[3px] bg-[#3A745C] shadow-[0_0_22px_rgba(58,153,109,0.85)]" />
-        </div>
-      </div>
-      </div>
-    </section>
-  )
-}
-
-function Testimonials() {
-  const scroller = useRef<HTMLDivElement>(null)
-  const quotes = [...customerQuotes, ...customerQuotes]
-
-  const cardStep = () => {
-    const node = scroller.current
-    const card = node?.querySelector<HTMLElement>('[data-quote-card]')
-    const gap = node ? parseFloat(getComputedStyle(node).columnGap || getComputedStyle(node).gap) || 20 : 20
-    return (card?.offsetWidth ?? 420) + gap
-  }
-
-  const scrollByCard = (direction: number) => {
-    const node = scroller.current
-    if (!node) return
-    node.scrollBy({ left: direction * cardStep(), behavior: 'smooth' })
-  }
-
-  return (
-    <section
-      id="testimonials"
-      className="relative overflow-hidden pb-16 pt-16 sm:pb-24 sm:pt-24 [--gutter:max(1.25rem,calc((100%-83rem)/2+1.25rem))] sm:[--gutter:max(2rem,calc((100%-83rem)/2+2rem))]"
-    >
-      <Aurora tone="light" />
-      <img
-        src="/assets/brand/mark.png"
-        alt=""
-        aria-hidden
-        className="landing-diamond pointer-events-none absolute right-0 top-0 z-0 h-[220px] w-auto select-none sm:h-[320px]"
-      />
-
-      <div className="relative z-10 px-[var(--gutter)]">
-        <h2 data-reveal className={cn(sectionTitle, 'text-neutral-950')}>
-          What customers say about Seltra.
-        </h2>
-      </div>
-
-      <div
-        ref={scroller}
-        data-reveal
-        className="relative z-10 mt-6 flex gap-5 overflow-x-auto pb-6 pl-[var(--gutter)] pr-5 pt-4 scrollbar-none sm:mt-8 sm:pr-8"
-      >
-        {quotes.map((item, index) => (
-          <article
-            key={`${item.name}-${index}`}
-            data-quote-card
-            className="landing-glass-card w-[min(86vw,420px)] flex-shrink-0 rounded-[1.5rem] p-6 sm:w-[460px] sm:p-7"
-          >
-            <div className="flex gap-0.5 text-[#16a34a]">
-              {Array.from({ length: 5 }).map((_, star) => (
-                <Star key={star} className="h-4 w-4 fill-current" />
-              ))}
-            </div>
-            <p className="mt-5 text-[15px] leading-relaxed text-neutral-700">{item.quote}</p>
-            <div className="mt-6 flex items-center justify-between gap-3">
-              <div>
-                <p className="text-sm font-semibold text-neutral-950">{item.name}</p>
-                <p className="text-[12px] text-neutral-500">{item.role}</p>
-              </div>
-              <img src={item.avatar} alt="" className="h-9 w-9 rounded-full object-cover" />
-            </div>
-          </article>
+            </figcaption>
+          </figure>
         ))}
-      </div>
-
-      <div className="relative z-10 mt-4 flex justify-end gap-2.5 px-[var(--gutter)]">
-        <button type="button" onClick={() => scrollByCard(-1)} aria-label="Previous review" className="btn-icon">
-          <ChevronLeft className="h-5 w-5" />
-        </button>
-        <button type="button" onClick={() => scrollByCard(1)} aria-label="Next review" className="btn-icon">
-          <ChevronRight className="h-5 w-5" />
-        </button>
-      </div>
-    </section>
-  )
-}
-
-function Stats() {
-  const [merchantCount, setMerchantCount] = useState(2)
-  useEffect(() => {
-    let alive = true
-    const refresh = async () => {
-      try {
-        const response = await fetch(`${API_BASE}/api/v5/public/metrics`, { cache: 'no-store' })
-        if (!response.ok) return
-        const metrics = await response.json()
-        if (alive && Number.isFinite(metrics.merchants)) setMerchantCount(metrics.merchants)
-      } catch { /* retain the loading value while the API is unavailable */ }
-    }
-    void refresh()
-    const refreshWhenVisible = () => { if (document.visibilityState === 'visible') void refresh() }
-    const timer = window.setInterval(refreshWhenVisible, 120_000)
-    document.addEventListener('visibilitychange', refreshWhenVisible)
-    return () => { alive = false; window.clearInterval(timer); document.removeEventListener('visibilitychange', refreshWhenVisible) }
-  }, [])
-  return (
-    <section
-      id="stats"
-      className="relative px-4 pb-4 sm:px-8"
-    >
-      <div>
-        <div data-reveal className="landing-stats-panel mx-auto max-w-[1264px] rounded-[2rem] px-6 py-12 sm:rounded-[2.5rem] sm:px-12 sm:py-16 lg:px-16">
-          <Aurora tone="dark" />
-          <div className="relative z-10">
-          <h2 className={cn(sectionTitle, 'text-center text-white')}>
-            How far Seltra <span className="text-[#4ade80]">has come</span>
-          </h2>
-          <SlashDivider className="mt-6 text-center sm:mt-8" />
-          <div className="mt-10 grid gap-8 sm:mt-16 sm:grid-cols-3 sm:gap-0">
-            {seltraStats.map((stat, index) => (
-              <div
-                key={stat.label}
-                className={cn(
-                  'sm:px-8 lg:px-12',
-                  index === 0 && 'sm:pl-0 lg:pl-0',
-                  index > 0 && 'border-t border-[#22c55e]/25 pt-8 sm:border-l sm:border-t-0 sm:pt-0',
-                )}
-              >
-                <p className="text-[2rem] font-semibold tracking-[-0.03em] text-white sm:text-[2.4rem]">{index === 0 ? `${merchantCount.toLocaleString()}+` : stat.value}</p>
-                <p className="mt-2 max-w-[15rem] text-[14px] leading-snug text-white/65">{stat.label}</p>
-              </div>
-            ))}
-          </div>
-          </div>
-        </div>
-      </div>
-    </section>
-  )
-}
-
-// ─── Features ─────────────────────────────────────────────────────────────────
-function Features() {
-  return (
-    <section id="features" className="px-4 py-4 sm:px-8 sm:py-6">
-      <div className="landing-feature-panel mx-auto max-w-[1264px] rounded-[2rem] px-6 py-12 sm:rounded-[2.5rem] sm:px-12 sm:py-16 lg:px-24 lg:py-24">
-        <Aurora tone="dark" />
-        <div className="relative z-10">
-          <h2 data-reveal className={cn(sectionTitle, 'text-white')}>
-            Specialized agents that <span className="text-[#4ade80]">run your store.</span>
-          </h2>
-
-          <div className="mt-10 space-y-14 sm:mt-14 sm:space-y-20">
-            {features.map((feature, index) => (
-              <article key={feature.title} data-reveal>
-                <h3 className="text-[1.15rem] font-semibold tracking-tight text-white sm:text-[1.35rem]">
-                  {feature.title}
-                </h3>
-                <p className="mt-2 max-w-md text-[14px] leading-relaxed text-white/65 sm:text-[15px]">{feature.desc}</p>
-                {index === 0 ? (
-                  <div className="landing-agent-shot mt-6 p-3 sm:mt-8 sm:p-4">
-                    <img
-                      src={encodeURI(feature.image)}
-                      alt={feature.title}
-                      className="block h-auto w-full rounded-[18px]"
-                    />
-                  </div>
-                ) : (
-                  <div className="landing-agent-shot mt-6 flex items-center justify-center px-5 py-8 sm:mt-8 sm:px-8 sm:py-10">
-                    <img
-                      src={encodeURI(feature.image)}
-                      alt={feature.title}
-                      className="h-auto w-full max-w-[614px] rounded-[18px] object-contain"
-                    />
-                  </div>
-                )}
-              </article>
-            ))}
-          </div>
-        </div>
       </div>
     </section>
   )
@@ -1096,29 +515,20 @@ function Features() {
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 export default function LandingPage() {
-  const [authOpen, setAuthOpen] = useState(false)
-  const [authSession, setAuthSession] = useState(0)
-  const [authNext, setAuthNext] = useState('/dashboard')
-
-  const openAuth = (next: string) => {
-    setAuthNext(next)
-    setAuthSession((session) => session + 1)
-    setAuthOpen(true)
-  }
-
   return (
     <div className="landing-page min-h-screen">
       <SiteHeader transparentTop />
-      <Hero onNeedAuth={() => openAuth('/onboarding')} />
-      <HowItWorks />
-      <Showcase />
-      <Features />
-      <WhySeltra />
-      <Testimonials />
-      <Stats />
+      <Hero />
+      <div className="bg-[#fcfbf8]">
+        <Showcase />
+        <HowItWorks />
+        <Platform />
+        <Traction />
+        <WhySeltra />
+        <Feedback />
+      </div>
       <PromptCTA />
       <SiteFooter />
-      <AuthFlowModal key={authSession} open={authOpen} nextPath={authNext} onClose={() => setAuthOpen(false)} />
     </div>
   )
 }

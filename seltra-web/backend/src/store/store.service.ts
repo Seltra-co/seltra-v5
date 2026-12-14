@@ -16,6 +16,7 @@ import { getStoreCreationError, planLimits } from '../common/plan-limits'
 import { CreditsService } from '../credits/credits.service'
 import { destroyCoreWorkspace } from './workspace-cleanup'
 import { sanitizeDeliveryRules } from '../storefront/delivery-rules'
+import { currentDeliveryRules } from '../storefront/delivery-rules-store'
 import * as crypto from 'crypto'
 
 type PlannerAnswers = {
@@ -944,6 +945,24 @@ export class StoreService {
       throw new NotFoundException(`Store "${id}" not found`)
     }
     return fetchSiteVisits({ slug: tenant.slug, days })
+  }
+
+  /**
+   * How this store charges for delivery right now, and whether it sells anything at all: a plain website has no
+   * products, orders or delivery answers, so the dashboard does not push delivery settings on it.
+   */
+  async delivery(id: string, authorization?: string) {
+    const ownerId = await this.getUserIdFromAuth(authorization, true)
+    const tenant = await prisma.tenant.findUnique({ where: { id }, select: { id: true, ownerId: true, deliveryRules: true } })
+    if (!tenant || (tenant.ownerId && tenant.ownerId !== ownerId)) {
+      throw new NotFoundException(`Store "${id}" not found`)
+    }
+    const [rules, products, orders] = await Promise.all([
+      currentDeliveryRules(tenant),
+      prisma.product.count({ where: { tenantId: id } }),
+      prisma.order.count({ where: { tenantId: id } }),
+    ])
+    return { rules, sells: Boolean(rules) || products > 0 || orders > 0 }
   }
 
   async update(

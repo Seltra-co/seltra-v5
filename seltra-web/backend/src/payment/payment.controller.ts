@@ -1,6 +1,7 @@
 //seltra-web/backend/src/payment/payment.controller.ts
 import { Body, Controller, Get, Headers, Post, Query } from '@nestjs/common'
 import { PaymentService } from './payment.service'
+import { ConfirmDisbursementDto, RequestDisbursementDto, ValidatePayoutDto } from './payout.dto'
 
 class InitializePaymentDto {
   tenantId!: string
@@ -21,24 +22,6 @@ class InitializePaymentDto {
   marketingOptIn?: boolean
   deliveryTier?: { id: string; label: string; priceFrom: number; currency: string }
   callbackUrl?: string
-}
-
-class ValidatePayoutDto {
-  tenantId?: string
-  method?: string
-  providerCode?: string
-  account?: string
-}
-
-class RequestDisbursementDto {
-  tenantId?: string
-  amount?: string | number
-}
-
-class ConfirmDisbursementDto {
-  tenantId?: string
-  disbursementId?: string
-  otp?: string
 }
 
 @Controller('payment')

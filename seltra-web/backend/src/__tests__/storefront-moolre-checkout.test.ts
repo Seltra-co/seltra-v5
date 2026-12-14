@@ -43,6 +43,7 @@ const db = {
     create: async ({ data }: { data: { orderId: string; amount: unknown } }) => { await tick(); ledgerTxs.push(data); return data },
   },
   merchantLedger: { upsert: async () => { await tick(); return { id: 'ledger-1' } } },
+  platformFee: { upsert: async () => ({}) },
   paystackEvent: { updateMany: async () => ({ count: 0 }) },
   customer: { upsert: async () => ({ id: 'customer-1' }) },
   $executeRaw: async () => 1,

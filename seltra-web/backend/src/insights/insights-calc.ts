@@ -131,7 +131,7 @@ export function buildOverview(paid: OrderRow[], input: { range: Range; now: Date
 
 // ── Suggestions ────────────────────────────────────────────────────────────────
 
-export type Suggestion = { id: string; title: string; detail: string; tone: 'good' | 'attention' | 'info'; action?: { label: string; tab: string } }
+export type Suggestion = { id: string; title: string; detail: string; tone: 'good' | 'attention' | 'info'; action?: { label: string; tab: string; url?: string } }
 
 export type SuggestionFacts = {
   storeName: string
@@ -165,7 +165,7 @@ export function buildSuggestions(facts: SuggestionFacts): Suggestion[] {
   if (!facts.published) add(100, { id: 'publish', tone: 'attention', title: 'Publish your store', detail: `${facts.storeName} is not live yet, so customers cannot see or buy from it.`, action: { label: 'Open Store', tab: 'store' } })
   if (facts.unfulfilledCount && (facts.oldestUnfulfilledHours ?? 0) >= 24) add(95, { id: 'late-orders', tone: 'attention', title: `${plural(facts.unfulfilledCount, 'paid order')} waiting to ship`, detail: `The oldest was paid about ${Math.round((facts.oldestUnfulfilledHours ?? 0) / 24)} day(s) ago. Customers who paid expect an update.`, action: { label: 'Open Orders', tab: 'orders' } })
   else if (facts.unfulfilledCount) add(70, { id: 'new-orders', tone: 'info', title: `${plural(facts.unfulfilledCount, 'order')} to fulfil`, detail: 'Move them to Processing or Shipped so customers hear from you.', action: { label: 'Open Orders', tab: 'orders' } })
-  if (facts.published && facts.fulfillmentMode !== 'pickup' && !facts.hasDeliveryRules) add(90, { id: 'delivery', tone: 'attention', title: 'Set your delivery fee', detail: 'Your store has no delivery pricing saved, so customers are charged for products only.', action: { label: 'Open Store', tab: 'store' } })
+  if (facts.published && facts.fulfillmentMode !== 'pickup' && facts.productCount > 0 && !facts.hasDeliveryRules) add(90, { id: 'delivery', tone: 'attention', title: 'Set your delivery fee', detail: 'Your store has no delivery pricing saved, so customers are charged for products only.', action: { label: 'Set delivery fee', tab: 'delivery' } })
   if (facts.ledgerBalance > 0 && !facts.payoutReady) add(88, { id: 'payout', tone: 'attention', title: `Add where to send your ${cedis(facts.ledgerBalance)}`, detail: 'You have earnings waiting. Add a Mobile Money or bank account to withdraw them.', action: { label: 'Open Payments', tab: 'payments' } })
   else if (facts.ledgerBalance > 0) add(60, { id: 'withdraw', tone: 'good', title: `${cedis(facts.ledgerBalance)} is ready to withdraw`, detail: 'Your earnings are in your Seltra balance.', action: { label: 'Open Payments', tab: 'payments' } })
   const out0 = facts.lowStock.filter((p) => p.quantity <= 0)
@@ -175,7 +175,7 @@ export function buildSuggestions(facts: SuggestionFacts): Suggestion[] {
   if (facts.productsWithoutPhoto) add(55, { id: 'photos', tone: 'info', title: `${plural(facts.productsWithoutPhoto, 'product')} without a photo`, detail: 'Products with photos sell far better. Add one for each.', action: { label: 'Open Products', tab: 'products' } })
   if (facts.invoicesDue) add(62, { id: 'invoices', tone: 'info', title: `${plural(facts.invoicesDue, 'invoice')} still open`, detail: `${cedis(facts.invoicesDueAmount)} is waiting to be paid.`, action: { label: 'Open Invoices', tab: 'invoices' } })
 
-  if (facts.published && facts.paidOrdersAllTime === 0) add(75, { id: 'first-sale', tone: 'info', title: 'Share your store to get your first sale', detail: facts.storeUrl ? `Send ${facts.storeUrl.replace(/^https?:\/\//, '')} to friends, WhatsApp groups and your social pages.` : 'Send your store link to friends, WhatsApp groups and your social pages.', action: { label: 'Open Store', tab: 'store' } })
+  if (facts.published && facts.paidOrdersAllTime === 0) add(75, { id: 'first-sale', tone: 'info', title: 'Share your store to get your first sale', detail: facts.storeUrl ? `Send ${facts.storeUrl.replace(/^https?:\/\//, '')} to friends, WhatsApp groups and your social pages.` : 'Send your store link to friends, WhatsApp groups and your social pages.', action: facts.storeUrl ? { label: 'Share link', tab: 'share', url: facts.storeUrl } : { label: 'Open Store', tab: 'store' } })
   const change = overview.revenue.changePct
   if (change !== null && overview.orders.previous > 0) {
     if (change <= -20) add(72, { id: 'sales-down', tone: 'attention', title: `Sales are down ${Math.abs(Math.round(change))}%`, detail: `${cedis(overview.revenue.period)} compared with ${cedis(overview.revenue.previous)} in the period before. A discount or a message to past customers can help.`, action: { label: 'Open Marketing', tab: 'marketing' } })
@@ -190,7 +190,7 @@ export function buildSuggestions(facts: SuggestionFacts): Suggestion[] {
   if (out.length < 3) {
     const have = new Set(out.map((s) => s.id))
     const filler: Array<Suggestion & { weight: number }> = []
-    if (facts.published) filler.push({ id: 'share', weight: 20, tone: 'info', title: 'Share your store link', detail: facts.storeUrl ? `${facts.storeUrl.replace(/^https?:\/\//, '')} - post it on WhatsApp status, Instagram and your socials.` : 'Post your store link on WhatsApp status, Instagram and your socials.', action: { label: 'Open Store', tab: 'store' } })
+    if (facts.published) filler.push({ id: 'share', weight: 20, tone: 'info', title: 'Share your store link', detail: facts.storeUrl ? `${facts.storeUrl.replace(/^https?:\/\//, '')} - post it on WhatsApp status, Instagram and your socials.` : 'Post your store link on WhatsApp status, Instagram and your socials.', action: facts.storeUrl ? { label: 'Share link', tab: 'share', url: facts.storeUrl } : { label: 'Open Store', tab: 'store' } })
     if (facts.productCount < 12) filler.push({ id: 'grow-catalog', weight: 19, tone: 'info', title: `Add more products (you have ${facts.productCount})`, detail: 'Stores with a wider range get more repeat buyers. Add your next best sellers.', action: { label: 'Open Products', tab: 'products' } })
     if (overview.customers.total > 0) filler.push({ id: 'follow-up', weight: 18, tone: 'info', title: `Follow up with your ${plural(overview.customers.total, 'customer')}`, detail: 'A short thank-you or a new-arrival message brings people back.', action: { label: 'Open Marketing', tab: 'marketing' } })
     filler.push({ id: 'review-analytics', weight: 17, tone: 'info', title: 'Check your analytics', detail: overview.orders.paid ? `${plural(overview.orders.paid, 'paid order')} this period, average ${cedis(overview.orders.averageValue)}. See what is driving sales.` : 'See visits and sales here as soon as customers start arriving.', action: { label: 'Open Analytics', tab: 'analytics' } })

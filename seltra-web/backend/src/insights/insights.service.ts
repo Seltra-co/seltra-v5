@@ -17,6 +17,8 @@ const toRow = (order: { createdAt: Date; totalAmount: unknown; merchantAmount: u
 // update) clears their entries at once, so the numbers are never stale after something actually happens.
 const CACHE_MS = 20_000
 const cache = new Map<string, { at: number; userId: string; value: unknown }>()
+type TenantRow = NonNullable<Awaited<ReturnType<typeof prisma.tenant.findFirst>>>
+const tenantMemo = new Map<string, { at: number; tenant: TenantRow }>()
 const watching = new Map<string, () => void>()
 function watchUser(userId: string) {
   if (watching.has(userId)) return
@@ -108,10 +110,16 @@ export class InsightsService {
     } catch {
       throw new UnauthorizedException('Invalid bearer token')
     }
-    const tenant = await prisma.tenant.findFirst({
-      where: { ownerId: userId, ...(requestedTenantId ? { id: requestedTenantId } : {}) },
-      orderBy: { updatedAt: 'desc' },
-    })
+    // The store row barely changes, so it is remembered for a few seconds: repeat visits skip a database round trip.
+    const memoKey = `${userId}:${requestedTenantId ?? ''}`
+    const memo = tenantMemo.get(memoKey)
+    const tenant = memo && Date.now() - memo.at < 8_000
+      ? memo.tenant
+      : await prisma.tenant.findFirst({
+          where: { ownerId: userId, ...(requestedTenantId ? { id: requestedTenantId } : {}) },
+          orderBy: { updatedAt: 'desc' },
+        })
+    if (tenant) tenantMemo.set(memoKey, { at: Date.now(), tenant })
     if (!tenant) throw new NotFoundException('Store not found')
     return tenant
   }

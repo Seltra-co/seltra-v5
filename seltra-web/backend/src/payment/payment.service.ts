@@ -577,6 +577,7 @@
 // seltra/backend/src/payment/payment.service.ts
 import { BadGatewayException, BadRequestException, Injectable, NotFoundException, OnModuleDestroy, OnModuleInit, UnauthorizedException } from '@nestjs/common'
 import { rangeBounds, type Range } from '../insights/insights-calc'
+import { platformFeeRecord, splitPayment } from './platform-fee'
 import { JwtService } from '@nestjs/jwt'
 import { Prisma } from '@prisma/client'
 import { createHash, createHmac, randomBytes, randomInt, randomUUID } from 'crypto'
@@ -1159,7 +1160,7 @@ private async initializePaymentPaystack(
             },
           })
 
-      await this.creditMerchantLedger(tenant.id, order.id, grossAmount, reference)
+      await prisma.$transaction((db) => this.creditMerchantLedger(tenant.id, order.id, grossAmount, reference, db))
       void this.tenantEvents.recordForTenant(tenant.id, 'payment_received', {
         orderId: order.id,
         reference,
@@ -1279,7 +1280,7 @@ private async initializePaymentPaystack(
       },
     })
 
-    await this.creditMerchantLedger(tenant.id, order.id, grossAmount, reference)
+    await prisma.$transaction((db) => this.creditMerchantLedger(tenant.id, order.id, grossAmount, reference, db))
     if (!wasAlreadyCredited) {
       void this.tenantEvents.recordForTenant(tenant.id, 'payment_received', {
         orderId: order.id,
@@ -1308,10 +1309,8 @@ private async initializePaymentPaystack(
     reference?: string,
     db: Prisma.TransactionClient = prisma,
   ) {
-    const grossAmount = new Prisma.Decimal(grossAmountInput)
-    const feePercent = new Prisma.Decimal(process.env.SELTRA_FEE_PERCENT || 0)
-    const seltraFee = grossAmount.mul(feePercent).div(100)
-    const merchantAmount = grossAmount.minus(seltraFee)
+    const split = splitPayment(grossAmountInput, process.env.SELTRA_FEE_PERCENT)
+    const { gross: grossAmount, fee: seltraFee, merchantAmount } = split
 
     const existingTx = await db.ledgerTransaction.findFirst({ where: { orderId, type: 'credit' } })
     if (existingTx) {
@@ -1342,6 +1341,9 @@ private async initializePaymentPaystack(
       data: { disbursed: false, merchantAmount, seltraFee },
     })
 
+    // Seltra's share of the wallet, recorded in the same transaction as the merchant's.
+    await db.platformFee.upsert({ where: { orderId }, update: {}, create: platformFeeRecord({ orderId, tenantId, split, reference }) })
+
     // Only update paystackEvent if using Paystack (avoids error on Moolre payments with no event row)
     if (reference) {
       await db.paystackEvent.updateMany({ where: { reference }, data: { processed: true, tenantId } }).catch(() => null)
@@ -1367,10 +1369,19 @@ private async initializePaymentPaystack(
         orderBy: { createdAt: 'desc' },
         skip: (page - 1) * perPage,
         take: perPage,
+        include: { order: { select: { customerName: true, customerEmail: true, paystackRef: true } } },
       }),
       prisma.ledgerTransaction.count({ where: { ledgerId: ledger.id } }),
     ])
-    return { ...ledger, transactions, total, page, perPage }
+    // The balance after each transaction: today's balance, minus everything that happened after it.
+    const everything = await prisma.ledgerTransaction.findMany({ where: { ledgerId: ledger.id }, orderBy: { createdAt: 'desc' }, select: { id: true, type: true, amount: true } })
+    const after = new Map<string, string>()
+    let running = new Prisma.Decimal(ledger.balance)
+    for (const tx of everything) {
+      after.set(tx.id, running.toString())
+      running = tx.type === 'credit' ? running.minus(tx.amount) : running.plus(tx.amount)
+    }
+    return { ...ledger, transactions: transactions.map((tx) => ({ ...tx, balanceAfter: after.get(tx.id) ?? null })), total, page, perPage }
   }
 
   async getPayoutOptions() {
@@ -1649,6 +1660,13 @@ private async initializePaymentPaystack(
         throw new BadRequestException('Ledger balance is no longer enough for this disbursement')
       }
 
+      // Claim the request first: of two confirms arriving together, only one may send money.
+      const claimed = await prisma.disbursement.updateMany({
+        where: { id: disbursement.id, status: 'pending_otp' },
+        data: { status: 'sending' },
+      })
+      if (!claimed.count) throw new BadRequestException('This disbursement is already being processed')
+
       const method = this.normalizePayoutMethod(disbursement.tenant.payoutMethod || undefined)
       const transfer = await this.moolreService.initiateTransfer({
         method,
@@ -1659,7 +1677,10 @@ private async initializePaymentPaystack(
         reference: `Seltra payout ${disbursement.tenant.name}`,
         receiverName: disbursement.accountName || undefined,
       })
-      if (!transfer.success) throw new BadRequestException(transfer.error || 'Disbursement transfer failed')
+      if (!transfer.success) {
+        await prisma.disbursement.update({ where: { id: disbursement.id }, data: { status: 'pending_otp' } })
+        throw new BadRequestException(transfer.error || 'Disbursement transfer failed')
+      }
 
       transactionId = transfer.transactionid ?? null
       transferRaw = transfer.raw as Prisma.InputJsonValue

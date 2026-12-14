@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common'
 import { JwtService } from '@nestjs/jwt'
+import { randomUUID } from 'crypto'
 import { Prisma } from '@prisma/client'
 import { prisma } from '../db'
 import { ResendService } from '../resend/resend.service'
@@ -21,7 +22,11 @@ function formatMoney(value: Prisma.Decimal | string | number, currency: string) 
   return `${currency} ${Number(value).toFixed(2)}`
 }
 
-const SELTRA_LOGO = 'https://res.cloudinary.com/dfmsaarli/image/upload/seltra_logo_1_wdtlfv.png'
+/** A customer opens their invoice without signing in, so the address carries the unguessable id, never the number. */
+export const invoiceDocumentPath = (id: string) => `/api/v5/invoices/${id}/pdf`
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+const SELTRA_LOGO = 'https://res.cloudinary.com/dfmsaarli/image/upload/e_trim/seltra_logo_1_wdtlfv.png'
 
 @Injectable()
 export class InvoicesService {
@@ -71,8 +76,10 @@ export class InvoicesService {
     const discount = Number(body.discount ?? 0)
     const total = Math.max(0, subtotal + tax - discount)
 
+    const id = randomUUID()
     const invoice = await prisma.invoice.create({
       data: {
+        id,
         tenantId,
         number,
         customerName: body.customerName,
@@ -82,7 +89,7 @@ export class InvoicesService {
         discount: new Prisma.Decimal(discount),
         total: new Prisma.Decimal(total),
         dueDate: body.dueDate ? new Date(body.dueDate) : undefined,
-        pdfUrl: `/api/v5/invoices/${number}/pdf`,
+        pdfUrl: invoiceDocumentPath(id),
         items: {
           create: items.map((item) => ({
             description: item.description,
@@ -112,7 +119,8 @@ export class InvoicesService {
       total: invoice.total.toString(),
       currency: invoice.currency,
       dueDate: invoice.dueDate?.toISOString().slice(0, 10),
-      pdfUrl: invoice.pdfUrl || undefined,
+      pdfUrl: invoiceDocumentPath(invoice.id),
+      storeName: (await prisma.tenant.findUnique({ where: { id: resolvedTenantId }, select: { name: true } }))?.name,
     })
 
     const updated = await prisma.invoice.update({ where: { id: invoice.id }, data: { status: invoice.status === 'draft' ? 'sent' : invoice.status, sentAt: new Date() }, include: { items: true } })
@@ -129,8 +137,9 @@ export class InvoicesService {
     return updated
   }
 
-  async renderDocument(invoiceId: string) {
-    const invoice = await prisma.invoice.findFirst({ where: { OR: [{ id: invoiceId }, { number: invoiceId }] }, include: { items: true, tenant: true } })
+  async renderDocument(invoiceId: string, nonce: string) {
+    // Numbers repeat from store to store, so only the id can name one invoice.
+    const invoice = UUID.test(invoiceId) ? await prisma.invoice.findUnique({ where: { id: invoiceId }, include: { items: true, tenant: true } }) : null
     if (!invoice) throw new NotFoundException('Invoice not found')
     const status = invoice.status.toUpperCase()
     const rows = invoice.items.map((item) => `
@@ -143,6 +152,11 @@ export class InvoicesService {
     `).join('')
     const due = invoice.dueDate ? invoice.dueDate.toLocaleDateString('en-GB', { year: 'numeric', month: 'short', day: 'numeric' }) : 'On receipt'
     const created = invoice.createdAt.toLocaleDateString('en-GB', { year: 'numeric', month: 'short', day: 'numeric' })
+    const store = invoice.tenant
+    const contact = [store.contactPhone, [store.city, store.country].filter(Boolean).join(', ')].filter(Boolean).map((line) => escapeHtml(line)).join(' &middot; ')
+    const note = invoice.status === 'paid'
+      ? `Paid${invoice.paidAt ? ` on ${invoice.paidAt.toLocaleDateString('en-GB', { year: 'numeric', month: 'short', day: 'numeric' })}` : ''}. Thank you for your business.`
+      : `Thank you for your business. Please include invoice ${escapeHtml(invoice.number)} with your payment reference.`
     return `<!DOCTYPE html>
 <html>
 <head>
@@ -200,12 +214,13 @@ export class InvoicesService {
   </style>
 </head>
 <body>
-  <div class="toolbar"><button onclick="window.print()">Download PDF</button></div>
+  <div class="toolbar"><button type="button" id="print">Download PDF</button></div>
   <main class="sheet">
     <section class="hero">
       <div>
         <div class="brand"><img src="${SELTRA_LOGO}" alt="Seltra"><span>${escapeHtml(invoice.tenant.name)}</span></div>
         <p style="margin:14px 0 0;color:rgba(255,255,255,.72)">Issued by ${escapeHtml(invoice.tenant.name)} via Seltra Commerce OS</p>
+        ${contact ? `<p style="margin:6px 0 0;color:rgba(255,255,255,.72)">${contact}</p>` : ''}
       </div>
       <div class="invoice-title">
         <h1>Invoice</h1>
@@ -229,9 +244,10 @@ export class InvoicesService {
         <div><span>Discount</span><strong>${formatMoney(invoice.discount, invoice.currency)}</strong></div>
         <div class="grand"><span>Total</span><span>${formatMoney(invoice.total, invoice.currency)}</span></div>
       </div>
-      <div class="note">Thank you for your business. Please include invoice ${escapeHtml(invoice.number)} with your payment reference. Powered by Seltra.</div>
+      <div class="note">${note} Powered by Seltra.</div>
     </section>
   </main>
+  <script nonce="${nonce}">document.getElementById('print').addEventListener('click', function () { window.print() })</script>
 </body>
 </html>`
   }

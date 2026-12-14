@@ -1,4 +1,6 @@
 //backend/src/agent/agent.service.ts
+import { invoiceDocumentPath } from '../invoices/invoices.service'
+import { randomUUID } from 'crypto'
 import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common'
 import { Prisma } from '@prisma/client'
 import { chat } from '../ai'
@@ -1821,15 +1823,17 @@ export class AgentService {
     const invoiceCount = await prisma.invoice.count({ where: { tenantId } })
     const number = 'INV-' + String(invoiceCount + 1).padStart(5, '0')
 
+    const id = randomUUID()
     const invoice = await prisma.invoice.create({
       data: {
+        id,
         tenantId,
         number,
         customerName: payload.customerName,
         customerEmail: payload.customerEmail,
         subtotal: new Prisma.Decimal(subtotal),
         total: new Prisma.Decimal(subtotal),
-        pdfUrl: '/api/v5/invoices/' + number + '/pdf',
+        pdfUrl: invoiceDocumentPath(id),
         items: {
           create: items.map((item) => ({
             description: item.description,

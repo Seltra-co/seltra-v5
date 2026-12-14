@@ -28,7 +28,7 @@ export class NotificationsService {
       take: 50,
     })
 
-    return notifications.map((notification) => {
+    const views = notifications.map((notification) => {
       const meta = (notification.meta ?? {}) as NotificationMeta
       const rawAmount = typeof meta.amount === 'string' || typeof meta.amount === 'number' ? meta.amount : undefined
       const amount = rawAmount !== undefined ? Number(rawAmount).toFixed(2) : undefined
@@ -91,17 +91,33 @@ export class NotificationsService {
         }
       }
 
+      const money = amount ? `${currency} ${amount}` : 'your earnings'
+      const number = typeof meta.number === 'string' ? ` ${meta.number}` : ''
+      const copy: Partial<Record<string, [string, string, string]>> = {
+        disbursement_requested: ['payout', 'Payout requested', `A code was sent to confirm a payout of ${money}.`],
+        disbursement_paid: ['payout', 'Payout sent', `${money} is on its way to your payout account.`],
+        invoice_created: ['invoice', 'Invoice created', `Invoice${number} is ready to send.`],
+        invoice_sent: ['invoice', 'Invoice sent', `Invoice${number} was sent to ${customer}.`],
+        invoice_paid: ['payment', 'Invoice paid', `Invoice${number} was paid${amount ? `: ${currency} ${amount}` : ''}.`],
+        product_added: ['product', 'Product added', typeof meta.name === 'string' ? `${meta.name} is in your catalogue.` : 'A product was added to your catalogue.'],
+        order_reminder: ['order', 'Orders waiting', 'Some paid orders still need to be sent out.'],
+        settings_changed: ['announcement', 'Store settings saved', 'Your store settings were updated.'],
+      }
+      const [type, title, body] = copy[notification.type]
+        ?? ['announcement', notification.type.replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase()), 'Seltra updated your workspace.']
       return {
         id: notification.id,
-        type: 'announcement',
-        title: notification.type.replace(/_/g, ' '),
-        body: 'Seltra updated your workspace.',
+        type,
+        title,
+        body,
         createdAt: notification.createdAt,
         readAt: notification.readAt,
         tenantId: notification.tenantId,
         meta,
       }
     })
+    // The dashboard picks each icon from the activity itself.
+    return views.map((view, index) => ({ ...view, event: notifications[index].type }))
   }
 
   async markAllRead(authorization?: string, tenantId?: string) {
