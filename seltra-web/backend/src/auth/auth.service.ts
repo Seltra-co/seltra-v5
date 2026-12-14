@@ -3,6 +3,7 @@ import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundEx
 import { JwtService } from '@nestjs/jwt'
 import { Prisma } from '@prisma/client'
 import * as bcrypt from 'bcryptjs'
+import { isSharedIpKey } from '../common/client-ip'
 import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'crypto'
 import { Resolver } from 'node:dns/promises'
 import { Cron } from '@nestjs/schedule'
@@ -24,6 +25,14 @@ const TOO_MANY_SIGNINS = 'Too many sign-in attempts. Try again in a minute.'
 const MERCHANT_ID_PATTERN = /^(SELTRA-[A-Z0-9]+-[0-9A-Z]+|[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i
 const DELIVERABLE_EMAIL = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i
 const LOGIN_LIMIT = 3
+// Per-address ceilings. Mobile carriers put many people behind one address, so these are looser than the per-account
+// limit (LOGIN_LIMIT), which together with the OTP lockout is what actually stops password guessing. A `shared:` key is
+// a proxy address standing for many visitors (see common/client-ip.ts), so it gets a crowd-sized ceiling.
+const ADDRESS_LOGIN_LIMIT = 10
+const SHARED_ADDRESS_LOGIN_LIMIT = 150
+const ADDRESS_OTP_LIMIT = 20
+const SHARED_ADDRESS_OTP_LIMIT = 500
+const addressLoginLimit = (key: string) => (isSharedIpKey(key) ? SHARED_ADDRESS_LOGIN_LIMIT : ADDRESS_LOGIN_LIMIT)
 const LOGIN_WINDOW_MS = 60_000
 const SCHEDULED_EMAIL_DB_RETRY_BASE_MS = 60_000
 const SCHEDULED_EMAIL_DB_RETRY_MAX_MS = 5 * 60_000
@@ -71,7 +80,7 @@ export class AuthService {
   }
 
   async registerMerchant(input: Record<string, any>, ip = 'unknown') {
-    this.enforceLoginRateLimit(`signup:${ip}`, 'Too many signup attempts. Try again in a minute.')
+    this.enforceLoginRateLimit(`signup:${ip}`, 'Too many signup attempts. Try again in a minute.', addressLoginLimit(ip))
     const email = String(input.email || '').trim().toLowerCase()
     const name = String(input.full_name || '').trim()
     const password = String(input.password || '')
@@ -305,7 +314,7 @@ export class AuthService {
   }
 
   async signin(input: MerchantLoginInput, ip = 'unknown') {
-    this.enforceLoginRateLimit(ip, TOO_MANY_SIGNINS)
+    this.enforceLoginRateLimit(`signin:${ip}`, TOO_MANY_SIGNINS, addressLoginLimit(ip))
 
     const email = input.email?.trim().toLowerCase()
     if (!email) throw new BadRequestException('Enter your email.')
@@ -735,7 +744,7 @@ export class AuthService {
     }
   }
 
-  private enforceLoginRateLimit(ip: string, message = 'Too many attempts. Try again in a minute.') {
+  private enforceLoginRateLimit(ip: string, message = 'Too many attempts. Try again in a minute.', limit = LOGIN_LIMIT) {
     const key = ip || 'unknown'
     const now = Date.now()
     if (this.loginAttempts.size > 5000) {
@@ -748,7 +757,7 @@ export class AuthService {
       return
     }
 
-    if (current.count >= LOGIN_LIMIT) {
+    if (current.count >= limit) {
       throw new UnauthorizedException(message)
     }
 
@@ -767,7 +776,7 @@ export class AuthService {
       this.otpAttempts.set(key, { count: 1, resetAt: now + 15 * 60_000 })
       return
     }
-    if (current.count >= 8) throw new UnauthorizedException('Too many code attempts. Try again later.')
+    if (current.count >= (isSharedIpKey(key) ? SHARED_ADDRESS_OTP_LIMIT : ADDRESS_OTP_LIMIT)) throw new UnauthorizedException('Too many code attempts. Try again later.')
     current.count += 1
   }
 

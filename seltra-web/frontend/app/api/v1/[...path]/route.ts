@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { setSignedClientIp } from '@/lib/client-ip.server'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -20,6 +21,7 @@ async function proxy(req: NextRequest, path: string[]) {
   const authorization = req.headers.get('authorization')
   if (contentType) headers.set('content-type', contentType)
   if (authorization) headers.set('authorization', authorization)
+  setSignedClientIp(req, headers)
 
   const init: RequestInit = {
     method: req.method,

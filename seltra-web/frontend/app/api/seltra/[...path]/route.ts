@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { setSignedClientIp } from '@/lib/client-ip.server'
 import { randomUUID } from 'node:crypto'
 
 export const runtime = 'nodejs'
@@ -25,6 +26,7 @@ async function proxy(req: NextRequest, path: string[]) {
   const requestId = suppliedRequestId && /^[A-Za-z0-9._:-]{1,128}$/.test(suppliedRequestId) ? suppliedRequestId : randomUUID()
   if (contentType) headers.set('content-type', contentType)
   if (authorization) headers.set('authorization', authorization)
+  setSignedClientIp(req, headers)
   headers.set('x-request-id', requestId)
   if (runId && /^[a-f0-9-]{36}$/i.test(runId)) headers.set('x-seltra-run-id', runId)
 

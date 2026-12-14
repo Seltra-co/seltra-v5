@@ -1,4 +1,5 @@
 import { Body, Controller, Delete, Get, Headers, Param, Patch, Post, Query, Req, Res, UnauthorizedException } from '@nestjs/common'
+import { clientIpKey } from '../common/client-ip'
 import type { Request, Response } from 'express'
 import { AuthService } from './auth.service'
 import { ApiExcludeController } from '@nestjs/swagger'
@@ -269,7 +270,7 @@ export class AuthController {
   }
 
   private requestIp(req: Request) {
-    return req.ip
+    return clientIpKey(req)
   }
 
   private sessionMetadata(req: Request) {

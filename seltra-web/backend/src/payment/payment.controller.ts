@@ -1,6 +1,7 @@
 //seltra-web/backend/src/payment/payment.controller.ts
-import { BadRequestException, Body, Controller, Get, Headers, HttpException, HttpStatus, Ip, Post, Query, Res } from '@nestjs/common'
-import type { Response } from 'express'
+import { BadRequestException, Body, Controller, Get, Headers, HttpException, HttpStatus, Post, Query, Req, Res } from '@nestjs/common'
+import type { Request, Response } from 'express'
+import { clientIpKey, isSharedIpKey } from '../common/client-ip'
 import { RateLimiter } from '../project-services/rate-limiter'
 import { PaymentService } from './payment.service'
 
@@ -138,11 +139,12 @@ export class PaymentController {
     @Query('reference') reference: string,
     @Query('return') returnUrl: string | undefined,
     @Query('rsig') returnSignature: string | undefined,
-    @Ip() ip: string,
+    @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
     if (typeof reference !== 'string' || !VERIFY_REFERENCE.test(reference)) throw new BadRequestException('Invalid payment reference')
-    const wait = verifyByReference.take(reference) || verifyByAddress.take(ip || 'unknown')
+    const address = clientIpKey(req)
+    const wait = verifyByReference.take(reference) || verifyByAddress.take(address, Date.now(), isSharedIpKey(address) ? 2_000 : 120)
     if (wait) {
       res.setHeader('Retry-After', String(wait))
       // Shaped like a pending answer so a confirmation page keeps waiting instead of reporting a failed payment.

@@ -11,9 +11,11 @@ import { InternalOpsModule } from './internal-ops/internal-ops.module'
 import { randomUUID } from 'node:crypto'
 import { GlobalExceptionFilter } from './common/global-exception.filter'
 import { requestDatabaseMetrics } from './db'
+import { preferHybridKeyExchange } from './common/post-quantum-tls'
 
 async function bootstrap() {
   const logger = new Logger('Bootstrap')
+  logger.log(`Outbound TLS key exchange: ${preferHybridKeyExchange() === 'hybrid' ? 'hybrid X25519MLKEM768, classical fallback' : 'classical (runtime has no ML-KEM)'} on OpenSSL ${process.versions.openssl}`)
   process.on('unhandledRejection', (reason) => {
     console.error(JSON.stringify({
       level: 'error',
@@ -248,7 +250,8 @@ async function bootstrap() {
     ],
   })
 
-  SwaggerModule.setup('internal/docs', app, opsDocument)
+  // The internal ops API map is not public: in production it is served only when explicitly enabled.
+  if (process.env.NODE_ENV !== 'production' || process.env.INTERNAL_DOCS_ENABLED === 'true') SwaggerModule.setup('internal/docs', app, opsDocument)
 
   const port = process.env.SELTRA_ENGINE_PORT || process.env.PORT
     ? parseInt(process.env.SELTRA_ENGINE_PORT || process.env.PORT || '3001', 10)
