@@ -94,6 +94,23 @@ function withHostMarker(response) {
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers })
 }
 
+// Browser protections added to every store response. Stores may only be framed by Seltra itself (the dashboard
+// preview) so a look-alike page cannot clickjack a checkout. A store that sends its own frame-ancestors keeps it.
+const STORE_FRAME_ANCESTORS = "frame-ancestors 'self' https://seltra.co https://*.seltra.co"
+const STORE_PERMISSIONS_POLICY = 'camera=(), microphone=(), geolocation=(), usb=(), serial=(), hid=(), payment=(self), interest-cohort=()'
+
+function hardenStoreResponse(response) {
+  if (!response || response.status === 101 || response.webSocket) return response
+  const headers = new Headers(response.headers)
+  const csp = headers.get('content-security-policy') || ''
+  if (!/frame-ancestors/i.test(csp)) headers.append('content-security-policy', STORE_FRAME_ANCESTORS)
+  if (!headers.has('permissions-policy')) headers.set('permissions-policy', STORE_PERMISSIONS_POLICY)
+  if (!headers.has('x-content-type-options')) headers.set('x-content-type-options', 'nosniff')
+  if (!headers.has('referrer-policy')) headers.set('referrer-policy', 'strict-origin-when-cross-origin')
+  if (!headers.has('strict-transport-security')) headers.set('strict-transport-security', 'max-age=31536000')
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers })
+}
+
 function plainPage(status, title, text) {
   return new Response(`<!doctype html><meta charset="utf-8"><title>${title}</title><body style="font-family:system-ui;text-align:center;padding:4rem"><h1>${title}</h1><p>${text}</p></body>`, {
     status,
@@ -411,7 +428,7 @@ export default {
       const testHost = (request.headers.get('x-seltra-test-host') || '').toLowerCase()
       if (/^[a-z0-9.-]{3,253}$/.test(testHost)) host = testHost
     }
-    if (host !== ROOT_DOMAIN && !host.endsWith(`.${ROOT_DOMAIN}`)) return customHostRequest(request, env, ctx, url, host)
+    if (host !== ROOT_DOMAIN && !host.endsWith(`.${ROOT_DOMAIN}`)) return hardenStoreResponse(await customHostRequest(request, env, ctx, url, host))
     if (host === ROOT_DOMAIN) return fetch(request)
     const subdomain = host.slice(0, -(ROOT_DOMAIN.length + 1))
     const reserved = RESERVED.has(subdomain) || subdomain.includes('.')
@@ -423,11 +440,11 @@ export default {
       if (route) {
         const response = await serveRoute(request, env, ctx, url, host, route, subdomain)
         trackVisit(env, ctx, request, response, subdomain, url)
-        return response
+        return hardenStoreResponse(response)
       }
     }
-    return legacyRequest(request, url, host, subdomain)
+    return hardenStoreResponse(await legacyRequest(request, url, host, subdomain))
   },
 }
 
-export { browserCacheControl, classifyDevice, classifySource, getHostRecord, getRoute, hostCache, proxyToApp, routeCache, serveRoute, sitePath, trackVisit, validateHostRecord, validateRoute }
+export { browserCacheControl, hardenStoreResponse, classifyDevice, classifySource, getHostRecord, getRoute, hostCache, proxyToApp, routeCache, serveRoute, sitePath, trackVisit, validateHostRecord, validateRoute }

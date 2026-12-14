@@ -199,3 +199,20 @@ test('bots, assets, non-GET requests and failed pages are not counted, and a mis
   assert.equal(response.status, 200)
 })
 
+
+test('every store response carries frame, permissions and transport protections', async () => {
+  route = validRoute()
+  globalThis.fetch = async () => new Response('<html></html>', { headers: { 'content-type': 'text/html' } })
+  const response = await worker.fetch(new Request('https://shop.seltra.co/'), env())
+  assert.match(response.headers.get('content-security-policy'), /frame-ancestors 'self' https:\/\/seltra\.co https:\/\/\*\.seltra\.co/)
+  assert.match(response.headers.get('permissions-policy'), /camera=\(\)/)
+  assert.equal(response.headers.get('x-content-type-options'), 'nosniff')
+  assert.ok(response.headers.get('strict-transport-security'))
+})
+
+test('a store that sets its own frame-ancestors keeps it', async () => {
+  route = validRoute()
+  globalThis.fetch = async () => new Response('<html></html>', { headers: { 'content-type': 'text/html', 'content-security-policy': "frame-ancestors 'none'" } })
+  const response = await worker.fetch(new Request('https://shop.seltra.co/'), env())
+  assert.equal(response.headers.get('content-security-policy'), "frame-ancestors 'none'")
+})

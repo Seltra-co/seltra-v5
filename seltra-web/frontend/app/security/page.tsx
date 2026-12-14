@@ -1,6 +1,6 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
-import { BrainCircuit, CreditCard, Eye, KeyRound, Lock, ShieldCheck, Boxes } from 'lucide-react'
+import { Atom, BrainCircuit, CreditCard, Eye, Globe, KeyRound, Lock, ShieldCheck, Boxes } from 'lucide-react'
 import { BackgroundMark } from '@/components/marketing/BackgroundMark'
 import { SiteFooter } from '@/components/marketing/SiteFooter'
 import { SiteHeader } from '@/components/marketing/SiteHeader'
@@ -18,6 +18,8 @@ const controls = [
   { icon: Boxes, title: 'Isolated stores', text: 'Each store is built and previewed in its own isolated workspace, so one merchant’s code and files are kept apart from another’s.' },
   { icon: CreditCard, title: 'Payments stay with licensed providers', text: 'Card and mobile-money details go directly to our payment partners. Seltra never stores your customers’ card numbers or wallet PINs.' },
   { icon: BrainCircuit, title: 'You control AI use', text: 'We do not sell your content. Whether your chats may help improve our AI is your choice in Settings, and your customers’ data is never used for training.' },
+  { icon: Atom, title: 'Post-quantum encryption in transit', text: 'Connections to Seltra and to every store use TLS 1.3 with hybrid post-quantum key exchange (X25519 + ML-KEM-768), so traffic recorded today cannot be decrypted by a future quantum computer. Older browsers fall back to classical encryption automatically.' },
+  { icon: Globe, title: 'Protected at the edge', text: 'Stores are served through a global edge network with built-in DDoS protection and a web application firewall, and our own services rate limit every sensitive action, from sign-in to payment checks.' },
   { icon: Eye, title: 'Monitored and reviewed', text: 'We watch for abuse, fraud and unusual activity, limit access to production data to the people who need it, and review reports quickly.' },
 ]
 
@@ -26,6 +28,7 @@ const faqs = [
   { q: 'Does Seltra see my customers’ payment details?', a: 'No. Payments are taken by our licensed payment partners. We receive the result of a payment, such as paid or failed, but not the card number or wallet PIN.' },
   { q: 'Can other merchants see my store or data?', a: 'No. Stores and their files are separated per workspace and access is checked on the server for every request.' },
   { q: 'Is Seltra independently tested?', a: 'Yes. We run security testing on the platform and are working towards independent security certification. We will share updates here as they are completed.' },
+  { q: 'What does post-quantum ready mean?', a: 'Encrypted traffic can be recorded now and decrypted years later once quantum computers are powerful enough. Seltra negotiates hybrid X25519 + ML-KEM-768 key exchange, the approach recommended for the transition to post-quantum cryptography, so your sessions stay private against that threat while remaining compatible with every modern browser.' },
   { q: 'How do I protect my own account?', a: 'Use a long, unique password, never share it, and log out on shared devices. Tell us immediately if you think someone else has access.' },
 ]
 
@@ -54,6 +57,8 @@ export default function SecurityPage() {
             Read our Privacy Policy
           </Link>
         </div>
+
+        <SecurityBadge />
 
         <div className="mt-14 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {controls.map(({ icon: Icon, title, text }) => (
@@ -91,5 +96,40 @@ export default function SecurityPage() {
 
       <SiteFooter />
     </div>
+  )
+}
+
+const badgeFacts = [
+  { label: 'Key exchange', value: 'X25519 + ML-KEM-768' },
+  { label: 'Protocol', value: 'TLS 1.3, HTTPS only' },
+  { label: 'Fallback', value: 'Classical X25519' },
+]
+
+function SecurityBadge() {
+  return (
+    <section aria-label="Seltra security badge" className="relative mt-12 overflow-hidden rounded-[1.5rem] border border-[#4ade80]/25 bg-[linear-gradient(135deg,rgba(22,163,74,0.18),rgba(15,118,110,0.08)_55%,rgba(255,255,255,0.02))] p-6 sm:p-7">
+      <div aria-hidden className="pointer-events-none absolute -right-16 -top-20 h-56 w-56 rounded-full bg-[#4ade80]/20 blur-3xl" />
+      <div className="relative flex flex-col gap-6 sm:flex-row sm:items-center">
+        <div className="flex items-center gap-4">
+          <span className="relative flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-[#0b1f16] shadow-[0_0_0_1px_rgba(74,222,128,0.35),0_0_32px_-6px_rgba(74,222,128,0.6)]">
+            <ShieldCheck className="h-8 w-8 text-[#4ade80]" />
+            <span className="absolute -bottom-1.5 -right-1.5 rounded-full bg-[#4ade80] px-1.5 py-0.5 text-[9px] font-bold tracking-wide text-[#0b1f16]">PQ</span>
+          </span>
+          <div>
+            <p className="text-[12px] font-medium uppercase tracking-[0.16em] text-[#4ade80]">Secure by design</p>
+            <p className="mt-1 text-[1.25rem] font-semibold leading-tight tracking-[-0.02em]">Post-quantum ready</p>
+            <p className="mt-1 text-[13px] text-white/60">Hybrid post-quantum encryption on every connection.</p>
+          </div>
+        </div>
+        <dl className="grid flex-1 grid-cols-1 gap-2 sm:grid-cols-3 sm:gap-3">
+          {badgeFacts.map((fact) => (
+            <div key={fact.label} className="rounded-xl border border-white/10 bg-black/20 px-3.5 py-2.5">
+              <dt className="text-[11px] text-white/45">{fact.label}</dt>
+              <dd className="mt-0.5 text-[13px] font-medium text-white/90">{fact.value}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+    </section>
   )
 }

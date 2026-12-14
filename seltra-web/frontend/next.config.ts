@@ -3,8 +3,27 @@ import path from 'node:path'
 
 const projectRoot = path.join(__dirname, '../..')
 
+// Baseline browser protections for every page. Kept compatible with the builder (previews are framed by this app,
+// never the other way round), the voice composer (microphone on our own origin) and payment and sign-in popups.
+const securityHeaders = [
+  { key: 'Strict-Transport-Security', value: 'max-age=63072000' },
+  { key: 'X-Content-Type-Options', value: 'nosniff' },
+  { key: 'X-Frame-Options', value: 'SAMEORIGIN' },
+  { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+  { key: 'Permissions-Policy', value: 'camera=(), geolocation=(), usb=(), serial=(), hid=(), microphone=(self), interest-cohort=()' },
+  { key: 'Cross-Origin-Opener-Policy', value: 'same-origin-allow-popups' },
+  {
+    key: 'Content-Security-Policy',
+    value: ["frame-ancestors 'self'", "base-uri 'self'", "object-src 'none'", ...(process.env.NODE_ENV === 'production' ? ['upgrade-insecure-requests'] : [])].join('; '),
+  },
+]
+
 const nextConfig: NextConfig = {
   outputFileTracingRoot: projectRoot,
+  poweredByHeader: false,
+  async headers() {
+    return [{ source: '/:path*', headers: securityHeaders }]
+  },
   turbopack: {
     root: projectRoot,
   },
@@ -24,6 +43,9 @@ const nextConfig: NextConfig = {
       { protocol: 'https', hostname: 'example.com' }, 
     ],
     dangerouslyAllowSVG: true,
+    // Optimised SVGs are served as sandboxed downloads, so a crafted SVG can never run script on our origin.
+    contentDispositionType: 'attachment',
+    contentSecurityPolicy: "default-src 'self'; script-src 'none'; sandbox;",
   },
   env: {
     NEXT_PUBLIC_ROOT_DOMAIN: process.env.NEXT_PUBLIC_ROOT_DOMAIN ?? 'seltra.co',
