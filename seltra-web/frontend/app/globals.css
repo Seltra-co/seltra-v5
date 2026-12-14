@@ -1266,6 +1266,26 @@ html {
   border: 1px solid rgba(74, 222, 128, 0.18);
 }
 
+/* Lively Seltra-green panel behind the feature product shots; the colour slowly drifts. */
+.feature-gradient {
+  background:
+    radial-gradient(ellipse 55% 60% at 12% 8%, rgba(190, 242, 100, 0.55), transparent 60%),
+    radial-gradient(ellipse 50% 55% at 95% 15%, rgba(45, 212, 191, 0.45), transparent 60%),
+    radial-gradient(ellipse 60% 60% at 70% 100%, rgba(74, 222, 128, 0.6), transparent 65%),
+    linear-gradient(140deg, #14532d 0%, #16a34a 50%, #0f766e 100%);
+  background-size: 160% 160%;
+  animation: feature-gradient-drift 14s ease-in-out infinite alternate;
+}
+
+@keyframes feature-gradient-drift {
+  from { background-position: 0% 0%; }
+  to { background-position: 100% 100%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .feature-gradient { animation: none; }
+}
+
 .photo-placeholder {
   background:
     radial-gradient(ellipse 70% 60% at 25% 20%, rgba(134, 239, 172, 0.35), transparent 60%),

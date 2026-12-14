@@ -16,16 +16,8 @@ export function SiteHeader({ transparentTop = false, dark = false }: { transpare
   const [open, setOpen] = useState(false)
   const [featuresOpen, setFeaturesOpen] = useState(false)
   const [scrolled, setScrolled] = useState(false)
-  const [brandReady, setBrandReady] = useState(false)
   const [authOpen, setAuthOpen] = useState(false)
   const [authSession, setAuthSession] = useState(0)
-
-  const bindLogo = (node: HTMLImageElement | null) => {
-    if (!node) return
-    const ready = () => setBrandReady(true)
-    if (node.complete && node.naturalWidth > 0) ready()
-    else node.addEventListener('load', ready, { once: true })
-  }
 
   const openLogin = () => {
     setAuthSession((session) => session + 1)
@@ -63,19 +55,16 @@ export function SiteHeader({ transparentTop = false, dark = false }: { transpare
       >
         <div className="mx-auto max-w-[1328px] px-5 sm:px-8">
           <div className="flex h-16 items-center justify-between sm:h-[76px]">
-            <div
-              className={cn(
-                'flex min-w-0 items-center gap-6 transition-opacity duration-300 lg:gap-14',
-                brandReady ? 'opacity-100' : 'opacity-0',
-              )}
-            >
+            <div className="flex min-w-0 items-center gap-6 lg:gap-14">
               <Link href="/" className="flex min-w-0 items-center">
+                {/* Rendered visible on the server: width/height reserve the logo's box so nothing shifts while it loads. */}
                 <img
-                  ref={bindLogo}
                   src="/assets/brand/logo.png"
                   alt="seltra"
-                  onLoad={() => setBrandReady(true)}
-                  onError={() => setBrandReady(true)}
+                  width={1660}
+                  height={475}
+                  fetchPriority="high"
+                  decoding="async"
                   className="h-[22px] w-auto shrink-0 object-contain sm:h-6"
                 />
               </Link>

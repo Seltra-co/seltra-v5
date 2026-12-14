@@ -1,8 +1,8 @@
 import type { Metadata } from 'next'
-import type { ReactNode } from 'react'
 import Link from 'next/link'
-import { ArrowRight, ArrowUp, BadgeCheck, CheckCircle2, Mic, Plus, Receipt, TrendingUp } from 'lucide-react'
+import { ArrowRight, Check } from 'lucide-react'
 import { Aurora } from '@/components/marketing/Aurora'
+import { InsightsVisual, InvoiceVisual, PhotoFeedVisual, PromptVisual, type FeedName } from '@/components/marketing/FeatureVisuals'
 import { PromptCTA } from '@/components/marketing/PromptCTA'
 import { SiteFooter } from '@/components/marketing/SiteFooter'
 import { SiteHeader } from '@/components/marketing/SiteHeader'
@@ -16,119 +16,136 @@ export const metadata: Metadata = pageMeta({
   path: '/features',
 })
 
-type Chip = { icon: ReactNode; label: string; value: string }
+type Visual =
+  | { kind: 'photo'; photo: string; feed: FeedName }
+  | { kind: 'insights' }
+  | { kind: 'invoice' }
+  | { kind: 'prompt' }
 
 type Feature = {
+  eyebrow: string
   lead: string
   accent: string
-  body: string
-  photo?: string
-  chip?: Chip
-  visual?: 'prompt'
+  body: string[]
+  points: string[]
+  visual: Visual
 }
 
 const features: Feature[] = [
   {
+    eyebrow: 'Payments',
     lead: 'Collect',
     accent: 'Payments',
-    body: 'Accept cards and mobile money from day one, with payouts straight to your account.',
-    photo: '/seltra/features/payments',
-    chip: { icon: <CheckCircle2 className="h-4 w-4" />, label: 'Payment successful', value: 'GH₵ 1,240.00' },
+    body: [
+      'Accept cards and mobile money from day one, with payouts straight to your account.',
+      'Take card and mobile money payments where available, and see when each payment comes through so you know which orders are ready to fulfil.',
+    ],
+    points: ['Cards and mobile money at checkout', 'Every payment confirmed in real time', 'Payouts straight to your account'],
+    visual: { kind: 'photo', photo: '/seltra/features/payments', feed: 'payments' },
   },
   {
+    eyebrow: 'Operations',
     lead: 'Products &',
     accent: 'Orders',
-    body: 'Get stock updates, automated order tracking and smooth deliveries from one place.',
-    photo: '/seltra/features/orders',
-    chip: { icon: <BadgeCheck className="h-4 w-4" />, label: 'Order #1048', value: 'Ready to ship' },
+    body: [
+      'Get stock updates, automated order tracking and smooth deliveries from one place.',
+      'Get stock updates, send customers automatic order emails, and manage deliveries from the same place, so you can focus on getting orders out the door.',
+    ],
+    points: ['Live stock levels and low-stock alerts', 'Automatic order emails to customers', 'Deliveries tracked from paid to delivered'],
+    visual: { kind: 'photo', photo: '/seltra/features/orders', feed: 'orders' },
   },
   {
+    eyebrow: 'Analytics',
     lead: 'Sales &',
     accent: 'Insights',
-    body: 'See what is selling, where customers come from and how revenue moves, without building reports.',
-    photo: '/seltra/features/insights',
-    chip: { icon: <TrendingUp className="h-4 w-4" />, label: 'Revenue this week', value: '+24.8%' },
+    body: [
+      'See what is selling, where customers come from and how revenue moves, without building reports.',
+      'See how much you sold, how many orders came in and what you spent. Review sales, inventory and expenses together to spot your busiest weeks and make better decisions about what to restock.',
+    ],
+    points: ['Sales, orders and expenses side by side', 'Your busiest weeks at a glance', 'Restock suggestions before you sell out'],
+    visual: { kind: 'insights' },
   },
   {
+    eyebrow: 'Billing',
     lead: 'Invoices &',
     accent: 'Receipts',
-    body: 'Every sale produces a clean, branded receipt, and invoices go out automatically.',
-    photo: '/seltra/features/invoices',
-    chip: { icon: <Receipt className="h-4 w-4" />, label: 'Invoice #INV-2031', value: 'Sent to customer' },
+    body: [
+      'Every sale produces a clean, branded receipt, and invoices go out automatically.',
+      'Create and share invoices when customers need to pay, then send receipts to confirm the sale. Keep a record of every transaction, so it is easy to look up a purchase or answer a customer’s question later.',
+    ],
+    points: ['Branded invoices, shared in seconds', 'Receipts sent the moment a sale is paid', 'A searchable record of every transaction'],
+    visual: { kind: 'invoice' },
   },
   {
+    eyebrow: 'AI builder',
     lead: 'Change',
     accent: 'by Asking',
-    body: 'Describe a new banner, sale or layout in plain words and Seltra updates your store.',
-    visual: 'prompt',
+    body: [
+      'Describe a new banner, sale or layout in plain words and Seltra updates your store.',
+      'Tell Seltra what you sell and how you want your shop to feel. It drafts your branding, writes your storefront copy and builds your catalogue. If something is not quite right, describe what you would like to change.',
+    ],
+    points: ['Branding drafted for you', 'Storefront copy written in your voice', 'Your catalogue built and edited by asking'],
+    visual: { kind: 'prompt' },
   },
   {
+    eyebrow: 'Trust',
     lead: 'Domain &',
     accent: 'Security',
-    body: 'Your own domain, SSL secured by design.',
-    photo: '/seltra/features/domain',
+    body: [
+      'Your own domain, SSL secured by design.',
+      'Connect your own domain so customers find your store at a web address that matches your brand. Built-in security helps protect your storefront while you keep the address your customers know.',
+    ],
+    points: ['Your own domain, connected in minutes', 'SSL on every page, included', 'Built-in protection, always on'],
+    visual: { kind: 'photo', photo: '/seltra/features/domain', feed: 'domain' },
   },
 ]
 
-function PhotoVisual({ feature }: { feature: Feature }) {
-  const src = feature.photo ? publicPhoto(feature.photo) : null
-  return (
-    <div className="relative">
-      <div className="relative aspect-[13/8] overflow-hidden rounded-[1.25rem]">
-        {src ? (
-          <img src={src} alt="" className="absolute inset-0 h-full w-full object-cover" />
-        ) : (
-          <div className="photo-placeholder absolute inset-0">
-            <img src="/assets/brand/mark.png" alt="" className="page-mark page-mark-light absolute bottom-0 right-0 w-[42%]" />
-          </div>
-        )}
-      </div>
-      {feature.chip && (
-        <div className="site-chip absolute -bottom-4 left-4 flex items-center gap-2.5 rounded-xl px-3 py-2 sm:left-6">
-          <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#16a34a]/10 text-[#15803d]">{feature.chip.icon}</span>
-          <span className="text-left leading-tight">
-            <span className="block text-[12px] font-semibold text-neutral-900">{feature.chip.label}</span>
-            <span className="block text-[11px] text-neutral-500">{feature.chip.value}</span>
-          </span>
-        </div>
-      )}
-    </div>
-  )
-}
-
-function PromptVisual() {
-  return (
-    <div className="feature-glow relative flex aspect-[13/8] items-center justify-center overflow-hidden rounded-[1.25rem] px-6">
-      <img src="/assets/brand/mark.png" alt="" className="page-mark page-mark-light absolute bottom-0 left-0 w-[28%]" />
-      <img src="/assets/brand/mark.png" alt="" className="page-mark page-mark-light absolute right-0 top-0 w-[24%] rotate-180" />
-      <div className="relative w-full max-w-[340px] rounded-2xl border border-[#4ade80]/40 bg-[#0b1f16]/80 p-3.5 shadow-[0_0_40px_-8px_rgba(74,222,128,0.55)] backdrop-blur">
-        <p className="text-[12px] text-white/55">Ask Seltra to add a Black Friday banner...</p>
-        <div className="mt-4 flex items-center gap-2 text-white/50">
-          <Plus className="h-3.5 w-3.5" />
-          <span className="ml-auto" />
-          <Mic className="h-3.5 w-3.5" />
-          <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#22c55e] text-white">
-            <ArrowUp className="h-3.5 w-3.5" />
-          </span>
-        </div>
-      </div>
-    </div>
-  )
+function FeatureVisual({ visual }: { visual: Visual }) {
+  switch (visual.kind) {
+    case 'photo':
+      return <PhotoFeedVisual src={publicPhoto(visual.photo)} feed={visual.feed} />
+    case 'insights':
+      return <InsightsVisual />
+    case 'invoice':
+      return <InvoiceVisual />
+    case 'prompt':
+      return <PromptVisual />
+  }
 }
 
 function FeatureCard({ feature, index }: { feature: Feature; index: number }) {
   const reversed = index % 2 === 1
+  const [intro, detail] = feature.body
   return (
-    <article data-reveal className="site-dark-card rounded-[1.5rem] p-6 pb-10 text-white sm:rounded-[1.75rem] sm:p-8 sm:pb-12 lg:p-11">
-      <div className="grid gap-8 lg:grid-cols-2 lg:gap-12">
-        <div className={cn(reversed && 'lg:order-2 lg:pl-6')}>
-          <h2 className="text-[1.5rem] font-semibold leading-tight tracking-[-0.025em] sm:text-[1.75rem]">
+    <article data-reveal className="site-dark-card rounded-[1.5rem] p-6 pb-8 text-white sm:rounded-[1.75rem] sm:p-8 lg:p-11">
+      <div className="grid items-center gap-8 lg:grid-cols-2 lg:gap-14">
+        <div className={cn('flex flex-col', reversed && 'lg:order-2')}>
+          <p className="text-[12px] font-medium uppercase tracking-[0.16em] text-white/45">{feature.eyebrow}</p>
+          <h2 className="mt-3 text-[1.6rem] font-semibold leading-tight tracking-[-0.025em] sm:text-[2rem]">
             {feature.lead} <span className="text-[#4ade80]">{feature.accent}</span>
           </h2>
-          <p className="mt-2.5 max-w-md text-[14px] leading-relaxed text-white/65 sm:text-[15px]">{feature.body}</p>
+          <p className="mt-4 max-w-lg text-[15px] leading-relaxed text-white/80 sm:text-base">{intro}</p>
+          {detail && <p className="mt-3 max-w-lg text-[14px] leading-relaxed text-white/60 sm:text-[15px]">{detail}</p>}
+          <ul className="mt-6 max-w-lg divide-y divide-white/10 border-y border-white/10">
+            {feature.points.map((point) => (
+              <li key={point} className="flex items-center gap-3 py-3 text-[14px] text-white/85">
+                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#4ade80]/15 text-[#4ade80]">
+                  <Check className="h-3 w-3" strokeWidth={3} />
+                </span>
+                {point}
+              </li>
+            ))}
+          </ul>
+          <Link
+            href="/apply"
+            className="group mt-6 inline-flex w-fit items-center gap-1.5 text-[14px] font-medium text-[#4ade80] transition-colors hover:text-[#86efac]"
+          >
+            Start selling with Seltra
+            <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
+          </Link>
         </div>
-        <div className={cn('w-full lg:max-w-[540px]', reversed ? 'lg:order-1' : 'lg:justify-self-end')}>
-          {feature.visual === 'prompt' ? <PromptVisual /> : <PhotoVisual feature={feature} />}
+        <div className={cn('w-full', reversed && 'lg:order-1')}>
+          <FeatureVisual visual={feature.visual} />
         </div>
       </div>
     </article>
