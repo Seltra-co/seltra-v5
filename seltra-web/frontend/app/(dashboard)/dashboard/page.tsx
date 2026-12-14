@@ -31,6 +31,7 @@ import { ThinkingOrb } from 'thinking-orbs'
 import { Button } from '@/components/ui/button'
 import { CreditsLimitCard } from '@/components/dashboard/CreditsLimitCard'
 import { ModelQueueNotice } from '@/components/dashboard/ModelQueueNotice'
+import { InvoiceSentNotice, type InvoiceSentNoticeData } from '@/components/dashboard/InvoiceSentNotice'
 import { shrinkImage } from '@/lib/builder/image-resize'
 import { voiceErrorMessage } from '@/lib/builder/voice-errors'
 import { CommunityCard, CommunityModal } from '@/components/dashboard/CommunityCard'
@@ -1119,9 +1120,26 @@ type PayoutOption = { label: string; code: string }
 type InvoiceRecord = {
   id: string; number: string; customerName: string; customerEmail: string
   subtotal: string | number; tax: string | number; discount: string | number; total: string | number
-  currency: string; status: string; dueDate?: string | null; pdfUrl?: string | null; createdAt: string
+  currency: string; status: string; dueDate?: string | null; pdfUrl?: string | null; createdAt: string; sentAt?: string | null
   items: Array<{ id: string; description: string; quantity: number; unitPrice: string | number; total: string | number }>
 }
+const round2 = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100
+
+/** Same rule as the Backend: the discount % comes off the subtotal, then tax % is charged on what remains. */
+function invoicePreview(form: { tax: string; discount: string; items: Array<{ quantity: string; unitPrice: string }> }) {
+  const taxRate = Number(form.tax || 0)
+  const discountRate = Number(form.discount || 0)
+  const invalid = ![taxRate, discountRate].every((rate) => Number.isFinite(rate) && rate >= 0 && rate <= 100)
+  const subtotal = round2(form.items.reduce((sum, item) => {
+    const quantity = Number(item.quantity || 1)
+    const price = Number(item.unitPrice || 0)
+    return price > 0 && quantity > 0 ? sum + price * quantity : sum
+  }, 0))
+  const discount = invalid ? 0 : round2(subtotal * discountRate / 100)
+  const tax = invalid ? 0 : round2((subtotal - discount) * taxRate / 100)
+  return { subtotal, discount, tax, total: round2(Math.max(0, subtotal - discount + tax)), taxRate, discountRate, invalid }
+}
+
 type NotificationRecord = NotificationItem
 type Paginated<T> = { data: T[]; total: number; page: number; perPage: number }
 type MarketingHistoryRecord = {
@@ -2772,7 +2790,12 @@ export default function DashboardPage() {
         ? 'waiting'
         : 'streaming'
   const activityStage = activityPhase === 'idle' ? null : deriveActivityStage(activityPhase, activityTick, buildLaunchStarted)
-  const [tab, setTab] = useState('home')
+  // `?section=orders` (from emails and notifications) opens that tab directly.
+  const [tab, setTab] = useState(() => {
+    if (typeof window === 'undefined') return 'home'
+    const section = new URLSearchParams(window.location.search).get('section')
+    return section && NAV_TABS.some((item) => item.id === section) ? section : 'home'
+  })
   // Back from hosted checkout (Pro or a domain): the Backend confirms with the payment provider before anything is granted.
   useCheckoutReturn(apiFetch, {
     onPlanChanged: () => { void fetchSeltraAuthMe<{ user?: { plan?: string } }>().then((r) => { const next = r.data.user?.plan === 'premium' ? 'premium' : 'free'; setUser((u) => (u ? { ...u, plan: next } : u)) }) },
@@ -4292,6 +4315,10 @@ export default function DashboardPage() {
       setStoresLoading(false)
 
       if (existing.length > 0) {
+        // A link from an email (e.g. a new order) names its store: open that one when the merchant owns it.
+        const routeStoreId = routeParams.get('store')
+        const routeStore = routeStoreId ? existing.find((store) => store.id === routeStoreId || store.slug === routeStoreId) : undefined
+        if (routeStore) preferredStore = routeStore
         const current = preferredStore && existing.find((store) => store.id === preferredStore?.id || store.slug === preferredStore?.slug)
         const selected = current ?? existing[0]
         if (!pending && !legacyPending && !routePrompt && (current || !preferredStore)) {
@@ -4328,6 +4355,12 @@ export default function DashboardPage() {
         storeContext.setActiveStore(null)
       }
       if (routeParams.has('prompt')) router.replace('/dashboard', { scroll: false })
+      else if (routeParams.has('store') || routeParams.has('section')) {
+        routeParams.delete('store')
+        routeParams.delete('section')
+        const rest = routeParams.toString()
+        window.history.replaceState(null, '', `${window.location.pathname}${rest ? `?${rest}` : ''}`)
+      }
     }
 
     void init()
@@ -9350,6 +9383,10 @@ function InvoicesTab({ activeStore, onCreateStore }: { activeStore: StoreData | 
       toast.error('Customer name, email, and at least one priced item are required')
       return
     }
+    if (invoicePreview(form).invalid) {
+      toast.error('Tax and discount must be between 0 and 100%')
+      return
+    }
     setSaving(true)
     const { error } = await apiFetch<InvoiceRecord>('/api/v5/invoices', {
       method: 'POST',
@@ -9382,12 +9419,35 @@ function InvoicesTab({ activeStore, onCreateStore }: { activeStore: StoreData | 
   const addItem = () => setForm((current) => ({ ...current, items: [...current.items, { description: '', quantity: '1', unitPrice: '' }] }))
   const removeItem = (index: number) => setForm((current) => ({ ...current, items: current.items.filter((_, idx) => idx !== index) }))
 
-  const runInvoiceAction = async (id: string, action: 'send' | 'paid') => {
-    const path = action === 'send' ? `/api/v5/invoices/${encodeURIComponent(id)}/send` : `/api/v5/invoices/${encodeURIComponent(id)}/paid`
-    const { error } = await apiFetch<InvoiceRecord>(path, { method: action === 'send' ? 'POST' : 'PATCH', body: JSON.stringify({ tenantId }) })
-    if (error) { toast.error(error); return }
-    toast.success(action === 'send' ? 'Invoice sent' : 'Invoice marked paid')
-    void load()
+  // One action per invoice at a time: a second click while a send is in flight does nothing. The server is the
+  // final word: it claims the send before emailing and answers `alreadySent` to any later request.
+  const [invoiceBusy, setInvoiceBusy] = useState<Record<string, 'send' | 'paid'>>({})
+  const invoiceBusyRef = useRef<Set<string>>(new Set())
+  const [sentNotice, setSentNotice] = useState<InvoiceSentNoticeData | null>(null)
+  const closeSentNotice = useCallback(() => setSentNotice(null), [])
+
+  const runInvoiceAction = async (invoice: InvoiceRecord, action: 'send' | 'paid') => {
+    if (invoiceBusyRef.current.has(invoice.id)) return
+    if (action === 'send' && invoice.sentAt) {
+      setSentNotice({ number: invoice.number, customerEmail: invoice.customerEmail, sentAt: invoice.sentAt })
+      return
+    }
+    invoiceBusyRef.current.add(invoice.id)
+    setInvoiceBusy((current) => ({ ...current, [invoice.id]: action }))
+    try {
+      const path = action === 'send' ? `/api/v5/invoices/${encodeURIComponent(invoice.id)}/send` : `/api/v5/invoices/${encodeURIComponent(invoice.id)}/paid`
+      const { data, error } = await apiFetch<InvoiceRecord & { alreadySent?: boolean }>(path, { method: action === 'send' ? 'POST' : 'PATCH', body: JSON.stringify({ tenantId }) })
+      if (error) { toast.error(error); return }
+      if (action === 'send' && data?.alreadySent) {
+        setSentNotice({ number: data.number ?? invoice.number, customerEmail: data.customerEmail ?? invoice.customerEmail, sentAt: data.sentAt ?? null })
+      } else {
+        toast.success(action === 'send' ? `Invoice sent to ${invoice.customerEmail}` : 'Invoice marked paid')
+      }
+      void load()
+    } finally {
+      invoiceBusyRef.current.delete(invoice.id)
+      setInvoiceBusy((current) => { const next = { ...current }; delete next[invoice.id]; return next })
+    }
   }
 
   return (
@@ -9432,8 +9492,12 @@ function InvoicesTab({ activeStore, onCreateStore }: { activeStore: StoreData | 
                   </div>
                   <div className="grid grid-cols-3 gap-1.5 sm:flex sm:flex-wrap">
                     <Button size="sm" variant="outline" className="h-8 rounded-full px-2" onClick={() => window.open(`${API_BASE}/api/v5/invoices/${invoice.id}/pdf`, '_blank', 'noopener')}>PDF</Button>
-                    <Button size="sm" variant="outline" className="h-8 rounded-full px-2" onClick={() => void runInvoiceAction(invoice.id, 'send')}>Send</Button>
-                    <Button size="sm" className="h-8 rounded-full px-2" onClick={() => void runInvoiceAction(invoice.id, 'paid')}>Paid</Button>
+                    <Button size="sm" variant="outline" className="h-8 rounded-full px-2" disabled={Boolean(invoiceBusy[invoice.id])} aria-busy={invoiceBusy[invoice.id] === 'send'} onClick={() => void runInvoiceAction(invoice, 'send')}>
+                      {invoiceBusy[invoice.id] === 'send' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : invoice.sentAt ? 'Sent' : 'Send'}
+                    </Button>
+                    <Button size="sm" className="h-8 rounded-full px-2" disabled={Boolean(invoiceBusy[invoice.id]) || invoice.status === 'paid'} aria-busy={invoiceBusy[invoice.id] === 'paid'} onClick={() => void runInvoiceAction(invoice, 'paid')}>
+                      {invoiceBusy[invoice.id] === 'paid' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'Paid'}
+                    </Button>
                   </div>
                 </div>
               ))}
@@ -9443,6 +9507,8 @@ function InvoicesTab({ activeStore, onCreateStore }: { activeStore: StoreData | 
           <PaginationControls page={page} total={total} pageSize={pageSize} onPage={setPage} />
         </DashPanel>
       </div>
+
+      <InvoiceSentNotice notice={sentNotice} onClose={closeSentNotice} />
 
       {modalOpen && (
         <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-sm">
@@ -9471,13 +9537,13 @@ function InvoicesTab({ activeStore, onCreateStore }: { activeStore: StoreData | 
                 </label>
                 <label className="grid gap-1 text-xs font-medium text-muted-foreground">Tax
                   <div className="relative">
-                    <input type="number" min="0" value={form.tax} onChange={(e) => setForm((current) => ({ ...current, tax: e.target.value }))} className="w-full rounded-lg border border-border bg-background py-1.5 pl-2.5 pr-6 text-sm text-foreground outline-none focus:ring-2 focus:ring-ring" />
+                    <input type="number" min="0" max="100" step="any" inputMode="decimal" placeholder="0" value={form.tax} onChange={(e) => setForm((current) => ({ ...current, tax: e.target.value }))} className="w-full rounded-lg border border-border bg-background py-1.5 pl-2.5 pr-6 text-sm text-foreground outline-none focus:ring-2 focus:ring-ring" />
                     <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">%</span>
                   </div>
                 </label>
                 <label className="grid gap-1 text-xs font-medium text-muted-foreground">Discount
                   <div className="relative">
-                    <input type="number" min="0" value={form.discount} onChange={(e) => setForm((current) => ({ ...current, discount: e.target.value }))} className="w-full rounded-lg border border-border bg-background py-1.5 pl-2.5 pr-6 text-sm text-foreground outline-none focus:ring-2 focus:ring-ring" />
+                    <input type="number" min="0" max="100" step="any" inputMode="decimal" placeholder="0" value={form.discount} onChange={(e) => setForm((current) => ({ ...current, discount: e.target.value }))} className="w-full rounded-lg border border-border bg-background py-1.5 pl-2.5 pr-6 text-sm text-foreground outline-none focus:ring-2 focus:ring-ring" />
                     <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">%</span>
                   </div>
                 </label>
@@ -9512,7 +9578,21 @@ function InvoicesTab({ activeStore, onCreateStore }: { activeStore: StoreData | 
                 <Button type="button" variant="outline" size="sm" className="rounded-full" onClick={addItem}><Plus className="h-3.5 w-3.5" /> Add item</Button>
               </div>
 
-              <Button onClick={() => void create()} disabled={!tenantId || saving} className="mt-5 w-full rounded-full">{saving ? 'Creating...' : 'Create invoice'}</Button>
+              {(() => {
+                const totals = invoicePreview(form)
+                const currency = 'GHS'
+                return (
+                  <div className="mt-5 space-y-1.5 rounded-xl border border-border bg-background/60 px-3.5 py-3 text-sm tabular-nums">
+                    <div className="flex justify-between text-muted-foreground"><span>Subtotal</span><span>{money(totals.subtotal, currency)}</span></div>
+                    {totals.discountRate > 0 && <div className="flex justify-between text-muted-foreground"><span>Discount ({totals.discountRate}%)</span><span>−{money(totals.discount, currency)}</span></div>}
+                    {totals.taxRate > 0 && <div className="flex justify-between text-muted-foreground"><span>Tax ({totals.taxRate}%)</span><span>{money(totals.tax, currency)}</span></div>}
+                    <div className="flex justify-between border-t border-border pt-1.5 font-semibold"><span>Total</span><span>{money(totals.total, currency)}</span></div>
+                    {totals.invalid && <p className="text-xs text-destructive">Tax and discount must be between 0 and 100%.</p>}
+                  </div>
+                )
+              })()}
+
+              <Button onClick={() => void create()} disabled={!tenantId || saving} className="mt-4 w-full rounded-full">{saving ? 'Creating...' : 'Create invoice'}</Button>
             </div>
           </div>
         </div>

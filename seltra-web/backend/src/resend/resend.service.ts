@@ -1,6 +1,10 @@
 import { Injectable, Logger } from '@nestjs/common'
 import { Resend } from 'resend'
 import type { ApplicationDto } from '../application/application.dto'
+import {
+  invoiceEmail, newOrderEmail, orderReceiptEmail, payoutReceiptEmail,
+  type InvoiceEmailInput, type NewOrderEmailInput, type OrderEmailInput, type PayoutEmailInput,
+} from './transactional-emails'
 
 function getResend() {
   const key = process.env.RESEND_API_KEY
@@ -426,42 +430,18 @@ export class ResendService {
     })
   }
 
-  async sendInvoice(input: {
-    to: string
-    customerName: string
-    invoiceNumber: string
-    total: string
-    currency: string
-    dueDate?: string
-    pdfUrl?: string
-    storeName?: string
-  }) {
-    const frontendUrl = (process.env.SELTRA_FRONTEND_URL || (process.env.NODE_ENV === 'production' ? 'https://seltra.co' : 'http://localhost:3000')).replace(/\/$/, '')
-    const link = input.pdfUrl ? escapeHtml(new URL(input.pdfUrl, frontendUrl).toString()) : ''
-    const store = input.storeName || 'your seller'
-    await resend.emails.send({
+  /** Throws when the email was not accepted, so the caller can let the merchant try again. */
+  async sendInvoice(input: InvoiceEmailInput & { to: string; replyTo?: string | null }) {
+    const email = invoiceEmail(input)
+    const { error } = await resend.emails.send({
       from: FROM,
       to: input.to,
-      subject: `Invoice ${input.invoiceNumber} from ${store}`,
-      html: emailShell(`
-        <tr><td style="background:#18181b;border-left:3px solid #22c55e;padding:20px 40px">
-          <p style="margin:0;font-size:11px;color:#71717a;font-family:monospace;letter-spacing:1px;text-transform:uppercase">// invoice</p>
-          <p style="margin:6px 0 0;font-size:18px;font-weight:600;color:#ffffff">${input.invoiceNumber}</p>
-        </td></tr>
-        <tr><td style="background:#ffffff;padding:36px 40px">
-          <p style="margin:0 0 8px;font-size:15px;font-weight:600;color:#0a0a0a">Hello ${escapeHtml(input.customerName || 'there')},</p>
-          <p style="margin:0 0 20px;font-size:13px;color:#71717a;line-height:1.7">Your invoice from ${escapeHtml(store)} is ready.</p>
-          <table width="100%" cellpadding="0" cellspacing="0" style="background:#f9fafb;border:1px solid #e4e4e7;border-radius:8px;margin-bottom:24px">
-            <tr><td style="padding:20px 24px">
-              ${row('Invoice', input.invoiceNumber)}
-              ${row('Amount', `${input.currency} ${input.total}`)}
-              ${row('Due date', input.dueDate)}
-            </td></tr>
-          </table>
-          ${link ? `<p style="margin:0 0 8px"><a href="${link}" style="display:inline-block;background:#16a34a;color:#ffffff;text-decoration:none;font-size:13px;font-weight:600;padding:12px 22px;border-radius:999px">View and download invoice</a></p>` : ''}
-        </td></tr>
-      `),
+      ...(input.replyTo ? { replyTo: input.replyTo } : {}),
+      subject: email.subject,
+      html: email.html,
+      text: email.text,
     })
+    if (error) throw new Error(`Invoice email was not accepted: ${error.message}`)
   }
 
   async sendMerchantMessage(input: {
@@ -488,82 +468,27 @@ export class ResendService {
   }
 
   /** The customer's receipt after a storefront payment is confirmed. */
-  async sendOrderConfirmation(input: OrderEmailInput) {
+  /** The customer's receipt after a storefront payment is confirmed. Replies go to the merchant when known. */
+  async sendOrderConfirmation(input: OrderEmailInput & { replyTo?: string | null }) {
     if (!input.to) return
-    await resend.emails.send({
-      from: FROM,
-      to: input.to,
-      subject: `Order confirmed: ${input.storeName} (${input.currency} ${input.amount})`,
-      html: emailShell(`
-        <tr><td style="background:#18181b;border-left:3px solid #22c55e;padding:20px 40px">
-          <p style="margin:0;font-size:11px;color:#71717a;font-family:monospace;letter-spacing:1px;text-transform:uppercase">// order confirmed</p>
-          <p style="margin:6px 0 0;font-size:18px;font-weight:600;color:#ffffff">${escapeHtml(input.storeName)}</p>
-        </td></tr>
-        <tr><td style="background:#ffffff;padding:36px 40px">
-          <p style="margin:0 0 8px;font-size:15px;font-weight:600;color:#0a0a0a">Hello ${escapeHtml(input.customerName || 'there')},</p>
-          <p style="margin:0 0 20px;font-size:13px;color:#71717a;line-height:1.7">Your payment was received and your order is being prepared. ${escapeHtml(input.storeName)} will contact you about delivery.</p>
-          ${orderTable(input)}
-          ${input.storeUrl ? `<p style="margin:0"><a href="${escapeHtml(input.storeUrl)}" style="display:inline-block;background:#0a0a0a;color:#ffffff;text-decoration:none;font-size:13px;font-weight:600;padding:10px 18px;border-radius:6px">Back to ${escapeHtml(input.storeName)}</a></p>` : ''}
-          <p style="margin:24px 0 0;font-size:11px;color:#71717a">Checkout and receipt by Seltra.</p>
-        </td></tr>
-      `),
-    })
+    const email = orderReceiptEmail(input)
+    const { error } = await resend.emails.send({ from: FROM, to: input.to, ...(input.replyTo ? { replyTo: input.replyTo } : {}), subject: email.subject, html: email.html, text: email.text })
+    if (error) throw new Error(`Order receipt was not accepted: ${error.message}`)
   }
 
   /** The merchant's alert for a newly paid order. */
-  async sendNewOrderAlert(input: OrderEmailInput & { dashboardUrl: string; customerEmail?: string | null; customerPhone?: string | null }) {
+  async sendNewOrderAlert(input: NewOrderEmailInput) {
     if (!input.to) return
-    await resend.emails.send({
-      from: FROM,
-      to: input.to,
-      subject: `New paid order on ${input.storeName}: ${input.currency} ${input.amount}`,
-      html: emailShell(`
-        <tr><td style="background:#18181b;border-left:3px solid #22c55e;padding:20px 40px">
-          <p style="margin:0;font-size:11px;color:#71717a;font-family:monospace;letter-spacing:1px;text-transform:uppercase">// new paid order</p>
-          <p style="margin:6px 0 0;font-size:18px;font-weight:600;color:#ffffff">${escapeHtml(input.storeName)}</p>
-        </td></tr>
-        <tr><td style="background:#ffffff;padding:36px 40px">
-          <p style="margin:0 0 20px;font-size:13px;color:#71717a;line-height:1.7">${escapeHtml(input.customerName || 'A customer')} paid for an order. It is waiting for you in Orders.</p>
-          ${orderTable(input, [['Customer email', input.customerEmail], ['Customer phone', input.customerPhone]])}
-          <p style="margin:0"><a href="${escapeHtml(input.dashboardUrl)}" style="display:inline-block;background:#0a0a0a;color:#ffffff;text-decoration:none;font-size:13px;font-weight:600;padding:10px 18px;border-radius:6px">Open Orders</a></p>
-        </td></tr>
-      `),
-    })
+    const email = newOrderEmail(input)
+    const { error } = await resend.emails.send({ from: FROM, to: input.to, subject: email.subject, html: email.html, text: email.text })
+    if (error) throw new Error(`New order alert was not accepted: ${error.message}`)
   }
 
-  async sendMerchantReceipt(input: {
-    to: string
-    merchantName?: string | null
-    storeName: string
-    amount: string
-    currency: string
-    account: string
-    provider?: string | null
-    reference: string
-  }) {
-    await resend.emails.send({
-      from: FROM,
-      to: input.to,
-      subject: `Seltra disbursement receipt: ${input.currency} ${input.amount}`,
-      html: emailShell(`
-        <tr><td style="background:#18181b;border-left:3px solid #22c55e;padding:20px 40px">
-          <p style="margin:0;font-size:11px;color:#71717a;font-family:monospace;letter-spacing:1px;text-transform:uppercase">// disbursement receipt</p>
-          <p style="margin:6px 0 0;font-size:18px;font-weight:600;color:#ffffff">${input.storeName}</p>
-        </td></tr>
-        <tr><td style="background:#ffffff;padding:36px 40px">
-          <p style="margin:0 0 8px;font-size:15px;font-weight:600;color:#0a0a0a">Hello ${input.merchantName || 'merchant'},</p>
-          <p style="margin:0 0 20px;font-size:13px;color:#71717a;line-height:1.7">Your Seltra payout has been sent.</p>
-          <table width="100%" cellpadding="0" cellspacing="0" style="background:#f9fafb;border:1px solid #e4e4e7;border-radius:8px;margin-bottom:24px">
-            <tr><td style="padding:20px 24px">
-              ${row('Amount', `${input.currency} ${input.amount}`)}
-              ${row('Provider', input.provider)}
-              ${row('Account', input.account)}
-              ${row('Reference', input.reference)}
-            </td></tr>
-          </table>
-        </td></tr>
-      `),
-    })
+  async sendMerchantReceipt(input: PayoutEmailInput & { to: string }) {
+    if (!input.to) return
+    const email = payoutReceiptEmail(input)
+    const { error } = await resend.emails.send({ from: FROM, to: input.to, subject: email.subject, html: email.html, text: email.text })
+    if (error) throw new Error(`Payout receipt was not accepted: ${error.message}`)
   }
 
   private async sendAdminNotification(dto: ApplicationDto, applicationId: string) {
@@ -595,31 +520,7 @@ export class ResendService {
 
 // ─── Shared helpers ────────────────────────────────────────────────────────────
 
-export type OrderEmailInput = {
-  to: string
-  storeName: string
-  customerName?: string | null
-  amount: string
-  currency: string
-  reference?: string | null
-  items: Array<{ name: string; quantity: number; price?: string }>
-  storeUrl?: string | null
-}
-
-function orderTable(input: OrderEmailInput, extra: Array<[string, string | null | undefined]> = []) {
-  const lines = input.items.slice(0, 30).map((item) =>
-    row(escapeHtml(`${item.quantity} × ${item.name}`), item.price ? escapeHtml(`${input.currency} ${item.price}`) : '—'),
-  ).join('')
-  return `
-    <table width="100%" cellpadding="0" cellspacing="0" style="background:#f9fafb;border:1px solid #e4e4e7;border-radius:8px;margin-bottom:24px">
-      <tr><td style="padding:20px 24px"><table width="100%" cellpadding="0" cellspacing="0">
-        ${lines}
-        ${row('Total', escapeHtml(`${input.currency} ${input.amount}`))}
-        ${row('Reference', input.reference ? escapeHtml(input.reference) : null)}
-        ${extra.map(([label, value]) => row(label, value ? escapeHtml(value) : null)).join('')}
-      </table></td></tr>
-    </table>`
-}
+export type { OrderEmailInput }
 
 function row(label: string, value: string | null | undefined) {
   if (!value) return ''

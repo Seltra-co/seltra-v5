@@ -20,6 +20,9 @@ type OrderForAgent = {
   status: string
   paystackRef?: string | null
   items?: unknown
+  shippingFee?: Prisma.Decimal | number | null
+  shippingAddress?: string | null
+  shippingCity?: string | null
 }
 
 @Injectable()
@@ -52,13 +55,16 @@ export class OrderAgentService {
     const results = await Promise.allSettled([
       this.moolre.sendSms({ to: merchantPhone, message: merchantMessage }),
       this.moolre.sendSms({ to: order.customerPhone, message: customerMessage }),
-      this.resend.sendOrderConfirmation({ ...this.emailBase(order, storeName, tenant?.slug), to: order.customerEmail }),
+      // Replies to the receipt reach the merchant, who fulfils the order.
+      this.resend.sendOrderConfirmation({ ...this.emailBase(order, storeName, tenant?.slug), to: order.customerEmail, replyTo: tenant?.owner?.email }),
       this.resend.sendNewOrderAlert({
         ...this.emailBase(order, storeName, tenant?.slug),
         to: tenant?.owner?.email || '',
-        dashboardUrl: `${seltraFrontendUrl()}/dashboard?section=orders`,
+        // Opens Orders on this store, even when the merchant last had another store open.
+        dashboardUrl: `${seltraFrontendUrl()}/dashboard?section=orders&store=${encodeURIComponent(order.tenantId)}`,
         customerEmail: order.customerEmail,
         customerPhone: order.customerPhone,
+        deliveryAddress: [order.shippingAddress, order.shippingCity].filter(Boolean).join(', ') || null,
       }),
     ])
     const outcome = (index: number) => {
@@ -133,8 +139,14 @@ export class OrderAgentService {
 
   private emailBase(order: OrderForAgent, storeName: string, slug?: string | null) {
     const lines = Array.isArray(order.items) ? order.items as Array<Record<string, unknown>> : []
+    const isDelivery = (line: Record<string, unknown>) => String(line.productId ?? '').startsWith('delivery:')
+    // Delivery is its own line, so the items plus delivery add up to the total the customer paid.
+    const deliveryLine = lines.find(isDelivery)
+    const deliveryFee = order.shippingFee != null && Number(order.shippingFee) > 0
+      ? Number(order.shippingFee).toFixed(2)
+      : deliveryLine && Number.isFinite(Number(deliveryLine.price)) ? Number(deliveryLine.price).toFixed(2) : null
     const items = lines
-      .filter((line) => !String(line.productId ?? '').startsWith('delivery:'))
+      .filter((line) => !isDelivery(line))
       .map((line) => {
         const product = (line.product && typeof line.product === 'object' ? line.product : {}) as Record<string, unknown>
         const name = String(line.productName ?? line.name ?? product.name ?? 'Item')
@@ -149,6 +161,8 @@ export class OrderAgentService {
       currency: order.currency,
       reference: order.paystackRef,
       items,
+      deliveryFee,
+      paidAt: new Date(),
       storeUrl: slug && process.env.NODE_ENV === 'production' ? `https://${slug}.${root}` : null,
     }
   }

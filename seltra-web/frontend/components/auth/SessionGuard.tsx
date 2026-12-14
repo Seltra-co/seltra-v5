@@ -27,7 +27,7 @@ export function SessionGuard({ children }: { children: React.ReactNode }) {
       if (!token) {
         await new Promise((resolveDelay) => window.setTimeout(resolveDelay, minimumLoader - (Date.now() - startedAt)))
         setAuthState('unauthenticated')
-        if (protectedPath) router.replace(`/auth?next=${encodeURIComponent(pathname || '/dashboard')}`)
+        if (protectedPath) router.replace(`/auth?next=${encodeURIComponent(`${window.location.pathname}${window.location.search}` || '/dashboard')}`)
         return
       }
       if (token === 'dev-preview') {
@@ -44,7 +44,7 @@ export function SessionGuard({ children }: { children: React.ReactNode }) {
         } else {
           clearSeltraSession()
           setAuthState('unauthenticated')
-          if (protectedPath) router.replace(`/auth?next=${encodeURIComponent(pathname || '/dashboard')}`)
+          if (protectedPath) router.replace(`/auth?next=${encodeURIComponent(`${window.location.pathname}${window.location.search}` || '/dashboard')}`)
         }
       } catch {
         await new Promise((resolveDelay) => window.setTimeout(resolveDelay, Math.max(0, minimumLoader - (Date.now() - startedAt))))

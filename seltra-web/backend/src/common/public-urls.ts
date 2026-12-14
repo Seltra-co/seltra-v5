@@ -20,6 +20,18 @@ export function seltraApiOrigin(): string {
   return isProduction() ? 'https://seltra-v5-merchant-backend.onrender.com' : 'http://localhost:3001'
 }
 
+/**
+ * Origin for email links that open a page this backend serves (an invoice): the frontend proxies /api/v5, so in
+ * production it is the Seltra domain. A recipient opens the email on another device, so a public origin always wins
+ * over a local one: in local development that is the API tunnel (SELTRA_BASE_URL), when one is configured.
+ */
+export function publicDocumentOrigin(): string {
+  const frontend = seltraFrontendUrl()
+  if (!isLocal(frontend)) return frontend
+  const api = seltraApiOrigin()
+  return isLocal(api) ? frontend : api
+}
+
 function isLocal(value: string) {
   try {
     const host = new URL(value).hostname

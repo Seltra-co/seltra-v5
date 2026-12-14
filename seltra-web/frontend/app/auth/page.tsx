@@ -8,7 +8,9 @@ import { clearSeltraSession, fetchSeltraAuthMe, fetchWithSeltraAuth } from '@/li
 function AuthContent() {
   const router = useRouter()
   const params = useSearchParams()
-  const next = params.get('next') ?? '/dashboard'
+  // Only a path on this site (never "//host" or "https://..."), so a crafted link cannot send a signed-in merchant elsewhere.
+  const requested = params.get('next') ?? ''
+  const next = requested.startsWith('/') && !requested.startsWith('//') && !requested.startsWith('/\\') ? requested : '/dashboard'
 
   useEffect(() => {
     const token = localStorage.getItem('seltra:token')
@@ -31,7 +33,7 @@ function AuthContent() {
           return
         }
         const stores = await response.json()
-        router.replace(Array.isArray(stores) && stores.length > 0 ? '/dashboard' : '/onboarding')
+        router.replace(Array.isArray(stores) && stores.length > 0 ? (next.startsWith('/dashboard') ? next : '/dashboard') : '/onboarding')
       } catch {
         // Keep the login form available when the API is temporarily unreachable.
       }
@@ -39,7 +41,7 @@ function AuthContent() {
 
     void restoreSession()
     return () => { cancelled = true }
-  }, [router])
+  }, [router, next])
 
   return <AuthFlowModal open variant="page" nextPath={next} onClose={() => router.push('/')} />
 }
