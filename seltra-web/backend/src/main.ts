@@ -11,7 +11,10 @@ import { InternalOpsModule } from './internal-ops/internal-ops.module'
 import { randomUUID } from 'node:crypto'
 import { GlobalExceptionFilter } from './common/global-exception.filter'
 import { requestDatabaseMetrics } from './db'
+import { requestFinished, requestStarted, startRuntimeMetrics } from './common/runtime-metrics'
 import { preferHybridKeyExchange } from './common/post-quantum-tls'
+
+const SLOW_REQUEST_MS = Number(process.env.SLOW_REQUEST_MS) || 1500
 
 async function bootstrap() {
   const logger = new Logger('Bootstrap')
@@ -46,6 +49,7 @@ async function bootstrap() {
     req.headers['x-request-id'] = requestId
     res.setHeader('X-Request-ID', requestId)
     const startedAt = Date.now()
+    requestStarted()
     const dbMetrics = { queryCount: 0, sequentialRounds: 0, totalDbMs: 0, active: 0, cache: new Map<string, unknown>() }
     const measuredPaths = new Set([
       '/api/v5/seltra/store/core-workspace',
@@ -60,19 +64,27 @@ async function bootstrap() {
         /^\/api\/v5\/runs\/(?:internal\/)?[^/]+\/events$/.test(req.path)
       )
       if (measuredPaths.has(req.path) || measuredRunRequest) console.info(JSON.stringify({ event: 'request_db_metrics', requestId, method: req.method, path: req.path, status: res.statusCode, queryCount: dbMetrics.queryCount, sequentialRounds: dbMetrics.sequentialRounds, totalDbMs: Math.round(dbMetrics.totalDbMs) }))
-      if (req.path === '/health' || req.path === '/api/v5/health') return
-      if (res.statusCode >= 400 || process.env.NODE_ENV !== 'production') {
-        console.error(JSON.stringify({
-          level: res.statusCode >= 400 ? 'error' : 'info',
-          event: 'http_request_completed',
-          timestamp: new Date().toISOString(),
-          requestId,
-          method: req.method,
-          path: req.originalUrl || req.url,
-          status: res.statusCode,
-          latencyMs: Date.now() - startedAt,
-        }))
-      }
+      const latencyMs = Date.now() - startedAt
+      // Long-lived streams (SSE, run events) are not slow requests.
+      const streaming = String(res.getHeader('content-type') || '').includes('text/event-stream')
+      const slow = !streaming && latencyMs >= SLOW_REQUEST_MS
+      requestFinished(res.statusCode, latencyMs, slow)
+      if (req.path === '/health' || req.path === '/api/v5/health' || req.path === '/api/v5/health/ready') return
+      // One line per request. The path never includes the query string, so tokens and emails in URLs stay out of logs.
+      const line = JSON.stringify({
+        level: res.statusCode >= 500 ? 'error' : res.statusCode >= 400 || slow ? 'warn' : 'info',
+        event: 'http_request_completed',
+        timestamp: new Date().toISOString(),
+        requestId,
+        method: req.method,
+        path: req.path,
+        status: res.statusCode,
+        latencyMs,
+        slow,
+        clientIpVerified: Boolean(req.header('x-seltra-client-ip-sig')),
+      })
+      if (res.statusCode >= 500) console.error(line)
+      else console.info(line)
     })
     requestDatabaseMetrics.run(dbMetrics, next)
   })
@@ -258,6 +270,11 @@ async function bootstrap() {
     : 3001
 
   await app.listen(port)
+  // Render's load balancer keeps connections open for up to 60s: outlive it so it never reuses a socket we just closed.
+  const server = app.getHttpServer() as import('http').Server
+  server.keepAliveTimeout = 65_000
+  server.headersTimeout = 66_000
+  startRuntimeMetrics()
 
   const baseUrl =
     process.env.RENDER_EXTERNAL_URL ||

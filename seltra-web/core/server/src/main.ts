@@ -34,6 +34,7 @@ import {
 import { isWebChannelAllowed } from "../../src/web/channel_policy.js";
 import { rewritePreviewUrls } from "../../src/web/preview_urls.js";
 import { renderLoginPage } from "./login_page.js";
+import { observeRequest, startGatewayObservability } from "./observability.js";
 import {
   ChatRateLimiter,
   ProviderSpendGuard,
@@ -832,6 +833,7 @@ async function main(): Promise<void> {
   const nest = await NestFactory.create(GatewayModule, { logger: false });
   traceStartup("nest_created");
   nest.use((request: IncomingMessage, response: ServerResponse) => {
+    observeRequest(request, response);
     setSecurityHeaders(response);
     void route(request, response).catch((error: unknown) => {
       const err =
@@ -907,6 +909,7 @@ async function main(): Promise<void> {
   await nest.listen(config.GATEWAY_PORT, config.GATEWAY_HOST);
   traceStartup("http_listening");
   const server = nest.getHttpServer() as Server;
+  startGatewayObservability(server, () => ({ modelQueue: modelQueue.snapshot() }));
   const wss = new WebSocketServer({
     noServer: true,
     maxPayload: MAX_RPC_BODY_BYTES,
