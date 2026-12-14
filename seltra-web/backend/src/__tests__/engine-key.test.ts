@@ -186,6 +186,28 @@ describe('workspace Engine keys', () => {
     })())).resolves.toBeNull()
   })
 
+  it('re-issues a key in this database when the stored one was encrypted with another environment secret', async () => {
+    // A key written by another environment (e.g. the database this branch was copied from).
+    process.env.ENGINE_KEY_ENCRYPTION_SECRET = 'other-environment-secret-0123456789abcdef'
+    const foreignKey = await provisionEngineKey('tenant-1')
+    const foreign = mocks.keys[0]
+
+    process.env.ENGINE_KEY_ENCRYPTION_SECRET = 'test-encryption-secret-0123456789abcdef'
+    expect(() => decryptEngineApiKey(foreign.encryptedKey)).toThrow()
+
+    const key = await provisionEngineKey('tenant-1')
+    expect(key).not.toBe(foreignKey)
+    expect(foreign.revokedAt).toBeInstanceOf(Date)
+    expect(mocks.keys.filter((k) => k.revokedAt === null)).toHaveLength(1)
+    const active = mocks.keys.find((k) => k.revokedAt === null)!
+    expect(decryptEngineApiKey(active.encryptedKey)).toBe(key)
+    expect(await provisionEngineKey('tenant-1')).toBe(key)
+
+    const engine = new SeltraEngineService()
+    await expect(engine.authenticate(`Bearer ${key}`, creditIdentity())).resolves.toMatchObject({ tenantId: 'tenant-1' })
+    await expect(engine.authenticate(`Bearer ${foreignKey}`, creditIdentity())).resolves.toBeNull()
+  })
+
   it('rejects encrypted key tampering', () => {
     const encrypted = 'v1.invalid.invalid.invalid'
     expect(() => decryptEngineApiKey(encrypted)).toThrow()

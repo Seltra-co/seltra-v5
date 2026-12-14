@@ -4,8 +4,10 @@ import {
   createHash,
   randomBytes,
 } from 'node:crypto'
+import { Logger } from '@nestjs/common'
 import { prisma } from '../db'
 
+const logger = new Logger('EngineKey')
 const KEY_PREFIX = 'sk_seltra_'
 const ENCRYPTION_VERSION = 'v1'
 
@@ -68,10 +70,24 @@ function isUniqueConstraintError(error: unknown): boolean {
 async function getActiveWorkspaceKey(tenantId: string): Promise<string | null> {
   const existing = await prisma.seltraEngineApiKey.findFirst({
     where: { tenantId, revokedAt: null },
-    select: { encryptedKey: true },
+    select: { id: true, encryptedKey: true },
   })
   if (!existing) return null
-  if (existing.encryptedKey) return decryptEngineApiKey(existing.encryptedKey)
+  if (existing.encryptedKey) {
+    try {
+      return decryptEngineApiKey(existing.encryptedKey)
+    } catch {
+      // The key was encrypted with another environment's ENGINE_KEY_ENCRYPTION_SECRET, e.g. this database is a branch
+      // or copy of the one the workspace was built on. This environment can never read it, so retire it in THIS
+      // database and let the caller issue a new key here. The original database keeps its own row and key untouched.
+      logger.warn(JSON.stringify({ event: 'engine_key_reissued', tenantId, keyId: existing.id, reason: 'undecryptable_with_current_secret' }))
+      await prisma.seltraEngineApiKey.updateMany({
+        where: { id: existing.id, tenantId, revokedAt: null },
+        data: { revokedAt: new Date() },
+      })
+      return null
+    }
+  }
 
   await prisma.seltraEngineApiKey.updateMany({
     where: { tenantId, revokedAt: null },
