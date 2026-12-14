@@ -1,4 +1,6 @@
 //seltra-web/backend/src/main.ts
+// Load .env before any module is imported: modules read process.env (e.g. JWT_SECRET) at import time.
+import 'dotenv/config'
 import { NestFactory } from '@nestjs/core'
 import { Logger, RequestMethod, ValidationPipe } from '@nestjs/common'
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger'
