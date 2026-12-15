@@ -15,6 +15,8 @@ const APPEARANCE_BOOLEAN_VALUES = new Set(['responseAlerts', 'mentionAlerts', 'c
 export type DashboardPreferencePatch = {
   workLabel?: string
   notifyChat?: boolean
+  /** Set once the merchant opens the WhatsApp community invite; the sidebar then shows another card for good. */
+  communityJoined?: true
   appearance?: Record<string, string | boolean>
   privacy?: { allowAiTraining?: boolean }
 }
@@ -60,6 +62,11 @@ export function dashboardPreferencePatch(input: unknown): DashboardPreferencePat
   if ('notifyChat' in source) {
     if (typeof source.notifyChat !== 'boolean') throw new BadRequestException('Invalid notification preference')
     result.notifyChat = source.notifyChat
+  }
+  if ('communityJoined' in source) {
+    // One-way: joining cannot be undone from the dashboard, so only true is accepted.
+    if (source.communityJoined !== true) throw new BadRequestException('Invalid community preference')
+    result.communityJoined = true
   }
   if ('privacy' in source) {
     if (!source.privacy || typeof source.privacy !== 'object' || Array.isArray(source.privacy)) {

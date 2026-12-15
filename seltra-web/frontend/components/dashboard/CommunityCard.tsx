@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import QRCode from 'qrcode'
-import { X } from 'lucide-react'
+import { Globe2, X, Zap } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 /** Invite link of the Seltra WhatsApp community. Set NEXT_PUBLIC_WHATSAPP_COMMUNITY_URL in the frontend env. */
@@ -73,7 +73,7 @@ export function CommunityCard({ onOpen, title = 'Join the community', subtitle =
 }
 
 /** QR modal: backdrop fades, the panel springs up, its content staggers in, the mark floats above it. */
-export function CommunityModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function CommunityModal({ open, onClose, onJoined }: { open: boolean; onClose: () => void; onJoined?: () => void }) {
   const [svg, setSvg] = useState('')
   const [mounted, setMounted] = useState(false)
   useEffect(() => setMounted(true), [])
@@ -141,6 +141,7 @@ export function CommunityModal({ open, onClose }: { open: boolean; onClose: () =
               href={COMMUNITY_URL}
               target="_blank"
               rel="noreferrer"
+              onClick={() => onJoined?.()}
               className="community-stagger group/join mt-3 inline-flex w-full max-w-[290px] items-center justify-center gap-2.5 rounded-full border border-white/15 bg-white/[0.04] px-5 py-3 text-sm font-medium text-white transition-[background-color,border-color,transform] duration-300 hover:-translate-y-0.5 hover:border-emerald-300/50 hover:bg-white/[0.08] active:translate-y-0"
               style={{ ['--i' as string]: 4 }}
             >
@@ -150,9 +151,48 @@ export function CommunityModal({ open, onClose }: { open: boolean; onClose: () =
               </span>
             </a>
           ) : null}
+          {COMMUNITY_URL && onJoined ? (
+            <button type="button" onClick={() => { onJoined(); onClose() }} className="community-stagger mt-3 text-xs text-white/50 underline-offset-4 hover:text-white hover:underline" style={{ ['--i' as string]: 5 }}>
+              Scanned the code? I’ve joined
+            </button>
+          ) : null}
         </div>
       </section>
     </div>,
     document.body,
+  )
+}
+
+/**
+ * The sidebar card a merchant sees once they have joined the community: Upgrade to Pro on Free, and on Pro an
+ * invitation to the Pro perk most merchants have not used yet (their own domain).
+ */
+export function PerkCard({ kind, title, subtitle, onClick }: { kind: 'upgrade' | 'domain'; title: string; subtitle: string; onClick: () => void }) {
+  const Icon = kind === 'upgrade' ? Zap : Globe2
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={cn(
+        'group relative flex min-h-14 w-full items-center justify-between gap-2 overflow-hidden rounded-xl border py-2 pl-2.5 pr-2 text-left transition-[transform,border-color,background-color] duration-300 hover:-translate-y-0.5',
+        kind === 'upgrade'
+          ? 'border-rose-400/25 bg-[#211d1e] hover:border-rose-300/45'
+          : 'border-emerald-300/20 bg-[#1c211e] hover:border-emerald-300/40',
+      )}
+    >
+      <span className="relative z-10 flex min-w-0 flex-1 flex-col">
+        <span className="truncate text-[12.5px] font-medium leading-5 text-white">{title}</span>
+        <span className="truncate text-[10.5px] leading-4 text-white/45 transition-colors duration-300 group-hover:text-white/65">{subtitle}</span>
+      </span>
+      <span
+        aria-hidden="true"
+        className={cn(
+          'relative z-10 grid h-8 w-8 shrink-0 place-items-center rounded-full ring-1 transition-transform duration-500 group-hover:rotate-[20deg]',
+          kind === 'upgrade' ? 'bg-violet-500/25 text-violet-200 ring-violet-300/40' : 'bg-emerald-400/15 text-emerald-200 ring-emerald-300/35',
+        )}
+      >
+        <Icon className="h-4 w-4" />
+      </span>
+    </button>
   )
 }

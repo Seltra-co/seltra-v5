@@ -29,3 +29,11 @@ describe('dashboardPreferencePatch', () => {
     expect(() => dashboardPreferencePatch({})).toThrow(BadRequestException)
   })
 })
+
+describe('community joined preference', () => {
+  it('accepts only true, once set by the dashboard', () => {
+    expect(dashboardPreferencePatch({ communityJoined: true })).toEqual({ communityJoined: true })
+    expect(() => dashboardPreferencePatch({ communityJoined: false })).toThrow()
+    expect(() => dashboardPreferencePatch({ communityJoined: 'yes' })).toThrow()
+  })
+})

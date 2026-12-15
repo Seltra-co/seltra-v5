@@ -34,7 +34,7 @@ import { ModelQueueNotice } from '@/components/dashboard/ModelQueueNotice'
 import { InvoiceSentNotice, type InvoiceSentNoticeData } from '@/components/dashboard/InvoiceSentNotice'
 import { shrinkImage } from '@/lib/builder/image-resize'
 import { voiceErrorMessage } from '@/lib/builder/voice-errors'
-import { CommunityCard, CommunityModal } from '@/components/dashboard/CommunityCard'
+import { CommunityCard, CommunityModal, PerkCard } from '@/components/dashboard/CommunityCard'
 import { Skel, SkelGroup } from '@/components/ui/skeleton'
 import { LogoutConfirm } from '@/components/dashboard/LogoutConfirm'
 import { BillingStatusCard, CustomDomainsPanel, ProCheckoutReview, useCheckoutReturn } from '@/components/dashboard/BillingFlows'
@@ -1233,7 +1233,7 @@ function mergeAnswersIntoPrompt(originalPrompt: string, answers: Record<string, 
 }
 
 type SidebarSharedProps = {
-  user: { id?: string; email: string; name: string; joinedAt?: string; plan?: 'free' | 'premium' } | null
+  user: { id?: string; email: string; name: string; joinedAt?: string; plan?: 'free' | 'premium'; preferences?: Record<string, unknown> } | null
   credits: { used: number; limit: number; balance?: number; resetsAt: string; period?: 'day' | 'month'; monthlyCap?: number; monthlyRemaining?: number; estimates?: { firstBuild: number; edit: number } } | null
   onUpgrade: () => void
   tab: string
@@ -7490,6 +7490,28 @@ function SidebarDesktop({
   const [workspaceOpen, setWorkspaceOpen] = useState(true)
   const [historyOpen, setHistoryOpen] = useState(true)
   const [communityOpen, setCommunityOpen] = useState(false)
+  // Tapping Join (or confirming a QR scan) counts as joined: the community card never comes back, on any device.
+  const communityKey = `seltra:community-joined:${user?.id ?? ''}`
+  const [communityJoinedLocally, setCommunityJoinedLocally] = useState(false)
+  const savedCommunityJoined = user?.preferences?.communityJoined === true
+  useEffect(() => {
+    if (!user?.id) return
+    const local = localStorage.getItem(communityKey)
+    if (local) setCommunityJoinedLocally(true)
+    // A join saved on this device that never reached the account (offline, closed tab) is sent again.
+    if (local === 'pending' && !savedCommunityJoined) {
+      void apiFetch('/api/v5/auth/preferences/dashboard', { method: 'PATCH', body: JSON.stringify({ preferences: { communityJoined: true } }) })
+        .then(({ error }) => { if (!error) localStorage.setItem(communityKey, '1') }).catch(() => undefined)
+    }
+  }, [user?.id, savedCommunityJoined, communityKey])
+  const communityJoined = communityJoinedLocally || savedCommunityJoined
+  const markCommunityJoined = () => {
+    setCommunityJoinedLocally(true)
+    if (!user?.id) return
+    localStorage.setItem(communityKey, 'pending')
+    void apiFetch('/api/v5/auth/preferences/dashboard', { method: 'PATCH', body: JSON.stringify({ preferences: { communityJoined: true } }) })
+      .then(({ error }) => { if (!error) localStorage.setItem(communityKey, '1') }).catch(() => undefined)
+  }
   const creditBalance = credits?.balance ?? Math.max(0, (credits?.limit ?? 0) - (credits?.used ?? 0))
   const creditsLow = Boolean(credits && creditBalance <= credits.limit * 0.2)
   const isPro = user?.plan === 'premium'
@@ -7620,10 +7642,14 @@ function SidebarDesktop({
       )}
       {open && (
         <div className="flex-shrink-0 px-2.5 pb-2.5">
-          <CommunityCard onOpen={() => setCommunityOpen(true)} title={tx('Join the community')} subtitle={tx('The merchant community')} />
+          {!communityJoined
+            ? <CommunityCard onOpen={() => setCommunityOpen(true)} title={tx('Join the community')} subtitle={tx('The merchant community')} />
+            : isPro
+              ? <PerkCard kind="domain" title={tx('Put it on your own domain')} subtitle={tx('Included with Pro')} onClick={() => setTab('domains')} />
+              : <PerkCard kind="upgrade" title={tx('Upgrade to Pro')} subtitle={tx('Unlock more features')} onClick={onUpgrade} />}
         </div>
       )}
-      <CommunityModal open={communityOpen} onClose={() => setCommunityOpen(false)} />
+      <CommunityModal open={communityOpen} onClose={() => setCommunityOpen(false)} onJoined={markCommunityJoined} />
       {profileOpen && user && (
         <>
           <div className="fixed inset-0 z-40" onMouseDown={() => setProfileOpen(false)} aria-hidden="true" />
