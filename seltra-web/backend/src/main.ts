@@ -13,6 +13,7 @@ import { GlobalExceptionFilter } from './common/global-exception.filter'
 import { requestDatabaseMetrics } from './db'
 import { requestFinished, requestStarted, startRuntimeMetrics } from './common/runtime-metrics'
 import { preferHybridKeyExchange } from './common/post-quantum-tls'
+import { createApiBurstLimit } from './common/api-burst-limit'
 
 const SLOW_REQUEST_MS = Number(process.env.SLOW_REQUEST_MS) || 1500
 
@@ -105,6 +106,7 @@ async function bootstrap() {
     if (process.env.NODE_ENV === 'production') res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains')
     next()
   })
+  app.use(createApiBurstLimit())
   app.useGlobalPipes(new ValidationPipe({ transform: true, whitelist: true, forbidNonWhitelisted: true }))
 
   //Raise JSON + raw body limits to handle base64 image uploads
