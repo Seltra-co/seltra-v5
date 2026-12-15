@@ -3794,8 +3794,19 @@ export default function DashboardPage() {
           let appId = coreAppRef.current
           if (client && chatId) void client.invoke('distributed-machine:subscribe', [{ protocolVersion: 1, machineId: 'chat_stream', encodedKey: { chatId } }], id).catch(() => undefined)
           if (!appId) {
-            void apiFetch<Array<{ coreAppId: number }>>(`/api/v5/builder/apps?tenantId=${encodeURIComponent(tenantId)}`).then(({ data }) => {
-              const firstApp = data?.[0]
+            // The project index only learns about an app once the first plan is saved, so a reload during the very first
+            // questions finds nothing there. Core owns the workspace's app list: ask it, so the pending question comes back.
+            const indexed = apiFetch<Array<{ coreAppId: number }>>(`/api/v5/builder/apps?tenantId=${encodeURIComponent(tenantId)}`).then(({ data }) => data?.[0]?.coreAppId).catch(() => undefined)
+            void indexed.then(async (indexedAppId) => {
+              let foundAppId = indexedAppId
+              if (!foundAppId && client) {
+                try {
+                  const runtimeApps = await client.invoke<{ apps?: Array<{ id: number }> }>('list-apps', [], id)
+                  foundAppId = runtimeApps.apps?.find((app) => Number.isSafeInteger(app.id) && app.id > 0)?.id
+                } catch { /* an empty workspace is normal before the first prompt */ }
+              }
+              return foundAppId ? { coreAppId: foundAppId } : undefined
+            }).then((firstApp) => {
               if (!firstApp || coreRuntimeRef.current !== id) return
               appId = firstApp.coreAppId
               coreAppRef.current = appId
