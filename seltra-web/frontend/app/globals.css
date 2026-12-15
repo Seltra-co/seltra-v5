@@ -2739,3 +2739,19 @@ html.light .tile-shimmer {
 @media (max-width: 1023px) and (hover: none) {
   .dash-app button:not(:disabled):active, .dash-app [role='button']:active { scale: 0.97; transition: scale 80ms ease-out; }
 }
+
+/* Phone screen changes (lib/phone-motion.ts): the old screen eases out while the new one slides in, and the tab dock
+   stays put so its glass lens can glide on its own. Phones only; desktop never starts a view transition. */
+@media (max-width: 1023px) and (prefers-reduced-motion: no-preference) {
+  .mobile-dock { view-transition-name: mobile-dock; }
+  ::view-transition-old(mobile-dock) { display: none; }
+  ::view-transition-new(mobile-dock) { animation: none; }
+  ::view-transition-old(root) { animation: phone-screen-out 200ms cubic-bezier(.4, 0, 1, 1) both; }
+  ::view-transition-new(root) { animation: phone-screen-fade-in 280ms cubic-bezier(.16, 1, .3, 1) both; }
+  html[data-phone-nav='forward']::view-transition-new(root) { animation-name: phone-screen-push-in; }
+  html[data-phone-nav='back']::view-transition-new(root) { animation-name: phone-screen-pop-in; }
+}
+@keyframes phone-screen-out { to { opacity: 0; } }
+@keyframes phone-screen-fade-in { from { opacity: 0; transform: scale(.985); } }
+@keyframes phone-screen-push-in { from { opacity: 0; transform: translateX(28px); } }
+@keyframes phone-screen-pop-in { from { opacity: 0; transform: translateX(-28px); } }
