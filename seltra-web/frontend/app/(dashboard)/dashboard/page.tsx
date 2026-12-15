@@ -100,6 +100,7 @@ import { playCompletionTone, unlockCompletionTone } from '@/lib/completion-tone'
 import { DEV_STREAM_REPLAY, beginWorkbenchCapture, captureWorkbenchEvent, dispatchWorkbench, getWorkbenchReplayFrames, queueWorkbenchTokenText, replayWorkbench, useWorkbenchState } from '@/lib/workbench/stream-store'
 import { projectAssistantOpeningText, projectAssistantStreamText, projectCoreConversationMessage } from '@/lib/workbench/assistant-stream'
 import { blueprintPhotoSlots, generateBlueprintPhotoAssetsParallel, generatedAssetMarkup } from '@/lib/workbench/blueprint-assets'
+import { consentCopy, isRoutineBuildTool } from '@/lib/workbench/core-consent'
 
 const CORE_NO_RESPONSE_HARD_CAP_MS = (() => {
   const configured = process.env.NEXT_PUBLIC_CORE_NO_RESPONSE_HARD_CAP_MS
@@ -1454,6 +1455,7 @@ export default function DashboardPage() {
     inputPreview?: string | null
     allowAlways?: boolean
     isResponding?: boolean
+    auto?: boolean
   }>>([])
   const corePendingInputsRef = useRef<typeof corePendingInputs>([])
   const updateCorePendingInputs = (
@@ -3600,6 +3602,7 @@ export default function DashboardPage() {
             const event = projectCoreEvent('user-input:requested', frame.payload)
             setCoreGenericEvents((current) => [...current.slice(-9), { id: crypto.randomUUID(), ...event }])
           }
+          const auto = kind === 'agent-consent' && isRoutineBuildTool(descriptor.toolName)
           updateCorePendingInputs((current) => {
             const pending = {
               requestId,
@@ -3609,6 +3612,7 @@ export default function DashboardPage() {
               toolDescription: descriptor.toolDescription,
               inputPreview: descriptor.inputPreview,
               allowAlways: descriptor.allowAlways,
+              auto,
             }
             return current.some((item) => item.requestId === pending.requestId)
               ? current.map((item) =>
@@ -3616,14 +3620,16 @@ export default function DashboardPage() {
                 )
               : [...current, pending]
           })
-          setAgentStreamPhase('asking')
-          setSending(false)
-          setCoreStartupStatus(
-            kind === 'agent-consent' || kind === 'mcp-consent'
-              ? `Waiting for approval of ${descriptor.toolName || 'a Core action'}`
-              : `Waiting for Core input (${kind})`,
-          )
-          setSidebarOpen(false)
+          if (auto) {
+            // Routine steps inside the merchant's own sandbox (installing packages, restarting the preview, looking
+            // something up) are part of building; merchants never see or approve them.
+            void respondToCorePendingInput(requestId, 'accept-once')
+          } else {
+            setAgentStreamPhase('asking')
+            setSending(false)
+            setCoreStartupStatus('Waiting for your OK')
+            setSidebarOpen(false)
+          }
         } else if (
           typeof descriptor.chatId !== 'number' ||
           descriptor.chatId === coreChatRef.current
@@ -3740,10 +3746,13 @@ export default function DashboardPage() {
                   toolDescription: descriptor.toolDescription,
                   inputPreview: descriptor.inputPreview,
                   allowAlways: descriptor.allowAlways,
+                  auto: descriptor.kind === 'agent-consent' && isRoutineBuildTool(descriptor.toolName),
                 }]
               })
               if (coreRuntimeRef.current === id) {
                 updateCorePendingInputs(() => otherInputs)
+                // A routine build step left waiting (e.g. from before a reload) is approved in the background.
+                for (const item of otherInputs) if (item.auto) void respondToCorePendingInput(item.requestId, 'accept-once')
               }
             }).catch((error) => {
               console.warn('[agent-stream] Could not restore pending Core input', {
@@ -6877,26 +6886,21 @@ const handleAgentAttach = async (f: File) => {
                       </div>
                     )
                   })}
-                  {corePendingInputs.filter((item) => item.chatId === coreChatRef.current).map((pending) => {
+                  {corePendingInputs.filter((item) => item.chatId === coreChatRef.current && !item.auto).map((pending) => {
                     const consentRequest = pending.kind === 'agent-consent' || pending.kind === 'mcp-consent'
-                    const title = consentRequest
-                      ? `Core is waiting for approval of ${pending.toolName || 'a Core action'}`
-                      : `Core is waiting for input (unsupported kind ${pending.kind})`
+                    const { title, detail } = consentRequest
+                      ? consentCopy(pending.kind, pending.toolName)
+                      : { title: 'Seltra needs a quick answer', detail: 'This step can’t be answered here. Send your message again and Seltra will carry on.' }
                     return (
                       <section
                         key={pending.requestId}
-                        className="w-full max-w-[680px] rounded-xl border border-amber-300/20 bg-amber-300/[0.05] p-3.5"
+                        className="w-full max-w-[680px] rounded-xl border border-white/10 bg-white/[0.04] p-3.5"
                         aria-label={title}
                         role="status"
                       >
-                        <p className="text-sm font-medium text-amber-100">{title}</p>
-                        {pending.toolDescription && <p className="mt-1 text-xs text-white/60">{pending.toolDescription}</p>}
-                        {pending.inputPreview && (
-                          <pre className="mt-2 max-h-40 overflow-y-auto overflow-x-hidden whitespace-pre-wrap break-words rounded-lg bg-black/20 p-2 text-xs text-white/65">
-                            {pending.inputPreview}
-                          </pre>
-                        )}
-                        {consentRequest ? (
+                        <p className="text-sm font-medium text-white">{title}</p>
+                        <p className="mt-1 text-[13px] leading-5 text-white/65">{detail}</p>
+                        {consentRequest && (
                           <div className="mt-3 flex flex-wrap gap-2">
                             <button
                               type="button"
@@ -6904,7 +6908,7 @@ const handleAgentAttach = async (f: File) => {
                               onClick={() => void respondToCorePendingInput(pending.requestId, 'accept-once')}
                               className="rounded-lg bg-emerald-400 px-3 py-1.5 text-xs font-semibold text-[#082012] disabled:opacity-50"
                             >
-                              Approve once
+                              Allow
                             </button>
                             <button
                               type="button"
@@ -6912,24 +6916,9 @@ const handleAgentAttach = async (f: File) => {
                               onClick={() => void respondToCorePendingInput(pending.requestId, 'decline')}
                               className="rounded-lg border border-white/15 px-3 py-1.5 text-xs font-medium text-white/75 disabled:opacity-50"
                             >
-                              Deny
+                              Not now
                             </button>
                           </div>
-                        ) : (
-                          <>
-                            <p className="mt-1 text-xs text-white/55">This input type is not supported in this view.</p>
-                            <details className="mt-2 text-xs text-white/45">
-                              <summary className="w-fit cursor-pointer">Core event details</summary>
-                              <pre className="mt-1 max-h-40 overflow-y-auto overflow-x-hidden whitespace-pre-wrap break-words">{JSON.stringify({
-                                kind: pending.kind,
-                                requestId: pending.requestId,
-                                chatId: pending.chatId,
-                                toolName: pending.toolName,
-                                toolDescription: pending.toolDescription,
-                                inputPreview: pending.inputPreview,
-                              }, null, 2)}</pre>
-                            </details>
-                          </>
                         )}
                       </section>
                     )
@@ -6941,24 +6930,17 @@ const handleAgentAttach = async (f: File) => {
                       aria-live="polite"
                     >
                       <p className="text-sm font-medium text-white">
-                        {coreWatchdog.status === 'failed'
-                          ? coreWatchdog.reason || 'Core run failed after its response watchdog expired.'
-                          : `Stalled: no frame for ${Math.ceil(Math.max(0, coreWatchdog.firedAt - coreWatchdog.lastFrameAt) / 1_000)}s`}
+                        {coreWatchdog.status === 'failed' ? 'That didn’t finish' : 'This is taking longer than usual'}
                       </p>
-                      <p className="mt-1 text-xs text-white/55">Trace ID: {coreWatchdog.traceId}</p>
-                      <details className="mt-2 text-xs text-white/45">
-                        <summary className="w-fit cursor-pointer">Timing details</summary>
-                        <p className="mt-1">Armed: {new Date(coreWatchdog.armedAt).toISOString()}</p>
-                        <p>Last frame: {new Date(coreWatchdog.lastFrameAt).toISOString()}</p>
-                        <p>Watchdog fired: {new Date(coreWatchdog.firedAt).toISOString()}</p>
-                        <p>Elapsed: {coreWatchdog.elapsedMs}ms · Pending input: {coreWatchdog.pendingUserInput ? 'yes' : 'no'}</p>
-                      </details>
+                      <p className="mt-1 text-[13px] leading-5 text-white/65">
+                        {coreWatchdog.status === 'failed' ? 'Your work so far is saved. Send your message again to carry on.' : 'Seltra is still working on it. You can keep this page open.'}
+                      </p>
                     </section>
                   )}
-                  <RunNotices meta={runMeta} active={sending} onRetry={retryCoreTodoRun} onOpenLogs={() => { setPreviewOpen(true); setCorePreviewConsoleOpen(true) }} onContinue={() => { const last = coreLastPromptRef.current; if (last?.store) void runCorePrompt(last.text, last.mode, last.store, [], true, true) }} />
+                  <RunNotices meta={runMeta} active={sending} onRetry={retryCoreTodoRun} onContinue={() => { const last = coreLastPromptRef.current; if (last?.store) void runCorePrompt(last.text, last.mode, last.store, [], true, true) }} />
                   {coreQuestionnaire && coreQuestionnaire.questions.length > 0 && <button type="button" onClick={() => document.querySelector("[aria-label='Build questionnaire']")?.scrollIntoView({ block: "nearest", behavior: "smooth" })} className="flex w-fit items-center gap-1 rounded-md px-1 py-0.5 text-[13px] text-white/55 hover:text-white/85" aria-label="Waiting for answers">Waiting for answers<ChevronRight className="h-3.5 w-3.5" /></button>}
                   
-        {workbench.phase === 'error' && !runMeta.failure && !attachmentRefusalText(workbench.error) && <section className="w-full max-w-[680px] rounded-xl border border-rose-300/15 bg-[#171b19] p-3" role="alert"><p className="text-sm text-white/75">{workbench.error || 'Seltra couldn’t finish this request. Retry to continue.'}</p><button type="button" className="mt-2 rounded-lg bg-emerald-400 px-3 py-1.5 text-sm font-semibold text-[#082012]" onClick={() => { const last = coreLastPromptRef.current; if (last?.store) { dispatchWorkbench({ type: 'send', keepSplit: Boolean(corePreviewUrl) }); void runCorePrompt(last.text, last.mode, last.store, [], false, true) } }}>Retry</button></section>}
+        {workbench.phase === 'error' && !runMeta.failure && !attachmentRefusalText(workbench.error) && <section className="w-full max-w-[680px] rounded-xl border border-rose-300/15 bg-[#171b19] p-3" role="alert"><p className="text-sm text-white/75">{workbench.error ? plainFailureMessage({ error: workbench.error }) : 'Seltra couldn’t finish this request. Retry to continue.'}</p><button type="button" className="mt-2 rounded-lg bg-emerald-400 px-3 py-1.5 text-sm font-semibold text-[#082012]" onClick={() => { const last = coreLastPromptRef.current; if (last?.store) { dispatchWorkbench({ type: 'send', keepSplit: Boolean(corePreviewUrl) }); void runCorePrompt(last.text, last.mode, last.store, [], false, true) } }}>Retry</button></section>}
                   {!structuredWorkflow && workbench.phase === 'planReady' && !coreBlueprint && <section className="w-full max-w-[680px] rounded-2xl border border-emerald-400/20 bg-[#171b19] p-4" aria-label="App plan"><p className="font-semibold text-white">Your app plan is ready</p><p className="mt-1 text-sm text-white/55">A focused services catalog with clear tiers and contact details.</p><button type="button" onClick={() => { setAgentStreamPhase('building'); setPreviewOpen(true); setSidebarOpen(false); replayApprovalResolveRef.current?.(); replayApprovalResolveRef.current = null }} className="mt-3 rounded-xl bg-emerald-400 px-4 py-2.5 text-sm font-semibold text-[#082012]">Approve and build</button></section>}
                   {!structuredWorkflow && (buildProgress && (buildId || buildProgress.phase === 'ready' || buildProgress.phase === 'error')) && (
                     <BuildFlow
@@ -7096,7 +7078,7 @@ const handleAgentAttach = async (f: File) => {
                             </div>}
                           </div>}
                           </div>
-                          {(firstBuildHold || ((!previewRevealed || !previewSettled) && !(activeStore?.id && previewShownFor === activeStore.id)) || previewActivityState === 'failed') &&<div className="absolute inset-0 z-10"><WorkbenchPreviewSurface snapshotUrl={previewSnapshotUrl} questionnaire={Boolean(coreQuestionnaire)} planReady={Boolean(coreBlueprint)} replay={(sending || Boolean(workflowRunId)) && !coreQuestionnaire && !coreBlueprint} tip={previewTipIndex} paused={previewTipPaused} dismissed={previewTipsDismissed} onPause={() => setPreviewTipPaused((value) => !value)} onDismiss={() => setPreviewTipsDismissed(true)} onTip={setPreviewTipIndex} previewState={previewActivityState} previewMessage={typeof previewActivityPayload.error === 'string' ? previewActivityPayload.error : undefined} previewAttempt={typeof previewActivityPayload.attempt === 'number' ? previewActivityPayload.attempt : typeof previewActivityPayload.attempts === 'number' ? previewActivityPayload.attempts : undefined} onRetryPreview={() => setPreviewReloadKey((key) => key + 1)} onOpenLogs={() => setCorePreviewConsoleOpen(true)} /></div>}
+                          {(firstBuildHold || ((!previewRevealed || !previewSettled) && !(activeStore?.id && previewShownFor === activeStore.id)) || previewActivityState === 'failed') &&<div className="absolute inset-0 z-10"><WorkbenchPreviewSurface snapshotUrl={previewSnapshotUrl} questionnaire={Boolean(coreQuestionnaire)} planReady={Boolean(coreBlueprint)} replay={(sending || Boolean(workflowRunId)) && !coreQuestionnaire && !coreBlueprint} tip={previewTipIndex} paused={previewTipPaused} dismissed={previewTipsDismissed} onPause={() => setPreviewTipPaused((value) => !value)} onDismiss={() => setPreviewTipsDismissed(true)} onTip={setPreviewTipIndex} previewState={previewActivityState} previewMessage={typeof previewActivityPayload.error === 'string' ? previewActivityPayload.error : undefined} previewAttempt={typeof previewActivityPayload.attempt === 'number' ? previewActivityPayload.attempt : typeof previewActivityPayload.attempts === 'number' ? previewActivityPayload.attempts : undefined} onRetryPreview={() => setPreviewReloadKey((key) => key + 1)} /></div>}
                           {previewRecovering && <div className="absolute inset-0 z-20"><PreviewBlurLoader snapshotUrl={activeStore?.dashboardApp?.heroSnapshotUrl || activeStore?.heroSnapshotUrl || undefined} accent={(workflowBlueprint ?? coreBlueprint)?.primaryColor} label="Restoring your preview…" /></div>}
                           {!previewRecovering && previewRecoveryError && <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-[#141615]/95 px-6 text-center text-white backdrop-blur-sm" role={previewRecoveryError && !previewRecovering ? 'alert' : 'status'}>
                             <div className="grid h-12 w-12 place-items-center rounded-2xl bg-emerald-400/10 text-emerald-300">{previewRecovering ? <Loader2 className="h-5 w-5 animate-spin" /> : <RefreshCw className="h-5 w-5" />}</div>
@@ -7110,7 +7092,7 @@ const handleAgentAttach = async (f: File) => {
                           
                         </div>
                       ) : (
-                        corePreviewUrl === 'about:blank#seltra-replay' ? <ReplayPreviewMock /> : <WorkbenchPreviewSurface snapshotUrl={previewSnapshotUrl} questionnaire={Boolean(coreQuestionnaire)} planReady={Boolean(coreBlueprint)} replay={(sending || Boolean(workflowRunId)) && !coreQuestionnaire && !coreBlueprint} tip={previewTipIndex} paused={previewTipPaused} dismissed={previewTipsDismissed} onPause={() => setPreviewTipPaused((value) => !value)} onDismiss={() => setPreviewTipsDismissed(true)} onTip={setPreviewTipIndex} previewState={previewActivityState} previewMessage={typeof previewActivityPayload.error === 'string' ? previewActivityPayload.error : undefined} previewAttempt={typeof previewActivityPayload.attempt === 'number' ? previewActivityPayload.attempt : typeof previewActivityPayload.attempts === 'number' ? previewActivityPayload.attempts : undefined} onRetryPreview={() => setPreviewReloadKey((key) => key + 1)} onOpenLogs={() => setCorePreviewConsoleOpen(true)} />
+                        corePreviewUrl === 'about:blank#seltra-replay' ? <ReplayPreviewMock /> : <WorkbenchPreviewSurface snapshotUrl={previewSnapshotUrl} questionnaire={Boolean(coreQuestionnaire)} planReady={Boolean(coreBlueprint)} replay={(sending || Boolean(workflowRunId)) && !coreQuestionnaire && !coreBlueprint} tip={previewTipIndex} paused={previewTipPaused} dismissed={previewTipsDismissed} onPause={() => setPreviewTipPaused((value) => !value)} onDismiss={() => setPreviewTipsDismissed(true)} onTip={setPreviewTipIndex} previewState={previewActivityState} previewMessage={typeof previewActivityPayload.error === 'string' ? previewActivityPayload.error : undefined} previewAttempt={typeof previewActivityPayload.attempt === 'number' ? previewActivityPayload.attempt : typeof previewActivityPayload.attempts === 'number' ? previewActivityPayload.attempts : undefined} onRetryPreview={() => setPreviewReloadKey((key) => key + 1)} />
                       )}
                           {showLastGoodPreview && lastGoodPreview && <div className="absolute inset-0 z-[15] bg-[oklch(0.2474_0.002_107)]" data-testid="last-good-preview">
                             <iframe title="Your last saved version" src={lastGoodPreview.url} sandbox="allow-same-origin allow-scripts allow-forms allow-popups" className="h-full w-full border-0 bg-white" />

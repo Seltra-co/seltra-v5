@@ -5,7 +5,6 @@ import { AlertTriangle, Check, ChevronRight, Circle, Loader2, Pause, RotateCcw }
 import type { WorkflowEvent } from '@/lib/builder/run-events'
 import { elapsedActiveMs, groupQuestionnaires, groupToolCalls, mergeRunRecords, normalizeRunRecord, summarizeActivity } from '@/lib/run-activity/model'
 import { attachmentRefusalText } from '@/lib/builder/attachment-refusal'
-import { failureText } from '@/lib/run-activity/failure-text.mjs'
 import { humanErrorMessage, isToolCallRunning, readableDiff, toolLabel } from '@/lib/run-activity/tool-presentation.mjs'
 import { buildMerchantView, shortStepTitle, type MerchantRecord, type MerchantView } from '@/lib/run-activity/merchant-view'
 import { CodeBlock, CodeBlockContent, CodeBlockHeader, CodeBlockTitle } from '@/components/ui/code-block'
@@ -162,15 +161,12 @@ function DoneBanner({ appName, seconds, qa, onOpenPreview, onPublish, onSuggest 
   </section>
 }
 
-function HumanFailure({ title, payload, code, onRetry, onOpenLogs }: { title: string; payload: Record<string, unknown>; code?: string; onRetry?: () => void; onOpenLogs?: () => void }) {
+function HumanFailure({ title, payload, onRetry }: { title: string; payload: Record<string, unknown>; code?: string; onRetry?: () => void; onOpenLogs?: () => void }) {
   const human = humanErrorMessage(payload)
-  // Details that only repeat the sentence above add nothing.
-  const technical = failureText(payload) === human ? '' : failureText(payload)
   return <div role="alert" className="rounded-xl border border-rose-300/20 bg-rose-300/[0.05] px-3.5 py-3">
     <p className="flex items-center gap-2 text-sm font-medium text-rose-100"><AlertTriangle className="h-4 w-4 shrink-0 text-rose-300" />{title}</p>
     <p className="mt-1 text-[13px] leading-5 text-white/70">{human}</p>
-    {(technical || code) && <details className="mt-1.5 text-xs text-white/45"><summary className="w-fit cursor-pointer hover:text-white/70">Technical details</summary><pre className="mt-1.5 max-h-48 overflow-y-auto overflow-x-hidden whitespace-pre-wrap break-words font-mono text-[11px] text-white/45">{[code, technical].filter(Boolean).join('\n')}</pre></details>}
-    {(onRetry || onOpenLogs) && <div className="mt-2.5 flex gap-2">{onRetry && <button type="button" onClick={onRetry} className="rounded-md bg-emerald-400 px-3 py-1.5 text-xs font-semibold text-[#082012]">Retry</button>}{onOpenLogs && <button type="button" onClick={onOpenLogs} className="rounded-md border border-white/15 px-3 py-1.5 text-xs">Open logs</button>}</div>}
+    {onRetry && <div className="mt-2.5 flex gap-2"><button type="button" onClick={onRetry} className="rounded-md bg-emerald-400 px-3 py-1.5 text-xs font-semibold text-[#082012]">Retry</button></div>}
   </div>
 }
 
