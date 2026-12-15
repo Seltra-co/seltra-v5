@@ -32,6 +32,13 @@ export class StorefrontService {
 
   constructor(private readonly orders: OrdersService, private readonly payments: PaymentService) {}
 
+  /** Free stores carry the Seltra badge; premium (including billing-exempt and granted) stores never do. */
+  async getBranding(slug: string) {
+    const tenant = await this.findTenant(slug)
+    const owner = await prisma.tenant.findUnique({ where: { id: tenant.id }, select: { owner: { select: { plan: true } } } })
+    return { badge: owner?.owner?.plan !== 'premium' }
+  }
+
   async getStore(slug: string) {
     const tenant = await this.findTenant(slug)
     const deliveryRules = await this.deliveryRulesFor(tenant)

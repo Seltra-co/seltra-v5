@@ -12,6 +12,13 @@ export class StorefrontController {
   @ApiOperation({ summary: 'Read public store details for a generated storefront' })
   getStore(@Param('slug') slug: string) { return this.storefront.getStore(slug) }
 
+  @Get('branding')
+  // Read by the store router on every cache miss: whether the "Powered by Seltra" badge is shown. Premium stores never
+  // show it. Cached briefly so an upgrade or downgrade reaches the live site within minutes without a republish.
+  @Header('Cache-Control', 'public, max-age=120, stale-while-revalidate=600')
+  @ApiOperation({ summary: 'Whether a published store shows the Seltra badge (free plan) or not (premium)' })
+  getBranding(@Param('slug') slug: string) { return this.storefront.getBranding(slug) }
+
   @Get('products')
   // Short shared cache: merchant edits reach visitors within ~15s while absorbing bursts.
   @Header('Cache-Control', 'public, max-age=15, stale-while-revalidate=60')

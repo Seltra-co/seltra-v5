@@ -310,6 +310,56 @@ function sitePath(pathname) {
   return FILE_RE.test(path) ? path : null
 }
 
+// "Powered by Seltra" badge. Free stores show it on every page load (a visitor can close it for that visit);
+// premium stores never show it. The plan is read from the Backend when the page is served, so an upgrade or
+// downgrade reaches the live site within minutes without a republish. When the answer is unknown, no badge.
+const BRANDING_TTL_MS = 120_000
+const BRANDING_CACHE_MAX = 2000
+const brandingCache = new Map()
+const DEFAULT_BRANDING_API = 'https://seltra-v5-merchant-backend.onrender.com'
+
+async function storeShowsBadge(env, ctx, slug) {
+  if (!slug) return false
+  const now = Date.now()
+  const hit = brandingCache.get(slug)
+  if (hit && now - hit.at < BRANDING_TTL_MS) return hit.badge
+  const origin = String(env.BRANDING_API_ORIGIN || DEFAULT_BRANDING_API).replace(/\/+$/, '')
+  const url = `${origin}/api/v5/storefront/${encodeURIComponent(slug)}/branding`
+  const cache = typeof caches !== 'undefined' && caches.default ? caches.default : null
+  const cacheKey = new Request(`https://branding-cache.seltra.internal/${slug}`)
+  let badge = hit ? hit.badge : false
+  try {
+    let response = cache ? await cache.match(cacheKey).catch(() => null) : null
+    if (!response) {
+      response = await fetch(url, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(1200) })
+      if (response.ok && cache && ctx && typeof ctx.waitUntil === 'function') {
+        const copy = new Response(response.clone().body, { headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=120' } })
+        ctx.waitUntil(cache.put(cacheKey, copy).catch(() => undefined))
+      }
+    }
+    if (response.ok) {
+      const body = await response.json()
+      badge = body?.badge === true
+      if (brandingCache.size >= BRANDING_CACHE_MAX) brandingCache.clear()
+      brandingCache.set(slug, { badge, at: now })
+    }
+  } catch { /* keep the last known answer, or no badge */ }
+  return badge
+}
+
+const BADGE_REVEAL_EVERY_LOAD = '<script>try{localStorage.removeItem("seltra-attribution-seen")}catch(e){}</script>'
+
+class RemoveElement { element(element) { element.remove() } }
+class PrependToHead { constructor(html) { this.html = html } element(element) { element.prepend(this.html, { html: true }) } }
+
+function applyBranding(response, badge) {
+  if (typeof HTMLRewriter === 'undefined') return response
+  const rewriter = new HTMLRewriter()
+  if (badge) rewriter.on('head', new PrependToHead(BADGE_REVEAL_EVERY_LOAD))
+  else rewriter.on('#seltra-attribution', new RemoveElement())
+  return rewriter.transform(response)
+}
+
 function discard(body) {
   if (body && typeof body.cancel === 'function') body.cancel().catch(() => undefined)
 }
@@ -334,18 +384,23 @@ async function serveSite(request, env, ctx, url, route, slug) {
     file = await readSiteFile(env, ctx, route.site, servedPath)
     if (!file) return unavailable()
   }
-  const headers = siteHeaders(servedPath, file.etag, route.deploymentId)
+  const isHtml = servedPath.endsWith('.html')
+  const badge = isHtml ? await storeShowsBadge(env, ctx, slug || route.slug) : false
+  // The badge decision is part of the page: a plan change must not be hidden behind a 304 for the old page.
+  const etag = isHtml && file.etag ? `${file.etag.replace(/"$/, '')}-b${badge ? 1 : 0}"` : file.etag
+  const headers = siteHeaders(servedPath, etag, route.deploymentId)
   const match = request.headers.get('if-none-match')
-  if (file.etag && match && match.split(',').some((tag) => tag.trim() === file.etag || tag.trim() === `W/${file.etag}`)) {
+  if (etag && match && match.split(',').some((tag) => tag.trim() === etag || tag.trim() === `W/${etag}`)) {
     discard(file.body)
     return new Response(null, { status: 304, headers })
   }
-  if (typeof file.size === 'number' && Number.isFinite(file.size)) headers.set('content-length', String(file.size))
+  if (!isHtml && typeof file.size === 'number' && Number.isFinite(file.size)) headers.set('content-length', String(file.size))
   if (request.method === 'HEAD') {
     discard(file.body)
     return new Response(null, { status: 200, headers })
   }
-  return new Response(file.body, { status: 200, headers })
+  const response = new Response(file.body, { status: 200, headers })
+  return isHtml ? applyBranding(response, badge) : response
 }
 
 /** Serves a published route from wherever its deployment lives. */
@@ -466,4 +521,4 @@ export default {
   },
 }
 
-export { browserCacheControl, hardenStoreResponse, classifyDevice, classifySource, getHostRecord, getRoute, hostCache, proxyToApp, routeCache, serveRoute, sitePath, trackVisit, validateHostRecord, validateRoute }
+export { brandingCache, storeShowsBadge, browserCacheControl, hardenStoreResponse, classifyDevice, classifySource, getHostRecord, getRoute, hostCache, proxyToApp, routeCache, serveRoute, sitePath, trackVisit, validateHostRecord, validateRoute }
