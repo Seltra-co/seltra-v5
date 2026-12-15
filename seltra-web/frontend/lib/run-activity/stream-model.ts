@@ -114,6 +114,14 @@ const DESIGN_WORDING: Record<string, string> = {
 }
 const designWording = (label: string) => DESIGN_WORDING[label] ?? label
 
+/** The finished line under an image grid says what really happened, never "Created" when images failed. */
+export function imagesLabel(assets: StreamAsset[]): string {
+  const failed = assets.filter((asset) => FAILED.test(asset.state)).length
+  if (!failed) return 'Created your visual assets'
+  if (failed === assets.length) return failed === 1 ? "Couldn't create your image" : "Couldn't create your images"
+  return `Created ${assets.length - failed} of ${assets.length} images`
+}
+
 export function planStream(blocks: RawBlock[], options: { running: boolean; awaiting?: boolean; fromDesign?: boolean }): StreamPlan {
   const { running, awaiting = false } = options
   const items: StreamItem[] = []
@@ -122,6 +130,7 @@ export function planStream(blocks: RawBlock[], options: { running: boolean; awai
   let thoughts = 0
   let imageGroup = null as StreamAsset[] | null
   let imageOnlyPhase = false
+  let phaseImages: StreamAsset[] = []
   let changedApp = false
   let live: string | null = null
   let lastTextIndex = -1
@@ -129,7 +138,7 @@ export function planStream(blocks: RawBlock[], options: { running: boolean; awai
   const hasFinal = !running && !awaiting && lastTextIndex >= 0
 
   const flushImages = () => {
-    if (imageGroup?.length) { items.push({ kind: 'images', key: `images-${imageGroup[0]?.path ?? items.length}`, assets: imageGroup }); imageOnlyPhase = true }
+    if (imageGroup?.length) { items.push({ kind: 'images', key: `images-${imageGroup[0]?.path ?? items.length}`, assets: imageGroup }); imageOnlyPhase = true; phaseImages.push(...imageGroup) }
     imageGroup = null
   }
   const flushPhase = () => {
@@ -137,9 +146,9 @@ export function planStream(blocks: RawBlock[], options: { running: boolean; awai
     const meaningful = categories.filter(MEANINGFUL_LAST)
     const category = meaningful.at(-1) ?? categories.at(-1) ?? null
     // A group of tool calls becomes a line only once it has finished (something follows it, or the run ended).
-    const label = category ? toPastTense(category) : imageOnlyPhase ? 'Created your visual assets' : null
+    const label = category ? toPastTense(category) : imageOnlyPhase ? imagesLabel(phaseImages) : null
     if (label) items.push({ kind: 'phase', key: `phase-${items.length}`, label, rows: mergeRows(rows), thoughts })
-    rows = []; categories = []; thoughts = 0; imageOnlyPhase = false
+    rows = []; categories = []; thoughts = 0; imageOnlyPhase = false; phaseImages = []
   }
 
   blocks.forEach((block, index) => {

@@ -1865,13 +1865,26 @@ export default function DashboardPage() {
         void persistRunEventRef.current(eventType, 'preparing', 'running', eventPayload)
         if (assetMessageIndex >= 0) setMsgs((current) => current.map((message, index) => index === assetMessageIndex ? { ...message, content: [...assetMarkup.values()].join('\n') } : message))
       }
+      // One subscription for the whole image step. Every subscribe answers with the full job list, and that list
+      // grows with each attempt; subscribing per image is what pushed a failing build past the socket's 4 MB limit.
+      // The jobs machine accepts a stale revision, so only a replaced actor (runtime restart) needs a new one.
+      const imageMachine = { protocolVersion: 1, machineId: 'image_generation', encodedKey: { scope: 'jobs' } }
+      let imageActor: Promise<{ actorInstanceId: string; revision: number }> | undefined
+      const subscribeImageActor = (fresh = false) => {
+        if (fresh || !imageActor) {
+          imageActor = client.invoke<{ actorInstanceId: string; revision: number }>('distributed-machine:subscribe', [imageMachine], activeRuntime)
+          imageActor.catch(() => { imageActor = undefined })
+        }
+        return imageActor
+      }
       const generateImage = async (slot: { slot: string; prompt: string }) => {
-        const machine = { protocolVersion: 1, machineId: 'image_generation', encodedKey: { scope: 'jobs' } }
-        const actor = await client.invoke<{ actorInstanceId: string; revision: number }>('distributed-machine:subscribe', [machine], activeRuntime)
+        const machine = imageMachine
         const requestId = crypto.randomUUID()
         const operationId = crypto.randomUUID()
         const jobId = crypto.randomUUID()
-        const receipt = await client.invoke<{ kind: string; reason?: string }>('distributed-machine:dispatch', [{ ...machine, expectedActorInstanceId: actor.actorInstanceId, expectedRevision: actor.revision, messageId: crypto.randomUUID(), encodedEvent: { type: 'SUBMIT', requestId, operationId, job: { id: jobId, startedAt: Date.now(), prompt: slot.prompt, themeMode: 'plain', targetAppId: appId, targetAppName: finalAppName, source: 'chat', assetSlot: slot.slot } } }], activeRuntime)
+        const submit = async (actor: { actorInstanceId: string; revision: number }) => client.invoke<{ kind: string; reason?: string }>('distributed-machine:dispatch', [{ ...machine, expectedActorInstanceId: actor.actorInstanceId, expectedRevision: actor.revision, messageId: crypto.randomUUID(), encodedEvent: { type: 'SUBMIT', requestId, operationId, job: { id: jobId, startedAt: Date.now(), prompt: slot.prompt, themeMode: 'plain', targetAppId: appId, targetAppName: finalAppName, source: 'chat', assetSlot: slot.slot } } }], activeRuntime)
+        let receipt = await submit(await subscribeImageActor())
+        if (receipt.kind === 'rejected' && receipt.reason === 'stale-actor') receipt = await submit(await subscribeImageActor(true))
         if (receipt.kind !== 'applied' && receipt.kind !== 'replayed') {
           console.warn('[asset] image_generation SUBMIT rejected', { slot: slot.slot, receipt })
           throw new Error(`image_generation rejected (${receipt.kind}): ${receipt.reason ?? 'no reason'} ${JSON.stringify(receipt).slice(0, 400)}`)

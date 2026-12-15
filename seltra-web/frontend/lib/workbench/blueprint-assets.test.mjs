@@ -1,6 +1,25 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { blueprintPhotoSlots, composeImagePrompt, generateBlueprintPhotoAssets, generateBlueprintPhotoAssetsParallel } from './blueprint-assets.ts'
+import { blueprintPhotoSlots, composeImagePrompt, generateBlueprintPhotoAssets, generateBlueprintPhotoAssetsParallel, generationRetryDelayMs, isRetryableGenerationError } from './blueprint-assets.ts'
+
+test('a credit refusal is not retried, a rate limit waits seconds before the next attempt', async () => {
+  assert.equal(isRetryableGenerationError(new Error('OUT_OF_CREDITS: Your Seltra account has insufficient credits.')), false)
+  assert.equal(isRetryableGenerationError(new Error('CREDIT_IDENTITY_REQUIRED: sign in again')), false)
+  assert.equal(isRetryableGenerationError(new Error('RATE_LIMITED: slow down')), true)
+  assert.equal(isRetryableGenerationError(new Error('image_providers_failed: upstream')), true)
+  assert.equal(generationRetryDelayMs(new Error('RATE_LIMITED: slow down'), 0, 250), 2000)
+  assert.equal(generationRetryDelayMs(new Error('RATE_LIMITED: slow down'), 1, 250), 4000)
+  assert.equal(generationRetryDelayMs(new Error('image_providers_failed'), 1, 250), 500)
+
+  let calls = 0
+  const slots = [{ type: 'photo', description: 'hero photo', prompt: 'A shea butter jar' }]
+  await generateBlueprintPhotoAssets(slots, {
+    generate: async () => { calls += 1; throw new Error('OUT_OF_CREDITS: Your Seltra account has insufficient credits.') },
+    saveGenerated: async () => 'public/assets/hero.jpg',
+    retryDelayMs: 0,
+  })
+  assert.equal(calls, 1)
+})
 
 test('image prompt is below the engine limit, has one slot aspect, and omits questionnaire and project brief', () => {
   const prompt = composeImagePrompt({ slot: 'hero', visualBrief: 'A premium leather bag', brand: 'Seltra', palette: 'deep green', artDirection: 'editorial', aspect: '4:3' })

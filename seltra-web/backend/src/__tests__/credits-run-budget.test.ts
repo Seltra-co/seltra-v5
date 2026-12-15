@@ -143,10 +143,43 @@ describe('run credit budget', () => {
       expect(account.balance).toBe(700)
     })
 
-    it('starts a first build when the balance covers a complete build', async () => {
+    it('starts a first build when the balance covers a complete build, leaving room for its images', async () => {
       const credits = new CreditsService()
       account.balance = 1000
-      expect(await credits.reserveRunBudget({ ...base, requestedCredits: 2500 })).toMatchObject({ held: 1000, balance: 0 })
+      // A free day (5 credits): 16 images x 3 units + one 0.5-credit edit stay free.
+      expect(await credits.reserveRunBudget({ ...base, requestedCredits: 2500 })).toMatchObject({ held: 852, balance: 148 })
+    })
+
+    it('keeps holding the full budget when the balance is large (Pro)', async () => {
+      const credits = new CreditsService()
+      account.balance = 17_000
+      expect(await credits.reserveRunBudget({ ...base, requestedCredits: 2500 })).toMatchObject({ held: 2500, balance: 14_500 })
+    })
+
+    it('never takes the room out of what the build needs to start', async () => {
+      const credits = new CreditsService()
+      account.balance = 850
+      expect(await credits.reserveRunBudget({ ...base, requestedCredits: 2500 })).toMatchObject({ held: 800, balance: 50 })
+    })
+
+    it('never shrinks a hold below one call of the gateway, so the run is not refused instead', async () => {
+      const credits = new CreditsService()
+      ledger.set('earlier', { id: 'earlier', userId: 'user-1', projectId: 'tenant-1', runId: 'run-0', kind: 'usage', delta: -300, createdAt: new Date() })
+      account.balance = 350
+      expect(await credits.reserveRunBudget({ ...base, requestedCredits: 2500 })).toMatchObject({ held: 300, balance: 50 })
+      ledger.delete(id)
+      account.balance = 200
+      expect(await credits.reserveRunBudget({ ...base, runId: 'run-2', requestedCredits: 2500 })).toMatchObject({ held: 200, balance: 0 })
+    })
+
+    it('leaves enough for every image of a free first build to be reserved', async () => {
+      const credits = new CreditsService()
+      account.balance = 1000
+      await credits.reserveRunBudget({ ...base, requestedCredits: 2500 })
+      // The image endpoint reserves 3 units per image from what is left.
+      let images = 0
+      while (account.balance >= 3 && images < 16) { account.balance -= 3; images += 1 }
+      expect(images).toBe(16)
     })
 
     it('only needs the edit minimum once the project has been built', async () => {
@@ -162,9 +195,9 @@ describe('run credit budget', () => {
     it('says a change is still finishing, not "you have 0", while an earlier build holds the balance', async () => {
       const credits = new CreditsService()
       ledger.set('earlier', { id: 'earlier', userId: 'user-1', projectId: 'tenant-1', runId: 'run-0', kind: 'usage', delta: -300, createdAt: new Date() })
-      account.balance = 850
+      account.balance = 350
       await credits.reserveRunBudget({ ...base, requestedCredits: 2500 })
-      expect(account.balance).toBe(0)
+      expect(account.balance).toBe(50)
       await expect(credits.reserveRunBudget({ ...base, reservationId: 'c4f87309-cadc-41d9-b123-123456789abc', runId: 'run-2', requestedCredits: 2500 })).rejects.toMatchObject({ status: 409, message: expect.stringContaining('still finishing') })
     })
 
@@ -172,8 +205,17 @@ describe('run credit budget', () => {
       const credits = new CreditsService()
       account.balance = 1000
       await credits.reserveRunBudget({ ...base, requestedCredits: 900 })
-      expect(account.balance).toBe(100)
-      expect(await credits.reserveRunBudget({ ...base, reservationId: 'b4f87309-cadc-41d9-b123-123456789abc', requestedCredits: 900 })).toMatchObject({ held: 100 })
+      expect(account.balance).toBe(148)
+      expect(await credits.reserveRunBudget({ ...base, reservationId: 'b4f87309-cadc-41d9-b123-123456789abc', requestedCredits: 900 })).toMatchObject({ held: 148 })
+    })
+
+    it('says a change is still finishing when another run holds what a started run needs', async () => {
+      const credits = new CreditsService()
+      account.balance = 1000
+      await credits.reserveRunBudget({ ...base, requestedCredits: 900 })
+      ledger.set('other', { id: 'other', userId: 'user-1', projectId: 'tenant-2', runId: 'run-9', kind: 'core_run_budget', delta: -140, createdAt: new Date() })
+      account.balance = 8
+      await expect(credits.reserveRunBudget({ ...base, reservationId: 'd4f87309-cadc-41d9-b123-123456789abc', requestedCredits: 900 })).rejects.toMatchObject({ status: 409 })
     })
   })
 })

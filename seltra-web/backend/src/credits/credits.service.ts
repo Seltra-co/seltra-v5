@@ -18,6 +18,30 @@ const MIN_RUN_HOLD = 20
 const STALE_RUN_BUDGET_MS = 45 * 60_000
 const MODEL_ROLES: ModelRole[] = ['reasoning', 'default', 'fast', 'vision', 'image']
 
+function positiveIntegerEnv(name: string, fallback: number) {
+  const value = Number(process.env[name])
+  return Number.isSafeInteger(value) && value > 0 ? value : fallback
+}
+
+/**
+ * Units a run's hold leaves free in the balance. A build's images are not paid from the run's hold:
+ * each one is reserved separately (ENGINE_IMAGE_CREDIT_COST units), and so is a second run started
+ * meanwhile. A hold of the whole balance (a free account's whole day) refused all of them.
+ * Room for RUN_HOLD_IMAGE_ROOM images plus one small edit.
+ */
+function runHoldRoomUnits() {
+  const images = positiveIntegerEnv('RUN_HOLD_IMAGE_ROOM', 16) * positiveIntegerEnv('ENGINE_IMAGE_CREDIT_COST', 3)
+  return images + runStartMinimumUnits('edit')
+}
+
+/**
+ * The gateway checks each model call against the hold with its largest possible cost, so the room is
+ * never taken from a hold smaller than this: below it the run's own calls would be refused instead.
+ */
+function runHoldCallFloorUnits() {
+  return positiveIntegerEnv('RUN_HOLD_CALL_FLOOR_UNITS', 300)
+}
+
 export type RunUsageItem = { role: ModelRole; calls: number; tokensIn: number; tokensOut: number; cachedTokensIn?: number }
 
 /** The metering rules the gateway needs to count a run locally with exactly the Backend's formulas. */
@@ -398,8 +422,17 @@ export class CreditsService {
           )
         }
       }
-      const held = Math.min(input.requestedCredits, account.balance)
-      if (held < required) throw new HttpException('Your Seltra account has insufficient credits for this request.', 402)
+      // Hold what the run may use, but leave room for its images and another run when the balance is
+      // small, never shrinking the hold below one call's worth (or below what the run needs to start).
+      const floor = Math.max(required, Math.min(account.balance, runHoldCallFloorUnits()))
+      const held = Math.min(input.requestedCredits, account.balance, Math.max(floor, account.balance - runHoldRoomUnits()))
+      if (held < required) {
+        const holds = await tx.userCreditLedger.aggregate({ where: { userId: input.userId, kind: 'core_run_budget' }, _sum: { delta: true } })
+        if (-(holds._sum.delta ?? 0) > 0) {
+          throw new HttpException('Your last change is still finishing. Send this again in a moment, once it is done.', 409)
+        }
+        throw new HttpException('Your Seltra account has insufficient credits for this request.', 402)
+      }
       const changed = await tx.userCredit.updateMany({ where: { userId: input.userId, balance: { gte: held } }, data: { balance: { decrement: held } } })
       if (changed.count !== 1) throw new HttpException('Your Seltra account has insufficient credits for this request.', 402)
       const updated = await tx.userCredit.findUniqueOrThrow({ where: { userId: input.userId } })
