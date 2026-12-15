@@ -443,7 +443,8 @@ export default {
       if (/^[a-z0-9.-]{3,253}$/.test(testHost)) host = testHost
     }
     if (host !== ROOT_DOMAIN && !host.endsWith(`.${ROOT_DOMAIN}`)) return hardenStoreResponse(await customHostRequest(request, env, ctx, url, host))
-    if (host === ROOT_DOMAIN) return fetch(request)
+    // The marketing site is the current Vercel project on www (its canonical host), not the legacy app: pass it through.
+    if (host === ROOT_DOMAIN || host === `www.${ROOT_DOMAIN}`) return fetch(request)
     // Builder previews (preview.seltra.co and <workspace>-app-<n>.preview.seltra.co) belong to Core on Render, which DNS
     // points at directly. The *.seltra.co route also matches them, so hand them straight to their origin.
     if (host === PREVIEW_DOMAIN || host.endsWith(`.${PREVIEW_DOMAIN}`)) return fetch(request)
