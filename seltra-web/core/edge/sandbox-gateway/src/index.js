@@ -6,7 +6,9 @@ const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache
 export const MAX_CONTROL_BODY = 24 * 1024 * 1024;
 const MAX_COMMAND_OUTPUT = 256 * 1024;
 export const PORT_READY_TIMEOUT_MS = 60_000;
-const INACTIVITY_TIMEOUT_MS = 10 * 60 * 1000;
+// A sandbox sleeps after this long with no requests. Waking a slept one takes 30-40 s (the image is large), so a merchant
+// who steps away for a while comes back to an instant builder; an idle standard-2 costs about $0.06 an hour.
+const INACTIVITY_TIMEOUT_MS = 30 * 60 * 1000;
 const CREATE_LIMIT_PER_HOUR = 3;
 const CREATE_WINDOW_MS = 60 * 60 * 1000;
 const CREATE_INTENTS = new Set(["user_send", "user_approve", "preview_open", "restore", "e2e"]);

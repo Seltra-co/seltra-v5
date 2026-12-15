@@ -353,7 +353,7 @@ test("concurrent creates and retries use one canonical workspace identity and on
     async start() { starts++; await new Promise((resolve) => setTimeout(resolve, 10)); this.running = true; },
     monitor() { return new Promise(() => {}); },
     async setInactivityTimeout() {},
-    async setInactivityTimeout(milliseconds) { assert.equal(milliseconds, 10 * 60 * 1000); },
+    async setInactivityTimeout(milliseconds) { assert.equal(milliseconds, 30 * 60 * 1000); },
     getTcpPort(port) { assert.equal(port, 8788); return { async fetch() { return Response.json({ ok: true }); } }; },
   };
   const storage = {
