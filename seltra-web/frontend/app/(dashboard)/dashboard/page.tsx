@@ -38,7 +38,7 @@ import { shrinkImage } from '@/lib/builder/image-resize'
 import { voiceErrorMessage } from '@/lib/builder/voice-errors'
 import { CommunityCard, CommunityModal, PerkCard } from '@/components/dashboard/CommunityCard'
 import { BottomSheet } from '@/components/dashboard/BottomSheet'
-import { queuePrompt, takeQueuedPrompt } from '@/lib/offline-queue'
+import { discardQueuedPrompt, queuePrompt, takeQueuedPrompt } from '@/lib/offline-queue'
 import { Skel, SkelGroup } from '@/components/ui/skeleton'
 import { LogoutConfirm } from '@/components/dashboard/LogoutConfirm'
 import { BillingStatusCard, CustomDomainsPanel, ProCheckoutReview, useCheckoutReturn } from '@/components/dashboard/BillingFlows'
@@ -5825,6 +5825,7 @@ const send = async () => {
     return
   }
   if (queueIfOffline()) return
+  discardQueuedPrompt(user?.id, activeStore?.id, text)
   completionTonePlayedForRef.current = ''
   unlockCompletionTone()
   if (pendingAttachment?.uploading) {
