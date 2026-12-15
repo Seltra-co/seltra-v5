@@ -1406,6 +1406,8 @@ export default function DashboardPage() {
   const [previewRecoveryError, setPreviewRecoveryError] = useState('')
   const previewRecoveryTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const previewRecoveryInFlightRef = useRef(false)
+  // The app's dev server failed while it was still being written: restarted quietly once the build finishes.
+  const previewErroredMidBuildRef = useRef(false)
   const previewUrlAtRecoveryRef = useRef('')
   const corePreviewFrameRef = useRef<HTMLIFrameElement | null>(null)
   const completionTonePlayedForRef = useRef('')
@@ -2121,6 +2123,8 @@ export default function DashboardPage() {
   }, [corePreviewUrl, previewRecovering])
 
   const setPreviewOverlayError = useCallback((reason: string, message: string) => {
+    // Never cover the preview while the app is still being built; the check after the build reports real failures.
+    if (coreBuildActiveRef.current) return
     if (!previewOverlayReasonsRef.current.has(reason)) {
       previewOverlayReasonsRef.current.add(reason)
       console.warn(`[preview-overlay] reason=${reason}`)
@@ -3893,7 +3897,11 @@ export default function DashboardPage() {
             const previewUrl = value.encodedState.url.appUrl
             beginPreviewProbe(value.encodedKey!.appId!, previewUrl)
           }
-          if (value.encodedState?.phase === 'errored') {
+          if (value.encodedState?.phase === 'errored' && coreBuildActiveRef.current) {
+            // Half-written files can stop the dev server for a moment. The build carries on and no error is shown.
+            previewErroredMidBuildRef.current = true
+            console.warn('[agent-stream] app preview stopped mid-build; it will be restarted when the build finishes')
+          } else if (value.encodedState?.phase === 'errored') {
             const reason = value.encodedState.operationError?.message ?? 'Core reported that the app preview failed.'
             setCoreFrameError(reason)
             if (coreRunRef.current) setCoreTodoOutcomeState({ runId: coreRunRef.current.id, chatId: coreChatRef.current ?? -1, outcome: 'failed' })
@@ -3986,6 +3994,7 @@ export default function DashboardPage() {
                 const chatTurn = coreLastPromptRef.current?.mode === 'chat' || coreLastPromptRef.current?.mode === 'plan'
                 if (!chatTurn) {
                   setPreviewOpen(true)
+                  if (previewErroredMidBuildRef.current) { previewErroredMidBuildRef.current = false; void recoverCorePreview() }
                   if (!corePreviewUrlRef.current) void recoverMissedPreview()
                   else {
                     // The preview has been live during the build; show the finished app, not a mid-build error.
