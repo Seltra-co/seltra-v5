@@ -64,7 +64,7 @@ import { takePendingBuild } from '@/lib/builder/pending'
 import { ATTACHMENT_REFUSED_REPLY, attachmentRefusalText, quickAttachmentRefusal } from '@/lib/builder/attachment-refusal'
 import { FIGMA_CONTEXT_MARKER, FIGMA_IMPORT_ENABLED, figmaDesignContext, figmaThumbnail, isDesignBuildPrompt, sliceDesignPreview, FIGMA_STATUS_PATH, connectFigma, figmaDesignName, isFigmaOnlyPrompt, openFigmaPopup, previewFile, stripFigmaContext, withFigmaContext, type FigmaImportItem, type FigmaStatus } from '@/lib/builder/figma-connect'
 import { FigmaImportCard } from '@/components/dashboard/FigmaImportCard'
-import { isRunSilent } from '@/lib/builder/run-silence'
+import { isRunSilent, latestTurnFinishedAt } from '@/lib/builder/run-silence'
 import { decideRunCompletion } from '@/lib/core/run-completion.mjs'
 import { DASHBOARD_NAVIGATE_EVENT, NotificationPanel, NotificationsPage, type NotificationItem } from '@/components/dashboard/notifications'
 import { TRANSACTION_COLUMNS, TransactionRow, type Transaction } from '@/components/dashboard/TransactionRow'
@@ -4543,7 +4543,7 @@ export default function DashboardPage() {
       if (silentRun || data.state === 'stopped' || data.state === 'interrupted' || data.state === 'paused_no_credits' || data.state === 'failed') {
         // The gateway records the end of every agent turn on the run, so a run whose worker finished but whose
         // final events the browser never saved (a reload at the wrong moment) is a finished build, not a stopped one.
-        const workerFinished = silentRun && data.state === 'running' && Boolean(data.events?.some((event) => event.type === 'run.worker.completed'))
+        const workerFinished = silentRun && data.state === 'running' && Boolean(latestTurnFinishedAt(data.events))
         setCoreTodoOutcomeState({ runId: data.id, chatId: coreChatRef.current ?? -1, outcome: eventOutcome ?? (workerFinished ? 'ready' : 'failed') })
         setSending(false)
         setCoreStartupStatus('')
@@ -4670,7 +4670,8 @@ export default function DashboardPage() {
           // the end of the agent's turn on the run (even with no browser attached), so a turn that ended a while ago is
           // a finished build; a run that has written nothing for minutes has no live worker. Neither should keep the
           // merchant on "Thinking" until the 15-minute reaper.
-          const finishedAt = data.events?.findLast((event) => event.type === 'run.worker.completed')?.ts
+          // Only the latest turn counts: a follow-up message on the same run must not be ended by the previous turn's completion.
+          const finishedAt = latestTurnFinishedAt(data.events)
           const workerFinished = Boolean(finishedAt && Date.now() - Date.parse(finishedAt) > 20_000)
           if (workerFinished || isRunSilent(data.state, data.events)) {
             if (coreRunHeartbeatRef.current) window.clearInterval(coreRunHeartbeatRef.current)
@@ -7260,7 +7261,7 @@ const handleAgentAttach = async (f: File) => {
                           </div>}
                           {/* Publish panel: available while the preview is still loading too. */}
                           {publishPanelOpen && FF_PUBLISH && activeStore && <div className="absolute inset-0 z-30 flex items-start justify-end p-3 sm:p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) setPublishPanelOpen(false) }}>
-                            <PublishPanel open store={activeStore} builderCoreAppId={coreAppRef.current} isAgentBusy={sending} getCoreSession={getPublishCoreSession} beforePublish={async () => { await coreRunEventQueueRef.current.catch(() => undefined); await coreRunFinalizationRef.current?.promise.catch(() => undefined) }} onClose={() => setPublishPanelOpen(false)} onRenameSubdomain={renameStoreSubdomain} onSlugChanged={applyRenamedSubdomain} getVisits={getSiteVisits} onOpenAnalytics={() => { setPublishPanelOpen(false); setTab('site-analytics') }} onAskSeltra={(prompt) => { void runCorePrompt(prompt, 'build', activeStore) }} onFixWithSeltra={(logTail) => {
+                            <PublishPanel open store={activeStore} builderCoreAppId={coreAppRef.current} isAgentBusy={sending} onUpgrade={user?.plan === 'premium' ? undefined : () => setBillingPlansOpen(true)} getCoreSession={getPublishCoreSession} beforePublish={async () => { await coreRunEventQueueRef.current.catch(() => undefined); await coreRunFinalizationRef.current?.promise.catch(() => undefined) }} onClose={() => setPublishPanelOpen(false)} onRenameSubdomain={renameStoreSubdomain} onSlugChanged={applyRenamedSubdomain} getVisits={getSiteVisits} onOpenAnalytics={() => { setPublishPanelOpen(false); setTab('site-analytics') }} onAskSeltra={(prompt) => { void runCorePrompt(prompt, 'build', activeStore) }} onFixWithSeltra={(logTail) => {
                               void runCorePrompt(`Fix the failed production deployment. Build log tail:\n${logTail}`, 'build', activeStore)
                               setPublishPanelOpen(false)
                             }} />

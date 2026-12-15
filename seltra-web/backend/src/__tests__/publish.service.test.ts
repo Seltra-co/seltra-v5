@@ -323,10 +323,28 @@ describe('PublishService', () => {
       await expect(service.assertNoActiveRun(input)).rejects.toMatchObject({ response: { code: 'AGENT_RUN_ACTIVE' } })
     })
 
+    // Events of one run: run.started / run.worker.completed by seq, as latestTurnFinishedAt reads them.
+    const turns = (events: Array<[string, number]>) => db.runEvent.findFirst.mockImplementation(async ({ where }: { where: { type: string } }) => {
+      const match = events.filter(([type]) => type === where.type).at(-1)
+      return match ? { id: `e-${match[1]}`, seq: match[1], ts: longAgo } : null
+    })
+
     it('allows publishing when the worker finished and the run has been quiet', async () => {
       db.run.findMany.mockResolvedValue([{ id: 'run-1', state: 'running', updatedAt: longAgo, lastHeartbeatAt: longAgo }])
-      db.runEvent.findFirst.mockResolvedValue({ id: 'event-1' })
+      turns([['run.started', 2], ['run.worker.completed', 9]])
       await expect(service.assertNoActiveRun(input)).resolves.toEqual({ active: false })
+    })
+
+    it('allows publishing a finished run that a later message left queued', async () => {
+      db.run.findMany.mockResolvedValue([{ id: 'run-1', state: 'queued', updatedAt: longAgo, lastHeartbeatAt: longAgo }])
+      turns([['run.started', 2], ['run.worker.completed', 9], ['run.started', 12], ['run.worker.completed', 20]])
+      await expect(service.assertNoActiveRun(input)).resolves.toEqual({ active: false })
+    })
+
+    it('blocks a run whose latest turn has not finished, even when an earlier turn did', async () => {
+      db.run.findMany.mockResolvedValue([{ id: 'run-1', state: 'queued', updatedAt: longAgo, lastHeartbeatAt: longAgo }])
+      turns([['run.started', 2], ['run.worker.completed', 9], ['run.started', 12]])
+      await expect(service.assertNoActiveRun(input)).rejects.toMatchObject({ response: { code: 'AGENT_RUN_ACTIVE' } })
     })
 
     it('still blocks a quiet run whose worker never reported completion', async () => {
