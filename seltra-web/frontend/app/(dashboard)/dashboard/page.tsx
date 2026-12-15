@@ -8655,7 +8655,7 @@ function EmptyState({
       </section>
 
       {/* Block 2 — dark panel sits below the composer; only a peek shows on first load */}
-      <div className="relative z-10 mt-4 w-full px-4 pb-8 sm:mt-0 sm:px-12">
+      <div className="relative z-10 mt-4 w-full px-4 pb-8 max-lg:hidden sm:mt-0 sm:px-12">
         {storesLoading ? (
           <section className="rounded-[32px] bg-[#161817] px-4 py-5 text-white sm:px-6 sm:py-6" aria-label={tx('Loading stores')}>
             <div className="flex flex-wrap items-center justify-between gap-3"><div className="h-9 w-40 animate-pulse rounded-full bg-black/25" /><div className="h-10 w-full animate-pulse rounded-full bg-white/[0.06] sm:w-auto sm:min-w-[200px]" /></div>
