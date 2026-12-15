@@ -257,7 +257,9 @@ export class SeltraEngineService implements OnModuleInit {
   }
 
   private imageProviderChain(): string[] {
-    const primary = process.env.AI_MODEL_IMAGE?.trim()
+    // A model id never contains whitespace: anything after the first space is
+    // a note pasted into the setting, which would make every request a 502.
+    const primary = process.env.AI_MODEL_IMAGE?.trim().split(/\s+/)[0]
     const fallbackList = (process.env.AI_IMAGE_FALLBACKS ?? '')
       .split(',')
       .map((value) => value.trim())
