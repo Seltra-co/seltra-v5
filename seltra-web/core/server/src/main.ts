@@ -68,6 +68,7 @@ import {
 import {
   TenantRuntimeError,
   TenantRuntimeSupervisor,
+  WORKSPACE_IDLE_CLOSE_CODE,
   type TenantRuntime,
 } from "./tenant_runtime_supervisor.js";
 import {
@@ -134,6 +135,10 @@ type EventSession = {
   browser: WebSocket;
   runtime: WebSocket;
   tenantRuntime?: TenantRuntime;
+  /** A build turn is running, or the page left mid-turn and the gateway is still watching it finish. */
+  isBusy: () => boolean;
+  /** Close this page's connection because its workspace slot was released (idle, or the workspace was removed). */
+  closeIdle: (reason?: string) => void;
 };
 
 class HttpError extends Error {
@@ -684,6 +689,12 @@ async function main(): Promise<void> {
         gatewayPort: config.GATEWAY_PORT,
         maxActive: config.MAX_ACTIVE_WORKSPACES,
         idleMs: config.WORKSPACE_IDLE_TTL_SECONDS * 1000,
+        connectedIdleMs: config.WORKSPACE_CONNECTED_IDLE_TTL_SECONDS * 1000,
+        // eventSessions is declared below; these run only after startup, once requests arrive.
+        isBusy: (runtime) => [...eventSessions].some((pair) => pair.tenantRuntime === runtime && pair.isBusy()),
+        onRelease: (runtime, reason) => {
+          for (const pair of [...eventSessions]) if (pair.tenantRuntime === runtime) pair.closeIdle(reason);
+        },
         env: process.env,
         executionProvider,
         ...(durability
@@ -2705,6 +2716,48 @@ async function main(): Promise<void> {
       }
       throw new HttpError(404, "NOT_FOUND", "Not found.");
     }
+    if ((url.pathname === "/internal/workspaces/destroy" || url.pathname === "/internal/workspaces/revoke") && request.method === "POST") {
+      // Called by the Backend (workspace-cleanup.ts) when a store is deleted or its access is revoked. These routes
+      // were lost with the V4 gateway, so every cleanup answered 401 and sandboxes of deleted stores were never retired.
+      const secret = request.headers["x-core-service-secret"];
+      if (!config.CORE_SERVICE_SECRET || typeof secret !== "string" || !safeEqual(secret, config.CORE_SERVICE_SECRET))
+        throw new HttpError(401, "UNAUTHORIZED", "Service authentication is required.");
+      let body: { workspaceKey?: unknown; caller?: unknown; traceId?: unknown; workspaceIds?: unknown };
+      try {
+        body = JSON.parse((await readBody(request, 256 * 1024)).toString("utf8") || "{}");
+      } catch {
+        throw new HttpError(400, "INVALID_REQUEST", "A JSON body is required.");
+      }
+      if (url.pathname === "/internal/workspaces/destroy") {
+        const workspaceKey = typeof body.workspaceKey === "string" ? body.workspaceKey : "";
+        if (!/^[a-f0-9]{12}$/.test(workspaceKey)) throw new HttpError(400, "INVALID_REQUEST", "A valid workspaceKey is required.");
+        const caller = typeof body.caller === "string" ? body.caller.slice(0, 64) : "backend";
+        const traceId = typeof body.traceId === "string" && /^[a-f0-9-]{36}$/i.test(body.traceId) ? body.traceId : undefined;
+        const released = tenantRuntimes?.releaseWorkspaces((runtime) => runtime.workspaceKey === workspaceKey, "destroyed") ?? 0;
+        try {
+          await executionProvider.destroyWorkspace?.(workspaceKey, { caller, ...(traceId ? { traceId } : {}), reason: "destroy" });
+        } catch (error) {
+          console.warn(JSON.stringify({ event: "workspace_destroy_failed", workspaceKey, caller, message: error instanceof Error ? error.message.slice(0, 160) : "unknown" }));
+          throw new HttpError(502, "WORKSPACE_DESTROY_FAILED", "The sandbox could not be destroyed.");
+        }
+        console.info(JSON.stringify({ event: "workspace_destroyed", workspaceKey, caller, releasedSlots: released }));
+        sendJson(response, 200, { destroyed: true });
+        return;
+      }
+      const ids = Array.isArray(body.workspaceIds) ? body.workspaceIds.filter((id): id is string => typeof id === "string" && id.length > 0 && id.length <= 128) : [];
+      if (!ids.length || ids.length > 1000) throw new HttpError(400, "INVALID_REQUEST", "Between 1 and 1000 workspaceIds are required.");
+      const revoked = new Set(ids);
+      const released = tenantRuntimes?.releaseWorkspaces((runtime) => revoked.has(runtime.claims.workspaceId), "revoked") ?? 0;
+      for (const [key, session] of [...resumableSessions]) {
+        if (!revoked.has(key.slice(key.indexOf(":") + 1))) continue;
+        clearTimeout(session.timer);
+        resumableSessions.delete(key);
+        sessionOwners.delete(session.runtimeSessionId);
+      }
+      console.info(JSON.stringify({ event: "workspace_access_revoked", count: ids.length, releasedSlots: released }));
+      sendJson(response, 200, { revoked: ids.length });
+      return;
+    }
     if (url.pathname === "/ops/usage" && request.method === "GET") {
       // Operator-only cost and speed report. Same secret as the other ops routes, never a merchant session.
       const secret = request.headers["x-seltra-ops-secret"];
@@ -3603,6 +3656,13 @@ async function main(): Promise<void> {
             browser,
             runtime,
             tenantRuntime,
+            isBusy: () => turnActive || detached,
+            // Idle or reclaimed: the page parks and comes back later. Removed: a normal close, so the page's reconnect
+            // meets the Backend's refusal and stops.
+            closeIdle: (reason) =>
+              reason === "destroyed" || reason === "revoked"
+                ? closeBoth("gateway", 1008, "Workspace removed")
+                : closeBoth("gateway", WORKSPACE_IDLE_CLOSE_CODE, "Workspace idle"),
           };
           eventSessions.add(pair);
           const openedAt = Date.now();
@@ -3830,6 +3890,9 @@ async function main(): Promise<void> {
               closeBoth("gateway", 1009, "Backpressure limit exceeded");
               return;
             }
+            // The page's keep-alive ping is not the merchant doing anything; every other message is.
+            if (tenantRuntime && (isBinary || !data.toString().includes('"client:ping"')))
+              tenantRuntimes?.touch(tenantRuntime);
             if (runtime.readyState === WebSocket.OPEN)
               runtime.send(data, { binary: isBinary });
           });

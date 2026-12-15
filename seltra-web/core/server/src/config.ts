@@ -33,6 +33,8 @@ const schema = z.object({
     .default(path.join(os.tmpdir(), "seltra-core-workspaces")),
   MAX_ACTIVE_WORKSPACES: z.coerce.number().int().positive().default(4),
   WORKSPACE_IDLE_TTL_SECONDS: z.coerce.number().int().positive().default(1800),
+  /** A workspace whose page is still open is released after this long without activity (see INFRA: builder slots). */
+  WORKSPACE_CONNECTED_IDLE_TTL_SECONDS: z.coerce.number().int().positive().default(900),
   GATEWAY_ALLOWED_ORIGINS: z.string().default("http://localhost:8080"),
   PREVIEW_BASE_DOMAIN: z.string().default("localhost"),
   PREVIEW_PUBLIC_SCHEME: z.enum(["http", "https"]).optional(),
@@ -172,7 +174,8 @@ const schema = z.object({
     .default(3600),
   MODEL_MAX_CONCURRENT_REQUESTS: z.coerce.number().int().positive().default(4),
   // Model calls running at once across all merchants; more than this wait in line.
-  MODEL_GLOBAL_MAX_CONCURRENT: z.coerce.number().int().positive().default(40),
+  // Sized for about 100 merchants building at once; each model still has its own per-minute limit in the balancer.
+  MODEL_GLOBAL_MAX_CONCURRENT: z.coerce.number().int().positive().default(100),
   // How long a call may wait for a busy model before the merchant is asked to resend.
   MODEL_QUEUE_MAX_WAIT_MS: z.coerce.number().int().positive().default(900_000),
   // Per user per UTC day, on top of the per-message limits.

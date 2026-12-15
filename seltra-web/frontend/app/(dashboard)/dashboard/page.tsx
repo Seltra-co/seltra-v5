@@ -4176,6 +4176,12 @@ export default function DashboardPage() {
     }, (connected) => {
       setCoreConnected(connected)
       if (connected) streamHadConnectedRef.current = true
+      if (!connected && events.isParked) {
+        // Core released this idle tab's builder slot. Not an outage: no banner; it reconnects when the merchant is back.
+        coreRuntimeRef.current = undefined
+        setStreamDown(false)
+        return
+      }
       streamFailuresRef.current = connected ? 0 : streamFailuresRef.current + 1
       // A first connect that keeps failing (no capacity, no network) must say so too, not sit on "Thinking".
       setStreamDown(!connected && (streamHadConnectedRef.current || streamFailuresRef.current > 1))
@@ -5301,6 +5307,8 @@ export default function DashboardPage() {
     const indexedAppsPromise = apiFetch<Array<{ coreAppId: number; name: string }>>(`/api/v5/builder/apps?tenantId=${encodeURIComponent(tenantId)}`).catch(() => ({ data: [] as Array<{ coreAppId: number; name: string }> }))
     try {
       const runtimeStarted = Date.now()
+      // A tab left idle had its connection parked by Core: bring it back before waiting for it.
+      coreEventsRef.current?.wake()
       // The gateway can spend several minutes starting a tenant runtime
       // before its event socket supplies the RPC session ID.
       while (!coreRuntimeRef.current && Date.now() - runtimeStarted < CORE_RUNTIME_CONNECTION_TIMEOUT_MS) await new Promise((resolve) => setTimeout(resolve, 100))

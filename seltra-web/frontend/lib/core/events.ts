@@ -3,6 +3,10 @@ import { createCoreFrameRingBuffer, isKnownCoreChannel, parseCoreEventFrame } fr
 import { isSilentCoreChannel } from './core-silent-channels.mjs'
 import { connectionFailureMessage, isAccessDeniedError, isPermanentConnectionError } from './core-connection-errors.mjs'
 
+/** Core closes an idle page's connection with this code to free its builder slot (WORKSPACE_IDLE_CLOSE_CODE in Core). */
+export const WORKSPACE_IDLE_CLOSE_CODE = 4000
+const WAKE_EVENTS = ['pointerdown', 'keydown', 'touchstart'] as const
+
 export class CoreEvents {
   private socket?: WebSocket
   private stopped = false
@@ -21,9 +25,32 @@ export class CoreEvents {
   // 401/403). Focus/online events must not restart the loop; only an explicit
   // retryNow() from the UI clears it.
   private permanentFailure = false
+  // Core released this idle workspace's slot. Nothing retries until the merchant comes back (focus, a tap, a key):
+  // retrying at once would take the slot straight back and keep a tab nobody is looking at holding it.
+  private parked = false
   private readonly frameDiagnostics = createCoreFrameRingBuffer(50)
   private readonly resumeOnFocus = () => {
     if (!this.permanentFailure && document.visibilityState === 'visible') this.retryNow()
+  }
+  private readonly wakeOnActivity = () => this.wake()
+
+  /** True while the connection is parked because Core released the idle workspace. */
+  get isParked() {
+    return this.parked
+  }
+
+  /** Reconnects a parked connection; does nothing otherwise. Call before an action that needs the workspace. */
+  wake() {
+    if (this.parked) this.retryNow()
+  }
+
+  private setParked(parked: boolean) {
+    if (this.parked === parked) return
+    this.parked = parked
+    for (const type of WAKE_EVENTS) {
+      if (parked) window.addEventListener(type, this.wakeOnActivity, { capture: true, passive: true })
+      else window.removeEventListener(type, this.wakeOnActivity, { capture: true })
+    }
   }
 
   constructor(
@@ -55,6 +82,7 @@ export class CoreEvents {
 
   retryNow() {
     if (this.socket?.readyState === WebSocket.OPEN || this.socket?.readyState === WebSocket.CONNECTING) return
+    this.setParked(false)
     this.permanentFailure = false
     this.authFailureCount = 0
     this.generation += 1
@@ -152,10 +180,18 @@ export class CoreEvents {
           socket.close(1011, 'Invalid event frame')
         }
       }
-      socket.onclose = () => {
+      socket.onclose = (event) => {
         if (generation !== this.generation) return
         if (this.stableTimer) window.clearTimeout(this.stableTimer)
         this.stableTimer = undefined
+        if (event.code === WORKSPACE_IDLE_CLOSE_CODE && !this.stopped) {
+          // Set before onStatus so the page can tell an idle release from a dropped connection.
+          this.setParked(true)
+          this.retry = 500
+          this.onStatus(false)
+          console.info(JSON.stringify({ event: 'core_connection_parked', projectId, at: new Date().toISOString() }))
+          return
+        }
         this.onStatus(false)
         if (!this.stopped) this.scheduleRetry()
       }
@@ -217,6 +253,7 @@ export class CoreEvents {
     if (this.stableTimer) window.clearTimeout(this.stableTimer)
     this.stableTimer = undefined
     this.socket?.close(1000, 'Builder closed')
+    this.setParked(false)
     if (this.listenersAttached) {
       window.removeEventListener('online', this.resumeOnFocus)
       window.removeEventListener('focus', this.resumeOnFocus)

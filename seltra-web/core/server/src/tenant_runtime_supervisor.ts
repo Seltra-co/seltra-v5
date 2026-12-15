@@ -22,6 +22,8 @@ export type TenantRuntime = {
   child: ChildProcess;
   touchedAt: number;
   activeSessions: number;
+  /** Last model or engine call from the sandbox: a build in progress calls the model every few seconds to minutes. */
+  modelCalledAt?: number;
   /** Present only when the runtime lives in a Cloudflare Sandbox (Step 3A). */
   remote?: RemoteRuntimeConnection;
 };
@@ -63,7 +65,17 @@ type Options = {
   dataRoot: string;
   gatewayPort: number;
   maxActive: number;
+  /** A workspace with no page connected is released after this long without activity. */
   idleMs: number;
+  /**
+   * A workspace whose page is still connected (a tab left open) is released after this long without activity, so an
+   * open tab cannot hold a builder slot for hours. Defaults to idleMs. The page reconnects when the merchant returns.
+   */
+  connectedIdleMs?: number;
+  /** True while a build turn runs for this workspace (the gateway's event sessions know); such a slot is never taken. */
+  isBusy?: (runtime: TenantRuntime) => boolean;
+  /** Told when a workspace's slot is released while pages may still be connected, so the gateway closes them. */
+  onRelease?: (runtime: TenantRuntime, reason: SlotReleaseReason) => void;
   env: NodeJS.ProcessEnv;
   /** Defaults to the original disk/child-process execution. */
   executionProvider?: WorkspaceExecutionProvider;
@@ -76,6 +88,15 @@ type Options = {
   /** Injected for tests; used to check that CORE_PUBLIC_URL (the sandbox's model gateway) answers. */
   fetchImpl?: typeof fetch;
 };
+
+export type SlotReleaseReason = "idle" | "reclaimed" | "destroyed" | "revoked";
+
+/** A slot is only reclaimed for another merchant after this long without activity: one in active use keeps its slot. */
+export const RECLAIM_MIN_IDLE_MS = 2 * 60_000;
+/** A sandbox that called the model this recently is treated as building even between turns. */
+export const MODEL_ACTIVITY_GRACE_MS = 3 * 60_000;
+/** Close code sent to a page whose idle connection was released. The page reconnects when the merchant returns. */
+export const WORKSPACE_IDLE_CLOSE_CODE = 4000;
 
 /** A healthy probe is trusted for this long; a failed one is re-checked on the next request. */
 const GATEWAY_PROBE_TTL_MS = 30_000;
@@ -421,6 +442,8 @@ export class TenantRuntimeSupervisor {
       return runtime;
     }
     if (this.runtimes.size + this.starts.size >= this.options.maxActive)
+      this.reclaimIdleSlot();
+    if (this.runtimes.size + this.starts.size >= this.options.maxActive)
       throw new TenantRuntimeError(
         429,
         "WORKSPACE_CAPACITY",
@@ -452,6 +475,7 @@ export class TenantRuntimeSupervisor {
     for (const runtime of this.runtimes.values()) {
       if (runtime.modelToken === token && runtime.child.exitCode === null) {
         runtime.touchedAt = Date.now();
+        runtime.modelCalledAt = runtime.touchedAt;
         return runtime;
       }
     }
@@ -462,10 +486,36 @@ export class TenantRuntimeSupervisor {
     for (const runtime of this.runtimes.values()) {
       if (runtime.engineApiKey === token && runtime.child.exitCode === null) {
         runtime.touchedAt = Date.now();
+        runtime.modelCalledAt = runtime.touchedAt;
         return runtime;
       }
     }
     return undefined;
+  }
+
+  /** Something the merchant did (a message from the page) counts as activity for the slot. */
+  touch(runtime: TenantRuntime): void {
+    runtime.touchedAt = Date.now();
+  }
+
+  /**
+   * Frees the slot of every workspace that matches (a deleted store, or access the Backend revoked) and closes its
+   * pages. Unlike idle release this ignores "busy": the workspace is going away. Returns how many were released.
+   */
+  releaseWorkspaces(match: (runtime: TenantRuntime) => boolean, reason: "destroyed" | "revoked"): number {
+    const now = Date.now();
+    let released = 0;
+    for (const runtime of [...this.runtimes.values()]) {
+      if (!match(runtime)) continue;
+      this.releaseSlot(runtime, reason, now - runtime.touchedAt);
+      released += 1;
+    }
+    return released;
+  }
+
+  /** How many workspaces hold a slot now, and the limit. For diagnostics. */
+  usage(): { active: number; starting: number; max: number } {
+    return { active: this.runtimes.size, starting: this.starts.size, max: this.options.maxActive };
   }
 
   retain(runtime: TenantRuntime): void {
@@ -842,18 +892,65 @@ export class TenantRuntimeSupervisor {
     );
   }
 
+  /** Building now: a turn is running, or the sandbox called the model within the grace period. */
+  private busy(runtime: TenantRuntime, now: number): boolean {
+    if (runtime.modelCalledAt !== undefined && now - runtime.modelCalledAt < MODEL_ACTIVITY_GRACE_MS) return true;
+    try {
+      return Boolean(this.options.isBusy?.(runtime));
+    } catch {
+      return true;
+    }
+  }
+
   private async collectIdle(): Promise<void> {
     const now = Date.now();
+    const connectedIdleMs = this.options.connectedIdleMs ?? this.options.idleMs;
+    for (const runtime of [...this.runtimes.values()]) {
+      const idleFor = now - runtime.touchedAt;
+      const limit = runtime.activeSessions === 0 ? this.options.idleMs : connectedIdleMs;
+      if (idleFor >= limit && !this.busy(runtime, now)) this.releaseSlot(runtime, "idle", idleFor);
+    }
+  }
+
+  /**
+   * At capacity, take the slot of the workspace idle the longest (never one that is building, never one used in the
+   * last RECLAIM_MIN_IDLE_MS). Its sandbox is untouched and its work is saved; its page reconnects when the merchant
+   * returns. Without this, a few tabs left open filled every slot and turned everyone else away.
+   */
+  private reclaimIdleSlot(): boolean {
+    const now = Date.now();
+    let oldest: TenantRuntime | undefined;
     for (const runtime of this.runtimes.values()) {
-      if (
-        runtime.activeSessions === 0 &&
-        now - runtime.touchedAt >= this.options.idleMs
-      ) {
-        this.remove(runtime);
-        // A remote sandbox stops itself after its own inactivity timeout; the gateway only forgets it.
-        if (!runtime.remote) terminate(runtime.child);
+      if (now - runtime.touchedAt < RECLAIM_MIN_IDLE_MS || this.busy(runtime, now)) continue;
+      if (!oldest || runtime.touchedAt < oldest.touchedAt) oldest = runtime;
+    }
+    if (!oldest) return false;
+    this.releaseSlot(oldest, "reclaimed", now - oldest.touchedAt);
+    return true;
+  }
+
+  private releaseSlot(runtime: TenantRuntime, reason: SlotReleaseReason, idleForMs: number): void {
+    this.remove(runtime);
+    console.info(
+      JSON.stringify({
+        event: "workspace_slot_released",
+        reason,
+        workspaceId: runtime.claims.workspaceId,
+        connectedPages: runtime.activeSessions,
+        idleForMs,
+        active: this.runtimes.size,
+        max: this.options.maxActive,
+      }),
+    );
+    if (runtime.activeSessions > 0) {
+      try {
+        this.options.onRelease?.(runtime, reason);
+      } catch (error) {
+        console.warn(JSON.stringify({ event: "workspace_slot_release_hook_failed", message: error instanceof Error ? error.message.slice(0, 200) : "unknown" }));
       }
     }
+    // A remote sandbox stops itself after its own inactivity timeout; the gateway only forgets it.
+    if (!runtime.remote) terminate(runtime.child);
   }
 }
 
