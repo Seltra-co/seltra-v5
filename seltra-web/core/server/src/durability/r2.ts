@@ -12,6 +12,12 @@ export type R2Config = {
   accessKeyId: string;
   secretAccessKey: string;
   bucket: string;
+  /**
+   * Optional Cloudflare API route for writes. Uploads through the S3 endpoint can fail from some Cloudflare
+   * locations (from Accra they wait about 40 seconds and end in a 500) while the account API takes them in about a
+   * second, so writes try the API first and fall back to the S3 endpoint.
+   */
+  api?: { accountId: string; token: string };
 };
 
 export type ObjectHead = { size: number };
@@ -46,13 +52,17 @@ export class R2Store {
     try {
       const url = new URL(endpoint);
       // The S3 endpoint may carry the bucket in its path; only the origin is wanted.
-      return new R2Store({ endpoint: url.origin, accessKeyId, secretAccessKey, bucket });
+      const accountId = (env.R2_ACCOUNT_ID || env.CLOUDFLARE_ACCOUNT_ID || "").trim();
+      const token = (env.R2_API_TOKEN || env.R2_TOKEN || "").trim();
+      const api = accountId && token ? { accountId, token } : undefined;
+      return new R2Store({ endpoint: url.origin, accessKeyId, secretAccessKey, bucket, ...(api ? { api } : {}) });
     } catch {
       return { missing: ["R2_S3_API_ENDPOINT (invalid)"] };
     }
   }
 
   async put(key: string, data: Buffer, contentType = "application/octet-stream"): Promise<void> {
+    if (this.config.api && (await this.putThroughApi(this.config.api, key, data, contentType))) return;
     const response = await this.signedFetch("PUT", key, data, { "content-type": contentType });
     if (!response.ok) throw r2Error("R2_UPLOAD_FAILED", response.status);
   }
@@ -115,6 +125,23 @@ export class R2Store {
     const stringToSign = ["AWS4-HMAC-SHA256", date, scope, sha256Hex(canonicalRequest)].join("\n");
     const signature = createHmac("sha256", signingKey(this.config.secretAccessKey, date.slice(0, 8))).update(stringToSign).digest("hex");
     return `${this.endpoint.origin}${uri}?${queryString}&X-Amz-Signature=${signature}`;
+  }
+
+  /** True when the account API stored the object; false sends the caller on to the S3 endpoint. */
+  private async putThroughApi(api: { accountId: string; token: string }, key: string, data: Buffer, contentType: string): Promise<boolean> {
+    const path = key.split("/").map(encodeURIComponent).join("/");
+    const url = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(api.accountId)}/r2/buckets/${encodeURIComponent(this.config.bucket)}/objects/${path}`;
+    try {
+      const response = await this.fetcher(url, {
+        method: "PUT",
+        headers: { authorization: `Bearer ${api.token}`, "content-type": contentType },
+        body: new Blob([Uint8Array.from(data)]),
+        signal: AbortSignal.timeout(30_000),
+      });
+      return response.ok;
+    } catch {
+      return false;
+    }
   }
 
   private uri(key: string): string {

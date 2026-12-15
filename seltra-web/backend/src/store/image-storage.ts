@@ -44,58 +44,15 @@ export function mediaKey(publicId: string, mimeType: string, version: string = D
   return `${MEDIA_PREFIX}${segments.join('/')}-${version}.${extension}`
 }
 
-type ApiTarget = { account: string; token: string; bucket: string }
-
-/** The Cloudflare API route to the media bucket, when this deploy has an account token for it. */
-function apiTarget(env: NodeJS.ProcessEnv = process.env): ApiTarget | null {
-  const bucket = env.R2_BUCKET_ROUTES?.trim()
-  const account = (env.R2_ACCOUNT_ID || env.CLOUDFLARE_ACCOUNT_ID || '').trim()
-  const token = (env.R2_API_TOKEN || env.R2_TOKEN || env.CLOUDFLARE_API_TOKEN || '').trim()
-  return bucket && account && token ? { account, token, bucket } : null
-}
-
-/**
- * Writes one object through the Cloudflare API rather than the S3 endpoint. Uploads to the S3 endpoint can fail
- * from some Cloudflare locations (from Accra they wait about 40 seconds and end in a 500) while the API takes them
- * in about a second, so the API is tried first and the S3 endpoint stays as the fallback.
- */
-async function putThroughApi(target: ApiTarget, key: string, body: Buffer, type: string, fetcher: typeof fetch = fetch) {
-  const path = key.split('/').map(encodeURIComponent).join('/')
-  const url = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(target.account)}/r2/buckets/${encodeURIComponent(target.bucket)}/objects/${path}`
-  const response = await fetcher(url, {
-    method: 'PUT',
-    headers: { authorization: `Bearer ${target.token}`, 'content-type': type },
-    body: new Blob([Uint8Array.from(body)]),
-    signal: AbortSignal.timeout(30_000),
-  })
-  if (!response.ok) throw new Error(`R2 API upload failed with ${response.status}`)
-}
-
 /** Stores one image and returns its public URL. Same shape as the old Cloudinary helper, so callers did not change. */
-export async function uploadImageBuffer(
-  base64: string,
-  mimeType: string,
-  publicId: string,
-  fetcher: typeof fetch = fetch,
-): Promise<{ secure_url: string }> {
+export async function uploadImageBuffer(base64: string, mimeType: string, publicId: string): Promise<{ secure_url: string }> {
   const type = (mimeType || 'image/jpeg').toLowerCase()
   const store = routesStore()
-  const target = apiTarget()
-  if (!store && !target) {
+  if (!store) {
     logger.warn('R2 is not configured (R2_BUCKET_ROUTES and its keys); this image is stored on Cloudinary.')
     return uploadToCloudinary(base64, type, publicId)
   }
   const key = mediaKey(publicId, type)
-  const body = Buffer.from(base64, 'base64')
-  if (target) {
-    try {
-      await putThroughApi(target, key, body, type, fetcher)
-      return { secure_url: `${mediaBaseUrl()}/${key}` }
-    } catch (error) {
-      if (!store) throw error
-      logger.warn(`${error instanceof Error ? error.message : 'R2 API upload failed'}; trying the S3 endpoint.`)
-    }
-  }
-  await store!.put(key, body, type)
+  await store.put(key, Buffer.from(base64, 'base64'), type)
   return { secure_url: `${mediaBaseUrl()}/${key}` }
 }
