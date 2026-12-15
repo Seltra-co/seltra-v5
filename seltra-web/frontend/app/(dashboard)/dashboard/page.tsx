@@ -4,6 +4,7 @@ import { createContext, memo, useContext, useEffect, useRef, useState, useCallba
 import { createPortal } from 'react-dom'
 import { flushSync } from 'react-dom'
 import { phoneTransition, usePhoneMotion } from '@/lib/phone-motion'
+import { installReloadDiagnostic } from '@/lib/reload-diagnostic'
 import { useRouter } from 'next/navigation'
 import { useTheme } from 'next-themes'
 import Image from 'next/image'
@@ -2865,6 +2866,10 @@ export default function DashboardPage() {
   }, [setLink])
   const [mobileSidebar, setMobileSidebar] = useState(false)
   const [mobileView, setMobileView] = useState<'chat' | 'store'>('chat')
+  // Phone reloads are recorded with what was happening (lib/reload-diagnostic.ts), to find what reloads a build.
+  const reloadDiagnosticViewRef = useRef('')
+  reloadDiagnosticViewRef.current = `${tab}:${mobileView}`
+  useEffect(() => installReloadDiagnostic(() => ({ building: sendingRef.current, view: reloadDiagnosticViewRef.current })), [])
   const [stores, setStores] = useState<StoreData[]>([])
   const [storesLoading, setStoresLoading] = useState(true)
   const [projectLimitOpen, setProjectLimitOpen] = useState(false)
