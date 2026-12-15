@@ -5225,6 +5225,8 @@ export default function DashboardPage() {
     void dashboardConversationPromise
       .then((conversationId) => { if (store.id) rememberConversationStore(conversationId, store.id); return saveMessage(conversationId, 'user', row.content, requestedMode) })
       .catch(() => toast.error('Seltra could not sync this conversation yet. Your request is still being prepared.'))
+    // The project's app index does not need the runtime: fetch it while the sandbox starts instead of after.
+    const indexedAppsPromise = apiFetch<Array<{ coreAppId: number; name: string }>>(`/api/v5/builder/apps?tenantId=${encodeURIComponent(tenantId)}`).catch(() => ({ data: [] as Array<{ coreAppId: number; name: string }> }))
     try {
       const runtimeStarted = Date.now()
       // The gateway can spend several minutes starting a tenant runtime
@@ -5255,7 +5257,7 @@ export default function DashboardPage() {
       }
       if (!appId) {
         setCoreStartupStatus('')
-        const apps = await apiFetch<Array<{ coreAppId: number; name: string }>>(`/api/v5/builder/apps?tenantId=${encodeURIComponent(tenantId)}`)
+        const apps = await indexedAppsPromise
         for (const existingApp of apps.data ?? []) {
           if (!Number.isSafeInteger(existingApp.coreAppId) || existingApp.coreAppId <= 0) continue
           try {
@@ -5396,6 +5398,12 @@ export default function DashboardPage() {
         ? `${userPrompt}\n\nThe merchant answered these planning questions:\n${Object.entries(preAnswers).map(([id, answer]) => `- ${preQuestionTextRef.current[id] ?? id}: ${answer}`).join('\n')}`
         : userPrompt
       setCoreStreamingPreview('')
+      // The merchant already answered the plan questions and pressed Continue to build: a questionnaire the build agent
+      // still raises is answered from the approved plan in the background, so the build never stalls on a repeat question.
+      if (coreMode === 'build' && continuingPlan && !preAnsweredRef.current) {
+        preAnsweredRef.current = true
+        preAnswersRef.current = { plan: 'Follow the approved plan in this conversation and use your best judgement for anything it does not cover.' }
+      }
       const blueprintApproved = localStorage.getItem(`seltra:core:blueprint-approved:${tenantId}`) === '1'
       const prompt = resumeExistingChat
         ? `Continue the existing project from its current files and conversation. Preserve completed work, identify the unfinished build steps, and continue until the app builds and a working preview is available. Do not restart or recreate completed work.\n\n${userPrompt}`
@@ -5738,12 +5746,20 @@ const send = async () => {
   if (!activeStore && earlyCorePrompt && !projectCreatePromiseRef.current) {
     const name = deterministicProjectName(earlyCorePrompt)
     logAgentTiming('project_create_requested')
-    projectCreatePromiseRef.current = {
-      prompt: earlyCorePrompt,
-      promise: apiFetch<{ store: StoreData }>('/api/v5/seltra/store/core-workspace', {
-        method: 'POST', body: JSON.stringify({ name, prompt: earlyCorePrompt }),
-      }),
-    }
+    const createPromise = apiFetch<{ store: StoreData }>('/api/v5/seltra/store/core-workspace', {
+      method: 'POST', body: JSON.stringify({ name, prompt: earlyCorePrompt }),
+    })
+    // Start the new project's sandbox the moment the project exists, in parallel with session setup and the
+    // first questions, so the workspace connection does not wait for a cold start. Best effort: the connection
+    // starts the sandbox itself if this does not reach Core.
+    void createPromise.then((result) => {
+      const id = result.data?.store?.id
+      if (!id || warmedProjectsRef.current.has(id)) return
+      warmedProjectsRef.current.add(id)
+      logAgentTiming('sandbox_warm_requested')
+      return new CoreClient(() => getCoreSession(id), () => getCoreSession(id, true)).warm()
+    }).catch(() => undefined)
+    projectCreatePromiseRef.current = { prompt: earlyCorePrompt, promise: createPromise }
   }
 
   setProjectSessionActive(true)
