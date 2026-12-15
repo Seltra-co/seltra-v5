@@ -2969,6 +2969,9 @@ export default function DashboardPage() {
           operationId: client.traceId,
           ...getSafeErrorDetails(error),
         })
+        // While a build is running it brings its own preview up; a failed reattach then is not a failed run, and
+        // recording it as one stopped a healthy build on screen ("The preview didn't start") and blocked the finish.
+        if (coreRuntimeRef.current === runtimeId && (sendingRef.current || corePromptInFlightRef.current)) return
         if (coreRuntimeRef.current === runtimeId && coreRunRef.current?.id) {
           void persistRunEventRef.current('preview.failed', 'verify', 'running', { error: 'Preview could not reconnect.' })
           setPreviewOverlayError('PREVIEW_FAILED', 'Seltra could not reconnect to the app preview.')
@@ -3799,7 +3802,10 @@ export default function DashboardPage() {
             const indexed = apiFetch<Array<{ coreAppId: number }>>(`/api/v5/builder/apps?tenantId=${encodeURIComponent(tenantId)}`).then(({ data }) => data?.[0]?.coreAppId).catch(() => undefined)
             void indexed.then(async (indexedAppId) => {
               let foundAppId = indexedAppId
-              if (!foundAppId && client) {
+              // Only a reopened page needs Core's list: while this tab is sending a prompt, the send flow is choosing or
+              // creating the app itself, and attaching here as well restarted the preview in the middle of the first build.
+              const sendInFlight = corePromptInFlightRef.current || sendingRef.current
+              if (!foundAppId && client && !sendInFlight) {
                 try {
                   const runtimeApps = await client.invoke<{ apps?: Array<{ id: number }> }>('list-apps', [], id)
                   foundAppId = runtimeApps.apps?.find((app) => Number.isSafeInteger(app.id) && app.id > 0)?.id
@@ -3807,7 +3813,7 @@ export default function DashboardPage() {
               }
               return foundAppId ? { coreAppId: foundAppId } : undefined
             }).then((firstApp) => {
-              if (!firstApp || coreRuntimeRef.current !== id) return
+              if (!firstApp || coreRuntimeRef.current !== id || coreAppRef.current) return
               appId = firstApp.coreAppId
               coreAppRef.current = appId
               localStorage.setItem(`seltra:core:last-app:${tenantId}`, JSON.stringify({ appId }))
@@ -5050,6 +5056,9 @@ export default function DashboardPage() {
     if (corePromptInFlightRef.current) return
     corePromptInFlightRef.current = true
     coreAppSourceWrittenRef.current = false
+    // A turn only counts as a build once this turn approves a blueprint (or starts from a design). Left over from an
+    // earlier turn, it made a reply that rightly changed nothing ("already built") show as a stopped build.
+    coreBuildActiveRef.current = false
     coreSourceEditsRef.current = 0
     completionTonePlayedForRef.current = ''
     unlockCompletionTone()
@@ -6234,6 +6243,17 @@ useEffect(() => {
   const storeTitle = workbench.projectName ?? activeStore?.name ?? 'New project'
   const streamAppName = (workflowBlueprint ?? coreBlueprint)?.appName || storeTitle
   const runMeta = useRunMeta({ events: workflowEvents, active: sending, appName: streamAppName })
+  // Phone: when a build that changed the app ends cleanly, the finished app takes the screen, whichever path reported
+  // the end (live stream, reconnect or recovery). Desktop shows chat and preview side by side, so this changes nothing there.
+  const phoneBuildEndRef = useRef(false)
+  useEffect(() => {
+    const ended = phoneBuildEndRef.current && !sending
+    phoneBuildEndRef.current = sending
+    if (!ended || runMeta.failure || runMeta.interrupted) return
+    if (coreLastPromptRef.current?.mode !== 'build' || !coreAppSourceWrittenRef.current || !corePreviewUrl) return
+    setPreviewOpen(true)
+    setMobileView('store')
+  }, [sending, runMeta.failure, runMeta.interrupted, corePreviewUrl])
   const [runUsage, setRunUsage] = useState<{ runId: string; credits: number; imageCredits: number } | null>(null)
   useEffect(() => {
     if (!workflowRunId || sending) return
