@@ -6,11 +6,11 @@
 const trim = (value: string) => value.replace(/\/+$/, '')
 const isProduction = () => process.env.NODE_ENV === 'production'
 
-/** The Seltra dashboard / confirmation-page origin, e.g. https://commerce.seltra.co. */
+/** The Seltra dashboard / confirmation-page origin, e.g. https://www.seltra.co. */
 export function seltraFrontendUrl(): string {
   const configured = process.env.SELTRA_FRONTEND_URL || process.env.FRONTEND_URL
   if (configured && !(isProduction() && isLocal(configured))) return trim(configured)
-  return isProduction() ? 'https://commerce.seltra.co' : 'http://localhost:3000'
+  return isProduction() ? 'https://www.seltra.co' : 'http://localhost:3000'
 }
 
 /** This backend's public origin (without /api/v5). Render sets RENDER_EXTERNAL_URL on every web service. */

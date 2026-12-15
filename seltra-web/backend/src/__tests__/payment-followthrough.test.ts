@@ -22,9 +22,9 @@ describe('public addresses for payment links', () => {
 
   it('never sends a paying customer to localhost in production', () => {
     process.env.NODE_ENV = 'production'
-    expect(seltraFrontendUrl()).toBe('https://commerce.seltra.co')
+    expect(seltraFrontendUrl()).toBe('https://www.seltra.co')
     process.env.FRONTEND_URL = 'http://localhost:3000'
-    expect(seltraFrontendUrl()).toBe('https://commerce.seltra.co')
+    expect(seltraFrontendUrl()).toBe('https://www.seltra.co')
   })
 
   it('keeps localhost for local development', () => {

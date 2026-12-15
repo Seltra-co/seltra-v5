@@ -14,7 +14,7 @@ export type FulfillmentHandler = (attempt: { id: string; userId: string; referen
 export type PaymentFailureHandler = (attempt: { id: string; userId: string; referenceId: string | null }, reason: string) => Promise<void>
 
 function frontendUrl() {
-  return (process.env.SELTRA_FRONTEND_URL || 'https://commerce.seltra.co').replace(/\/+$/, '')
+  return (process.env.SELTRA_FRONTEND_URL || 'https://www.seltra.co').replace(/\/+$/, '')
 }
 
 @Injectable()

@@ -409,7 +409,7 @@ export class DomainService {
       await this.resend.sendAppAuthEmail({
         to: user.email, subject: `We could not renew ${d.hostname}`, heading: 'Your domain renewal payment failed',
         intro: `We tried to charge your saved card to renew ${d.hostname} (expires ${d.expiresAt.toDateString()}) and it did not go through. Update your card, or renew it yourself in Settings > Domain.`,
-        ctaLabel: 'Open Settings', ctaUrl: `${(process.env.SELTRA_FRONTEND_URL || 'https://commerce.seltra.co').replace(/\/+$/, '')}/dashboard`, appName: 'Seltra',
+        ctaLabel: 'Open Settings', ctaUrl: `${(process.env.SELTRA_FRONTEND_URL || 'https://www.seltra.co').replace(/\/+$/, '')}/dashboard`, appName: 'Seltra',
       }).catch(() => undefined)
     }
   }
@@ -438,7 +438,7 @@ export class DomainService {
       if (d.cardRenew && d.cardRenewFailures === 0) continue // the saved card will be charged; no need to nag
       const user = await prisma.user.findUnique({ where: { id: d.userId }, select: { email: true } })
       if (!user) continue
-      const url = `${(process.env.SELTRA_FRONTEND_URL || 'https://commerce.seltra.co').replace(/\/+$/, '')}/dashboard`
+      const url = `${(process.env.SELTRA_FRONTEND_URL || 'https://www.seltra.co').replace(/\/+$/, '')}/dashboard`
       await this.resend.sendAppAuthEmail({
         to: user.email, subject: `${d.hostname} expires in ${Math.max(daysLeft, 0)} day${daysLeft === 1 ? '' : 's'}`, heading: 'Your domain is about to expire',
         intro: `${d.hostname} expires on ${(d.expiresAt as Date).toDateString()}. It will NOT renew by itself: open Settings > Domain and choose Renew to keep it.`,
