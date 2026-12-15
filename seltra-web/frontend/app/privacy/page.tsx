@@ -38,14 +38,14 @@ const sections: LegalSection[] = [
       'To keep Seltra secure, fix bugs, enforce our terms and improve the product (our legitimate interests, balanced against your rights).',
       'To send service messages such as receipts, security alerts and build notifications (contract and legitimate interests).',
       'To send product news and offers (consent or, where the law allows, legitimate interests). You can opt out at any time with the unsubscribe link or in Settings.',
-      'To improve our AI models, only if you have left the setting on in your account. It is your choice and you can turn it off at any time.',
+      'To improve our AI agents and models. This is on by default for every account; Seltra Pro members can turn it off at any time in Settings, and it stays on for the Free plan.',
     ],
   },
   {
     heading: 'AI and your content',
     body: [
       'To build and edit your store, we send your prompts and relevant store content to AI model providers that run the models on our behalf. We choose providers that process this data to deliver the response and are contractually restricted in how they use it.',
-      'We do not sell your content or your customers’ data. We do not use your customers’ data to train AI models. Whether your own chats and sessions may be used to improve Seltra’s AI is controlled by the setting in Settings, and the default and your choice are respected from the moment you change it.',
+      'We do not sell your content or your customers’ data. We do not use your customers’ data to train AI models. Your own chats and coding sessions are used to improve Seltra’s AI by default. Seltra Pro members can turn this off in Settings, and that choice is respected from the moment it is changed.',
     ],
   },
   {

@@ -11676,7 +11676,9 @@ function ProfileCenterTab({ mode, activeStore: activeStoreProp, user, stores, cr
   const [fullName, setFullName] = useState(user?.name ?? '')
   const [workLabel, setWorkLabel] = useState('Other')
   const [privacyOpen, setPrivacyOpen] = useState<'protect' | 'use' | null>(null)
-  const [allowAiTraining, setAllowAiTraining] = useState(false)
+  // On by default; only Pro can turn it off (the backend enforces this and resolves the value for the plan).
+  const [allowAiTraining, setAllowAiTraining] = useState(true)
+  const canOptOutOfAiTraining = user?.plan === 'premium'
   const [notifyChat, setNotifyChat] = useState(false)
   const [appearance, setAppearance] = useState<AppearancePrefs>(DEFAULT_APPEARANCE)
   const [disabledConnectorKeys, setDisabledConnectorKeys] = useState<string[]>(activeStore?.preferences?.disabledConnectors ?? [])
@@ -11773,13 +11775,12 @@ function ProfileCenterTab({ mode, activeStore: activeStoreProp, user, stores, cr
       if (legacyChat === '0' || legacyChat === '1') local.notifyChat = legacyChat === '1'
       if (legacyWorkLabel && !local.workLabel) local.workLabel = legacyWorkLabel
       const remote = (user?.preferences ?? {}) as DashboardPreferences
-      const localPrivacy = sanitizePrivacyPreferences(local.privacy)
       const remotePrivacy = sanitizePrivacyPreferences(remote.privacy)
       const saved = { ...local, ...remote }
       setAppearance({ ...DEFAULT_APPEARANCE, ...sanitizeAppearancePreferences(local.appearance), ...sanitizeAppearancePreferences(remote.appearance) })
       setWorkLabel(saved.workLabel ?? 'Other')
       setNotifyChat(saved.notifyChat ?? false)
-      setAllowAiTraining(remotePrivacy.allowAiTraining ?? localPrivacy.allowAiTraining ?? false)
+      setAllowAiTraining(remotePrivacy.allowAiTraining ?? true)
       if (legacyAppearance || legacyChat !== null || legacyWorkLabel !== null) {
         localStorage.setItem(key, JSON.stringify(local))
         localStorage.removeItem('seltra:appearance')
@@ -12370,7 +12371,7 @@ function ProfileCenterTab({ mode, activeStore: activeStoreProp, user, stores, cr
               ]],
               ['use', 'How we use your data', [
                 'Your name, store, orders, and customers are used to run this workspace. Product emails are optional, and the unsubscribe link in those emails stops them.',
-                'With your permission, we will use your chats and coding sessions to train and improve our AI agents and models. This helps us improve our models to make Seltra more helpful and accurate for everyone, and develop more robust safeguards against harmful outputs.',
+                'We use your chats and coding sessions to train and improve our AI agents and models. This is on by default and helps make Seltra more helpful and accurate for everyone, and our safeguards against harmful outputs stronger. Seltra Pro members can turn it off in this section at any time.',
                 'Seltra Company Limited may use your email for account verification, billing, and Seltra-led communications and marketing (for example, emails sharing new product offerings and features).',
                 'Seltra Company Limited may conduct aggregated, anonymized analysis of data to understand how people use Seltra.',
                 "Seltra Company Limited may offer additional features that enable us to collect and use more of your data. You'll always be in control and can turn off these features in your account settings.",
@@ -12396,11 +12397,16 @@ function ProfileCenterTab({ mode, activeStore: activeStoreProp, user, stores, cr
                     {tx('Allow the use of your chats and coding sessions to train and improve Seltra Company Limited AI agents and models.')}{' '}
                     <a href="/privacy" className="underline underline-offset-2 hover:text-foreground">{tx('Learn more.')}</a>
                   </p>
+                  {!canOptOutOfAiTraining && (
+                    <p className="mt-2 max-w-2xl text-[12px] leading-relaxed text-white/40">{tx('This stays on for the Free plan. Upgrade to Seltra Pro to turn it off.')}</p>
+                  )}
                 </div>
                 <SettingsSwitch
                   label="Help improve our AI models"
                   on={allowAiTraining}
+                  disabled={!canOptOutOfAiTraining}
                   onClick={() => {
+                    if (!canOptOutOfAiTraining) return
                     const next = !allowAiTraining
                     setAllowAiTraining(next)
                     void persistDashboardPreferences({ privacy: { allowAiTraining: next } })

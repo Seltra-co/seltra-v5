@@ -14,7 +14,7 @@ import { resolveUserIdFromAuthorization } from './resolve-user'
 import { REFRESH_TOKEN_TTL_MS } from './auth.constants'
 import { creditAllowanceForPlan } from '../common/credit-plan'
 import { mirrorWorkspaceCredit } from '../credits/workspace_credit_mirror'
-import { dashboardPreferencePatch } from './dashboard-preferences'
+import { canOptOutOfAiTraining, dashboardPreferencePatch, publicPreferences } from './dashboard-preferences'
 import { revokeCoreWorkspaceAccess } from '../store/workspace-cleanup'
 
 const NO_ACCOUNT_ERROR = 'No account for this email. Sign up to continue.'
@@ -617,8 +617,11 @@ export class AuthService {
   async updateDashboardPreferences(token: string, input: unknown) {
     const patch = dashboardPreferencePatch(input)
     const userId = await resolveUserIdFromAuthorization(`Bearer ${token}`, this.jwtService, true)
-    const user = await prisma.user.findUnique({ where: { id: userId! }, select: { preferences: true } })
+    const user = await prisma.user.findUnique({ where: { id: userId! }, select: { preferences: true, plan: true } })
     if (!user) throw new UnauthorizedException('User not found')
+    if (patch.privacy?.allowAiTraining === false && !canOptOutOfAiTraining(user.plan)) {
+      throw new ForbiddenException('Turning off AI model training is available on Seltra Pro.')
+    }
     const current = user.preferences && typeof user.preferences === 'object' && !Array.isArray(user.preferences)
       ? user.preferences as Prisma.JsonObject
       : {}
@@ -639,7 +642,7 @@ export class AuthService {
       data: { preferences: merged as Prisma.InputJsonValue },
       select: { preferences: true },
     })
-    return { preferences: updated.preferences ?? {} }
+    return { preferences: publicPreferences(user.plan, updated.preferences) }
   }
 
   async listSessions(token: string, refreshToken?: string) {
@@ -934,7 +937,7 @@ export class AuthService {
       plan: user.plan ?? 'free',
       completedTours: user.completedTours ?? [],
       dismissedAnnouncements: user.dismissedAnnouncements ?? [],
-      preferences: user.preferences ?? {},
+      preferences: publicPreferences(user.plan, user.preferences),
       created_at: user.createdAt?.toISOString(),
       createdAt: user.createdAt?.toISOString(),
       user_metadata: {

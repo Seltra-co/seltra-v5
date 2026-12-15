@@ -42,7 +42,7 @@ const sections: LegalSection[] = [
     heading: 'Your content and your data',
     body: [
       'You own the content you provide (such as your brand, product details and images) and the stores and output you create with Seltra, subject to the rights of any third parties in underlying materials and models. We own the Services, our software and our trademarks.',
-      'You give us a worldwide, non-exclusive licence to host, copy, process, display and transmit your content only as needed to provide, secure and improve the Services and to comply with law. We do not sell your data. Whether your chats and sessions may be used to improve our AI is controlled by the setting in your account, which you can change at any time.',
+      'You give us a worldwide, non-exclusive licence to host, copy, process, display and transmit your content only as needed to provide, secure and improve the Services and to comply with law. We do not sell your data. Your chats and coding sessions may be used to improve our AI by default; Seltra Pro members can turn this off in Settings at any time.',
       'You are the controller of the personal data of your own customers. You must have a lawful basis to collect it, publish a privacy notice on your store, and handle it in line with the Data Protection Act, 2012 (Act 843) and other applicable law. Our Privacy Policy explains how we handle that data on your behalf.',
     ],
   },
