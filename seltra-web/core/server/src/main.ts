@@ -219,6 +219,31 @@ function setSecurityHeaders(response: ServerResponse): void {
   response.setHeader("X-Frame-Options", "SAMEORIGIN");
 }
 
+/** A page load (the builder's preview frame, or a tab) as opposed to a script's fetch. */
+function isPageNavigation(request: IncomingMessage): boolean {
+  const dest = request.headers["sec-fetch-dest"];
+  return dest === "iframe" || dest === "document" || (!dest && Boolean(request.headers.accept?.includes("text/html")));
+}
+
+/**
+ * What a preview page load gets while the app is not answering yet: a quiet page that retries on its own. Raw JSON
+ * or plain-text errors made the browser show its JSON viewer ("Pretty-print") in the merchant's preview.
+ */
+function sendPreviewWaitingPage(response: ServerResponse, status: number, frameAncestors: string): void {
+  if (response.headersSent) return;
+  // Shown inside the builder's preview frame: allow exactly the frame owners the live preview allows.
+  response.removeHeader("X-Frame-Options");
+  response.setHeader("Content-Security-Policy", `frame-ancestors ${frameAncestors}; default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'`);
+  response.writeHead(status >= 500 ? 503 : status, {
+    "content-type": "text/html; charset=utf-8",
+    "cache-control": "no-store",
+    "retry-after": "2",
+  });
+  response.end(
+    '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Starting your preview</title><style>html,body{margin:0;height:100%;background:#f7f6f2;color:#555;font:15px/1.5 system-ui,sans-serif}body{display:grid;place-items:center}</style><p>Starting your preview…</p><script>setTimeout(function(){location.reload()},2500)</script>',
+  );
+}
+
 function sendJson(
   response: ServerResponse,
   status: number,
@@ -906,6 +931,12 @@ async function main(): Promise<void> {
             ok: false,
             error: { code: err.code, message: err.message },
           });
+        } else if (
+          err.status >= 404 &&
+          isPageNavigation(request) &&
+          (request.headers.host ?? "").split(":")[0].toLowerCase().endsWith("." + config.PREVIEW_BASE_DOMAIN.toLowerCase())
+        ) {
+          sendPreviewWaitingPage(response, err.status, `'self' ${[...config.allowedOrigins].join(" ")}`);
         } else {
           sendJson(response, err.status, {
             ok: false,
@@ -949,7 +980,11 @@ async function main(): Promise<void> {
     delete proxyResponse.headers["x-frame-options"];
     response.removeHeader("X-Frame-Options");
   });
-  previewProxy.on("error", (_error, _request, response) => {
+  previewProxy.on("error", (_error, request, response) => {
+    if (response && "writeHead" in response && !response.headersSent && isPageNavigation(request)) {
+      sendPreviewWaitingPage(response as ServerResponse, 502, `'self' ${[...config.allowedOrigins].join(" ")}`);
+      return;
+    }
     if (response && "writeHead" in response && !response.headersSent) {
       (response as ServerResponse).writeHead(502, {
         "content-type": "text/plain",
