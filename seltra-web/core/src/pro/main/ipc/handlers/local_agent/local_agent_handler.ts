@@ -1869,6 +1869,12 @@ ${projectContext}`);
                 result = { ...(result ?? stepOptions), messages: afterSlimming };
               }
 
+              // A Chat turn's last step must answer: with tools still open the model can spend it on one more look-up and
+              // leave the merchant with nothing written.
+              if (chatContextTurn && options.stepNumber >= maxToolCallSteps - 1) {
+                result = { ...(result ?? stepOptions), toolChoice: "none" };
+              }
+
               return result;
             },
             onStepFinish: async (step) => {

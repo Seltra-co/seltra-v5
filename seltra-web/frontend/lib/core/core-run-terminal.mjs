@@ -3,6 +3,7 @@ export function terminalCoreFailure({
   hasBlueprint,
   hasSource,
   awaitingUser = false,
+  conversation = false,
   expectedBuild = false,
   appSourceWritten = true,
   error,
@@ -10,7 +11,8 @@ export function terminalCoreFailure({
   if (outcome === 'errored') {
     return { reason: error || 'Core reported that the build failed.' }
   }
-  if (outcome === 'completed' && !awaitingUser && !hasBlueprint && !hasSource) {
+  // A Chat or Plan turn only talks; it is not expected to write a blueprint or code.
+  if (outcome === 'completed' && !awaitingUser && !conversation && !hasBlueprint && !hasSource) {
     return {
       reason: error || 'Core completed without writing a blueprint or app source.',
     }

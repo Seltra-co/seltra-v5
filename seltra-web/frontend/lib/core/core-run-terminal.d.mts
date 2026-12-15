@@ -5,5 +5,6 @@ export function terminalCoreFailure(input: {
   expectedBuild?: boolean
   appSourceWritten?: boolean
   awaitingUser?: boolean
+  conversation?: boolean
   error?: string
 }): { reason: string } | null

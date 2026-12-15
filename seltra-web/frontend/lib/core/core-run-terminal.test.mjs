@@ -57,3 +57,8 @@ test("an approved build that wrote no app source fails even with a blueprint and
   assert.equal(terminalCoreFailure({ outcome: "completed", hasBlueprint: true, hasSource: true, expectedBuild: true, appSourceWritten: true }), null)
   assert.equal(terminalCoreFailure({ outcome: "completed", hasBlueprint: true, hasSource: true, expectedBuild: false, appSourceWritten: false }), null)
 })
+
+test('a Chat turn that wrote nothing is not a failed build', () => {
+  assert.equal(terminalCoreFailure({ outcome: 'completed', hasBlueprint: false, hasSource: false, conversation: true }), null)
+  assert.match(terminalCoreFailure({ outcome: 'errored', hasBlueprint: false, hasSource: false, conversation: true, error: 'x' }).reason, /x/)
+})
