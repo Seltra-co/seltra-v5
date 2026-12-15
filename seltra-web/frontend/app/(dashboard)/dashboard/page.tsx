@@ -4030,6 +4030,8 @@ export default function DashboardPage() {
                 const chatTurn = coreLastPromptRef.current?.mode === 'chat' || coreLastPromptRef.current?.mode === 'plan'
                 if (!chatTurn) {
                   setPreviewOpen(true)
+                  // On a phone the finished app takes the screen (the chat is one tap back); desktop shows both panes already.
+                  setMobileView('store')
                   if (previewErroredMidBuildRef.current) { previewErroredMidBuildRef.current = false; void recoverCorePreview() }
                   if (!corePreviewUrlRef.current) void recoverMissedPreview()
                   else {
