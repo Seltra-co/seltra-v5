@@ -36,13 +36,18 @@ export function shouldAutoPropose(input: { isNewApp: boolean; request: string; b
   return input.isNewApp && !input.alreadyTried && input.request.trim().length > 0 && visibleDirections(input.brief).length === 0
 }
 
+/** A brief that does not exist yet (a brand-new app) is not a failure. */
+export function isMissingBrief(error: DirectionsError): boolean {
+  return error?.status === 404 || error?.code === 'NOT_FOUND' || error?.code === 'BRIEF_NOT_FOUND' || /^not found\.?$/i.test(error?.message?.trim() ?? '')
+}
+
 /** Merchant-facing words for a failure, and whether the plan must be reloaded first. */
 export function explainDirectionsError(error: DirectionsError): { message: string; reload: boolean } {
   switch (error.code) {
     case 'BRIEF_CONFLICT':
       return { message: 'The plan changed in another tab or by Seltra. Showing the latest version; try again.', reload: true }
     case 'DIRECTION_NOT_FOUND':
-      return { message: error.message || 'That direction is no longer on the plan.', reload: true }
+      return { message: 'That direction is no longer on the plan.', reload: true }
     case 'DIRECTIONS_TOO_SIMILAR':
       return { message: 'Seltra could not find two clearly different directions this time. Try again, or add a detail about the look you want.', reload: false }
     case 'DIRECTIONS_UNREADABLE':
@@ -51,7 +56,9 @@ export function explainDirectionsError(error: DirectionsError): { message: strin
       if (error.status === 402 || error.code === 'CREDIT_LIMIT') return { message: 'You are out of credits for this month. Top up to generate design directions.', reload: false }
       if (error.status === 429) return { message: 'Seltra is busy. Try again in a minute.', reload: false }
       if (error.name === 'TimeoutError' || error.name === 'AbortError') return { message: 'This took too long. Try again.', reload: false }
-      return { message: error.message || 'Something went wrong. Try again.', reload: false }
+      if (error.code === 'CORE_NOT_READY') return { message: 'The builder is still connecting. Try again in a moment.', reload: false }
+      // Never echo a raw server message to a merchant.
+      return { message: 'Something went wrong. Try again.', reload: false }
   }
 }
 

@@ -47,3 +47,12 @@ test('directions are drawn for the whole idea, not only the latest follow-up', (
   const capped = directionRequest(['Original idea', 'x'.repeat(50), 'newest'], 25)
   assert.ok(capped.startsWith('Original idea') && capped.endsWith('newest') && !capped.includes('xxxx'))
 })
+
+test('a missing brief is not an error, and raw server text never reaches the merchant', async () => {
+  const { isMissingBrief } = await import('./directions-flow.ts')
+  const e = (message: string, status?: number, code?: string) => Object.assign(new Error(message), { status, code })
+  assert.equal(isMissingBrief(e('Not found.')), true)
+  assert.equal(isMissingBrief(e('x', 404)), true)
+  assert.equal(isMissingBrief(e('boom', 500)), false)
+  assert.equal(explainDirectionsError(e('ECONNRESET at socket.js:12', 500)).message, 'Something went wrong. Try again.')
+})

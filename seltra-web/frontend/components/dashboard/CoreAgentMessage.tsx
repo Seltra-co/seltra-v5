@@ -289,9 +289,24 @@ export function MarkdownText({ text, className }: { text: string; className?: st
   const lines = text.replace(/\n{3,}/g, '\n\n').trim().split('\n')
   const out: ReactNode[] = []
   let list: string[] = []
-  const flush = () => { if (list.length) { const items = list; out.push(<ul key={`ul-${out.length}`} className="my-1.5 list-disc space-y-1 pl-5">{items.map((item, i) => <li key={i}>{renderInline(item)}</li>)}</ul>); list = [] } }
+  let table: string[][] = []
+  const flushTable = () => {
+    if (!table.length) return
+    const [head, ...body] = table
+    out.push(<div key={`t-${out.length}`} className="my-2 overflow-x-auto"><table className="w-full border-collapse text-left text-[13px]"><thead><tr>{head.map((cell, i) => <th key={i} className="border-b border-white/15 px-2 py-1.5 font-semibold">{renderInline(cell)}</th>)}</tr></thead><tbody>{body.map((row, r) => <tr key={r}>{head.map((_, i) => <td key={i} className="border-b border-white/[0.06] px-2 py-1.5">{renderInline(row[i] ?? '')}</td>)}</tr>)}</tbody></table></div>)
+    table = []
+  }
+  const flush = () => { flushTable(); if (list.length) { const items = list; out.push(<ul key={`ul-${out.length}`} className="my-1.5 list-disc space-y-1 pl-5">{items.map((item, i) => <li key={i}>{renderInline(item)}</li>)}</ul>); list = [] } }
   lines.forEach((raw) => {
     const line = raw.trimEnd()
+    // GitHub-style table rows: | a | b |. The | --- | separator row is dropped.
+    if (/^\s*\|.*\|\s*$/.test(line)) {
+      if (list.length) flush()
+      const cells = line.trim().slice(1, -1).split('|').map((cell) => cell.trim())
+      if (!cells.every((cell) => /^:?-{2,}:?$/.test(cell))) table.push(cells)
+      return
+    }
+    flushTable()
     const bullet = line.match(/^\s*(?:[-*•]|\d+[.)])\s+(.*)$/)
     if (bullet) { list.push(bullet[1]); return }
     flush()

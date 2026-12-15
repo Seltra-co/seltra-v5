@@ -262,9 +262,18 @@ function openAiError(
   });
 }
 
+function isLoopbackName(value: string): boolean {
+  const v = value.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  return v === "localhost" || v === "::1" || v === "::ffff:127.0.0.1" || /^127(?:\.\d{1,3}){3}$/.test(v);
+}
+
 function primaryHost(request: IncomingMessage, config: GatewayConfig): boolean {
   const requestHost = (request.headers.host ?? "").split(":")[0].toLowerCase();
   if (requestHost === config.GATEWAY_HOST.toLowerCase()) return true;
+  // The gateway's own loopback calls (plan design directions call its model route this way). Bound to 0.0.0.0 in
+  // production, so the bind address never matches; a loopback Host is trusted only from the loopback socket, which
+  // no outside caller can reach.
+  if (isLoopbackName(requestHost) && isLoopbackName(request.socket?.remoteAddress ?? "")) return true;
   // Deployed behind a public domain: the bare base domain and any listed hosts
   // are the builder UI; only *.PREVIEW_BASE_DOMAIN hosts are previews.
   if (requestHost === config.PREVIEW_BASE_DOMAIN.toLowerCase()) return true;

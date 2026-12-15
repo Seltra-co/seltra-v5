@@ -5,7 +5,7 @@ import { Check, Loader2, Palette, RefreshCw, Shuffle, Sparkles } from 'lucide-re
 import { DirectionPreview } from './DirectionPreview'
 import { photoQueryFor, type DesignDirection, type MerchantContent, type PreviewPhoto } from '@/lib/plan/direction-preview'
 import { fetchWithSeltraAuth } from '@/lib/auth-session'
-import { anotherTarget, directionsAllowed, explainDirectionsError, shouldAutoPropose, visibleDirections, type BriefLike, type DirectionsError } from '@/lib/plan/directions-flow'
+import { anotherTarget, directionsAllowed, explainDirectionsError, isMissingBrief, shouldAutoPropose, visibleDirections, type BriefLike, type DirectionsError } from '@/lib/plan/directions-flow'
 
 type BriefCall = <T>(route: 'get' | 'patch' | 'choose-direction' | 'directions' | 'approve', body: Record<string, unknown>, timeoutMs?: number) => Promise<T>
 type Brief = NonNullable<BriefLike>
@@ -46,8 +46,19 @@ export function DirectionCards({ appId, briefCall, isNewApp, request, content, o
   useEffect(() => {
     let cancelled = false
     setBusy('load')
-    load().catch((e: DirectionsError) => { if (!cancelled) { setError(explainDirectionsError(e).message); setLoaded(true) } })
-      .finally(() => { if (!cancelled) setBusy(null) })
+    // Opening the cards must never greet the merchant with an error: a new app has no plan yet (not found), and a
+    // builder that is still connecting gets two quiet retries. The buttons work either way.
+    const attempt = async (tries: number): Promise<unknown> => {
+      try { return await load() } catch (e) {
+        if (cancelled) return null
+        if (isMissingBrief(e as DirectionsError)) { setBrief(null); setLoaded(true); return null }
+        if (tries < 2) { await new Promise((resolve) => setTimeout(resolve, 2000 * (tries + 1))); return cancelled ? null : attempt(tries + 1) }
+        console.warn('[plan] could not load the plan brief', { code: (e as DirectionsError).code, status: (e as DirectionsError).status })
+        setLoaded(true)
+        return null
+      }
+    }
+    void attempt(0).finally(() => { if (!cancelled) setBusy(null) })
     return () => { cancelled = true }
   }, [load])
 
