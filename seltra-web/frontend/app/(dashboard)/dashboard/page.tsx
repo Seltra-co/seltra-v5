@@ -7855,18 +7855,20 @@ function MobileDock({ tab, onChange }: { tab: string; onChange: (next: string) =
     { id: 'history', label: 'History', icon: LayoutGrid },
   ]
   return (
-    <nav className="mobile-dock grid h-16 shrink-0 grid-cols-3 items-center border-t border-white/[0.06] bg-[#141615] lg:hidden" aria-label="Mobile">
+    <nav className="mobile-dock pointer-events-none flex h-[4.5rem] shrink-0 items-center justify-center bg-transparent lg:hidden" aria-label="Mobile">
+     <div className="pointer-events-auto grid h-14 w-[min(296px,calc(100%-2rem))] grid-cols-3 items-center rounded-full border border-white/10 bg-[#1b1d1c]/85 shadow-[0_10px_30px_rgba(0,0,0,0.45)] backdrop-blur-md">
       {items.map((item) => {
         const active = tab === item.id
         const Icon = item.icon
         return (
           <button key={item.id} type="button" onClick={() => onChange(item.id)} aria-label={item.label} aria-current={active ? 'page' : undefined} className="grid h-full place-items-center text-white">
-            <span className={cn('grid h-11 w-[62px] place-items-center rounded-[20px] text-white/80', active && 'mobile-glass text-white')}>
+            <span className={cn('grid h-11 w-[84px] place-items-center rounded-full text-white/80', active && 'mobile-glass text-white')}>
               <Icon className="relative z-10 h-5 w-5" strokeWidth={1.75} />
             </span>
           </button>
         )
       })}
+     </div>
     </nav>
   )
 }

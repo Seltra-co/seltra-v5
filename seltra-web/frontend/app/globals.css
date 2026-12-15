@@ -2716,7 +2716,7 @@ html.light .tile-shimmer {
   .dash-app:has(.agent-home-sheet) header.lg\:hidden { position: sticky; top: 0; padding-top: max(0.75rem, env(safe-area-inset-top)); }
   .dash-app:has(.agent-home-sheet) .mobile-dock {
     position: sticky; bottom: 0; z-index: 30;
-    height: calc(4rem + env(safe-area-inset-bottom)); padding-bottom: env(safe-area-inset-bottom);
+    height: calc(4.5rem + env(safe-area-inset-bottom)); padding-bottom: env(safe-area-inset-bottom);
   }
   /* 16px stops iOS Safari zooming the page when a field takes focus. */
   .dash-app input:not([type='checkbox']):not([type='radio']):not([type='range']),
