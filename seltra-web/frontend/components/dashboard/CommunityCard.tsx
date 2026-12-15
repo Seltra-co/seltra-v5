@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import QRCode from 'qrcode'
-import { Globe2, X, Zap } from 'lucide-react'
+import { X, Zap } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 /**
@@ -174,16 +174,34 @@ export function CommunityModal({ open, onClose, onJoined }: { open: boolean; onC
  * invitation to the Pro perk most merchants have not used yet (their own domain).
  */
 export function PerkCard({ kind, title, subtitle, onClick }: { kind: 'upgrade' | 'domain'; title: string; subtitle: string; onClick: () => void }) {
-  const Icon = kind === 'upgrade' ? Zap : Globe2
+  if (kind === 'domain') {
+    // A gradient border and a full-height ".com" tile: the offer reads at a glance, without an icon to decode.
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        className="group block w-full rounded-xl bg-gradient-to-br from-emerald-300/80 via-teal-400/35 to-lime-300/70 p-px text-left shadow-[0_8px_24px_-14px_rgba(52,211,153,0.8)] transition-[transform,box-shadow] duration-300 hover:-translate-y-0.5 hover:shadow-[0_12px_30px_-12px_rgba(52,211,153,0.95)]"
+      >
+        <span className="relative flex min-h-14 items-stretch overflow-hidden rounded-[11px] bg-[#171b18]">
+          <span className="flex min-w-0 flex-1 flex-col justify-center py-2 pl-3 pr-2">
+            <span className="truncate text-[13px] font-semibold leading-5 text-white">{title}</span>
+            <span className="truncate text-[10.5px] leading-4 text-white/55">{subtitle}</span>
+          </span>
+          <span aria-hidden="true" className="grid w-[58px] shrink-0 place-items-center rounded-l-[22px] bg-gradient-to-br from-emerald-300 via-emerald-400 to-lime-300">
+            <span className="text-[15px] font-extrabold tracking-tight text-[#06281a] transition-transform duration-300 group-hover:scale-110">.com</span>
+          </span>
+          <span className="pointer-events-none absolute inset-y-0 -left-1/3 w-1/4 -skew-x-12 bg-white/15 opacity-0 transition-[left,opacity] duration-700 group-hover:left-[110%] group-hover:opacity-100 motion-reduce:hidden" />
+        </span>
+      </button>
+    )
+  }
   return (
     <button
       type="button"
       onClick={onClick}
       className={cn(
         'group relative flex min-h-14 w-full items-center justify-between gap-2 overflow-hidden rounded-xl border py-2 pl-2.5 pr-2 text-left transition-[transform,border-color,background-color] duration-300 hover:-translate-y-0.5',
-        kind === 'upgrade'
-          ? 'border-rose-400/25 bg-[#211d1e] hover:border-rose-300/45'
-          : 'border-emerald-300/20 bg-[#1c211e] hover:border-emerald-300/40',
+        'border-rose-400/25 bg-[#211d1e] hover:border-rose-300/45',
       )}
     >
       <span className="relative z-10 flex min-w-0 flex-1 flex-col">
@@ -192,12 +210,9 @@ export function PerkCard({ kind, title, subtitle, onClick }: { kind: 'upgrade' |
       </span>
       <span
         aria-hidden="true"
-        className={cn(
-          'relative z-10 grid h-8 w-8 shrink-0 place-items-center rounded-full ring-1 transition-transform duration-500 group-hover:rotate-[20deg]',
-          kind === 'upgrade' ? 'bg-violet-500/25 text-violet-200 ring-violet-300/40' : 'bg-emerald-400/15 text-emerald-200 ring-emerald-300/35',
-        )}
+        className="relative z-10 grid h-8 w-8 shrink-0 place-items-center rounded-full bg-violet-500/25 text-violet-200 ring-1 ring-violet-300/40 transition-transform duration-500 group-hover:rotate-[20deg]"
       >
-        <Icon className="h-4 w-4" />
+        <Zap className="h-4 w-4" />
       </span>
     </button>
   )

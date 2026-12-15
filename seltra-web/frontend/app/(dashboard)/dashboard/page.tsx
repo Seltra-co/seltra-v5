@@ -7654,7 +7654,7 @@ function SidebarDesktop({
           {!communityJoined
             ? <CommunityCard onOpen={() => setCommunityOpen(true)} title={tx('Join the community')} subtitle={tx('The merchant community')} />
             : isPro
-              ? <PerkCard kind="domain" title={tx('Put it on your own domain')} subtitle={tx('Included with Pro')} onClick={() => setTab('domains')} />
+              ? <PerkCard kind="domain" title={tx('Claim your .com')} subtitle={tx('Make it truly yours')} onClick={() => setTab('domains')} />
               : <PerkCard kind="upgrade" title={tx('Upgrade to Pro')} subtitle={tx('Unlock more features')} onClick={onUpgrade} />}
         </div>
       )}
