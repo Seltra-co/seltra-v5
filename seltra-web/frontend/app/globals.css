@@ -2725,6 +2725,17 @@ html.light .tile-shimmer {
   /* The glow behind the home hero is sized to the screen, not the page: when the store list loads and the page height
      changes, the glow no longer resizes with it (that resize was most of the layout shift). */
   .agent-home-sheet .landing-aurora { inset: 0 0 auto 0; height: 100vh; height: 100dvh; }
+  /* Native feel on phones: the page never rubber-bands past its top or bottom (which uncovered the area above the
+     header), app chrome is not text-selectable, and a long press on a control opens no link callout. */
+  html:has(.dash-app), html:has(.dash-app) body { overscroll-behavior: none; }
+  .dash-app header, .dash-app nav, .dash-app button, .dash-app [role='button'], .dash-app [role='tab'] {
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+  }
   /* iOS keeps the layout full height under the keyboard: shrink the builder by the covered part. */
   .dash-app:not(:has(.agent-home-sheet)) { height: calc(100dvh - var(--seltra-keyboard, 0px)); }
+}
+
+/* Touch screens only: a short press-down on controls, the way native apps acknowledge a tap. Hover devices (desktop) never match. */
+@media (max-width: 1023px) and (hover: none) {
+  .dash-app button:not(:disabled):active, .dash-app [role='button']:active { scale: 0.97; transition: scale 80ms ease-out; }
 }

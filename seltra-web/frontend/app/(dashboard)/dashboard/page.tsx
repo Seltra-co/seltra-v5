@@ -6202,6 +6202,18 @@ useEffect(() => {
   const homeSendPendingRef = useRef(false)
   const sendRef = useRef<() => Promise<void>>(async () => undefined)
   sendRef.current = send
+  // A chat question asked from home while at the project limit: once that project has opened, put the question back in
+  // the composer and send it there as a chat turn.
+  const chatIntoProjectRef = useRef<{ storeId: string; text: string } | null>(null)
+  useEffect(() => {
+    const pending = chatIntoProjectRef.current
+    if (!pending || activeStore?.id !== pending.storeId || workbenchRestoring) return
+    chatIntoProjectRef.current = null
+    setBuilderMode('chat')
+    setInput(pending.text)
+    // send() reads the composer from the next render and uses flushSync, which React forbids inside an effect.
+    window.setTimeout(() => { void sendRef.current() }, 60)
+  }, [activeStore?.id, workbenchRestoring])
   const sendFromHome = async () => {
     if (sending) { await send(); return }
     if (sendGateRef.current || queueIfOffline()) return
@@ -6212,6 +6224,15 @@ useEffect(() => {
       // Free plan: a prompt never starts another project. Take the user to the project they already have and say why.
       const existing = (activeStore && stores.find((s) => s.id === activeStore.id)) || activeStore || stores[0]
       if (limitCheck.data.plan !== 'premium' && existing) {
+        // Chat starts no project: a question about the store ("who buys from me most?") goes to the project the user
+        // already has, as long as there are credits. Only a new build or plan is held back by the project limit.
+        const question = input.trim()
+        if (builderMode === 'chat' && question && existing.id) {
+          chatIntoProjectRef.current = { storeId: existing.id, text: question }
+          toast.message(`Asking Seltra about ${existing.name || 'your store'}.`)
+          openStoreProject(existing as StoreData)
+          return
+        }
         toast.error('Your Free plan includes 1 project, so you are not eligible to start another. Upgrade to Pro for up to 3. Opening your existing project.')
         openStoreProject(existing as StoreData)
         return
@@ -8682,7 +8703,7 @@ function EmptyState({
                     </button>
                   </div>
                 </div>}
-                {sending && <p role="status" className="mt-2 text-center text-xs font-medium text-neutral-500">{tx('Starting your request…')}</p>}
+                {sending && <p role="status" className="mt-2 text-center text-xs font-medium text-neutral-500 lg:hidden">{tx('Starting your request…')}</p>}
               </div>
             </div>
           </div>
@@ -12183,8 +12204,8 @@ function ProfileCenterTab({ mode, activeStore: activeStoreProp, user, stores, cr
           {menuNav.length === 0 && <p className="px-2.5 py-2 text-[12px] text-white/35">{tx('No matching setting.')}</p>}
         </div>
       </aside>
-      <div ref={settingsBodyRef} className={cn('relative min-h-0 min-w-0 flex-1 overflow-y-auto bg-[#1c1c1c] px-5 pb-10 pt-4 text-white lg:bg-[#2a2a2a] lg:px-8 lg:pb-8 lg:pr-14 lg:pt-4', mobileMenu && 'hidden lg:block')}>
-        <div className="sticky top-0 z-10 -mx-5 mb-5 flex items-center bg-[#1c1c1c] px-5 pb-3 lg:hidden">
+      <div ref={settingsBodyRef} className={cn('relative min-h-0 min-w-0 flex-1 overflow-y-auto bg-[#1c1c1c] px-5 pb-10 pt-0 text-white lg:bg-[#2a2a2a] lg:px-8 lg:pb-8 lg:pr-14 lg:pt-4', mobileMenu && 'hidden lg:block')}>
+        <div className="sticky top-0 z-10 -mx-5 mb-5 flex items-center bg-[#1c1c1c] px-5 pb-3 pt-[max(1rem,env(safe-area-inset-top))] lg:hidden">
           <button type="button" onClick={() => setMobileMenu(true)} aria-label={tx('Back to settings')} className="grid h-11 w-11 place-items-center rounded-full border border-white/15 text-white/80">
             <ChevronLeft className="h-5 w-5" />
           </button>
