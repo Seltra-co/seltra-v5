@@ -6,8 +6,14 @@ import QRCode from 'qrcode'
 import { Globe2, X, Zap } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
-/** Invite link of the Seltra WhatsApp community. Set NEXT_PUBLIC_WHATSAPP_COMMUNITY_URL in the frontend env. */
-export const COMMUNITY_URL = process.env.NEXT_PUBLIC_WHATSAPP_COMMUNITY_URL?.trim() ?? ''
+/**
+ * Invite link of the Seltra WhatsApp community. NEXT_PUBLIC_WHATSAPP_COMMUNITY_URL overrides it; a missing or
+ * placeholder value falls back to the real invite, so the QR code and Join button never point nowhere.
+ */
+const CONFIGURED_COMMUNITY_URL = process.env.NEXT_PUBLIC_WHATSAPP_COMMUNITY_URL?.trim() ?? ''
+export const COMMUNITY_URL = /^https:\/\/chat\.whatsapp\.com\/[A-Za-z0-9]{16,}$/.test(CONFIGURED_COMMUNITY_URL)
+  ? CONFIGURED_COMMUNITY_URL
+  : 'https://chat.whatsapp.com/FQRKqui2VYM60FZbXYKIJm'
 
 // AI-generated portraits (no real people), so there is no profile to link to.
 const AVATARS = [1, 2, 3, 4, 5].map((n) => ({ imageUrl: `/seltra/community-${n}.webp`, profileUrl: '' }))
