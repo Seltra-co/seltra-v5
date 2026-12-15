@@ -98,7 +98,12 @@ const schema = z.object({
   AI_MODEL_REASONING: z.string().optional(),
   AI_MODEL_FAST: z.string().optional(),
   AI_MODEL_VISION: z.string().optional(),
-  AI_MODEL_IMAGE: z.string().optional(),
+  // A model id never contains whitespace: anything after the first space is a
+  // note pasted into the setting, which would make every image request fail.
+  AI_MODEL_IMAGE: z
+    .string()
+    .optional()
+    .transform((value) => value?.trim().split(/\s+/)[0] || undefined),
   FIGMA_ACCESS_TOKEN: z.string().optional(),
   SELTRA_BUILDER_CONTEXT_WINDOW: z.coerce
     .number()

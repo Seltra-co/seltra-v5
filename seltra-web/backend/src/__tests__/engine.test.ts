@@ -132,6 +132,14 @@ describe('Seltra Engine service', () => {
     expect(requestBody.get('height')).toBe('1024')
   })
 
+  it('ignores a note pasted after the image model id', async () => {
+    process.env.AI_MODEL_IMAGE = '@cf/black-forest-labs/flux-2-klein-4b      (prod has the retired SDXL)'
+    const fetchMock = jest.spyOn(global, 'fetch').mockResolvedValue(new Response(JSON.stringify({ success: true, result: { image: png } }), { headers: { 'content-type': 'application/json' } }))
+    await service().generateImages(identity, { prompt: 'note in setting' }, 'request-note')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(String(fetchMock.mock.calls[0][0])).toBe('https://api.cloudflare.com/client/v4/accounts/account-test/ai/run/@cf/black-forest-labs/flux-2-klein-4b')
+  })
+
   it('accepts binary image responses from Workers AI', async () => {
     const bytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3])
     jest.spyOn(global, 'fetch').mockResolvedValue(new Response(bytes, { headers: { 'content-type': 'image/png' } }))
