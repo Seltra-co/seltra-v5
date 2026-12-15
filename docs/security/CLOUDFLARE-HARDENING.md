@@ -14,6 +14,7 @@ Dashboard steps for the `seltra.co` zone. They cannot be done from code; tick ea
 3. **SSL/TLS → Origin Server**: enable post-quantum to origin (hybrid key exchange to Vercel and Render) where the toggle is offered.
 4. **Managed rules**: the full Managed Ruleset is Pro. The free zone already runs the **Cloudflare Free Managed Ruleset**, which receives emergency releases (e.g. 2026-12-08, 2026-12-11) automatically. Nothing to do on free.
 5. **Bot Fight Mode**: on. Tested 2026-12-14 with browser, node, curl and webhook-like clients against www, stores, preview and the API path: no challenges. The API (commerce.seltra.co → Render) is not proxied by this zone, so Bot Fight Mode never sees it.
+   - **Finding 2026-12-15:** Bot Fight Mode managed-challenges Core's publish check, which runs from Render's egress IP (74.220.48.169) with a Node client. Core never sees the new deployment header, so every publish rolls back with HOSTNAME_VERIFY_FAILED. The earlier test ran from a home IP, so it missed this. On the free plan Bot Fight Mode cannot be skipped by a WAF rule. Either turn it off for the zone, or change Core so it verifies the deployment without going through the proxied hostname. While it stays on, publishing to *.seltra.co fails.
 6. **Rate limiting rule** (Security → WAF → Rate limiting rules → Create):
    - Name: `api-burst`
    - If incoming requests match: URI Path · contains · `/api/`
