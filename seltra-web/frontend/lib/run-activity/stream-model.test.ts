@@ -23,6 +23,15 @@ test('images are one bare grid followed by a created-imagery phase line', () => 
   assert.equal((plan.items[2] as { label: string }).label, 'Created your visual assets')
 })
 
+test('the line under the images never says "Created" when images failed', () => {
+  const failed = (n: number): RawBlock => ({ ...(asset(n) as Extract<RawBlock, { kind: 'asset' }>), state: 'failed' })
+  const label = (blocks: RawBlock[]) => (planStream([...blocks, text('Now the pages.')], { running: true }).items.find((item) => item.kind === 'phase') as { label: string }).label
+  assert.equal(label([failed(1), failed(2), failed(3)]), "Couldn't create your images")
+  assert.equal(label([failed(1)]), "Couldn't create your image")
+  assert.equal(label([asset(1), failed(2), asset(3)]), 'Created 2 of 3 images')
+  assert.equal(label([asset(1), asset(2)]), 'Created your visual assets')
+})
+
 test('only one narration per phase, and tool noise never reaches the chat', () => {
   const plan = planStream([text('First.'), text('Second with no work between.'), tool('Wrote file', 'src/data/products.ts'), text('Next.')], { running: true })
   assert.deepEqual(plan.items.map((item) => item.kind), ['narration', 'phase', 'narration'])
