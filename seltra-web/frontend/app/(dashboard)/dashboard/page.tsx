@@ -2926,7 +2926,8 @@ export default function DashboardPage() {
           // The iframe starts loading now, hidden behind the blurred snapshot (see previewSettled), so the load runs in
           // parallel with everything else instead of waiting for a readiness poll.
           logCorePhase('preview ready')
-          setCorePreviewLoaded(false)
+          // Same URL (a reconnect or a chat turn): the frame is already showing it and fires no new load, so leave it on screen.
+          if (corePreviewUrlRef.current !== previewUrl) setCorePreviewLoaded(false)
           setCorePreviewUrl(previewUrl)
           if (!isQuietTurn()) setPreviewOpen(true)
         }
