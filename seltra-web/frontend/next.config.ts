@@ -61,9 +61,10 @@ const nextConfig: NextConfig = {
       process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/$/, '') ||
       'https://seltra-merchant-backend.onrender.com'
     return {
-      // Let the API Route Handler own this path first. It turns temporary
-      // backend restarts into a bounded 502 response instead of Next's low-
-      // level rewrite proxy logging an unhandled ECONNRESET/ECONNREFUSED.
+      // afterFiles rewrites run before dynamic routes, so this rewrite (not the
+      // app/api/v5/[...path] route handler) serves /api/v5 in production. It
+      // keeps large uploads and SSE streams off the function limits. The
+      // visitor's signed address is added in proxy.ts before the rewrite.
       afterFiles: [
         {
           source: '/api/v5/:path*',
