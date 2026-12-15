@@ -108,7 +108,7 @@ Cause:
 
 A slot is a workspace that Core is currently serving: its page connection, RPC calls, preview and AI model calls. `MAX_ACTIVE_WORKSPACES` is how many merchants can be **in the builder at once**, not how many accounts exist.
 
-The build itself runs in a Cloudflare container (`standard-2`). Core only keeps bookkeeping for each slot, so slots are cheap for Core. The container stops itself after 10 minutes of inactivity (`INACTIVITY_TIMEOUT_MS` in `core/edge/sandbox-gateway/src/index.js`). Cloudflare bills only while a container runs, so raising the limit costs nothing by itself.
+The build itself runs in a Cloudflare container (`standard-2`). Core only keeps bookkeeping for each slot, so slots are cheap for Core. The container stops itself after 30 minutes of inactivity (10 until 2026-12-15) (`INACTIVITY_TIMEOUT_MS` in `core/edge/sandbox-gateway/src/index.js`). Cloudflare bills only while a container runs, so raising the limit costs nothing by itself.
 
 ### How slots are freed now
 
@@ -167,7 +167,7 @@ Fixed after the 100-merchant run:
 - The backend's `inFlight` metric counted every abandoned request forever (it rose by about 20 an hour in production). Abandoned requests are now counted as `aborted` and logged as `http_request_aborted`.
 
 What still makes merchants wait: a cold sandbox start. In production on 2026-12-15, a sandbox that was still running started in under 1 s; a new store in 6–9 s; a returning store whose sandbox had slept (after 10 minutes without use) often in 30–43 s. That wait does not depend on how many merchants are online. Options, in order of effect:
-1. Keep sandboxes awake longer than 10 minutes (`INACTIVITY_TIMEOUT_MS` in the sandbox Worker). An idle `standard-2` sandbox costs about $0.06 an hour (6 GiB memory at $0.0000025 per GiB-second plus disk; CPU is billed only while used), so 20 extra minutes for 100 merchants a day is about $2.
+1. Keep sandboxes awake longer than 10 minutes (`INACTIVITY_TIMEOUT_MS` in the sandbox Worker). Done on 2026-12-15: raised to 30 minutes. An idle `standard-2` sandbox costs about $0.06 an hour (6 GiB memory at $0.0000025 per GiB-second plus disk; CPU is billed only while used), so 20 extra minutes for 100 merchants a day is about $2.
 2. Make the sandbox image smaller (Chromium and Playwright are in every image), so a host that has not cached it starts faster.
 3. Keep showing the last good preview while the sandbox wakes (already in place).
 
