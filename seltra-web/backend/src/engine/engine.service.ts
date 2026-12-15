@@ -147,8 +147,8 @@ export class SeltraEngineService implements OnModuleInit {
       const id = randomBytes(16).toString('hex')
       const extension = mime === 'image/png' ? 'png' : 'jpg'
       let storageRef = `${id}.${extension}`
-      if (process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET) {
-        const { uploadImageBuffer } = await import('../store/cloudinary.service')
+      if (process.env.R2_BUCKET_ROUTES?.trim() || (process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET)) {
+        const { uploadImageBuffer } = await import('../store/image-storage')
         storageRef = (await uploadImageBuffer(image, mime, `engine/${identity.tenantId ?? identity.workspaceId}/${id}`)).secure_url
       } else {
         await writeFile(join(this.storageDir, `${id}.${extension}`), bytes, { flag: 'wx' })

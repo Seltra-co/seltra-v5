@@ -243,3 +243,32 @@ test('builder preview hosts go straight to their own origin, never a store or th
   }
   assert.deepEqual(calls, ['https://preview.seltra.co/', 'https://ws-a56ac12574d2-app-1.preview.seltra.co/x?y=1'])
 })
+
+// Images stored by the Backend in R2 (media/...) are served at cdn.seltra.co.
+function mediaEnv(objects) {
+  return { ROUTES: { async get(key) { const bytes = objects[key]; return bytes ? { body: new Response(bytes).body, size: bytes.length, httpEtag: '"e1"' } : null } } }
+}
+
+test('cdn.seltra.co serves a stored image with its type and long caching', async () => {
+  globalThis.fetch = async () => { throw new Error('media must not reach any origin') }
+  const env = mediaEnv({ 'media/seltra/t1/hero-snapshot/1-abc.png': new Uint8Array([137, 80, 78, 71]) })
+  const response = await worker.fetch(new Request('https://cdn.seltra.co/media/seltra/t1/hero-snapshot/1-abc.png'), env)
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get('content-type'), 'image/png')
+  assert.equal(response.headers.get('cache-control'), 'public, max-age=31536000, immutable')
+  assert.equal(response.headers.get('x-content-type-options'), 'nosniff')
+  assert.equal(response.headers.get('access-control-allow-origin'), '*')
+  assert.equal((await response.arrayBuffer()).byteLength, 4)
+})
+
+test('cdn.seltra.co refuses missing files, other types, path tricks and writes', async () => {
+  globalThis.fetch = async () => { throw new Error('media must not reach any origin') }
+  const env = mediaEnv({ 'media/a/x-1.html': new Uint8Array([60]) })
+  // (A literal /media/../x is normalised by URL parsing before the Worker sees it, so encoded and odd forms are tested.)
+  for (const path of ['/media/a/missing-1.png', '/media/a/x-1.html', '/media/a/%2e%2e/b.png', '/media/a//b.png', '/media/.png']) {
+    const response = await worker.fetch(new Request(`https://cdn.seltra.co${path}`), env)
+    assert.equal(response.status, 404, path)
+  }
+  const post = await worker.fetch(new Request('https://cdn.seltra.co/media/a/x-1.png', { method: 'POST', body: 'x' }), env)
+  assert.equal(post.status, 405)
+})

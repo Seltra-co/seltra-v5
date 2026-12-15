@@ -1,7 +1,7 @@
 //ai/providers/cloudflare-images.ts
 import * as crypto from 'crypto'
 import { prisma } from '../../db'
-import { uploadImageBuffer } from '../../store/cloudinary.service'
+import { uploadImageBuffer } from '../../store/image-storage'
 import {
   CF_API_BASE,
   fetchWithTimeout,
