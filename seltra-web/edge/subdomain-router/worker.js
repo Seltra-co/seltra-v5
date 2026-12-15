@@ -293,6 +293,48 @@ function siteHeaders(path, etag, deploymentId) {
   return headers
 }
 
+// Images Seltra stores (snapshots, generated pictures, merchant uploads) live in the routes bucket under media/ and
+// are served at https://cdn.seltra.co/media/<key>. Every upload has its own versioned key, so a year of caching is safe.
+const MEDIA_HOST = `cdn.${ROOT_DOMAIN}`
+const MEDIA_RE = /^media\/[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+){0,6}$/
+const MEDIA_TYPES = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif', avif: 'image/avif' }
+
+async function serveMedia(request, env, ctx, url) {
+  if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405, headers: { allow: 'GET, HEAD' } })
+  const key = url.pathname.slice(1)
+  const type = MEDIA_TYPES[key.slice(key.lastIndexOf('.') + 1).toLowerCase()]
+  if (!MEDIA_RE.test(key) || key.includes('..') || !type || !env.ROUTES) return new Response('Not found', { status: 404 })
+  const headers = new Headers({
+    'content-type': type,
+    'cache-control': 'public, max-age=31536000, immutable',
+    'x-content-type-options': 'nosniff',
+    'access-control-allow-origin': '*',
+    'cross-origin-resource-policy': 'cross-origin',
+    'strict-transport-security': 'max-age=31536000',
+  })
+  const cacheKey = new Request(`https://media-cache.seltra.internal/${key}`)
+  const cache = typeof caches !== 'undefined' && caches.default ? caches.default : null
+  const hit = cache ? await cache.match(cacheKey).catch(() => null) : null
+  if (hit) {
+    const etag = hit.headers.get('etag')
+    if (etag) headers.set('etag', etag)
+    if (etag && request.headers.get('if-none-match') === etag) return new Response(null, { status: 304, headers })
+    return new Response(request.method === 'HEAD' ? null : hit.body, { status: 200, headers })
+  }
+  const object = await env.ROUTES.get(key).catch(() => null)
+  if (!object) return new Response('Not found', { status: 404, headers: { 'cache-control': 'no-store' } })
+  if (object.httpEtag) headers.set('etag', object.httpEtag)
+  if (Number.isFinite(object.size)) headers.set('content-length', String(object.size))
+  if (object.httpEtag && request.headers.get('if-none-match') === object.httpEtag) return new Response(null, { status: 304, headers })
+  let body = object.body
+  if (cache && ctx && typeof ctx.waitUntil === 'function' && body && typeof body.tee === 'function') {
+    const [forClient, forCache] = body.tee()
+    body = forClient
+    ctx.waitUntil(cache.put(cacheKey, new Response(forCache, { headers })).catch(() => undefined))
+  }
+  return new Response(request.method === 'HEAD' ? null : body, { status: 200, headers })
+}
+
 function notFoundPage(deploymentId) {
   return new Response('<!doctype html><meta charset="utf-8"><title>Page not found</title><body style="font-family:system-ui;text-align:center;padding:4rem"><h1>Page not found</h1><p>This page does not exist.</p></body>', {
     status: 404,
@@ -503,6 +545,7 @@ export default {
     // Builder previews (preview.seltra.co and <workspace>-app-<n>.preview.seltra.co) belong to Core on Render, which DNS
     // points at directly. The *.seltra.co route also matches them, so hand them straight to their origin.
     if (host === PREVIEW_DOMAIN || host.endsWith(`.${PREVIEW_DOMAIN}`)) return fetch(request)
+    if (host === MEDIA_HOST && url.pathname.startsWith('/media/')) return serveMedia(request, env, ctx, url)
     const subdomain = host.slice(0, -(ROOT_DOMAIN.length + 1))
     const reserved = RESERVED.has(subdomain) || subdomain.includes('.')
     const isStatic = STATIC_PREFIXES.some((prefix) => url.pathname.startsWith(prefix))

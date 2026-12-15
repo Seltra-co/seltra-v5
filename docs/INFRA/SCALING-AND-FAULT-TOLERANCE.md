@@ -66,6 +66,7 @@ Autoscaling (Render Pro): set the backend to 2–4 instances at 70% CPU target o
 | Paystack unreachable during checkout | The order is not saved and the shopper sees a failure. Paystack's webhook and reconcile confirm it later, so no money is lost and nothing is double-counted. |
 | Model provider down or rate-limited | Core's `ModelBalancer` fails over across the pool. `ModelQueue` queues with timeouts and retries with backoff (`model_queue_retry` logs). |
 | Builder WebSocket drops | The session is kept for the grace period, a running build continues, and frames are replayed on resume (`session_resumed`). |
+| Every builder slot is taken | Core gives the new merchant the slot of the workspace idle the longest (never one that is building). It only answers `429 WORKSPACE_CAPACITY` when every slot is actually building. See §7. |
 | Unhandled promise rejection or exception | Logged as JSON (`unhandled_rejection`, `uncaught_exception`); Render restarts the process if it exits. |
 | Cloudflare or Worker issue | Stores serve from R2 through the Worker. Unknown hosts return a branded 404, not a wrong store. |
 
@@ -91,3 +92,85 @@ Launch-day watch list (Render → Logs, search the event name):
 | 1,000 | 2 × Standard | 1 × Pro | Neon 0.5–4 CU always on |
 | 5,000 | 2–4 × Standard, autoscaled; jobs on a leader or worker service; Redis for rate limits | Sticky sessions or a shared session store, then 2+ instances | PlanetScale (see DB-PLATFORM-MIGRATION.md), read replica for analytics |
 | 20,000+ | Split API and worker services; queue (Cloudflare Queues or SQS) for email, publish and reconcile | Shard by workspace | Separate app-data cluster; per-heavy-app databases |
+
+## 7. Builder slots (Core) — added 2026-12-15
+
+### The incident
+
+On 2026-12-15, the live Core on Render refused every merchant page with `websocket_upgrade_failed` `429 WORKSPACE_CAPACITY` ("Builder capacity is full"). In the same logs, `modelQueue` was 0/0 and there were no 5xx errors: nothing was building.
+
+Cause:
+- `MAX_ACTIVE_WORKSPACES` was unset, so it used the default of **4**.
+- A workspace only gave back its slot after 30 minutes with **no page connected**.
+- Four dashboard tabs left open, even in the background, held all four slots indefinitely. Everyone else was turned away.
+
+### What a slot is
+
+A slot is a workspace that Core is currently serving: its page connection, RPC calls, preview and AI model calls. `MAX_ACTIVE_WORKSPACES` is how many merchants can be **in the builder at once**, not how many accounts exist.
+
+The build itself runs in a Cloudflare container (`standard-2`). Core only keeps bookkeeping for each slot, so slots are cheap for Core. The container stops itself after 10 minutes of inactivity (`INACTIVITY_TIMEOUT_MS` in `core/edge/sandbox-gateway/src/index.js`). Cloudflare bills only while a container runs, so raising the limit costs nothing by itself.
+
+### How slots are freed now
+
+Code: `core/server/src/tenant_runtime_supervisor.ts`, wired in `main.ts`. Page side: `frontend/lib/core/events.ts`.
+
+1. **A building workspace is never freed.** "Building" means any of:
+   - a build turn is running (`turnActive`);
+   - the page left mid-turn and Core is still watching it finish (`detached`);
+   - the sandbox called the AI model in the last 3 minutes (`MODEL_ACTIVITY_GRACE_MS`).
+2. **A full builder takes the longest-idle slot before refusing anyone.** At capacity, Core frees the workspace idle the longest. It skips any workspace that is building or was used in the last 2 minutes (`RECLAIM_MIN_IDLE_MS`). `429 WORKSPACE_CAPACITY` now happens only when every slot is really in use.
+3. **An open tab is freed after 15 minutes idle.** Setting: `WORKSPACE_CONNECTED_IDLE_TTL_SECONDS`, default 900. A workspace with no page open is still freed after `WORKSPACE_IDLE_TTL_SECONDS` (1800).
+4. **What counts as activity:** RPC calls, preview loads, publish actions, warming the workspace, page messages and AI model calls. The page's 22-second keep-alive ping does **not** count. Status polling (`/api/queue/status`, `/api/publish/status`) does not use a slot.
+5. **The page parks instead of retrying.**
+   - When Core frees a slot that still has a page open, it closes that page's connection with code **4000** ("Workspace idle").
+   - The page then stops retrying and shows no outage banner.
+   - It reconnects on the merchant's next focus, tab switch, tap, click or key press, and before any message is sent.
+   - Reconnecting is safe: sandbox secrets are derived from the workspace identity, and starting a sandbox is idempotent on the Worker. So the same container (or a restored one) comes back with the merchant's saved work.
+
+Log events:
+- `workspace_slot_released`, with `reason` (`idle` or `reclaimed`), `connectedPages`, `idleForMs`, `active` and `max`;
+- `core_connection_parked`, in the browser console.
+
+### Settings (Render → Core service → Environment)
+
+| Variable | Set to | Default |
+|---|---|---|
+| `MAX_ACTIVE_WORKSPACES` | **150** recommended (100 set 2026-12-15) | 4: too low for production; always set it. Keep it about 50% above the expected peak |
+| `MODEL_GLOBAL_MAX_CONCURRENT` | leave at the default | 100 (was 40) |
+| `WORKSPACE_CONNECTED_IDLE_TTL_SECONDS` | leave at the default | 900 (15 min) |
+| `WORKSPACE_IDLE_TTL_SECONDS` | leave at the default | 1800 (30 min) |
+
+Sizing:
+- Plan for the **peak number of merchants building at the same time**, not total users. With 1,000 users, 100 covers a busy peak.
+- Raise it when `workspace_slot_released` with `reason: "reclaimed"` shows up often at peak, or when any `WORKSPACE_CAPACITY` appears.
+- Cloudflare's account cap is not the limit at this size: 60 TiB of memory, about 10,000 `standard-2` sandboxes at once. Our Worker uses the `durable_object` scheduling policy, so the `max_instances` default of 20 does not apply.
+
+### The launcher passes only listed settings to Core
+
+Render starts Core with `render:start`, which runs `scripts/web/dev.mjs`. That launcher builds the gateway's environment from an explicit list. **A Core setting set on Render does nothing unless it is in that list.** Until 2026-12-15, `MODEL_GLOBAL_MAX_CONCURRENT`, `MODEL_QUEUE_MAX_WAIT_MS`, `WORKSPACE_CONNECTED_IDLE_TTL_SECONDS`, the upload limits and the R2 API token were silently dropped. When adding a setting to `server/src/config.ts`, add it to the launcher too.
+
+### Builder load test (2026-12-15)
+
+Local stack against the dev sandbox Worker (separate from production). Each virtual merchant signs in, loads the dashboard, gets a builder session and ticket, opens Core's events socket, waits for the builder to be ready (`web:session`), stays on the page, then idles. Script: a throwaway load test with disposable merchants (`@loadtest.example.test`), removed afterwards.
+
+| Merchants opening at once | Ready (median / worst) | Failures | Notes |
+|---|---|---|---|
+| 10 within 10 s | 39 s / 83 s | 0 | New stores; slots released when idle |
+| 25 within 10 s | 23 s / 45 s | 0 | Sandbox start 8–12 s, then about 10 s of backend round trips (slow only from this PC) |
+| 100 within 20 s (before fixes) | 27 s / 40 s | 35 | 27 locked out with "Invalid websocket ticket", 8 credit reads failed with "Unable to start a transaction" |
+| 100 within 20 s (after fixes) | 19 s / 50 s | 6 | All 6 were `WORKSPACE_CAPACITY` (429): 101 builders open for 100 slots, none idle yet. Expected; production needs headroom |
+
+Fixed after the 100-merchant run:
+- Ticket redemption reported any failure (busy database, slow Engine key lookup) as "Invalid websocket ticket" (401). Core does not retry a 401, so the socket was refused and the page had to start over with a new ticket, backing off up to 8 s each time and showing "could not reconnect" after 2 minutes. Now only a forged, expired or reused ticket is 401; anything else is 503, which Core retries at once with the same ticket. The entitlement is read before the single-use ticket is claimed, so that retry works.
+- Prisma interactive transactions waited only 2 s for a connection. Now 15 s (finish within 20 s), and the Neon pool default is 25 connections per instance instead of 15.
+- `MODEL_GLOBAL_MAX_CONCURRENT` default 40 → 100. Each model's per-minute limit still applies.
+- The backend's `inFlight` metric counted every abandoned request forever (it rose by about 20 an hour in production). Abandoned requests are now counted as `aborted` and logged as `http_request_aborted`.
+
+What still makes merchants wait: a cold sandbox start. In production on 2026-12-15, a sandbox that was still running started in under 1 s; a new store in 6–9 s; a returning store whose sandbox had slept (after 10 minutes without use) often in 30–43 s. That wait does not depend on how many merchants are online. Options, in order of effect:
+1. Keep sandboxes awake longer than 10 minutes (`INACTIVITY_TIMEOUT_MS` in the sandbox Worker). An idle `standard-2` sandbox costs about $0.06 an hour (6 GiB memory at $0.0000025 per GiB-second plus disk; CPU is billed only while used), so 20 extra minutes for 100 merchants a day is about $2.
+2. Make the sandbox image smaller (Chromium and Playwright are in every image), so a host that has not cached it starts faster.
+3. Keep showing the last good preview while the sandbox wakes (already in place).
+
+### Before running more than one Core instance
+
+Slots are counted per Core instance, in memory. With several instances, each one has its own `MAX_ACTIVE_WORKSPACES`. Pages also need sticky sessions until session state is shared (see §3 and §6).

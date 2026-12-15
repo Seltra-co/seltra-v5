@@ -8,7 +8,7 @@ const INTERVAL_MS = 60_000
 const MAX_SAMPLES = 5_000
 
 const loopDelay = monitorEventLoopDelay({ resolution: 20 })
-let window = { requests: 0, errors5xx: 0, errors4xx: 0, slow: 0, latencies: [] as number[] }
+let window = { requests: 0, errors5xx: 0, errors4xx: 0, slow: 0, aborted: 0, latencies: [] as number[] }
 let inFlight = 0
 let timer: NodeJS.Timeout | undefined
 
@@ -23,6 +23,12 @@ export function requestFinished(status: number, latencyMs: number, slow: boolean
   else if (status >= 400) window.errors4xx += 1
   if (slow) window.slow += 1
   if (window.latencies.length < MAX_SAMPLES) window.latencies.push(latencyMs)
+}
+
+// The client went away before the response finished. Not an error and not a latency sample.
+export function requestAborted() {
+  inFlight = Math.max(0, inFlight - 1)
+  window.aborted += 1
 }
 
 function percentile(sorted: number[], q: number) {
@@ -40,6 +46,7 @@ export function snapshotMetrics() {
     errors5xx: window.errors5xx,
     errors4xx: window.errors4xx,
     slowRequests: window.slow,
+    aborted: window.aborted,
     latencyP50Ms: percentile(sorted, 0.5),
     latencyP95Ms: percentile(sorted, 0.95),
     latencyP99Ms: percentile(sorted, 0.99),
@@ -56,7 +63,7 @@ export function startRuntimeMetrics() {
   loopDelay.enable()
   timer = setInterval(() => {
     console.info(JSON.stringify({ level: 'info', event: 'runtime_metrics', timestamp: new Date().toISOString(), ...snapshotMetrics() }))
-    window = { requests: 0, errors5xx: 0, errors4xx: 0, slow: 0, latencies: [] }
+    window = { requests: 0, errors5xx: 0, errors4xx: 0, slow: 0, aborted: 0, latencies: [] }
     loopDelay.reset()
   }, INTERVAL_MS)
   timer.unref()

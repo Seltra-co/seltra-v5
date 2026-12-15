@@ -19,7 +19,19 @@ export function LottieIcon({ name, fallback: Fallback, className, playOnHover = 
   const hostRef = useRef<HTMLSpanElement>(null)
   const lottieRef = useRef<LottieHandle>(null)
   const [ready, setReady] = useState(false)
+  // The animation runtime is ~190 KB. It waits until the page has loaded and the browser is idle, so it never competes
+  // with the first paint on a slow connection. Until then the plain icon shows.
+  const [armed, setArmed] = useState(false)
   const data = NAV_LOTTIE[name]
+
+  useEffect(() => {
+    if (!data) return
+    const idle = (window as Window & { requestIdleCallback?: (cb: () => void, options?: { timeout: number }) => number }).requestIdleCallback
+    const arm = () => { if (idle) idle(() => setArmed(true), { timeout: 4000 }); else window.setTimeout(() => setArmed(true), 1500) }
+    if (document.readyState === 'complete') { arm(); return }
+    window.addEventListener('load', arm, { once: true })
+    return () => window.removeEventListener('load', arm)
+  }, [data])
 
   useEffect(() => {
     const trigger = hostRef.current?.closest('button, a')
@@ -37,14 +49,14 @@ export function LottieIcon({ name, fallback: Fallback, className, playOnHover = 
   return (
     <span ref={hostRef} className={cn('lottie-icon relative inline-grid shrink-0 place-items-center', className)} aria-hidden="true">
       {!ready && <Fallback className={cn('nav-icon absolute inset-0 h-full w-full')} />}
-      <Lottie
+      {armed && <Lottie
         lottieRef={lottieRef}
         src={data as object}
         autoplay={false}
         loop={false}
         subscriptions={{ ready: () => setReady(true) }}
         className={cn('h-full w-full', !ready && 'opacity-0')}
-      />
+      />}
     </span>
   )
 }

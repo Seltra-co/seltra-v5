@@ -30,6 +30,8 @@ type Props = {
   onSlugChanged?: (slug: string) => void
   /** Sends a request to the builder, for the "Ask Seltra to edit" button. */
   onAskSeltra?: (prompt: string) => void
+  /** Opens the upgrade dialog. Given only to Free accounts: a custom domain is a Pro feature. */
+  onUpgrade?: () => void
   /** Visits to the published site over the last 7 days, for the eye icon. */
   getVisits?: () => Promise<Visits | null>
   /** Opens Settings > Analytics (the full visits view). */
@@ -61,7 +63,7 @@ const STAGE_BANDS: Record<string, [number, number, number]> = {
 // Last status seen per app: reopening the panel shows it straight away (then refreshes) instead of flashing "Not published".
 const statusCache = new Map<string, PublishStatus>()
 
-export function PublishPanel({ open, store, builderCoreAppId, isAgentBusy, getCoreSession, beforePublish, onClose, onFixWithSeltra, onRenameSubdomain, onSlugChanged, onAskSeltra, getVisits, onOpenAnalytics }: Props) {
+export function PublishPanel({ open, store, builderCoreAppId, isAgentBusy, getCoreSession, beforePublish, onClose, onFixWithSeltra, onRenameSubdomain, onSlugChanged, onAskSeltra, getVisits, onOpenAnalytics, onUpgrade }: Props) {
   const language = useDashboardLanguage()
   const tx = (text: string) => translateDashboardText(text, language)
   const stageLabel = (status: string) => tx(STAGE_LABELS[status] || status)
@@ -487,7 +489,7 @@ export function PublishPanel({ open, store, builderCoreAppId, isAgentBusy, getCo
 
           <div className="mt-5 flex items-center justify-between">
             <h3 className="text-[15px] font-semibold">{tx('Website URL')}</h3>
-            <button type="button" onClick={() => toast(tx('Custom domains are coming soon.'))} className="inline-flex items-center gap-1.5 text-sm font-medium text-sky-300 hover:text-sky-200"><Plus className="h-3.5 w-3.5" />{tx('Add domain')}<span className="ml-1 inline-flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-semibold text-white/80"><Zap className="h-3 w-3" />Pro</span></button>
+            <button type="button" onClick={() => (onUpgrade ? onUpgrade() : toast(tx('Custom domains are coming soon.')))} className="inline-flex items-center gap-1.5 text-sm font-medium text-sky-300 hover:text-sky-200"><Plus className="h-3.5 w-3.5" />{tx('Add domain')}<span className="ml-1 inline-flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-semibold text-white/80"><Zap className="h-3 w-3" />Pro</span></button>
           </div>
 
           <div className="mt-2.5 divide-y divide-white/10 overflow-hidden rounded-2xl border border-white/10">
@@ -605,7 +607,7 @@ export function PublishPanel({ open, store, builderCoreAppId, isAgentBusy, getCo
             </div>
             <div className="mt-3 flex flex-wrap justify-end gap-2">
               {onAskSeltra && <button type="button" onClick={() => { onAskSeltra('Help more people find this site: improve the page titles, meta descriptions, headings and social share image for search engines and link previews, keeping the content accurate.'); onClose() }} className="inline-flex h-9 items-center rounded-full bg-white/10 px-4 text-sm font-medium hover:bg-white/15">{tx('Get visitors')}</button>}
-              <button type="button" onClick={() => toast(tx('Custom domains are coming soon.'))} className="inline-flex h-9 items-center rounded-full bg-white/10 px-4 text-sm font-medium hover:bg-white/15">{tx('Get custom domain')}</button>
+              <button type="button" onClick={() => (onUpgrade ? onUpgrade() : toast(tx('Custom domains are coming soon.')))} className="inline-flex h-9 items-center rounded-full bg-white/10 px-4 text-sm font-medium hover:bg-white/15">{tx('Get custom domain')}</button>
             </div>
           </div>
         </div>

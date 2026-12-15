@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { isRunSilent, silentRunMs } from './run-silence.ts'
+import { isRunSilent, latestTurnFinishedAt, silentRunMs } from './run-silence.ts'
 
 const at = (iso) => ({ ts: iso })
 const now = Date.parse('2026-11-22T10:10:00Z')
@@ -23,4 +23,13 @@ test('no events or bad timestamps do not mark a run silent', () => {
   assert.equal(isRunSilent('running', [], now), false)
   assert.equal(isRunSilent('running', undefined, now), false)
   assert.equal(silentRunMs([{ ts: 'not a date' }], now), 0)
+})
+
+test('only the latest turn of a run counts as finished', () => {
+  const ev = (type, ts) => ({ type, ts })
+  assert.equal(latestTurnFinishedAt([ev('run.started', 'a'), ev('run.worker.completed', 'b')]), 'b')
+  // A follow-up message continued the run: the first turn\'s completion must not end it.
+  assert.equal(latestTurnFinishedAt([ev('run.started', 'a'), ev('run.worker.completed', 'b'), ev('run.started', 'c')]), undefined)
+  assert.equal(latestTurnFinishedAt([ev('run.started', 'a'), ev('run.worker.completed', 'b'), ev('run.started', 'c'), ev('run.worker.completed', 'd')]), 'd')
+  assert.equal(latestTurnFinishedAt(undefined), undefined)
 })

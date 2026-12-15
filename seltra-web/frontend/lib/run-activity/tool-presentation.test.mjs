@@ -40,6 +40,8 @@ test('a failed build never shows internal error text', () => {
   const raw = 'Error: AI_RetryError: Failed after 3 attempts. Last error: Seltra Backend could not be reached.'
   assert.equal(plainFailureMessage({ error: raw }), 'Seltra lost its connection for a moment, so the build stopped. Press Retry.')
   assert.match(plainFailureMessage({ error: 'AI_APICallError: Too Many Requests' }), /busy right now/)
+  assert.match(plainFailureMessage({ error: 'AI_APICallError: Your Seltra account has insufficient credits', code: 'OUT_OF_CREDITS' }), /run out of credits/)
+  assert.match(plainFailureMessage({ error: 'AI_APICallError: Payment Required 402' }), /run out of credits/)
   assert.equal(plainFailureMessage({ error: "TypeError: Cannot read properties of undefined" }), 'Something went wrong on our side. Press Retry.')
   // A sentence already written for the merchant is kept.
   const plain = 'The build stopped before any app code was written. Nothing was built, so please try again.'

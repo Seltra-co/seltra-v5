@@ -3,6 +3,8 @@
 import { createContext, memo, useContext, useEffect, useRef, useState, useCallback, useMemo } from 'react'
 import { createPortal } from 'react-dom'
 import { flushSync } from 'react-dom'
+import { phoneTransition, usePhoneMotion } from '@/lib/phone-motion'
+import { installReloadDiagnostic } from '@/lib/reload-diagnostic'
 import { useRouter } from 'next/navigation'
 import { useTheme } from 'next-themes'
 import Image from 'next/image'
@@ -35,6 +37,8 @@ import { InvoiceSentNotice, type InvoiceSentNoticeData } from '@/components/dash
 import { shrinkImage } from '@/lib/builder/image-resize'
 import { voiceErrorMessage } from '@/lib/builder/voice-errors'
 import { CommunityCard, CommunityModal, PerkCard } from '@/components/dashboard/CommunityCard'
+import { BottomSheet } from '@/components/dashboard/BottomSheet'
+import { discardQueuedPrompt, queuePrompt, takeQueuedPrompt } from '@/lib/offline-queue'
 import { Skel, SkelGroup } from '@/components/ui/skeleton'
 import { LogoutConfirm } from '@/components/dashboard/LogoutConfirm'
 import { BillingStatusCard, CustomDomainsPanel, ProCheckoutReview, useCheckoutReturn } from '@/components/dashboard/BillingFlows'
@@ -61,7 +65,7 @@ import { takePendingBuild } from '@/lib/builder/pending'
 import { ATTACHMENT_REFUSED_REPLY, attachmentRefusalText, quickAttachmentRefusal } from '@/lib/builder/attachment-refusal'
 import { FIGMA_CONTEXT_MARKER, FIGMA_IMPORT_ENABLED, figmaDesignContext, figmaThumbnail, isDesignBuildPrompt, sliceDesignPreview, FIGMA_STATUS_PATH, connectFigma, figmaDesignName, isFigmaOnlyPrompt, openFigmaPopup, previewFile, stripFigmaContext, withFigmaContext, type FigmaImportItem, type FigmaStatus } from '@/lib/builder/figma-connect'
 import { FigmaImportCard } from '@/components/dashboard/FigmaImportCard'
-import { isRunSilent } from '@/lib/builder/run-silence'
+import { isRunSilent, latestTurnFinishedAt } from '@/lib/builder/run-silence'
 import { decideRunCompletion } from '@/lib/core/run-completion.mjs'
 import { DASHBOARD_NAVIGATE_EVENT, NotificationPanel, NotificationsPage, type NotificationItem } from '@/components/dashboard/notifications'
 import { TRANSACTION_COLUMNS, TransactionRow, type Transaction } from '@/components/dashboard/TransactionRow'
@@ -1019,7 +1023,7 @@ function StoppedCard({ onDismiss, onOpenPreview }: { onDismiss: () => void; onOp
 
 type LinkState = 'online' | 'reconnecting' | 'offline'
 
-function ConnectionPill({ state, onDismiss }: { state: Exclude<LinkState, 'online'>; onDismiss: () => void }) {
+function ConnectionPill({ state, onDismiss, busy = false }: { state: Exclude<LinkState, 'online'>; onDismiss: () => void; busy?: boolean }) {
   const offline = state === 'offline'
   return (
     <div className="pointer-events-none fixed inset-x-0 top-4 z-[90] flex justify-center">
@@ -1027,7 +1031,7 @@ function ConnectionPill({ state, onDismiss }: { state: Exclude<LinkState, 'onlin
         'pointer-events-auto inline-flex items-center gap-2.5 rounded-full border bg-[#141615]/95 px-3.5 py-1.5 text-[13px] font-medium shadow-[0_10px_30px_rgba(0,0,0,0.45)]',
         offline ? 'border-[#ef4444] text-[#f87171]' : 'border-[#f59e0b] text-[#fbbf24]',
       )}>
-        <span>{offline ? 'No connection' : 'Reconnecting'}</span>
+        <span>{offline ? (busy ? 'Offline. Your build is still running' : 'No connection') : busy ? 'Reconnecting… your build is still running' : 'Reconnecting'}</span>
         <button type="button" onClick={onDismiss} aria-label="Dismiss connection status" className="text-current">
           <X className="h-3.5 w-3.5" />
         </button>
@@ -2502,6 +2506,24 @@ export default function DashboardPage() {
     attempt(0)
   }, [coreBlueprint, builderMode, activeStore?.id])
   const [sending, setSending] = useState(false)
+  // Set the moment send is tapped, while the limit and credit checks are still on the network.
+  const [sendPending, setSendPending] = useState(false)
+  // The builder's event stream dropped after having been connected (shown as a banner on phones).
+  const [streamDown, setStreamDown] = useState(false)
+  const streamHadConnectedRef = useRef(false)
+  const streamFailuresRef = useRef(0)
+  const [queuedToSend, setQueuedToSend] = useState<string | null>(null)
+  useEffect(() => {
+    const viewport = window.visualViewport
+    if (!viewport) return
+    const update = () => {
+      const covered = window.innerWidth < 1024 ? Math.max(0, Math.round(window.innerHeight - viewport.height - viewport.offsetTop)) : 0
+      document.documentElement.style.setProperty('--seltra-keyboard', `${covered > 80 ? covered : 0}px`)
+    }
+    viewport.addEventListener('resize', update)
+    viewport.addEventListener('scroll', update)
+    return () => { viewport.removeEventListener('resize', update); viewport.removeEventListener('scroll', update) }
+  }, [])
   const sendingRef = useRef(false)
   sendingRef.current = sending
   const [nowTick, setNowTick] = useState(() => Date.now())
@@ -2844,6 +2866,10 @@ export default function DashboardPage() {
   }, [setLink])
   const [mobileSidebar, setMobileSidebar] = useState(false)
   const [mobileView, setMobileView] = useState<'chat' | 'store'>('chat')
+  // Phone reloads are recorded with what was happening (lib/reload-diagnostic.ts), to find what reloads a build.
+  const reloadDiagnosticViewRef = useRef('')
+  reloadDiagnosticViewRef.current = `${tab}:${mobileView}`
+  useEffect(() => installReloadDiagnostic(() => ({ building: sendingRef.current, view: reloadDiagnosticViewRef.current })), [])
   const [stores, setStores] = useState<StoreData[]>([])
   const [storesLoading, setStoresLoading] = useState(true)
   const [projectLimitOpen, setProjectLimitOpen] = useState(false)
@@ -2949,11 +2975,83 @@ export default function DashboardPage() {
           operationId: client.traceId,
           ...getSafeErrorDetails(error),
         })
+        // While a build is running it brings its own preview up; a failed reattach then is not a failed run, and
+        // recording it as one stopped a healthy build on screen ("The preview didn't start") and blocked the finish.
+        if (coreRuntimeRef.current === runtimeId && (sendingRef.current || corePromptInFlightRef.current)) return
         if (coreRuntimeRef.current === runtimeId && coreRunRef.current?.id) {
           void persistRunEventRef.current('preview.failed', 'verify', 'running', { error: 'Preview could not reconnect.' })
           setPreviewOverlayError('PREVIEW_FAILED', 'Seltra could not reconnect to the app preview.')
         } else if (coreRuntimeRef.current === runtimeId) setCoreGatewayError('Seltra could not reconnect to the app preview.')
       }
+    }
+    // Questions and approvals the run is still waiting on, shown again after a reconnect or a reload.
+    const restorePendingInputs = (client: CoreClient, id: string, chatId: number) => {
+      void client.invoke<Array<{
+        status: string
+        descriptor?: {
+          kind?: string
+          requestId?: string
+          chatId?: number
+          questions?: CoreQuestionnaire['questions']
+          toolName?: string
+          toolDescription?: string | null
+          inputPreview?: string | null
+          allowAlways?: boolean
+        }
+      }>>('user-input:get-pending', [], id).then((pending) => {
+        const currentRequests = pending.filter((request) =>
+          request.status !== 'settled' &&
+          request.descriptor?.requestId &&
+          request.descriptor.chatId === chatId,
+        )
+        const questionnaireRequest = currentRequests.find(
+          (request) => request.descriptor?.kind === 'questionnaire',
+        )?.descriptor
+        if (
+          questionnaireRequest?.requestId &&
+          Array.isArray(questionnaireRequest.questions) &&
+          coreRuntimeRef.current === id
+        ) {
+          const questionnaire = {
+            requestId: questionnaireRequest.requestId,
+            chatId,
+            questions: questionnaireRequest.questions,
+          }
+          coreQuestionnaireRef.current = questionnaire
+          setCoreQuestionnaire(questionnaire)
+          if (!isQuietTurn()) setPreviewOpen(true)
+        }
+        const otherInputs = currentRequests.flatMap((request) => {
+          const descriptor = request.descriptor
+          if (
+            !descriptor?.requestId ||
+            descriptor.kind === 'questionnaire' ||
+            descriptor.chatId === undefined
+          ) {
+            return []
+          }
+          return [{
+            requestId: descriptor.requestId,
+            chatId: descriptor.chatId,
+            kind: descriptor.kind || 'unknown',
+            toolName: descriptor.toolName,
+            toolDescription: descriptor.toolDescription,
+            inputPreview: descriptor.inputPreview,
+            allowAlways: descriptor.allowAlways,
+            auto: descriptor.kind === 'agent-consent' && isRoutineBuildTool(descriptor.toolName),
+          }]
+        })
+        if (coreRuntimeRef.current === id) {
+          updateCorePendingInputs(() => otherInputs)
+          // A routine build step left waiting (e.g. from before a reload) is approved in the background.
+          for (const item of otherInputs) if (item.auto) void respondToCorePendingInput(item.requestId, 'accept-once')
+        }
+      }).catch((error) => {
+        console.warn('[agent-stream] Could not restore pending Core input', {
+          chatId,
+          error,
+        })
+      })
     }
     const recoverLatestProjectChat = async (runtimeId: string, appId: number) => {
       if (coreChatRef.current) return
@@ -2974,6 +3072,7 @@ export default function DashboardPage() {
         })
         setMsgs((current) => adoptRestoredThread(current, visibleMessages))
         coreReplyRef.current = visibleMessages.filter((message) => message.role === 'assistant').at(-1)?.content ?? ''
+        restorePendingInputs(client, runtimeId, latest.id)
         void client.invoke('distributed-machine:subscribe', [{ protocolVersion: 1, machineId: 'chat_stream', encodedKey: { chatId: latest.id } }], runtimeId).catch(() => undefined)
       } catch { /* A Core app can exist before its first chat is created. */ }
       const wsTimer = beginRunTiming('ws_subscribe', { runtimeId })
@@ -3699,79 +3798,28 @@ export default function DashboardPage() {
               // every reply after a reconnect, including the run's own reply, with nowhere to be saved.
               coreReplyRef.current = visibleMessages.filter((message) => message.role === 'assistant').at(-1)?.content ?? ''
             }).catch(() => undefined)
-            void client.invoke<Array<{
-              status: string
-              descriptor?: {
-                kind?: string
-                requestId?: string
-                chatId?: number
-                questions?: CoreQuestionnaire['questions']
-                toolName?: string
-                toolDescription?: string | null
-                inputPreview?: string | null
-                allowAlways?: boolean
-              }
-            }>>('user-input:get-pending', [], id).then((pending) => {
-              const currentRequests = pending.filter((request) =>
-                request.status !== 'settled' &&
-                request.descriptor?.requestId &&
-                request.descriptor.chatId === chatId,
-              )
-              const questionnaireRequest = currentRequests.find(
-                (request) => request.descriptor?.kind === 'questionnaire',
-              )?.descriptor
-              if (
-                questionnaireRequest?.requestId &&
-                Array.isArray(questionnaireRequest.questions) &&
-                coreRuntimeRef.current === id
-              ) {
-                const questionnaire = {
-                  requestId: questionnaireRequest.requestId,
-                  chatId,
-                  questions: questionnaireRequest.questions,
-                }
-                coreQuestionnaireRef.current = questionnaire
-                setCoreQuestionnaire(questionnaire)
-                if (!isQuietTurn()) setPreviewOpen(true)
-              }
-              const otherInputs = currentRequests.flatMap((request) => {
-                const descriptor = request.descriptor
-                if (
-                  !descriptor?.requestId ||
-                  descriptor.kind === 'questionnaire' ||
-                  descriptor.chatId === undefined
-                ) {
-                  return []
-                }
-                return [{
-                  requestId: descriptor.requestId,
-                  chatId: descriptor.chatId,
-                  kind: descriptor.kind || 'unknown',
-                  toolName: descriptor.toolName,
-                  toolDescription: descriptor.toolDescription,
-                  inputPreview: descriptor.inputPreview,
-                  allowAlways: descriptor.allowAlways,
-                  auto: descriptor.kind === 'agent-consent' && isRoutineBuildTool(descriptor.toolName),
-                }]
-              })
-              if (coreRuntimeRef.current === id) {
-                updateCorePendingInputs(() => otherInputs)
-                // A routine build step left waiting (e.g. from before a reload) is approved in the background.
-                for (const item of otherInputs) if (item.auto) void respondToCorePendingInput(item.requestId, 'accept-once')
-              }
-            }).catch((error) => {
-              console.warn('[agent-stream] Could not restore pending Core input', {
-                chatId,
-                error,
-              })
-            })
+            restorePendingInputs(client, id, chatId)
           }
           let appId = coreAppRef.current
           if (client && chatId) void client.invoke('distributed-machine:subscribe', [{ protocolVersion: 1, machineId: 'chat_stream', encodedKey: { chatId } }], id).catch(() => undefined)
           if (!appId) {
-            void apiFetch<Array<{ coreAppId: number }>>(`/api/v5/builder/apps?tenantId=${encodeURIComponent(tenantId)}`).then(({ data }) => {
-              const firstApp = data?.[0]
-              if (!firstApp || coreRuntimeRef.current !== id) return
+            // The project index only learns about an app once the first plan is saved, so a reload during the very first
+            // questions finds nothing there. Core owns the workspace's app list: ask it, so the pending question comes back.
+            const indexed = apiFetch<Array<{ coreAppId: number }>>(`/api/v5/builder/apps?tenantId=${encodeURIComponent(tenantId)}`).then(({ data }) => data?.[0]?.coreAppId).catch(() => undefined)
+            void indexed.then(async (indexedAppId) => {
+              let foundAppId = indexedAppId
+              // Only a reopened page needs Core's list: while this tab is sending a prompt, the send flow is choosing or
+              // creating the app itself, and attaching here as well restarted the preview in the middle of the first build.
+              const sendInFlight = corePromptInFlightRef.current || sendingRef.current
+              if (!foundAppId && client && !sendInFlight) {
+                try {
+                  const runtimeApps = await client.invoke<{ apps?: Array<{ id: number }> }>('list-apps', [], id)
+                  foundAppId = runtimeApps.apps?.find((app) => Number.isSafeInteger(app.id) && app.id > 0)?.id
+                } catch { /* an empty workspace is normal before the first prompt */ }
+              }
+              return foundAppId ? { coreAppId: foundAppId } : undefined
+            }).then((firstApp) => {
+              if (!firstApp || coreRuntimeRef.current !== id || coreAppRef.current) return
               appId = firstApp.coreAppId
               coreAppRef.current = appId
               localStorage.setItem(`seltra:core:last-app:${tenantId}`, JSON.stringify({ appId }))
@@ -3942,6 +3990,7 @@ export default function DashboardPage() {
             hasBlueprint: Boolean(coreBlueprintRef.current) || Boolean(corePlanTextRef.current),
             hasSource: coreAppSourceWrittenRef.current || coreSourceEditsRef.current > 0 || replyWroteSource || Boolean(corePreviewUrlRef.current),
             awaitingUser,
+            conversation: coreLastPromptRef.current?.mode === 'chat' || coreLastPromptRef.current?.mode === 'plan',
             expectedBuild: coreBuildActiveRef.current,
             appSourceWritten: coreAppSourceWrittenRef.current || coreSourceEditsRef.current > 0 || replyWroteSource,
             error: completion.error ? String(completion.error).slice(0, 500) : [...coreToolFailuresRef.current.values()].at(-1),
@@ -3994,6 +4043,8 @@ export default function DashboardPage() {
                 const chatTurn = coreLastPromptRef.current?.mode === 'chat' || coreLastPromptRef.current?.mode === 'plan'
                 if (!chatTurn) {
                   setPreviewOpen(true)
+                  // On a phone the finished app takes the screen (the chat is one tap back); desktop shows both panes already.
+                  phoneTransition(() => setMobileView('store'), 'forward')
                   if (previewErroredMidBuildRef.current) { previewErroredMidBuildRef.current = false; void recoverCorePreview() }
                   if (!corePreviewUrlRef.current) void recoverMissedPreview()
                   else {
@@ -4124,6 +4175,16 @@ export default function DashboardPage() {
       }
     }, (connected) => {
       setCoreConnected(connected)
+      if (connected) streamHadConnectedRef.current = true
+      if (!connected && events.isParked) {
+        // Core released this idle tab's builder slot. Not an outage: no banner; it reconnects when the merchant is back.
+        coreRuntimeRef.current = undefined
+        setStreamDown(false)
+        return
+      }
+      streamFailuresRef.current = connected ? 0 : streamFailuresRef.current + 1
+      // A first connect that keeps failing (no capacity, no network) must say so too, not sit on "Thinking".
+      setStreamDown(!connected && (streamHadConnectedRef.current || streamFailuresRef.current > 1))
       if (!connected) coreRuntimeRef.current = undefined
     }, (message) => {
       if (!message || /reconnect/i.test(message)) {
@@ -4143,6 +4204,9 @@ export default function DashboardPage() {
       if (coreEventsRef.current === events) coreEventsRef.current = null
       coreRuntimeRef.current = undefined
       setCoreConnected(false)
+      streamHadConnectedRef.current = false
+      streamFailuresRef.current = 0
+      setStreamDown(false)
     }
   }, [activeStore?.id, coreWorkspaceOpened])
 
@@ -4490,7 +4554,7 @@ export default function DashboardPage() {
       if (silentRun || data.state === 'stopped' || data.state === 'interrupted' || data.state === 'paused_no_credits' || data.state === 'failed') {
         // The gateway records the end of every agent turn on the run, so a run whose worker finished but whose
         // final events the browser never saved (a reload at the wrong moment) is a finished build, not a stopped one.
-        const workerFinished = silentRun && data.state === 'running' && Boolean(data.events?.some((event) => event.type === 'run.worker.completed'))
+        const workerFinished = silentRun && data.state === 'running' && Boolean(latestTurnFinishedAt(data.events))
         setCoreTodoOutcomeState({ runId: data.id, chatId: coreChatRef.current ?? -1, outcome: eventOutcome ?? (workerFinished ? 'ready' : 'failed') })
         setSending(false)
         setCoreStartupStatus('')
@@ -4617,7 +4681,8 @@ export default function DashboardPage() {
           // the end of the agent's turn on the run (even with no browser attached), so a turn that ended a while ago is
           // a finished build; a run that has written nothing for minutes has no live worker. Neither should keep the
           // merchant on "Thinking" until the 15-minute reaper.
-          const finishedAt = data.events?.findLast((event) => event.type === 'run.worker.completed')?.ts
+          // Only the latest turn counts: a follow-up message on the same run must not be ended by the previous turn's completion.
+          const finishedAt = latestTurnFinishedAt(data.events)
           const workerFinished = Boolean(finishedAt && Date.now() - Date.parse(finishedAt) > 20_000)
           if (workerFinished || isRunSilent(data.state, data.events)) {
             if (coreRunHeartbeatRef.current) window.clearInterval(coreRunHeartbeatRef.current)
@@ -5005,6 +5070,9 @@ export default function DashboardPage() {
     if (corePromptInFlightRef.current) return
     corePromptInFlightRef.current = true
     coreAppSourceWrittenRef.current = false
+    // A turn only counts as a build once this turn approves a blueprint (or starts from a design). Left over from an
+    // earlier turn, it made a reply that rightly changed nothing ("already built") show as a stopped build.
+    coreBuildActiveRef.current = false
     coreSourceEditsRef.current = 0
     completionTonePlayedForRef.current = ''
     unlockCompletionTone()
@@ -5239,6 +5307,8 @@ export default function DashboardPage() {
     const indexedAppsPromise = apiFetch<Array<{ coreAppId: number; name: string }>>(`/api/v5/builder/apps?tenantId=${encodeURIComponent(tenantId)}`).catch(() => ({ data: [] as Array<{ coreAppId: number; name: string }> }))
     try {
       const runtimeStarted = Date.now()
+      // A tab left idle had its connection parked by Core: bring it back before waiting for it.
+      coreEventsRef.current?.wake()
       // The gateway can spend several minutes starting a tenant runtime
       // before its event socket supplies the RPC session ID.
       while (!coreRuntimeRef.current && Date.now() - runtimeStarted < CORE_RUNTIME_CONNECTION_TIMEOUT_MS) await new Promise((resolve) => setTimeout(resolve, 100))
@@ -5625,6 +5695,11 @@ export default function DashboardPage() {
         setCoreGatewayError('Seltra could not prepare the app preview.')
         toast.error('Seltra could not prepare this app. Retry your request.')
         setSending(false)
+        // Never lose what was typed: it goes back in the box, and is queued if the network was the problem.
+        setInput(prompt)
+        if (!navigator.onLine || /failed to fetch|network|load failed/i.test(message)) {
+          queuePrompt(user?.id, undefined, prompt)
+        }
         return
       }
       setSending(false)
@@ -5722,16 +5797,26 @@ const blockedBeforeSend = async (): Promise<boolean> => {
   return true
 }
 
+// Offline: keep the message, say so, and send it when the connection returns.
+const queueIfOffline = () => {
+  if (navigator.onLine) return false
+  queuePrompt(user?.id, activeStore?.id, input.trim())
+  toast.message('Queued, will send when you’re back online.', { id: 'offline-queued', duration: 60_000 })
+  return true
+}
+
 const send = async () => {
   const text = input.trim()
   const figma = figmaImport
   if ((!text && !pendingAttachment && coreFiles.length === 0 && !figma) || sending) return
   if (sendGateRef.current) return
   sendGateRef.current = true
+  setSendPending(true)
   try {
     if (await blockedBeforeSend()) return
   } finally {
     sendGateRef.current = false
+    setSendPending(false)
   }
   // An obvious bad file is refused here, before any "On it" reply or run starts. The typed message stays.
   const quickRefusal = coreFiles.length ? await quickAttachmentRefusal(coreFiles) : undefined
@@ -5739,6 +5824,8 @@ const send = async () => {
     toast.error(quickRefusal)
     return
   }
+  if (queueIfOffline()) return
+  discardQueuedPrompt(user?.id, activeStore?.id, text)
   completionTonePlayedForRef.current = ''
   unlockCompletionTone()
   if (pendingAttachment?.uploading) {
@@ -5905,6 +5992,28 @@ const send = async () => {
   }
   await runCorePrompt(corePrompt, builderMode, activeStore, figmaFiles, false, true)
 }
+
+// A message typed while offline is sent once the connection is back (or on the next visit).
+const queuedSendRef = useRef(send)
+queuedSendRef.current = send
+useEffect(() => {
+  const flush = () => {
+    if (!navigator.onLine || !user?.id) return
+    const text = takeQueuedPrompt(user.id, activeStore?.id) ?? (activeStore?.id ? takeQueuedPrompt(user.id, undefined) : null)
+    if (!text) return
+    toast.dismiss('offline-queued')
+    setInput(text)
+    setQueuedToSend(text)
+  }
+  flush()
+  window.addEventListener('online', flush)
+  return () => window.removeEventListener('online', flush)
+}, [user?.id, activeStore?.id])
+useEffect(() => {
+  if (!queuedToSend || input !== queuedToSend || sending) return
+  setQueuedToSend(null)
+  void queuedSendRef.current()
+}, [queuedToSend, input, sending])
 
   const resetProjectSurface = () => {
     workAbortRef.current?.abort()
@@ -6110,14 +6219,37 @@ const send = async () => {
   const homeSendPendingRef = useRef(false)
   const sendRef = useRef<() => Promise<void>>(async () => undefined)
   sendRef.current = send
+  // A chat question asked from home while at the project limit: once that project has opened, put the question back in
+  // the composer and send it there as a chat turn.
+  const chatIntoProjectRef = useRef<{ storeId: string; text: string } | null>(null)
+  useEffect(() => {
+    const pending = chatIntoProjectRef.current
+    if (!pending || activeStore?.id !== pending.storeId || workbenchRestoring) return
+    chatIntoProjectRef.current = null
+    setBuilderMode('chat')
+    setInput(pending.text)
+    // send() reads the composer from the next render and uses flushSync, which React forbids inside an effect.
+    window.setTimeout(() => { void sendRef.current() }, 60)
+  }, [activeStore?.id, workbenchRestoring])
   const sendFromHome = async () => {
     if (sending) { await send(); return }
-    const limitCheck = await apiFetch<{ allowed: boolean; reason?: string; currentStoreCount?: number; maxStores?: number; plan?: 'free' | 'premium' }>('/api/v5/seltra/store/check-limit')
+    if (sendGateRef.current || queueIfOffline()) return
+    setSendPending(true)
+    const limitCheck = await apiFetch<{ allowed: boolean; reason?: string; currentStoreCount?: number; maxStores?: number; plan?: 'free' | 'premium' }>('/api/v5/seltra/store/check-limit').finally(() => setSendPending(false))
     if (limitCheck.error || !limitCheck.data) { toast.error(limitCheck.error || 'Could not check your project limit. Please try again.'); return }
     if (!limitCheck.data.allowed) {
       // Free plan: a prompt never starts another project. Take the user to the project they already have and say why.
       const existing = (activeStore && stores.find((s) => s.id === activeStore.id)) || activeStore || stores[0]
       if (limitCheck.data.plan !== 'premium' && existing) {
+        // Chat starts no project: a question about the store ("who buys from me most?") goes to the project the user
+        // already has, as long as there are credits. Only a new build or plan is held back by the project limit.
+        const question = input.trim()
+        if (builderMode === 'chat' && question && existing.id) {
+          chatIntoProjectRef.current = { storeId: existing.id, text: question }
+          toast.message(`Asking Seltra about ${existing.name || 'your store'}.`)
+          openStoreProject(existing as StoreData)
+          return
+        }
         toast.error('Your Free plan includes 1 project, so you are not eligible to start another. Upgrade to Pro for up to 3. Opening your existing project.')
         openStoreProject(existing as StoreData)
         return
@@ -6149,6 +6281,17 @@ const send = async () => {
   const storeTitle = workbench.projectName ?? activeStore?.name ?? 'New project'
   const streamAppName = (workflowBlueprint ?? coreBlueprint)?.appName || storeTitle
   const runMeta = useRunMeta({ events: workflowEvents, active: sending, appName: streamAppName })
+  // Phone: when a build that changed the app ends cleanly, the finished app takes the screen, whichever path reported
+  // the end (live stream, reconnect or recovery). Desktop shows chat and preview side by side, so this changes nothing there.
+  const phoneBuildEndRef = useRef(false)
+  useEffect(() => {
+    const ended = phoneBuildEndRef.current && !sending
+    phoneBuildEndRef.current = sending
+    if (!ended || runMeta.failure || runMeta.interrupted) return
+    if (coreLastPromptRef.current?.mode !== 'build' || !coreAppSourceWrittenRef.current || !corePreviewUrl) return
+    setPreviewOpen(true)
+    phoneTransition(() => setMobileView((view) => view === 'store' ? view : 'store'), 'forward')
+  }, [sending, runMeta.failure, runMeta.interrupted, corePreviewUrl])
   const [runUsage, setRunUsage] = useState<{ runId: string; credits: number; imageCredits: number } | null>(null)
   useEffect(() => {
     if (!workflowRunId || sending) return
@@ -6576,6 +6719,8 @@ const handleAgentAttach = async (f: File) => {
         pillDismissed={pillDismissed}
         onDismissConnection={dismissConnection}
         chatSkeleton={false}
+        busy={sending}
+        streamDown={streamDown}
       >
         <main className="dash-canvas relative flex h-dvh min-h-0 min-w-0 w-full flex-1 flex-col overflow-hidden lg:h-[calc(100dvh-1rem)] lg:min-h-[calc(100dvh-1rem)]">
           {tab !== 'history' && tab !== 'library' && (
@@ -6643,7 +6788,7 @@ const handleAgentAttach = async (f: File) => {
         </main>
         <FigmaImportDialog open={figmaDialogOpen} value={figmaUrl} onChange={setFigmaUrl} busy={figmaImporting} needsConnect={figmaConnected === false} waiting={figmaWaiting} onCancelWait={() => figmaWaitRef.current?.abort()} onClose={() => setFigmaDialogOpen(false)} onSubmit={submitFigmaImport} />
         <LogoutConfirm open={logoutOpen} onCancel={() => setLogoutOpen(false)} onConfirm={performSignOut} warning={sending ? 'A build is running and will stop updating here.' : undefined} />
-        <ProjectLimitDialog open={projectLimitOpen} info={projectLimitInfo} onClose={() => setProjectLimitOpen(false)} onUpgrade={() => { setProjectLimitOpen(false); setTab('billing') }} />
+        <AnimatePresence>{projectLimitOpen && <ProjectLimitDialog open info={projectLimitInfo} onClose={() => setProjectLimitOpen(false)} onUpgrade={() => { setProjectLimitOpen(false); setTab('billing') }} />}</AnimatePresence>
         <AnimatePresence>{billingPlansOpen && <BillingPlansModal plan={user?.plan ?? 'free'} credits={credits} onClose={() => setBillingPlansOpen(false)} />}</AnimatePresence>
       </DashboardFrame>
     )
@@ -6715,6 +6860,8 @@ const handleAgentAttach = async (f: File) => {
       pillDismissed={pillDismissed}
       onDismissConnection={dismissConnection}
       chatSkeleton={!showAgentHome}
+      busy={sending}
+      streamDown={streamDown}
     >
       <main
         className={cn(
@@ -6726,7 +6873,7 @@ const handleAgentAttach = async (f: File) => {
       >
         {showAgentHome ? (
           <EmptyState
-            input={input} setInput={setInput} send={sendFromHome} sending={sending} name={user?.name ?? ''} email={user?.email ?? ''} userId={user?.id ?? ''}
+            input={input} setInput={setInput} send={sendFromHome} sending={sending || sendPending} name={user?.name ?? ''} email={user?.email ?? ''} userId={user?.id ?? ''}
             onMobileNav={(next) => sidebarProps.setTab(next)}
             merchantProfile={merchantProfile}
             pendingAttachment={pendingAttachment}
@@ -6800,7 +6947,7 @@ const handleAgentAttach = async (f: File) => {
                   </div>
                 )}
               </div>
-              <button type="button" onClick={() => { setPreviewOpen(true); setMobileView('store') }} className="ml-auto h-9 shrink-0 rounded-full border border-white/15 px-4 text-[13px] text-white/85 lg:ml-0 lg:hidden" aria-label="Open preview">
+              <button type="button" onClick={() => phoneTransition(() => { setPreviewOpen(true); setMobileView('store') }, 'forward')} className="ml-auto h-9 shrink-0 rounded-full border border-white/15 px-4 text-[13px] text-white/85 lg:ml-0 lg:hidden" aria-label="Open preview">
                 Preview
               </button>
               {!previewPaneOpen && (
@@ -6849,7 +6996,7 @@ const handleAgentAttach = async (f: File) => {
                         <StoppedCard
                           key={`stopped-${index}`}
                           onDismiss={() => setMsgs((prev) => prev.map((item, itemIndex) => itemIndex === index ? { ...item, dismissed: true } : item))}
-                          onOpenPreview={() => { setPreviewOpen(true); setMobileView('store') }}
+                          onOpenPreview={() => phoneTransition(() => { setPreviewOpen(true); setMobileView('store') }, 'forward')}
                         />
                       )
                     }
@@ -6890,7 +7037,7 @@ const handleAgentAttach = async (f: File) => {
                           onBlueprintNameChange={setCoreBlueprintName}
                           loadAsset={loadCoreGeneratedAsset}
                           blueprintApproved={Boolean(workflowBlueprint && !coreBlueprint)}
-                          onOpenPreview={() => { setPreviewOpen(true); setMobileView('store') }}
+                          onOpenPreview={() => phoneTransition(() => { setPreviewOpen(true); setMobileView('store') }, 'forward')}
                           onAddImageToChat={(file) => setCoreFiles((current) => mergePromptFiles(current, [file]))}
                           rating={ratings[messageKey] ?? null}
                           onRate={(value) => rateMessage(messageKey, value)}
@@ -6972,7 +7119,7 @@ const handleAgentAttach = async (f: File) => {
                     <BuildFlow
                       key={buildProgress.phase === 'error' ? 'failed' : (buildId ?? 'done')}
                       progress={buildProgress}
-                      onOpenPreview={() => { setPreviewOpen(true); setMobileView('store') }}
+                      onOpenPreview={() => phoneTransition(() => { setPreviewOpen(true); setMobileView('store') }, 'forward')}
                       onRetry={retryBuild}
                     />
                   )}
@@ -7031,7 +7178,7 @@ const handleAgentAttach = async (f: File) => {
                 <WorkbenchPreviewDock open={previewPaneOpen} className={cn('h-full min-h-0 min-w-0 w-full flex-col overflow-hidden transition-opacity duration-300 lg:flex lg:w-auto', !previewPaneOpen && 'pointer-events-none opacity-0', mobileView === 'chat' ? 'hidden lg:flex' : 'flex')}>
                   <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[oklch(0.2474_0.002_107)]">
                     <div className="relative flex h-14 shrink-0 items-center justify-between px-3 lg:hidden">
-                      <button type="button" onClick={() => { setRouteMenuOpen(false); setMobileView('chat') }} className="grid h-10 w-10 place-items-center rounded-full border border-white/15 text-white" aria-label="Back to chat">
+                      <button type="button" onClick={() => { setRouteMenuOpen(false); phoneTransition(() => setMobileView('chat'), 'back') }} className="grid h-10 w-10 place-items-center rounded-full border border-white/15 text-white" aria-label="Back to chat">
                         <ChevronLeft className="h-5 w-5" />
                       </button>
                       <div className="flex items-center gap-2">
@@ -7128,7 +7275,7 @@ const handleAgentAttach = async (f: File) => {
                           </div>}
                           {/* Publish panel: available while the preview is still loading too. */}
                           {publishPanelOpen && FF_PUBLISH && activeStore && <div className="absolute inset-0 z-30 flex items-start justify-end p-3 sm:p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) setPublishPanelOpen(false) }}>
-                            <PublishPanel open store={activeStore} builderCoreAppId={coreAppRef.current} isAgentBusy={sending} getCoreSession={getPublishCoreSession} beforePublish={async () => { await coreRunEventQueueRef.current.catch(() => undefined); await coreRunFinalizationRef.current?.promise.catch(() => undefined) }} onClose={() => setPublishPanelOpen(false)} onRenameSubdomain={renameStoreSubdomain} onSlugChanged={applyRenamedSubdomain} getVisits={getSiteVisits} onOpenAnalytics={() => { setPublishPanelOpen(false); setTab('site-analytics') }} onAskSeltra={(prompt) => { void runCorePrompt(prompt, 'build', activeStore) }} onFixWithSeltra={(logTail) => {
+                            <PublishPanel open store={activeStore} builderCoreAppId={coreAppRef.current} isAgentBusy={sending} onUpgrade={user?.plan === 'premium' ? undefined : () => setBillingPlansOpen(true)} getCoreSession={getPublishCoreSession} beforePublish={async () => { await coreRunEventQueueRef.current.catch(() => undefined); await coreRunFinalizationRef.current?.promise.catch(() => undefined) }} onClose={() => setPublishPanelOpen(false)} onRenameSubdomain={renameStoreSubdomain} onSlugChanged={applyRenamedSubdomain} getVisits={getSiteVisits} onOpenAnalytics={() => { setPublishPanelOpen(false); setTab('site-analytics') }} onAskSeltra={(prompt) => { void runCorePrompt(prompt, 'build', activeStore) }} onFixWithSeltra={(logTail) => {
                               void runCorePrompt(`Fix the failed production deployment. Build log tail:\n${logTail}`, 'build', activeStore)
                               setPublishPanelOpen(false)
                             }} />
@@ -7156,7 +7303,7 @@ const handleAgentAttach = async (f: File) => {
       </main>
       <FigmaImportDialog open={figmaDialogOpen} value={figmaUrl} onChange={setFigmaUrl} busy={figmaImporting} needsConnect={figmaConnected === false} waiting={figmaWaiting} onCancelWait={() => figmaWaitRef.current?.abort()} onClose={() => setFigmaDialogOpen(false)} onSubmit={submitFigmaImport} />
       <LogoutConfirm open={logoutOpen} onCancel={() => setLogoutOpen(false)} onConfirm={performSignOut} warning={sending ? 'A build is running and will stop updating here.' : undefined} />
-      <ProjectLimitDialog open={projectLimitOpen} info={projectLimitInfo} onClose={() => setProjectLimitOpen(false)} onUpgrade={() => { setProjectLimitOpen(false); setTab('billing') }} />
+      <AnimatePresence>{projectLimitOpen && <ProjectLimitDialog open info={projectLimitInfo} onClose={() => setProjectLimitOpen(false)} onUpgrade={() => { setProjectLimitOpen(false); setTab('billing') }} />}</AnimatePresence>
       <AnimatePresence>{billingPlansOpen && <BillingPlansModal plan={user?.plan ?? 'free'} credits={credits} onClose={() => setBillingPlansOpen(false)} />}</AnimatePresence>
     </DashboardFrame>
   )
@@ -7178,17 +7325,18 @@ function BillingPlansModal({ plan, credits, onClose }: {
   return (
     <>
     {review && <ProCheckoutReview api={apiFetch} period={review} onBack={() => setReview(null)} />}
-    <div className="fixed inset-0 z-[100] grid place-items-center bg-black/60 p-4 lg:hidden" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
-      <section role="dialog" aria-modal="true" aria-labelledby="pro-unlocks-title" className="relative w-full max-w-[420px] overflow-hidden rounded-[28px] bg-[#1a1c1b] px-5 pb-5 pt-5 text-white shadow-2xl">
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }} className="fixed inset-0 z-[100] grid place-items-center bg-black/60 p-4 lg:hidden" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
+      <motion.section initial={{ opacity: 0, y: 28, scale: 0.96 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 18, scale: 0.97, transition: { duration: 0.18 } }} transition={{ type: 'spring', stiffness: 360, damping: 30 }} role="dialog" aria-modal="true" aria-labelledby="pro-unlocks-title" className="relative w-full max-w-[420px] overflow-hidden rounded-[28px] bg-[#1a1c1b] px-5 pb-5 pt-5 text-white shadow-2xl">
         <button type="button" onClick={onClose} aria-label="Close upgrade" className="absolute right-4 top-4 grid h-9 w-9 place-items-center rounded-full text-white/70 hover:bg-white/10"><X className="h-4 w-4" /></button>
         <h2 id="pro-unlocks-title" className="pr-10 text-[22px] font-semibold tracking-[-0.03em] text-[#3ddc84]">Pro plan unlocks</h2>
         <ul className="relative z-10 mt-4 max-w-[230px] space-y-2.5 text-[14px] text-white/90">
           {mobileUnlocks.map((item) => <li key={item} className="flex items-start gap-2"><Check className="mt-0.5 h-4 w-4 shrink-0 text-[#3ddc84]" />{item}</li>)}
         </ul>
-        <img src="/assets/brand/mark.png" alt="" className="pointer-events-none absolute -bottom-6 -right-4 h-44 w-44 object-contain opacity-90" />
+        {/* The mark sits beside the list, clear of the green button. */}
+        <img src="/assets/brand/mark.png" alt="" className="pointer-events-none absolute -right-6 top-[34%] h-36 w-36 object-contain opacity-80" />
         <button type="button" onClick={() => setReview(period)} disabled={plan === 'premium'} className="relative z-10 mt-6 h-12 w-full rounded-xl bg-[#1f8f4a] text-[15px] font-medium text-white hover:bg-[#187a3e] disabled:opacity-60">{plan === 'premium' ? 'You’re on Pro' : 'Upgrade to Pro'}</button>
-      </section>
-    </div>
+      </motion.section>
+    </motion.div>
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }} className="fixed inset-0 z-[100] hidden items-end justify-center bg-slate-950/35 p-0 backdrop-blur-[3px] sm:items-center sm:p-5 lg:flex" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
       <motion.section initial={{ opacity: 0, y: 26, scale: 0.985 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 16, scale: 0.99 }} transition={{ type: 'spring', stiffness: 300, damping: 28 }} role="dialog" aria-modal="true" aria-labelledby="billing-plans-title" className="relative flex max-h-[94dvh] w-full max-w-[1180px] flex-col overflow-hidden rounded-t-[28px] border border-slate-200 bg-[#fbfcfb] text-slate-950 shadow-[0_32px_100px_rgba(0,0,0,.24)] sm:rounded-[28px]">
         <header className="shrink-0 border-b border-slate-200/80 px-5 pb-4 pt-3 sm:px-8 sm:pb-5 sm:pt-4">
@@ -7212,14 +7360,16 @@ function ProjectLimitDialog({ open, info, onClose, onUpgrade }: {
   onClose: () => void
   onUpgrade: () => void
 }) {
+  const phone = usePhoneMotion()
   if (!open) return null
   const max = info.maxStores ?? (info.plan === 'premium' ? 3 : 1)
   const isFree = info.plan !== 'premium'
   const used = info.currentStoreCount ?? max
+  // Phones get a bottom sheet that slides up and back down; wider screens keep the centred card, with no motion.
   return (
-    <div className="fixed inset-0 z-[80] grid place-items-center bg-slate-950/65 px-3 py-4 backdrop-blur-sm sm:px-6 sm:py-8" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
-      <section role="dialog" aria-modal="true" aria-labelledby="project-cap-title" className="grid max-h-[min(720px,calc(100dvh-2rem))] w-full max-w-[980px] overflow-hidden rounded-[30px] border border-white/50 bg-[#f8faf8] text-slate-950 shadow-[0_32px_100px_rgba(0,0,0,.42)] md:grid-cols-[0.92fr_1.08fr]">
-        <div className="relative min-h-[220px] overflow-hidden bg-[#071b19] md:min-h-[590px]">
+    <motion.div initial={phone ? { opacity: 0 } : false} animate={{ opacity: 1 }} exit={phone ? { opacity: 0, transition: { duration: 0.22 } } : undefined} transition={{ duration: 0.2 }} className="fixed inset-0 z-[80] grid place-items-center bg-slate-950/65 px-3 py-4 backdrop-blur-sm max-md:items-end max-md:p-0 sm:px-6 sm:py-8" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
+      <motion.section initial={phone ? { y: '100%' } : false} animate={{ y: 0 }} exit={phone ? { y: '100%', transition: { duration: 0.24, ease: [0.32, 0.72, 0, 1] } } : undefined} transition={{ type: 'spring', stiffness: 340, damping: 34 }} role="dialog" aria-modal="true" aria-labelledby="project-cap-title" className="grid max-h-[min(720px,calc(100dvh-2rem))] w-full max-w-[980px] overflow-hidden rounded-[30px] border border-white/50 bg-[#f8faf8] text-slate-950 shadow-[0_32px_100px_rgba(0,0,0,.42)] max-md:flex max-md:max-h-[92dvh] max-md:flex-col max-md:rounded-b-none max-md:rounded-t-[28px] max-md:border-b-0 md:grid-cols-[0.92fr_1.08fr]">
+        <div className="relative min-h-[220px] overflow-hidden bg-[#071b19] max-md:min-h-[190px] max-md:shrink-0 md:min-h-[590px]">
           <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_48%_43%,rgba(53,224,173,.26),transparent_40%),radial-gradient(ellipse_at_15%_80%,rgba(39,129,111,.28),transparent_48%),linear-gradient(155deg,#071a1b_0%,#0a2927_53%,#10261e_100%)]" />
           <svg aria-hidden="true" viewBox="0 0 620 760" preserveAspectRatio="xMidYMid slice" className="absolute inset-0 h-full w-full opacity-95">
             <defs><radialGradient id="project-limit-core" cx="50%" cy="50%" r="50%"><stop offset="0" stopColor="#e6fff7" stopOpacity=".96"/><stop offset=".14" stopColor="#70f2c8" stopOpacity=".88"/><stop offset=".4" stopColor="#24bf91" stopOpacity=".24"/><stop offset="1" stopColor="#24bf91" stopOpacity="0"/></radialGradient><linearGradient id="project-limit-orbit" x1="0" x2="1" y1="0" y2="1"><stop stopColor="#c7fff1" stopOpacity=".8"/><stop offset=".55" stopColor="#46d9ad" stopOpacity=".13"/><stop offset="1" stopColor="#d7fff4" stopOpacity=".64"/></linearGradient><filter id="project-limit-glow" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="12" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>
@@ -7230,17 +7380,17 @@ function ProjectLimitDialog({ open, info, onClose, onUpgrade }: {
           </svg>
           <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#061412]/95 via-[#061412]/65 to-transparent px-6 pb-6 pt-24 sm:px-8 sm:pb-8"><div className="mb-3 flex items-center gap-2"><img src="/assets/brand/mark.png" alt="" className="h-6 w-6 object-contain"/><span className="text-[10px] font-semibold tracking-[0.2em] text-emerald-100/80">SELTRA / PRO</span></div><p className="max-w-sm text-2xl font-semibold leading-tight tracking-[-0.035em] text-white sm:text-[30px]">Build what you imagine. Keep growing.</p><p className="mt-2 max-w-sm text-sm leading-6 text-emerald-50/65">More room for your ideas, your projects, and what comes next.</p></div>
         </div>
-        <div className="relative flex min-h-0 flex-col overflow-y-auto px-6 py-6 sm:px-9 sm:py-8">
+        <div className="relative flex min-h-0 flex-col overflow-y-auto overscroll-contain px-6 py-6 max-md:flex-1 max-md:pb-0 sm:px-9 sm:py-8">
           <button type="button" onClick={onClose} aria-label="Close project limit dialog" className="absolute right-5 top-5 grid h-9 w-9 place-items-center rounded-full text-slate-500 transition hover:bg-slate-200/70 hover:text-slate-900"><X className="h-4 w-4" /></button>
           <p className="text-[11px] font-semibold tracking-[0.17em] text-emerald-700">{isFree ? 'SELTRA PRO' : 'YOUR WORKSPACE'}</p>
           <h2 id="project-cap-title" className="mt-4 max-w-md pr-8 text-[28px] font-semibold leading-[1.08] tracking-[-0.04em] sm:text-[36px]">{isFree ? 'Make room for your next big idea.' : 'Your workspace is full for now.'}</h2>
           <p className="mt-3 max-w-md text-sm leading-6 text-slate-600">{isFree ? 'Your free project is ready to grow. Move to Pro for more space, shared credits, and tools to keep building.' : `Your Pro plan includes ${max} projects. You can keep editing the projects you already have.`}</p>
           <div className="mt-7 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5"><div className="flex items-center justify-between gap-3"><div><p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-slate-500">Your plan</p><p className="mt-2 text-base font-semibold">{isFree ? 'Free' : 'Pro'}</p></div><div className="text-right"><p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-slate-500">Projects used</p><p className="mt-2 text-base font-semibold tabular-nums">{used} / {max}</p></div></div><div className="mt-4 h-1.5 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-emerald-500" style={{ width: `${Math.min(100, used / max * 100)}%` }}/></div></div>
           <ul className="mt-6 space-y-3.5 text-sm text-slate-700">{['Create up to 3 projects', 'One shared credit balance across projects', 'Custom domains and growing business tools'].map((item) => <li key={item} className="flex items-start gap-3"><span className="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-md bg-emerald-100 text-emerald-800"><CheckCheck className="h-3.5 w-3.5"/></span><span>{item}</span></li>)}</ul>
-          {isFree && <div className="mt-auto pt-8"><button type="button" onClick={onUpgrade} className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-3.5 text-sm font-semibold text-white transition hover:bg-emerald-700">Upgrade <ArrowRight className="h-4 w-4" /></button></div>}
+          {isFree && <div className="mt-auto pt-8 max-md:sticky max-md:bottom-0 max-md:-mx-6 max-md:mt-6 max-md:bg-[#f8faf8] max-md:px-6 max-md:pb-[max(1.25rem,env(safe-area-inset-bottom))] max-md:pt-3 max-md:shadow-[0_-12px_20px_rgba(248,250,248,.95)]"><button type="button" onClick={onUpgrade} className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-3.5 text-sm font-semibold text-white transition hover:bg-emerald-700">Upgrade <ArrowRight className="h-4 w-4" /></button></div>}
         </div>
-      </section>
-    </div>
+      </motion.section>
+    </motion.div>
   )
 }
 
@@ -7448,8 +7598,10 @@ function DashboardTopBar({
 }
 
 function DashboardFrame({
-  sidebarProps, mobileOpen, setMobileOpen, children, connection, pillDismissed, onDismissConnection, chatSkeleton,
+  sidebarProps, mobileOpen, setMobileOpen, children, connection, pillDismissed, onDismissConnection, chatSkeleton, busy = false, streamDown = false,
 }: {
+  busy?: boolean
+  streamDown?: boolean
   sidebarProps: SidebarSharedProps
   mobileOpen: boolean
   setMobileOpen: (open: boolean) => void
@@ -7467,10 +7619,12 @@ function DashboardFrame({
       <div className={cn('dash-scroll relative h-full min-h-0 min-w-0 flex-1 overflow-x-hidden', chatSkeleton ? 'overflow-hidden' : 'overflow-y-auto')}>
         <div className={cn('relative flex w-full flex-col', chatSkeleton ? 'h-full min-h-0 overflow-hidden' : 'min-h-full max-lg:p-0 lg:p-2 lg:pl-2')}>
           {children}
-          {disconnected && (chatSkeleton ? <ConnectionCanvas /> : <div className="absolute inset-2 z-30 rounded-[28px] bg-[#141615]/80" />)}
+          {disconnected && (chatSkeleton ? <div className="max-lg:hidden"><ConnectionCanvas /></div> : <div className="absolute inset-2 z-30 rounded-[28px] bg-[#141615]/80 max-lg:hidden" />)}
         </div>
       </div>
-      {disconnected && !pillDismissed && <ConnectionPill state={connection} onDismiss={onDismissConnection} />}
+      {disconnected && !pillDismissed && <ConnectionPill state={connection} onDismiss={onDismissConnection} busy={busy} />}
+      {/* Phones only: the event stream dropped while the network itself looks fine (app switch, carrier timeout). */}
+      {!disconnected && streamDown && busy && <div className="lg:hidden"><ConnectionPill state="reconnecting" onDismiss={() => undefined} busy /></div>}
       <MobileSidebarDrawer
         open={mobileOpen}
         onClose={() => setMobileOpen(false)}
@@ -7738,52 +7892,27 @@ function MobileSidebarDrawer({
   const tx = (text: string) => translateDashboardText(text, language)
 
   return (
-    <AnimatePresence>
-      {open && (
-        <motion.div
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: 12 }}
-          transition={{ duration: 0.18 }}
-          className="fixed inset-0 z-50 flex flex-col bg-[#1c1c1c] px-5 pb-8 pt-5 text-white lg:hidden"
-          role="dialog"
-          aria-modal="true"
-          aria-label={tx('Workspace')}
-        >
-          <div className="flex items-center justify-between">
-            <h2 className="text-[1.65rem] font-semibold tracking-[-0.03em]">{tx('Workspace')}</h2>
-            <button type="button" onClick={onClose} aria-label={tx('Close menu')} className="grid h-11 w-11 place-items-center rounded-full border border-white/15 text-white/80">
-              <X className="h-5 w-5" />
-            </button>
-          </div>
-          <nav className="mt-8 flex-1 overflow-y-auto">
-            {NAV_TABS.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setTab(item.id)}
-                className={cn('flex w-full items-center gap-3 border-b border-white/[0.04] py-3.5 text-left text-[15px] text-white/80', tab === item.id && 'text-white')}
-              >
-                <item.icon className="h-[18px] w-[18px] shrink-0 text-white/55" />
-                <span className="flex-1">{tx(item.label)}</span>
-                <ChevronRight className="h-4 w-4 text-white/35" />
-              </button>
-            ))}
-            <button
-              type="button"
-              onClick={() => setTab('settings')}
-              className={cn('flex w-full items-center gap-3 border-b border-white/[0.04] py-3.5 text-left text-[15px] text-white/80', tab === 'settings' && 'text-white')}
-            >
-              <Settings className="h-[18px] w-[18px] shrink-0 text-white/55" />
-              <span className="flex-1">{tx('Settings')}</span>
-              <ChevronRight className="h-4 w-4 text-white/35" />
-            </button>
-          </nav>
-        </motion.div>
-      )}
-    </AnimatePresence>
+    <BottomSheet open={open} onClose={onClose} title={tx('Workspace')}>
+      <nav aria-label={tx('Workspace')}>
+        {NAV_TABS.map((item) => (
+          <button key={item.id} type="button" onClick={() => setTab(item.id)} aria-current={tab === item.id ? 'page' : undefined} className={cn('flex min-h-12 w-full items-center gap-3 border-b border-white/[0.05] py-3 text-left text-[15px] text-white/80', tab === item.id && 'text-white')}>
+            <item.icon className="h-[18px] w-[18px] shrink-0 text-white/55" />
+            <span className="flex-1">{tx(item.label)}</span>
+            <ChevronRight className="h-4 w-4 text-white/35" />
+          </button>
+        ))}
+        <button type="button" onClick={() => setTab('settings')} className={cn('flex min-h-12 w-full items-center gap-3 border-b border-white/[0.05] py-3 text-left text-[15px] text-white/80', tab === 'settings' && 'text-white')}>
+          <Settings className="h-[18px] w-[18px] shrink-0 text-white/55" />
+          <span className="flex-1">{tx('Settings')}</span>
+          <ChevronRight className="h-4 w-4 text-white/35" />
+        </button>
+      </nav>
+    </BottomSheet>
   )
 }
+
+// The tab the dock last showed, so a dock that mounts on another screen glides from there instead of appearing in place.
+let lastDockIndex = 0
 
 function MobileDock({ tab, onChange }: { tab: string; onChange: (next: string) => void }) {
   const items = [
@@ -7791,19 +7920,41 @@ function MobileDock({ tab, onChange }: { tab: string; onChange: (next: string) =
     { id: 'library', label: 'My stores', icon: StoreIcon },
     { id: 'history', label: 'History', icon: LayoutGrid },
   ]
+  const index = Math.max(0, items.findIndex((item) => item.id === tab))
+  const [from] = useState(lastDockIndex)
+  useEffect(() => { lastDockIndex = index }, [index])
+  const moved = from !== index
   return (
-    <nav className="mobile-dock grid h-16 shrink-0 grid-cols-3 items-center border-t border-white/[0.06] bg-[#141615] lg:hidden" aria-label="Mobile">
+    <nav className="mobile-dock pointer-events-none flex h-[4.5rem] shrink-0 items-center justify-center bg-transparent lg:hidden" aria-label="Mobile">
+     <div className="pointer-events-auto relative grid h-14 w-[min(296px,calc(100%-2rem))] grid-cols-3 items-center rounded-full border border-white/10 bg-[#1b1d1c]/85 shadow-[0_10px_30px_rgba(0,0,0,0.45)] backdrop-blur-md">
+      {/* One glass lens for the active tab: it glides to the next tab and stretches like liquid on the way. */}
+      <motion.span
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-y-0 left-0 grid w-1/3 place-items-center"
+        initial={{ x: `${from * 100}%` }}
+        animate={{ x: `${index * 100}%` }}
+        transition={{ type: 'spring', stiffness: 380, damping: 32, mass: 0.9 }}
+      >
+        <motion.span
+          key={index}
+          className="mobile-glass block h-11 w-[84px] rounded-full"
+          initial={moved ? { scaleX: 1, scaleY: 1 } : false}
+          animate={moved ? { scaleX: [1, 1.32, 0.96, 1], scaleY: [1, 0.86, 1.03, 1] } : { scaleX: 1, scaleY: 1 }}
+          transition={{ duration: 0.5, times: [0, 0.38, 0.72, 1], ease: 'easeOut' }}
+        />
+      </motion.span>
       {items.map((item) => {
         const active = tab === item.id
         const Icon = item.icon
         return (
-          <button key={item.id} type="button" onClick={() => onChange(item.id)} aria-label={item.label} aria-current={active ? 'page' : undefined} className="grid h-full place-items-center text-white">
-            <span className={cn('grid h-11 w-[62px] place-items-center rounded-[20px] text-white/80', active && 'mobile-glass text-white')}>
-              <Icon className="relative z-10 h-5 w-5" strokeWidth={1.75} />
+          <button key={item.id} type="button" onClick={() => { if (!active) phoneTransition(() => onChange(item.id), items.findIndex((entry) => entry.id === item.id) > index ? 'forward' : 'back') }} aria-label={item.label} aria-current={active ? 'page' : undefined} className="relative z-10 grid h-full place-items-center text-white">
+            <span className={cn('grid h-11 w-[84px] place-items-center rounded-full transition-colors duration-200', active ? 'text-white' : 'text-white/70')}>
+              <Icon className="h-5 w-5" strokeWidth={1.75} />
             </span>
           </button>
         )
       })}
+     </div>
     </nav>
   )
 }
@@ -8562,6 +8713,7 @@ function EmptyState({
                     rows={1}
                     placeholder={hasProjects ? tx('Describe a new store to build…') : ''}
                     aria-label={tx('Describe the store you want to build')}
+                    enterKeyHint="send"
                     className={cn(
                       'composer-textarea composer-textarea-light relative z-10 m-0 block w-full resize-none overflow-y-auto whitespace-pre-wrap break-words border-0 bg-transparent p-0 text-[15px] leading-[22px] text-neutral-900 shadow-none outline-none ring-0 focus:border-0 focus:outline-none focus:ring-0',
                     )}
@@ -8594,6 +8746,7 @@ function EmptyState({
                     </button>
                   </div>
                 </div>}
+                {sending && <p role="status" className="mt-2 text-center text-xs font-medium text-neutral-500 lg:hidden">{tx('Starting your request…')}</p>}
               </div>
             </div>
           </div>
@@ -8601,10 +8754,11 @@ function EmptyState({
       </section>
 
       {/* Block 2 — dark panel sits below the composer; only a peek shows on first load */}
-      <div className="relative z-10 mt-4 w-full px-4 pb-8 sm:mt-0 sm:px-12">
+      <div className="relative z-10 mt-4 w-full px-4 pb-8 max-lg:hidden sm:mt-0 sm:px-12">
         {storesLoading ? (
           <section className="rounded-[32px] bg-[#161817] px-4 py-5 text-white sm:px-6 sm:py-6" aria-label={tx('Loading stores')}>
-            <div className="h-4 w-28 animate-pulse rounded bg-white/10" />
+            <div className="flex flex-wrap items-center justify-between gap-3"><div className="h-9 w-40 animate-pulse rounded-full bg-black/25" /><div className="h-10 w-full animate-pulse rounded-full bg-white/[0.06] sm:w-auto sm:min-w-[200px]" /></div>
+            <div className="mt-4 flex items-center justify-between px-1"><div className="h-4 w-28 animate-pulse rounded bg-white/10" /><div className="h-8 w-16 animate-pulse rounded-xl bg-white/[0.06]" /></div>
             <div className="mt-4 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
               {[0, 1, 2].map((item) => <div key={item} className="overflow-hidden rounded-2xl bg-[#242624]"><div className="h-36 animate-pulse bg-white/[0.06] sm:h-[168px]" /><div className="px-3.5 py-3"><div className="h-4 w-32 animate-pulse rounded bg-white/10" /><div className="mt-2 h-3 w-24 animate-pulse rounded bg-white/[0.06]" /></div></div>)}
             </div>
@@ -8935,6 +9089,7 @@ function ChatInput({ input, setInput, send, sending, onAttach, compact = false, 
           readOnly={variant !== 'chat' && sending}
           aria-busy={variant !== 'chat' && sending ? true : undefined}
           placeholder={placeholder ?? (pendingAttachment ? 'Describe what to do with this image...' : 'Message your agent...')}
+          enterKeyHint="send"
           className={cn('min-w-0 resize-none bg-transparent py-1.5 px-1 text-sm outline-none leading-[1.5] overflow-x-hidden whitespace-pre-wrap break-words composer-textarea', variant !== 'chat' && sending && 'text-muted-foreground opacity-60', variant === 'chat' ? 'row-start-1 col-span-5 w-full self-start text-[15px] leading-6 text-white placeholder:text-white/35' : 'flex-1 placeholder:text-muted-foreground')}
           style={{ minHeight: variant === 'chat' ? 34 : 36, maxHeight: compact || variant === 'chat' ? 120 : 160, overflowY: 'auto', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}
         />
@@ -12092,8 +12247,8 @@ function ProfileCenterTab({ mode, activeStore: activeStoreProp, user, stores, cr
           {menuNav.length === 0 && <p className="px-2.5 py-2 text-[12px] text-white/35">{tx('No matching setting.')}</p>}
         </div>
       </aside>
-      <div ref={settingsBodyRef} className={cn('relative min-h-0 min-w-0 flex-1 overflow-y-auto bg-[#1c1c1c] px-5 pb-10 pt-4 text-white lg:bg-[#2a2a2a] lg:px-8 lg:pb-8 lg:pr-14 lg:pt-4', mobileMenu && 'hidden lg:block')}>
-        <div className="sticky top-0 z-10 -mx-5 mb-5 flex items-center bg-[#1c1c1c] px-5 pb-3 lg:hidden">
+      <div ref={settingsBodyRef} className={cn('relative min-h-0 min-w-0 flex-1 overflow-y-auto bg-[#1c1c1c] px-5 pb-10 pt-0 text-white lg:bg-[#2a2a2a] lg:px-8 lg:pb-8 lg:pr-14 lg:pt-4', mobileMenu && 'hidden lg:block')}>
+        <div className="sticky top-0 z-10 -mx-5 mb-5 flex items-center bg-[#1c1c1c] px-5 pb-3 pt-[max(1rem,env(safe-area-inset-top))] lg:hidden">
           <button type="button" onClick={() => setMobileMenu(true)} aria-label={tx('Back to settings')} className="grid h-11 w-11 place-items-center rounded-full border border-white/15 text-white/80">
             <ChevronLeft className="h-5 w-5" />
           </button>

@@ -401,6 +401,7 @@ export class SeltraBackendClient {
     userId: string;
     workspaceKey: string;
     coreAppId: number;
+    register?: { name: string; corePath?: string };
   }): Promise<{
     name: string;
     coreAppId: number;
@@ -409,10 +410,21 @@ export class SeltraBackendClient {
     lastPushedSha: string | null;
     corePath?: string | null;
   }> {
-    return this.request("publish/repository-info", {
-      method: "POST",
-      body: JSON.stringify(input),
-    });
+    try {
+      return await this.request("publish/repository-info", {
+        method: "POST",
+        body: JSON.stringify(input),
+      });
+    } catch (error) {
+      // A Backend deployed before `register` existed refuses the unknown field with a 400. Ask again without it, so a
+      // deploy in either order never stops saves.
+      if (!input.register || !(error instanceof SeltraBackendError) || error.status !== 400) throw error;
+      const { register: _register, ...plain } = input;
+      return this.request("publish/repository-info", {
+        method: "POST",
+        body: JSON.stringify(plain),
+      });
+    }
   }
 
   async repositorySaved(input: {

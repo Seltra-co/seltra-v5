@@ -1,5 +1,5 @@
 import { JwtService } from '@nestjs/jwt'
-import { ForbiddenException, Logger, UnauthorizedException } from '@nestjs/common'
+import { ForbiddenException, Logger, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common'
 
 const mockTenantFindUnique = jest.fn()
 const mockUserFindUnique = jest.fn()
@@ -104,6 +104,28 @@ describe('builder websocket tickets', () => {
     const ticket = await signTicket({ workspaceId: TENANT_A, jti: 'jti-cross' })
     mockQueryRaw.mockResolvedValueOnce([{ tenantId: TENANT_B }])
     await expect(service.redeemWsTicket(ticket)).rejects.toBeInstanceOf(UnauthorizedException)
-    expect(service.entitlement).not.toHaveBeenCalled()
+  })
+
+  it('answers 503 and leaves the ticket unclaimed when the Engine key lookup fails, so Core can retry it', async () => {
+    const ticket = await signTicket({ workspaceId: TENANT_A, jti: 'jti-busy' })
+    jest.spyOn(service, 'entitlement').mockRejectedValueOnce(new Error('Transaction API error: Unable to start a transaction in the given time.'))
+    await expect(service.redeemWsTicket(ticket)).rejects.toBeInstanceOf(ServiceUnavailableException)
+    expect(mockQueryRaw).not.toHaveBeenCalled()
+
+    mockQueryRaw.mockResolvedValueOnce([{ tenantId: TENANT_A }])
+    await expect(service.redeemWsTicket(ticket)).resolves.toMatchObject({ workspaceId: TENANT_A })
+  })
+
+  it('answers 503, not "invalid ticket", when the database fails while claiming', async () => {
+    const ticket = await signTicket({ workspaceId: TENANT_A, jti: 'jti-db' })
+    mockQueryRaw.mockRejectedValueOnce(new Error('Timed out fetching a new connection from the connection pool.'))
+    await expect(service.redeemWsTicket(ticket)).rejects.toBeInstanceOf(ServiceUnavailableException)
+  })
+
+  it('still refuses an inactive workspace with 403', async () => {
+    const ticket = await signTicket({ workspaceId: TENANT_A, jti: 'jti-inactive' })
+    jest.spyOn(service, 'entitlement').mockResolvedValueOnce({ active: false, reason: 'workspace_inactive' } as never)
+    await expect(service.redeemWsTicket(ticket)).rejects.toBeInstanceOf(ForbiddenException)
+    expect(mockQueryRaw).not.toHaveBeenCalled()
   })
 })

@@ -15,6 +15,19 @@ export function silentRunMs(events: ReadonlyArray<{ ts?: string }> | undefined, 
   return latest ? Math.max(0, now - latest) : 0
 }
 
+/**
+ * When the latest agent turn on a run ended, or undefined while it is still going. A follow-up message can continue
+ * the same run, so a run.worker.completed from an earlier turn must not end the one in progress.
+ */
+export function latestTurnFinishedAt(events: ReadonlyArray<{ type?: string; ts?: string }> | undefined): string | undefined {
+  let finishedAt: string | undefined
+  for (const event of events ?? []) {
+    if (event.type === 'run.started') finishedAt = undefined
+    else if (event.type === 'run.worker.completed') finishedAt = event.ts
+  }
+  return finishedAt
+}
+
 export function isRunSilent(
   state: string,
   events: ReadonlyArray<{ ts?: string }> | undefined,

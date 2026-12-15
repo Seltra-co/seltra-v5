@@ -30,6 +30,22 @@ export function isBulkInsertableEvent(type: string) {
   return type !== 'run.heartbeat' && type !== 'file.written' && !type.startsWith('asset.') && !terminalRunState(type)
 }
 
+/**
+ * When the latest agent turn on a run ended, or null while it is still going. A run can carry several turns (a
+ * follow-up message continues it), so only a run.worker.completed after the last run.started counts: an older
+ * turn's completion says nothing about the one in progress.
+ */
+export async function latestTurnFinishedAt(runId: string): Promise<Date | null> {
+  const [started, finished] = await Promise.all([
+    prisma.runEvent.findFirst({ where: { runId, type: 'run.started' }, orderBy: { seq: 'desc' }, select: { seq: true } }),
+    prisma.runEvent.findFirst({ where: { runId, type: 'run.worker.completed' }, orderBy: { seq: 'desc' }, select: { seq: true, ts: true } }),
+  ])
+  return finished && (!started || finished.seq > started.seq) ? finished.ts : null
+}
+
+/** How long after its turn ended an open run is treated as finished work the browser never closed. */
+export const FINISHED_TURN_GRACE_MS = 90_000
+
 /** A run.completed sent for a Chat turn (`mode: 'chat'`), which writes nothing and needs no build evidence. */
 export function isChatCompletion(payload: unknown): boolean {
   return Boolean(payload && typeof payload === 'object' && !Array.isArray(payload) && (payload as Record<string, unknown>).mode === 'chat')
@@ -462,7 +478,15 @@ export class RunService implements OnModuleInit, OnModuleDestroy {
       where: { projectId, state: { in: ['queued', 'running', 'waiting_for_user', 'stopping', 'paused_no_credits'] } },
       orderBy: { createdAt: 'desc' },
     })
-    if (active) return active
+    if (active) {
+      // The browser closes a run once its turn is verified. When that tab went away first (a reload while the build
+      // was being saved), the run stays open with its turn already finished. Handing it to the next message made that
+      // message inherit a finished run, and nothing closed it again, so Publish waited on it. Close it and start fresh.
+      const finishedAt = active.state === 'queued' || active.state === 'running' ? await latestTurnFinishedAt(active.id) : null
+      if (!finishedAt || Date.now() - finishedAt.getTime() < FINISHED_TURN_GRACE_MS) return active
+      await this.append(active.id, { type: 'run.completed', phase: 'verify', payload: { outcome: 'completed', closedBy: 'next_message' }, eventKey: `closed-by-next-message:${active.id}` }, authorization)
+        .catch((error) => this.logger.warn(`Could not close finished run ${active.id}: ${error instanceof Error ? error.message : 'unknown'}`))
+    }
     try {
       return await prisma.run.create({ data: {
         projectId,

@@ -87,14 +87,19 @@ export function humanErrorMessage(payload) {
 }
 
 const CONNECTION = /could not be reached|fetch failed|ECONN|ETIMEDOUT|EAI_AGAIN|socket hang up|network error|\b50[234]\b/i
+const OUT_OF_CREDITS = /OUT_OF_CREDITS|insufficient credits|out of credits|credit.?limit|\b402\b/i
 const BUSY = /rate.?limit|\b429\b|overloaded|capacity|AI_(?:RetryError|APICallError)/i
 const INTERNAL = /(?:^|\s)(?:[A-Za-z_]*Error|DyadError)\s*(?:\[[^\]]*\])?:|\bAI_[A-Za-z]+|\bE[A-Z]{4,}\b|\bHTTP \d{3}\b|\n\s+at |^\s*[{[]/
+
+const OUT_OF_CREDITS_MESSAGE = 'You’ve run out of credits, so the build stopped. Your work is saved. Add credits or upgrade your plan, then press Retry.'
 
 // Internal stop reasons, in words a merchant can act on. Anything with a code not listed here and no friendly
 // message falls through to the generic sentences below.
 const CODE_MESSAGES = {
   COMPLETION_GATE_FAILED: 'Seltra couldn’t confirm everything works yet, so it paused before finishing. Your work is saved. Press Retry and Seltra will pick up where it left off.',
   INVALID_CREATE_APP_RESPONSE: 'Seltra couldn’t open your project just now. Your work is saved. Press Retry.',
+  OUT_OF_CREDITS: OUT_OF_CREDITS_MESSAGE,
+  CREDIT_LIMIT: OUT_OF_CREDITS_MESSAGE,
   CORE_NOT_READY: 'Your workspace is still starting. Press Retry in a moment.',
   RUNTIME_WAKING: 'Your workspace is still starting. Press Retry in a moment.',
   PROJECT_SERVICES_NOT_READY: 'Your store’s services are still being set up. Press Retry in a moment.',
@@ -109,6 +114,7 @@ export function plainFailureMessage(payload) {
     .map((key) => (typeof source[key] === 'string' ? source[key] : source[key]?.message))
     .find((value) => typeof value === 'string' && value.trim())?.trim() ?? ''
   if (!raw) return 'Something went wrong on our side. Press Retry.'
+  if (OUT_OF_CREDITS.test(raw)) return OUT_OF_CREDITS_MESSAGE
   if (CONNECTION.test(raw)) return 'Seltra lost its connection for a moment, so the build stopped. Press Retry.'
   if (BUSY.test(raw)) return 'Our AI service is busy right now. Wait a minute, then press Retry.'
   if (INTERNAL.test(raw)) return 'Something went wrong on our side. Press Retry.'

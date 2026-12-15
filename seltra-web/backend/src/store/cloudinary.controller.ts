@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common'
 import { JwtService } from '@nestjs/jwt'
 import { prisma } from '../db'
-import { uploadImageBuffer } from './cloudinary.service'
+import { uploadImageBuffer } from './image-storage'
 
 @Controller('seltra/upload')
 export class CloudinaryController {
@@ -49,7 +49,7 @@ export class CloudinaryController {
           : typeof err === 'object' && err !== null
             ? JSON.stringify(err)
             : String(err)
-      this.logger.error(`Cloudinary upload failed: ${msg}`)
+      this.logger.error(`Image upload failed: ${msg}`)
       throw new InternalServerErrorException(`Image upload failed: ${msg}`)
     }
 

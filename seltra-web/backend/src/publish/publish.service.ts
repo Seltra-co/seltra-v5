@@ -2,6 +2,7 @@ import { ConflictException, ForbiddenException, HttpException, HttpStatus, Injec
 import { randomUUID } from 'node:crypto'
 import { DeploymentKind, DeploymentStatus, Prisma, PublishDeployMode, PublishPersistenceStatus, PublishPublicationStatus, PublishRepoVisibility, PublishSourceState, PublishWorkspaceStatus, WorkspacePersistenceOperationStatus } from '@prisma/client'
 import { prisma } from '../db'
+import { FINISHED_TURN_GRACE_MS, latestTurnFinishedAt } from '../build/run.service'
 import { resyncHostRecords } from '../billing/domain-connector'
 import { LegacyStoreGuard } from './legacy-store.guard'
 import { ProjectServicesService } from '../project-services/project-services.service'
@@ -284,17 +285,13 @@ export class PublishService implements OnModuleInit {
     const tenant = await prisma.tenant.findFirst({ where: { ownerId: input.userId, coreWorkspaceKey: input.workspaceKey }, select: { id: true } })
     if (!tenant) throw new ForbiddenException('You do not own this workspace.')
     const open = await prisma.run.findMany({ where: { projectId: tenant.id, state: { in: ['queued', 'running', 'waiting_for_user', 'stopping', 'paused_no_credits'] } }, select: { id: true, state: true, updatedAt: true, lastHeartbeatAt: true } })
-    // A Core run is only closed by the browser tab that watched it, so a finished build can stay `running`
-    // until the reaper sweeps it. A run whose worker reported completion and that has been quiet for
-    // 90 seconds is finished work, not an active build.
-    const quietMs = 90_000
+    // A Core run is only closed by the browser tab that watched it, so a finished build can stay open (`running`, or
+    // `queued` once a follow-up message reused it) until the reaper sweeps it. A run whose latest turn ended and
+    // that has been quiet since is finished work, not an active build.
     let run: { id: string } | undefined
     for (const candidate of open) {
       const idleMs = Date.now() - Math.max(candidate.updatedAt.getTime(), candidate.lastHeartbeatAt.getTime())
-      if (candidate.state === 'running' && idleMs > quietMs) {
-        const finished = await prisma.runEvent.findFirst({ where: { runId: candidate.id, type: 'run.worker.completed' }, select: { id: true } })
-        if (finished) continue
-      }
+      if ((candidate.state === 'running' || candidate.state === 'queued') && idleMs > FINISHED_TURN_GRACE_MS && await latestTurnFinishedAt(candidate.id)) continue
       run = candidate
       break
     }
@@ -669,7 +666,14 @@ export class PublishService implements OnModuleInit {
     return { operationId: operation.operationId, status: operation.status, snapshotVersion: operation.snapshotVersion, manifestKey: operation.manifestKey, bundleKey: operation.bundleKey, bundleSha256: operation.bundleSha256, githubRevisions: operation.githubRevisions }
   }
 
-  async repositoryInfo(input: { userId: string; workspaceKey: string; coreAppId: number }) {
+  /**
+   * Where an app's source is saved. When Core is saving an app the Backend has no record of (the page created it in
+   * the sandbox but dropped before telling the Backend, e.g. a phone that switched apps), Core sends `register` and the
+   * app is recorded here, for the workspace's owner only. Without this the save was refused as "App not found" and the
+   * merchant's build was never saved. A plain lookup (restore) still answers 404 for an unknown app.
+   */
+  async repositoryInfo(input: { userId: string; workspaceKey: string; coreAppId: number; register?: { name: string; corePath?: string } }) {
+    if (input.register) await this.registerAppForSave(input.userId, input.workspaceKey, input.coreAppId, input.register)
     const app = await this.resolveOwnedApp(input.userId, input.coreAppId, input.workspaceKey)
     return {
       tenantAppId: app.id,
@@ -688,6 +692,21 @@ export class PublishService implements OnModuleInit {
       vercelProjectId: app.vercelProjectId,
       vercelProjectName: app.vercelProjectName,
       deploymentUrl: app.deploymentUrl,
+    }
+  }
+
+  private async registerAppForSave(userId: string, workspaceKey: string, coreAppId: number, register: { name: string; corePath?: string }) {
+    const tenant = await prisma.tenant.findFirst({ where: { ownerId: userId, coreWorkspaceKey: workspaceKey }, select: { id: true } })
+    if (!tenant) return
+    const existing = await prisma.tenantApp.findFirst({ where: { tenantId: tenant.id, coreAppId }, select: { id: true } })
+    if (existing) return
+    const name = register.name.trim().slice(0, 200) || `App ${coreAppId}`
+    try {
+      await prisma.tenantApp.create({ data: { tenantId: tenant.id, coreAppId, name, ...(register.corePath ? { corePath: register.corePath } : {}), status: 'draft' } })
+      this.logger.log(JSON.stringify({ event: 'core_app_registered_by_save', tenantId: tenant.id, coreAppId }))
+    } catch (error) {
+      // The page registered it at the same moment: the unique (tenantId, coreAppId) row exists now, which is all we need.
+      if (!(typeof error === 'object' && error !== null && 'code' in error && (error as { code?: string }).code === 'P2002')) throw error
     }
   }
 

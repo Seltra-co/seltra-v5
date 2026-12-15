@@ -269,3 +269,133 @@ describe("onRemoteReady hook", () => {
     await sup.closeAll();
   });
 });
+
+describe("builder slots", () => {
+  const merchant = (n: number) => ({ ...claims, sub: `user_${n}`, workspaceId: `proj_${n}`, coreWorkspaceKey: `00000000000${n}`, storeSlug: `shop-${n}` });
+  const minutesAgo = (minutes: number) => Date.now() - minutes * 60_000;
+  type Internals = { collectIdle: () => Promise<void>; runtimes: Map<string, unknown> };
+
+  beforeEach(() => {
+    // The backend answers for whichever workspace is asked about (the default stub only knows merchant 1).
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(async (input: unknown) => {
+        const workspaceId = decodeURIComponent(String(input).split("/").pop() ?? "");
+        const n = workspaceId.replace("proj_", "");
+        return new Response(JSON.stringify({ active: true, userId: `user_${n}`, tenantId: workspaceId, engineApiKey: ENGINE_KEY }), { status: 200 });
+      }),
+    );
+  });
+
+  it("gives a new merchant the slot of the workspace idle the longest when every slot is taken", async () => {
+    const released: Array<{ workspaceId: string; reason: string }> = [];
+    const sup = supervisor(fakeProvider().provider, {}, {
+      onRelease: (runtime, reason) => released.push({ workspaceId: runtime.claims.workspaceId, reason }),
+    });
+    const first = await sup.get(merchant(1));
+    const second = await sup.get(merchant(2));
+    sup.retain(first);
+    sup.retain(second);
+    first.touchedAt = minutesAgo(20);
+    second.touchedAt = minutesAgo(5);
+    const third = await sup.get(merchant(3));
+    expect(third.claims.workspaceId).toBe("proj_3");
+    expect(released).toEqual([{ workspaceId: "proj_1", reason: "reclaimed" }]);
+    expect(sup.running(merchant(1))).toBeUndefined();
+    expect(sup.running(merchant(2))).toBe(second);
+    await sup.closeAll();
+  });
+
+  it("never takes the slot of a workspace that is building or was just used, and says the builder is full", async () => {
+    let building = "proj_1";
+    const sup = supervisor(fakeProvider().provider, {}, { isBusy: (runtime) => runtime.claims.workspaceId === building });
+    const first = await sup.get(merchant(1));
+    const second = await sup.get(merchant(2));
+    first.touchedAt = minutesAgo(30);
+    second.touchedAt = minutesAgo(1);
+    await expect(sup.get(merchant(3))).rejects.toMatchObject({ status: 429, code: "WORKSPACE_CAPACITY" });
+    building = "";
+    await expect(sup.get(merchant(3))).resolves.toMatchObject({ claims: { workspaceId: "proj_3" } });
+    await sup.closeAll();
+  });
+
+  it("treats a sandbox that called the model recently as building, even between turns", async () => {
+    const sup = supervisor(fakeProvider().provider);
+    const first = await sup.get(merchant(1));
+    const second = await sup.get(merchant(2));
+    first.touchedAt = minutesAgo(30);
+    second.touchedAt = minutesAgo(30);
+    expect(sup.getByModelToken(first.modelToken)).toBe(first);
+    expect(sup.getByModelToken(second.modelToken)).toBe(second);
+    first.touchedAt = minutesAgo(30);
+    second.touchedAt = minutesAgo(30);
+    await expect(sup.get(merchant(3))).rejects.toMatchObject({ code: "WORKSPACE_CAPACITY" });
+    await sup.closeAll();
+  });
+
+  it("releases a tab left open after the connected idle time, but not a busy one, and the merchant can come back", async () => {
+    const released: string[] = [];
+    let busy = false;
+    const sup = supervisor(fakeProvider().provider, {}, {
+      idleMs: 30 * 60_000,
+      connectedIdleMs: 15 * 60_000,
+      isBusy: () => busy,
+      onRelease: (runtime) => released.push(runtime.claims.workspaceId),
+    });
+    const runtime = await sup.get(merchant(1));
+    sup.retain(runtime);
+    const internals = sup as unknown as Internals;
+    runtime.touchedAt = minutesAgo(10);
+    await internals.collectIdle();
+    expect(released).toEqual([]);
+    runtime.touchedAt = minutesAgo(16);
+    busy = true;
+    await internals.collectIdle();
+    expect(released).toEqual([]);
+    busy = false;
+    await internals.collectIdle();
+    expect(released).toEqual(["proj_1"]);
+    expect(internals.runtimes.size).toBe(0);
+    const again = await sup.get(merchant(1));
+    expect(again).not.toBe(runtime);
+    expect(again.rpcSecret).toBe(runtime.rpcSecret);
+    await sup.closeAll();
+  });
+
+  it("does not tell anyone when a workspace with no page open is released", async () => {
+    const released: string[] = [];
+    const sup = supervisor(fakeProvider().provider, {}, { onRelease: (runtime) => released.push(runtime.claims.workspaceId) });
+    const runtime = await sup.get(merchant(1));
+    runtime.touchedAt = minutesAgo(2);
+    await (sup as unknown as Internals).collectIdle();
+    expect(sup.running(merchant(1))).toBeUndefined();
+    expect(released).toEqual([]);
+    await sup.closeAll();
+  });
+
+  it("removes a deleted workspace even mid-build and tells its pages, leaving others alone", async () => {
+    const released: Array<{ workspaceId: string; reason: string }> = [];
+    const sup = supervisor(fakeProvider().provider, {}, {
+      isBusy: () => true,
+      onRelease: (runtime, reason) => released.push({ workspaceId: runtime.claims.workspaceId, reason }),
+    });
+    const first = await sup.get(merchant(1));
+    await sup.get(merchant(2));
+    sup.retain(first);
+    expect(sup.releaseWorkspaces((runtime) => runtime.workspaceKey === first.workspaceKey, "destroyed")).toBe(1);
+    expect(released).toEqual([{ workspaceId: "proj_1", reason: "destroyed" }]);
+    expect(sup.running(merchant(1))).toBeUndefined();
+    expect(sup.running(merchant(2))).toBeDefined();
+    await sup.closeAll();
+  });
+
+  it("counts a page message as activity", async () => {
+    const sup = supervisor(fakeProvider().provider);
+    const runtime = await sup.get(merchant(1));
+    runtime.touchedAt = minutesAgo(10);
+    sup.touch(runtime);
+    expect(Date.now() - runtime.touchedAt).toBeLessThan(1000);
+    expect(sup.usage()).toEqual({ active: 1, starting: 0, max: 2 });
+    await sup.closeAll();
+  });
+});

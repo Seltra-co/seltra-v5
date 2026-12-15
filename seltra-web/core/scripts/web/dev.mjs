@@ -543,6 +543,8 @@ try {
     MAX_ACTIVE_WORKSPACES: config.MAX_ACTIVE_WORKSPACES || "4",
     WORKSPACE_IDLE_TTL_SECONDS:
       config.WORKSPACE_IDLE_TTL_SECONDS || "1800",
+    WORKSPACE_CONNECTED_IDLE_TTL_SECONDS:
+      config.WORKSPACE_CONNECTED_IDLE_TTL_SECONDS || "900",
     GATEWAY_WORKSPACE_ID: secrets.GATEWAY_WORKSPACE_ID,
     GATEWAY_WS_BUFFER_LIMIT: config.GATEWAY_WS_BUFFER_LIMIT || "4194304",
     RUNTIME_RPC_URL: "http://127.0.0.1:" + runtimePort,
@@ -669,6 +671,16 @@ try {
     "MODEL_PRICE_OVERRIDES",
     "PREVIEW_TOKEN_TTL",
     "PREVIEW_SESSION_TTL_SECONDS",
+    // Capacity and limits. Core reads these from its config, so a value set on the host is ignored unless
+    // it is listed here.
+    "MODEL_GLOBAL_MAX_CONCURRENT",
+    "MODEL_QUEUE_MAX_WAIT_MS",
+    "SELTRA_BUILDER_FALLBACK_MAX_OUTPUT_TOKENS",
+    "UPLOAD_MAX_FILES_PER_DAY",
+    "UPLOAD_MAX_MB_PER_DAY",
+    // R2 writes go through the Cloudflare API first (R2_ACCOUNT_ID above), then fall back to S3.
+    "R2_API_TOKEN",
+    "R2_TOKEN",
   ]) {
     if (config[name]?.trim()) gatewayEnv[name] = config[name].trim();
   }

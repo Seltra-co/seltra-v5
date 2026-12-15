@@ -28,6 +28,13 @@ export type LastGoodDeps = {
 };
 
 const WORKSPACE_KEY = /^[a-f0-9]{12}$/;
+
+/** The last lines of a failed install or build (already redacted by site_build), so a failure names its cause. */
+function buildLogTail(error: unknown): { logTail?: string } {
+  const tail = (error as { buildLogTail?: unknown })?.buildLogTail;
+  if (typeof tail !== "string" || !tail) return {};
+  return { logTail: tail.split("\n").slice(-12).join("\n").slice(-1500) };
+}
 const SHA = /^[a-f0-9]{40,64}$/;
 const SAFE_PATH = /^[A-Za-z0-9][A-Za-z0-9._@~+-]*(?:\/[A-Za-z0-9._@~+-]+)*$/;
 const KEEP_ARTIFACTS = 2;
@@ -152,7 +159,7 @@ export class LastGoodPreviews {
       this.log({ event: "last_good_preview_captured", workspace: input.workspaceKey, appId: input.appId, sha: input.sha.slice(0, 12), files: artifact.files, bytes: artifact.bytes, timings: artifact.timings, pruned, durationMs: this.now() - startedAt });
       return pointer;
     } catch (error) {
-      this.log({ event: "last_good_preview_failed", workspace: input.workspaceKey, appId: input.appId, sha: input.sha.slice(0, 12), code: (error as { code?: unknown })?.code ?? "UNKNOWN", message: error instanceof Error ? error.message.slice(0, 200) : "unknown", durationMs: this.now() - startedAt });
+      this.log({ event: "last_good_preview_failed", workspace: input.workspaceKey, appId: input.appId, sha: input.sha.slice(0, 12), code: (error as { code?: unknown })?.code ?? "UNKNOWN", message: error instanceof Error ? error.message.slice(0, 200) : "unknown", ...buildLogTail(error), durationMs: this.now() - startedAt });
       return undefined;
     }
   }

@@ -11,7 +11,7 @@ import { InternalOpsModule } from './internal-ops/internal-ops.module'
 import { randomUUID } from 'node:crypto'
 import { GlobalExceptionFilter } from './common/global-exception.filter'
 import { requestDatabaseMetrics } from './db'
-import { requestFinished, requestStarted, startRuntimeMetrics } from './common/runtime-metrics'
+import { requestAborted, requestFinished, requestStarted, startRuntimeMetrics } from './common/runtime-metrics'
 import { preferHybridKeyExchange } from './common/post-quantum-tls'
 import { createApiBurstLimit } from './common/api-burst-limit'
 
@@ -86,6 +86,24 @@ async function bootstrap() {
       })
       if (res.statusCode >= 500) console.error(line)
       else console.info(line)
+    })
+    // A request the client abandons (closed tab, dropped network, a stream the page stopped) never emits
+    // 'finish'. Count it here so inFlight shows real load, and log it so dropped requests are visible.
+    res.on('close', () => {
+      if (res.writableFinished) return
+      const latencyMs = Date.now() - startedAt
+      const streaming = String(res.getHeader('content-type') || '').includes('text/event-stream')
+      requestAborted()
+      if (streaming) return
+      console.info(JSON.stringify({
+        level: 'warn',
+        event: 'http_request_aborted',
+        timestamp: new Date().toISOString(),
+        requestId,
+        method: req.method,
+        path: req.path,
+        latencyMs,
+      }))
     })
     requestDatabaseMetrics.run(dbMetrics, next)
   })
