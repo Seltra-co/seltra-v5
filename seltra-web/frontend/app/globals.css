@@ -2700,3 +2700,31 @@ html.light .tile-shimmer {
   .biz-tile { animation: none; }
   .biz-progress { animation: none; transform: scaleX(1); }
 }
+
+/* ── Phones ─────────────────────────────────────────────────────────────────────────────────────────────────── */
+@media (max-width: 1023px) {
+  /* The home screen scrolls the page itself, not a box inside it: native momentum, collapsing browser bars,
+     pull to refresh. Every other dashboard view keeps its fixed panes. */
+  .dash-app:has(.agent-home-sheet) { height: auto; min-height: 100vh; min-height: 100dvh; overflow: visible; }
+  .dash-app:has(.agent-home-sheet) .dash-scroll,
+  .dash-app:has(.agent-home-sheet) .dash-scroll > .relative,
+  .dash-app:has(.agent-home-sheet) .dash-canvas,
+  .dash-app:has(.agent-home-sheet) .dash-canvas > div:has(> .agent-home-sheet) {
+    height: auto; max-height: none; min-height: 100vh; min-height: 100dvh; overflow: visible;
+  }
+  .dash-app:has(.agent-home-sheet) .agent-home-sheet { overflow: clip; flex: 1 0 auto; }
+  .dash-app:has(.agent-home-sheet) header.lg\:hidden { position: sticky; top: 0; padding-top: max(0.75rem, env(safe-area-inset-top)); }
+  .dash-app:has(.agent-home-sheet) .mobile-dock {
+    position: sticky; bottom: 0; z-index: 30;
+    height: calc(4rem + env(safe-area-inset-bottom)); padding-bottom: env(safe-area-inset-bottom);
+  }
+  /* 16px stops iOS Safari zooming the page when a field takes focus. */
+  .dash-app input:not([type='checkbox']):not([type='radio']):not([type='range']),
+  .dash-app textarea, .dash-app select { font-size: 16px !important; }
+  .dash-app button, .dash-app a, .dash-app [role='button'], .dash-app label { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+  /* The glow behind the home hero is sized to the screen, not the page: when the store list loads and the page height
+     changes, the glow no longer resizes with it (that resize was most of the layout shift). */
+  .agent-home-sheet .landing-aurora { inset: 0 0 auto 0; height: 100vh; height: 100dvh; }
+  /* iOS keeps the layout full height under the keyboard: shrink the builder by the covered part. */
+  .dash-app:not(:has(.agent-home-sheet)) { height: calc(100dvh - var(--seltra-keyboard, 0px)); }
+}

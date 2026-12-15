@@ -35,6 +35,8 @@ import { InvoiceSentNotice, type InvoiceSentNoticeData } from '@/components/dash
 import { shrinkImage } from '@/lib/builder/image-resize'
 import { voiceErrorMessage } from '@/lib/builder/voice-errors'
 import { CommunityCard, CommunityModal, PerkCard } from '@/components/dashboard/CommunityCard'
+import { BottomSheet } from '@/components/dashboard/BottomSheet'
+import { queuePrompt, takeQueuedPrompt } from '@/lib/offline-queue'
 import { Skel, SkelGroup } from '@/components/ui/skeleton'
 import { LogoutConfirm } from '@/components/dashboard/LogoutConfirm'
 import { BillingStatusCard, CustomDomainsPanel, ProCheckoutReview, useCheckoutReturn } from '@/components/dashboard/BillingFlows'
@@ -1019,7 +1021,7 @@ function StoppedCard({ onDismiss, onOpenPreview }: { onDismiss: () => void; onOp
 
 type LinkState = 'online' | 'reconnecting' | 'offline'
 
-function ConnectionPill({ state, onDismiss }: { state: Exclude<LinkState, 'online'>; onDismiss: () => void }) {
+function ConnectionPill({ state, onDismiss, busy = false }: { state: Exclude<LinkState, 'online'>; onDismiss: () => void; busy?: boolean }) {
   const offline = state === 'offline'
   return (
     <div className="pointer-events-none fixed inset-x-0 top-4 z-[90] flex justify-center">
@@ -1027,7 +1029,7 @@ function ConnectionPill({ state, onDismiss }: { state: Exclude<LinkState, 'onlin
         'pointer-events-auto inline-flex items-center gap-2.5 rounded-full border bg-[#141615]/95 px-3.5 py-1.5 text-[13px] font-medium shadow-[0_10px_30px_rgba(0,0,0,0.45)]',
         offline ? 'border-[#ef4444] text-[#f87171]' : 'border-[#f59e0b] text-[#fbbf24]',
       )}>
-        <span>{offline ? 'No connection' : 'Reconnecting'}</span>
+        <span>{offline ? (busy ? 'Offline. Your build is still running' : 'No connection') : busy ? 'Reconnecting… your build is still running' : 'Reconnecting'}</span>
         <button type="button" onClick={onDismiss} aria-label="Dismiss connection status" className="text-current">
           <X className="h-3.5 w-3.5" />
         </button>
@@ -2502,6 +2504,24 @@ export default function DashboardPage() {
     attempt(0)
   }, [coreBlueprint, builderMode, activeStore?.id])
   const [sending, setSending] = useState(false)
+  // Set the moment send is tapped, while the limit and credit checks are still on the network.
+  const [sendPending, setSendPending] = useState(false)
+  // The builder's event stream dropped after having been connected (shown as a banner on phones).
+  const [streamDown, setStreamDown] = useState(false)
+  const streamHadConnectedRef = useRef(false)
+  const streamFailuresRef = useRef(0)
+  const [queuedToSend, setQueuedToSend] = useState<string | null>(null)
+  useEffect(() => {
+    const viewport = window.visualViewport
+    if (!viewport) return
+    const update = () => {
+      const covered = window.innerWidth < 1024 ? Math.max(0, Math.round(window.innerHeight - viewport.height - viewport.offsetTop)) : 0
+      document.documentElement.style.setProperty('--seltra-keyboard', `${covered > 80 ? covered : 0}px`)
+    }
+    viewport.addEventListener('resize', update)
+    viewport.addEventListener('scroll', update)
+    return () => { viewport.removeEventListener('resize', update); viewport.removeEventListener('scroll', update) }
+  }, [])
   const sendingRef = useRef(false)
   sendingRef.current = sending
   const [nowTick, setNowTick] = useState(() => Date.now())
@@ -2955,6 +2975,75 @@ export default function DashboardPage() {
         } else if (coreRuntimeRef.current === runtimeId) setCoreGatewayError('Seltra could not reconnect to the app preview.')
       }
     }
+    // Questions and approvals the run is still waiting on, shown again after a reconnect or a reload.
+    const restorePendingInputs = (client: CoreClient, id: string, chatId: number) => {
+      void client.invoke<Array<{
+        status: string
+        descriptor?: {
+          kind?: string
+          requestId?: string
+          chatId?: number
+          questions?: CoreQuestionnaire['questions']
+          toolName?: string
+          toolDescription?: string | null
+          inputPreview?: string | null
+          allowAlways?: boolean
+        }
+      }>>('user-input:get-pending', [], id).then((pending) => {
+        const currentRequests = pending.filter((request) =>
+          request.status !== 'settled' &&
+          request.descriptor?.requestId &&
+          request.descriptor.chatId === chatId,
+        )
+        const questionnaireRequest = currentRequests.find(
+          (request) => request.descriptor?.kind === 'questionnaire',
+        )?.descriptor
+        if (
+          questionnaireRequest?.requestId &&
+          Array.isArray(questionnaireRequest.questions) &&
+          coreRuntimeRef.current === id
+        ) {
+          const questionnaire = {
+            requestId: questionnaireRequest.requestId,
+            chatId,
+            questions: questionnaireRequest.questions,
+          }
+          coreQuestionnaireRef.current = questionnaire
+          setCoreQuestionnaire(questionnaire)
+          if (!isQuietTurn()) setPreviewOpen(true)
+        }
+        const otherInputs = currentRequests.flatMap((request) => {
+          const descriptor = request.descriptor
+          if (
+            !descriptor?.requestId ||
+            descriptor.kind === 'questionnaire' ||
+            descriptor.chatId === undefined
+          ) {
+            return []
+          }
+          return [{
+            requestId: descriptor.requestId,
+            chatId: descriptor.chatId,
+            kind: descriptor.kind || 'unknown',
+            toolName: descriptor.toolName,
+            toolDescription: descriptor.toolDescription,
+            inputPreview: descriptor.inputPreview,
+            allowAlways: descriptor.allowAlways,
+            auto: descriptor.kind === 'agent-consent' && isRoutineBuildTool(descriptor.toolName),
+          }]
+        })
+        if (coreRuntimeRef.current === id) {
+          updateCorePendingInputs(() => otherInputs)
+          // A routine build step left waiting (e.g. from before a reload) is approved in the background.
+          for (const item of otherInputs) if (item.auto) void respondToCorePendingInput(item.requestId, 'accept-once')
+        }
+      }).catch((error) => {
+        console.warn('[agent-stream] Could not restore pending Core input', {
+          chatId,
+          error,
+        })
+      })
+    }
     const recoverLatestProjectChat = async (runtimeId: string, appId: number) => {
       if (coreChatRef.current) return
       try {
@@ -2974,6 +3063,7 @@ export default function DashboardPage() {
         })
         setMsgs((current) => adoptRestoredThread(current, visibleMessages))
         coreReplyRef.current = visibleMessages.filter((message) => message.role === 'assistant').at(-1)?.content ?? ''
+        restorePendingInputs(client, runtimeId, latest.id)
         void client.invoke('distributed-machine:subscribe', [{ protocolVersion: 1, machineId: 'chat_stream', encodedKey: { chatId: latest.id } }], runtimeId).catch(() => undefined)
       } catch { /* A Core app can exist before its first chat is created. */ }
       const wsTimer = beginRunTiming('ws_subscribe', { runtimeId })
@@ -3699,72 +3789,7 @@ export default function DashboardPage() {
               // every reply after a reconnect, including the run's own reply, with nowhere to be saved.
               coreReplyRef.current = visibleMessages.filter((message) => message.role === 'assistant').at(-1)?.content ?? ''
             }).catch(() => undefined)
-            void client.invoke<Array<{
-              status: string
-              descriptor?: {
-                kind?: string
-                requestId?: string
-                chatId?: number
-                questions?: CoreQuestionnaire['questions']
-                toolName?: string
-                toolDescription?: string | null
-                inputPreview?: string | null
-                allowAlways?: boolean
-              }
-            }>>('user-input:get-pending', [], id).then((pending) => {
-              const currentRequests = pending.filter((request) =>
-                request.status !== 'settled' &&
-                request.descriptor?.requestId &&
-                request.descriptor.chatId === chatId,
-              )
-              const questionnaireRequest = currentRequests.find(
-                (request) => request.descriptor?.kind === 'questionnaire',
-              )?.descriptor
-              if (
-                questionnaireRequest?.requestId &&
-                Array.isArray(questionnaireRequest.questions) &&
-                coreRuntimeRef.current === id
-              ) {
-                const questionnaire = {
-                  requestId: questionnaireRequest.requestId,
-                  chatId,
-                  questions: questionnaireRequest.questions,
-                }
-                coreQuestionnaireRef.current = questionnaire
-                setCoreQuestionnaire(questionnaire)
-                if (!isQuietTurn()) setPreviewOpen(true)
-              }
-              const otherInputs = currentRequests.flatMap((request) => {
-                const descriptor = request.descriptor
-                if (
-                  !descriptor?.requestId ||
-                  descriptor.kind === 'questionnaire' ||
-                  descriptor.chatId === undefined
-                ) {
-                  return []
-                }
-                return [{
-                  requestId: descriptor.requestId,
-                  chatId: descriptor.chatId,
-                  kind: descriptor.kind || 'unknown',
-                  toolName: descriptor.toolName,
-                  toolDescription: descriptor.toolDescription,
-                  inputPreview: descriptor.inputPreview,
-                  allowAlways: descriptor.allowAlways,
-                  auto: descriptor.kind === 'agent-consent' && isRoutineBuildTool(descriptor.toolName),
-                }]
-              })
-              if (coreRuntimeRef.current === id) {
-                updateCorePendingInputs(() => otherInputs)
-                // A routine build step left waiting (e.g. from before a reload) is approved in the background.
-                for (const item of otherInputs) if (item.auto) void respondToCorePendingInput(item.requestId, 'accept-once')
-              }
-            }).catch((error) => {
-              console.warn('[agent-stream] Could not restore pending Core input', {
-                chatId,
-                error,
-              })
-            })
+            restorePendingInputs(client, id, chatId)
           }
           let appId = coreAppRef.current
           if (client && chatId) void client.invoke('distributed-machine:subscribe', [{ protocolVersion: 1, machineId: 'chat_stream', encodedKey: { chatId } }], id).catch(() => undefined)
@@ -4124,6 +4149,10 @@ export default function DashboardPage() {
       }
     }, (connected) => {
       setCoreConnected(connected)
+      if (connected) streamHadConnectedRef.current = true
+      streamFailuresRef.current = connected ? 0 : streamFailuresRef.current + 1
+      // A first connect that keeps failing (no capacity, no network) must say so too, not sit on "Thinking".
+      setStreamDown(!connected && (streamHadConnectedRef.current || streamFailuresRef.current > 1))
       if (!connected) coreRuntimeRef.current = undefined
     }, (message) => {
       if (!message || /reconnect/i.test(message)) {
@@ -4143,6 +4172,9 @@ export default function DashboardPage() {
       if (coreEventsRef.current === events) coreEventsRef.current = null
       coreRuntimeRef.current = undefined
       setCoreConnected(false)
+      streamHadConnectedRef.current = false
+      streamFailuresRef.current = 0
+      setStreamDown(false)
     }
   }, [activeStore?.id, coreWorkspaceOpened])
 
@@ -5625,6 +5657,11 @@ export default function DashboardPage() {
         setCoreGatewayError('Seltra could not prepare the app preview.')
         toast.error('Seltra could not prepare this app. Retry your request.')
         setSending(false)
+        // Never lose what was typed: it goes back in the box, and is queued if the network was the problem.
+        setInput(prompt)
+        if (!navigator.onLine || /failed to fetch|network|load failed/i.test(message)) {
+          queuePrompt(user?.id, undefined, prompt)
+        }
         return
       }
       setSending(false)
@@ -5722,16 +5759,26 @@ const blockedBeforeSend = async (): Promise<boolean> => {
   return true
 }
 
+// Offline: keep the message, say so, and send it when the connection returns.
+const queueIfOffline = () => {
+  if (navigator.onLine) return false
+  queuePrompt(user?.id, activeStore?.id, input.trim())
+  toast.message('Queued, will send when you’re back online.', { id: 'offline-queued', duration: 60_000 })
+  return true
+}
+
 const send = async () => {
   const text = input.trim()
   const figma = figmaImport
   if ((!text && !pendingAttachment && coreFiles.length === 0 && !figma) || sending) return
   if (sendGateRef.current) return
   sendGateRef.current = true
+  setSendPending(true)
   try {
     if (await blockedBeforeSend()) return
   } finally {
     sendGateRef.current = false
+    setSendPending(false)
   }
   // An obvious bad file is refused here, before any "On it" reply or run starts. The typed message stays.
   const quickRefusal = coreFiles.length ? await quickAttachmentRefusal(coreFiles) : undefined
@@ -5739,6 +5786,7 @@ const send = async () => {
     toast.error(quickRefusal)
     return
   }
+  if (queueIfOffline()) return
   completionTonePlayedForRef.current = ''
   unlockCompletionTone()
   if (pendingAttachment?.uploading) {
@@ -5905,6 +5953,28 @@ const send = async () => {
   }
   await runCorePrompt(corePrompt, builderMode, activeStore, figmaFiles, false, true)
 }
+
+// A message typed while offline is sent once the connection is back (or on the next visit).
+const queuedSendRef = useRef(send)
+queuedSendRef.current = send
+useEffect(() => {
+  const flush = () => {
+    if (!navigator.onLine || !user?.id) return
+    const text = takeQueuedPrompt(user.id, activeStore?.id) ?? (activeStore?.id ? takeQueuedPrompt(user.id, undefined) : null)
+    if (!text) return
+    toast.dismiss('offline-queued')
+    setInput(text)
+    setQueuedToSend(text)
+  }
+  flush()
+  window.addEventListener('online', flush)
+  return () => window.removeEventListener('online', flush)
+}, [user?.id, activeStore?.id])
+useEffect(() => {
+  if (!queuedToSend || input !== queuedToSend || sending) return
+  setQueuedToSend(null)
+  void queuedSendRef.current()
+}, [queuedToSend, input, sending])
 
   const resetProjectSurface = () => {
     workAbortRef.current?.abort()
@@ -6112,7 +6182,9 @@ const send = async () => {
   sendRef.current = send
   const sendFromHome = async () => {
     if (sending) { await send(); return }
-    const limitCheck = await apiFetch<{ allowed: boolean; reason?: string; currentStoreCount?: number; maxStores?: number; plan?: 'free' | 'premium' }>('/api/v5/seltra/store/check-limit')
+    if (sendGateRef.current || queueIfOffline()) return
+    setSendPending(true)
+    const limitCheck = await apiFetch<{ allowed: boolean; reason?: string; currentStoreCount?: number; maxStores?: number; plan?: 'free' | 'premium' }>('/api/v5/seltra/store/check-limit').finally(() => setSendPending(false))
     if (limitCheck.error || !limitCheck.data) { toast.error(limitCheck.error || 'Could not check your project limit. Please try again.'); return }
     if (!limitCheck.data.allowed) {
       // Free plan: a prompt never starts another project. Take the user to the project they already have and say why.
@@ -6576,6 +6648,8 @@ const handleAgentAttach = async (f: File) => {
         pillDismissed={pillDismissed}
         onDismissConnection={dismissConnection}
         chatSkeleton={false}
+        busy={sending}
+        streamDown={streamDown}
       >
         <main className="dash-canvas relative flex h-dvh min-h-0 min-w-0 w-full flex-1 flex-col overflow-hidden lg:h-[calc(100dvh-1rem)] lg:min-h-[calc(100dvh-1rem)]">
           {tab !== 'history' && tab !== 'library' && (
@@ -6715,6 +6789,8 @@ const handleAgentAttach = async (f: File) => {
       pillDismissed={pillDismissed}
       onDismissConnection={dismissConnection}
       chatSkeleton={!showAgentHome}
+      busy={sending}
+      streamDown={streamDown}
     >
       <main
         className={cn(
@@ -6726,7 +6802,7 @@ const handleAgentAttach = async (f: File) => {
       >
         {showAgentHome ? (
           <EmptyState
-            input={input} setInput={setInput} send={sendFromHome} sending={sending} name={user?.name ?? ''} email={user?.email ?? ''} userId={user?.id ?? ''}
+            input={input} setInput={setInput} send={sendFromHome} sending={sending || sendPending} name={user?.name ?? ''} email={user?.email ?? ''} userId={user?.id ?? ''}
             onMobileNav={(next) => sidebarProps.setTab(next)}
             merchantProfile={merchantProfile}
             pendingAttachment={pendingAttachment}
@@ -7448,8 +7524,10 @@ function DashboardTopBar({
 }
 
 function DashboardFrame({
-  sidebarProps, mobileOpen, setMobileOpen, children, connection, pillDismissed, onDismissConnection, chatSkeleton,
+  sidebarProps, mobileOpen, setMobileOpen, children, connection, pillDismissed, onDismissConnection, chatSkeleton, busy = false, streamDown = false,
 }: {
+  busy?: boolean
+  streamDown?: boolean
   sidebarProps: SidebarSharedProps
   mobileOpen: boolean
   setMobileOpen: (open: boolean) => void
@@ -7467,10 +7545,12 @@ function DashboardFrame({
       <div className={cn('dash-scroll relative h-full min-h-0 min-w-0 flex-1 overflow-x-hidden', chatSkeleton ? 'overflow-hidden' : 'overflow-y-auto')}>
         <div className={cn('relative flex w-full flex-col', chatSkeleton ? 'h-full min-h-0 overflow-hidden' : 'min-h-full max-lg:p-0 lg:p-2 lg:pl-2')}>
           {children}
-          {disconnected && (chatSkeleton ? <ConnectionCanvas /> : <div className="absolute inset-2 z-30 rounded-[28px] bg-[#141615]/80" />)}
+          {disconnected && (chatSkeleton ? <div className="max-lg:hidden"><ConnectionCanvas /></div> : <div className="absolute inset-2 z-30 rounded-[28px] bg-[#141615]/80 max-lg:hidden" />)}
         </div>
       </div>
-      {disconnected && !pillDismissed && <ConnectionPill state={connection} onDismiss={onDismissConnection} />}
+      {disconnected && !pillDismissed && <ConnectionPill state={connection} onDismiss={onDismissConnection} busy={busy} />}
+      {/* Phones only: the event stream dropped while the network itself looks fine (app switch, carrier timeout). */}
+      {!disconnected && streamDown && busy && <div className="lg:hidden"><ConnectionPill state="reconnecting" onDismiss={() => undefined} busy /></div>}
       <MobileSidebarDrawer
         open={mobileOpen}
         onClose={() => setMobileOpen(false)}
@@ -7738,50 +7818,22 @@ function MobileSidebarDrawer({
   const tx = (text: string) => translateDashboardText(text, language)
 
   return (
-    <AnimatePresence>
-      {open && (
-        <motion.div
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: 12 }}
-          transition={{ duration: 0.18 }}
-          className="fixed inset-0 z-50 flex flex-col bg-[#1c1c1c] px-5 pb-8 pt-5 text-white lg:hidden"
-          role="dialog"
-          aria-modal="true"
-          aria-label={tx('Workspace')}
-        >
-          <div className="flex items-center justify-between">
-            <h2 className="text-[1.65rem] font-semibold tracking-[-0.03em]">{tx('Workspace')}</h2>
-            <button type="button" onClick={onClose} aria-label={tx('Close menu')} className="grid h-11 w-11 place-items-center rounded-full border border-white/15 text-white/80">
-              <X className="h-5 w-5" />
-            </button>
-          </div>
-          <nav className="mt-8 flex-1 overflow-y-auto">
-            {NAV_TABS.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setTab(item.id)}
-                className={cn('flex w-full items-center gap-3 border-b border-white/[0.04] py-3.5 text-left text-[15px] text-white/80', tab === item.id && 'text-white')}
-              >
-                <item.icon className="h-[18px] w-[18px] shrink-0 text-white/55" />
-                <span className="flex-1">{tx(item.label)}</span>
-                <ChevronRight className="h-4 w-4 text-white/35" />
-              </button>
-            ))}
-            <button
-              type="button"
-              onClick={() => setTab('settings')}
-              className={cn('flex w-full items-center gap-3 border-b border-white/[0.04] py-3.5 text-left text-[15px] text-white/80', tab === 'settings' && 'text-white')}
-            >
-              <Settings className="h-[18px] w-[18px] shrink-0 text-white/55" />
-              <span className="flex-1">{tx('Settings')}</span>
-              <ChevronRight className="h-4 w-4 text-white/35" />
-            </button>
-          </nav>
-        </motion.div>
-      )}
-    </AnimatePresence>
+    <BottomSheet open={open} onClose={onClose} title={tx('Workspace')}>
+      <nav aria-label={tx('Workspace')}>
+        {NAV_TABS.map((item) => (
+          <button key={item.id} type="button" onClick={() => setTab(item.id)} aria-current={tab === item.id ? 'page' : undefined} className={cn('flex min-h-12 w-full items-center gap-3 border-b border-white/[0.05] py-3 text-left text-[15px] text-white/80', tab === item.id && 'text-white')}>
+            <item.icon className="h-[18px] w-[18px] shrink-0 text-white/55" />
+            <span className="flex-1">{tx(item.label)}</span>
+            <ChevronRight className="h-4 w-4 text-white/35" />
+          </button>
+        ))}
+        <button type="button" onClick={() => setTab('settings')} className={cn('flex min-h-12 w-full items-center gap-3 border-b border-white/[0.05] py-3 text-left text-[15px] text-white/80', tab === 'settings' && 'text-white')}>
+          <Settings className="h-[18px] w-[18px] shrink-0 text-white/55" />
+          <span className="flex-1">{tx('Settings')}</span>
+          <ChevronRight className="h-4 w-4 text-white/35" />
+        </button>
+      </nav>
+    </BottomSheet>
   )
 }
 
@@ -8562,6 +8614,7 @@ function EmptyState({
                     rows={1}
                     placeholder={hasProjects ? tx('Describe a new store to build…') : ''}
                     aria-label={tx('Describe the store you want to build')}
+                    enterKeyHint="send"
                     className={cn(
                       'composer-textarea composer-textarea-light relative z-10 m-0 block w-full resize-none overflow-y-auto whitespace-pre-wrap break-words border-0 bg-transparent p-0 text-[15px] leading-[22px] text-neutral-900 shadow-none outline-none ring-0 focus:border-0 focus:outline-none focus:ring-0',
                     )}
@@ -8594,6 +8647,7 @@ function EmptyState({
                     </button>
                   </div>
                 </div>}
+                {sending && <p role="status" className="mt-2 text-center text-xs font-medium text-neutral-500">{tx('Starting your request…')}</p>}
               </div>
             </div>
           </div>
@@ -8604,7 +8658,8 @@ function EmptyState({
       <div className="relative z-10 mt-4 w-full px-4 pb-8 sm:mt-0 sm:px-12">
         {storesLoading ? (
           <section className="rounded-[32px] bg-[#161817] px-4 py-5 text-white sm:px-6 sm:py-6" aria-label={tx('Loading stores')}>
-            <div className="h-4 w-28 animate-pulse rounded bg-white/10" />
+            <div className="flex flex-wrap items-center justify-between gap-3"><div className="h-9 w-40 animate-pulse rounded-full bg-black/25" /><div className="h-10 w-full animate-pulse rounded-full bg-white/[0.06] sm:w-auto sm:min-w-[200px]" /></div>
+            <div className="mt-4 flex items-center justify-between px-1"><div className="h-4 w-28 animate-pulse rounded bg-white/10" /><div className="h-8 w-16 animate-pulse rounded-xl bg-white/[0.06]" /></div>
             <div className="mt-4 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
               {[0, 1, 2].map((item) => <div key={item} className="overflow-hidden rounded-2xl bg-[#242624]"><div className="h-36 animate-pulse bg-white/[0.06] sm:h-[168px]" /><div className="px-3.5 py-3"><div className="h-4 w-32 animate-pulse rounded bg-white/10" /><div className="mt-2 h-3 w-24 animate-pulse rounded bg-white/[0.06]" /></div></div>)}
             </div>
@@ -8935,6 +8990,7 @@ function ChatInput({ input, setInput, send, sending, onAttach, compact = false, 
           readOnly={variant !== 'chat' && sending}
           aria-busy={variant !== 'chat' && sending ? true : undefined}
           placeholder={placeholder ?? (pendingAttachment ? 'Describe what to do with this image...' : 'Message your agent...')}
+          enterKeyHint="send"
           className={cn('min-w-0 resize-none bg-transparent py-1.5 px-1 text-sm outline-none leading-[1.5] overflow-x-hidden whitespace-pre-wrap break-words composer-textarea', variant !== 'chat' && sending && 'text-muted-foreground opacity-60', variant === 'chat' ? 'row-start-1 col-span-5 w-full self-start text-[15px] leading-6 text-white placeholder:text-white/35' : 'flex-1 placeholder:text-muted-foreground')}
           style={{ minHeight: variant === 'chat' ? 34 : 36, maxHeight: compact || variant === 'chat' ? 120 : 160, overflowY: 'auto', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}
         />

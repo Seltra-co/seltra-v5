@@ -1,5 +1,5 @@
 //seltra-web/frontend/app/layout.tsx
-import type { Metadata } from 'next'
+import type { Metadata, Viewport } from 'next'
 import { GeistSans } from 'geist/font/sans'
 import { GeistMono } from 'geist/font/mono'
 import { Fraunces, Poppins } from 'next/font/google'
@@ -116,6 +116,15 @@ export const metadata: Metadata = {
     description: defaultDescription,
     images: [ogImage],
   },
+}
+
+export const viewport: Viewport = {
+  width: 'device-width',
+  initialScale: 1,
+  // Lets safe-area insets apply on notched phones.
+  viewportFit: 'cover',
+  // Android Chrome shrinks the layout when the keyboard opens, so the composer stays above it.
+  interactiveWidget: 'resizes-content',
 }
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

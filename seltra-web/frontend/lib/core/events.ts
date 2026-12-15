@@ -15,6 +15,7 @@ export class CoreEvents {
   private lastEventId?: string
   private generation = 0
   private listenersAttached = false
+  private pingTimer?: number
   private authFailureCount = 0
   // Set when the Backend/Core rejected this project permanently (404, repeated
   // 401/403). Focus/online events must not restart the loop; only an explicit
@@ -40,8 +41,13 @@ export class CoreEvents {
     if (!this.listenersAttached) {
       window.addEventListener('online', this.resumeOnFocus)
       window.addEventListener('focus', this.resumeOnFocus)
+      // A page restored from the back/forward cache comes back with its socket already gone.
+      window.addEventListener('pageshow', this.resumeOnFocus)
       document.addEventListener('visibilitychange', this.resumeOnFocus)
       this.listenersAttached = true
+      // Mobile carriers drop idle connections. The gateway forwards this and the runtime ignores it; the outbound
+      // bytes keep the path open and make a dead socket fail (and reconnect) sooner.
+      this.pingTimer = window.setInterval(() => this.send('client:ping', {}), 22_000)
     }
     if (this.opening || this.socket?.readyState === WebSocket.CONNECTING || this.socket?.readyState === WebSocket.OPEN) return
     void this.open()
@@ -187,7 +193,7 @@ export class CoreEvents {
       this.onError('Seltra could not reconnect to your project yet. Your saved work is safe; retry or contact support.')
     }
     const delay = Math.round(this.retry * (0.75 + Math.random() * 0.5))
-    this.retry = Math.min(this.retry * 2, 15_000)
+    this.retry = Math.min(this.retry * 2, 8_000)
     this.timer = window.setTimeout(() => {
       this.timer = undefined
       void this.open()
@@ -214,6 +220,8 @@ export class CoreEvents {
     if (this.listenersAttached) {
       window.removeEventListener('online', this.resumeOnFocus)
       window.removeEventListener('focus', this.resumeOnFocus)
+      window.removeEventListener('pageshow', this.resumeOnFocus)
+      window.clearInterval(this.pingTimer)
       document.removeEventListener('visibilitychange', this.resumeOnFocus)
       this.listenersAttached = false
     }
