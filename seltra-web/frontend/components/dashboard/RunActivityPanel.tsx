@@ -5,7 +5,7 @@ import { AlertTriangle, Check, ChevronRight, Circle, Loader2, Pause, RotateCcw }
 import type { WorkflowEvent } from '@/lib/builder/run-events'
 import { elapsedActiveMs, groupQuestionnaires, groupToolCalls, mergeRunRecords, normalizeRunRecord, summarizeActivity } from '@/lib/run-activity/model'
 import { attachmentRefusalText } from '@/lib/builder/attachment-refusal'
-import { humanErrorMessage, isToolCallRunning, readableDiff, toolLabel } from '@/lib/run-activity/tool-presentation.mjs'
+import { isToolCallRunning, plainFailureMessage, readableDiff, toolLabel } from '@/lib/run-activity/tool-presentation.mjs'
 import { buildMerchantView, shortStepTitle, type MerchantRecord, type MerchantView } from '@/lib/run-activity/merchant-view'
 import { CodeBlock, CodeBlockContent, CodeBlockHeader, CodeBlockTitle } from '@/components/ui/code-block'
 import { Item, ItemContent, ItemDescription, ItemMedia, ItemTitle } from '@/components/ui/item'
@@ -162,7 +162,7 @@ function DoneBanner({ appName, seconds, qa, onOpenPreview, onPublish, onSuggest 
 }
 
 function HumanFailure({ title, payload, onRetry }: { title: string; payload: Record<string, unknown>; code?: string; onRetry?: () => void; onOpenLogs?: () => void }) {
-  const human = humanErrorMessage(payload)
+  const human = plainFailureMessage(payload)
   return <div role="alert" className="rounded-xl border border-rose-300/20 bg-rose-300/[0.05] px-3.5 py-3">
     <p className="flex items-center gap-2 text-sm font-medium text-rose-100"><AlertTriangle className="h-4 w-4 shrink-0 text-rose-300" />{title}</p>
     <p className="mt-1 text-[13px] leading-5 text-white/70">{human}</p>
@@ -196,7 +196,7 @@ function ToolCallRow({ payload, running }: { payload: Record<string, unknown>; r
       <span className="min-w-0 truncate"><span className="text-white/80">{toolLabel(asText(payload.name))}</span>{target ? <span className="text-white/40"> · {target}</span> : null}</span>
     </summary>
     <div className="ml-6 mt-1 space-y-1.5 pb-1.5">
-      {failed && <p className="text-xs text-rose-200/90">{humanErrorMessage(payload)}</p>}
+      {failed && <p className="text-xs text-rose-200/90">{plainFailureMessage(payload)}</p>}
       {detail && <pre className="max-h-40 overflow-y-auto overflow-x-hidden whitespace-pre-wrap break-words rounded-md bg-black/25 px-2 py-1.5 font-mono text-[11px] leading-4 text-white/60">{detail}</pre>}
       <details className="text-[11px] text-white/35"><summary className="w-fit cursor-pointer hover:text-white/60">Technical details</summary><pre className="mt-1 max-h-32 overflow-y-auto overflow-x-hidden whitespace-pre-wrap break-words font-mono text-[10px] text-white/40">{JSON.stringify({ name: payload.name, errorName: payload.errorName, input: payload.input, output: payload.output, error: payload.error }, null, 2)}</pre></details>
     </div>

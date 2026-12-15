@@ -90,9 +90,21 @@ const CONNECTION = /could not be reached|fetch failed|ECONN|ETIMEDOUT|EAI_AGAIN|
 const BUSY = /rate.?limit|\b429\b|overloaded|capacity|AI_(?:RetryError|APICallError)/i
 const INTERNAL = /(?:^|\s)(?:[A-Za-z_]*Error|DyadError)\s*(?:\[[^\]]*\])?:|\bAI_[A-Za-z]+|\bE[A-Z]{4,}\b|\bHTTP \d{3}\b|\n\s+at |^\s*[{[]/
 
+// Internal stop reasons, in words a merchant can act on. Anything with a code not listed here and no friendly
+// message falls through to the generic sentences below.
+const CODE_MESSAGES = {
+  COMPLETION_GATE_FAILED: 'Seltra couldn’t confirm everything works yet, so it paused before finishing. Your work is saved. Press Retry and Seltra will pick up where it left off.',
+  INVALID_CREATE_APP_RESPONSE: 'Seltra couldn’t open your project just now. Your work is saved. Press Retry.',
+  CORE_NOT_READY: 'Your workspace is still starting. Press Retry in a moment.',
+  RUNTIME_WAKING: 'Your workspace is still starting. Press Retry in a moment.',
+  PROJECT_SERVICES_NOT_READY: 'Your store’s services are still being set up. Press Retry in a moment.',
+}
+
 /** A failed build in the merchant's words: never provider names, error classes or stack traces. */
 export function plainFailureMessage(payload) {
   const source = payload && typeof payload === 'object' ? payload : { error: payload }
+  const code = typeof source.code === 'string' ? source.code : ''
+  if (code && CODE_MESSAGES[code]) return CODE_MESSAGES[code]
   const raw = ['message', 'error', 'reason', 'user_message']
     .map((key) => (typeof source[key] === 'string' ? source[key] : source[key]?.message))
     .find((value) => typeof value === 'string' && value.trim())?.trim() ?? ''
