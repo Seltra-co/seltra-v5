@@ -129,8 +129,11 @@ export class CreditsService {
   async userFacingSummary(userId: string, plan?: string | null) {
     const account = await this.getAccountSnapshot(userId, plan)
     const policy = creditPolicyForPlan(account.plan)
-    const monthGranted = policy.monthlyCapUnits !== undefined ? await this.monthGrantedUnits(userId) : undefined
-    const periodUsed = await this.periodUsedUnits(userId, policy.period, new Date(), account.windowStartedAt)
+    // Independent reads: one database round trip instead of two.
+    const [monthGranted, periodUsed] = await Promise.all([
+      policy.monthlyCapUnits !== undefined ? this.monthGrantedUnits(userId) : Promise.resolve(undefined),
+      this.periodUsedUnits(userId, policy.period, new Date(), account.windowStartedAt),
+    ])
     return { account, monthGranted, periodUsed }
   }
 

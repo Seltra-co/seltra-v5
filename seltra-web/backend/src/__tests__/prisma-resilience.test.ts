@@ -29,7 +29,7 @@ describe('Prisma connection resilience', () => {
     delete process.env.DATABASE_PGBOUNCER
     try {
       const parsed = new URL(withDatabaseTimeouts('postgresql://user:password@ep-example-pooler.us-east-2.aws.neon.tech/store'))
-      expect(parsed.searchParams.get('connection_limit')).toBe('15')
+      expect(parsed.searchParams.get('connection_limit')).toBe('25')
       expect(parsed.searchParams.has('pgbouncer')).toBe(false)
     } finally {
       if (previous !== undefined) process.env.DATABASE_PGBOUNCER = previous

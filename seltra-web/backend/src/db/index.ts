@@ -25,6 +25,10 @@ const safeReadActions = new Set([
 const configuredDatabaseUrl = process.env.DATABASE_URL
 const client = globalForPrisma.prisma ?? new PrismaClient({
   log: ['error'],
+  // Prisma's defaults (wait 2 s for a connection, finish in 5 s) failed sign-up credit grants with "Unable to start a
+  // transaction in the given time" when about 100 merchants opened the builder at once, while plain queries wait up to
+  // pool_timeout (30 s). A burst should queue briefly, not fail.
+  transactionOptions: { maxWait: 15_000, timeout: 20_000 },
   ...(configuredDatabaseUrl
     ? { datasources: { db: { url: withDatabaseTimeouts(configuredDatabaseUrl) } } }
     : {}),

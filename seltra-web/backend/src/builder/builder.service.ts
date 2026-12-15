@@ -1,5 +1,5 @@
 // seltra-web/backend/src/builder/builder.service.ts
-import { ForbiddenException, HttpException, Injectable, Logger, NotFoundException, UnauthorizedException } from '@nestjs/common'
+import { ForbiddenException, HttpException, Injectable, Logger, NotFoundException, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common'
 import { JwtService } from '@nestjs/jwt'
 import { Cron } from '@nestjs/schedule'
 import { Optional } from '@nestjs/common'
@@ -240,11 +240,23 @@ export class BuilderService {
   }
 
   async redeemWsTicket(ticket: string) {
+    let payload: { workspaceId: string; jti: string }
     try {
-      const payload = await this.jwt.verifyAsync<{ workspaceId: string; jti: string }>(ticket, {
+      payload = await this.jwt.verifyAsync<{ workspaceId: string; jti: string }>(ticket, {
         secret: this.coreSecret(), algorithms: ['HS256'], issuer: 'seltra-api', audience: 'seltra-core-ws',
       })
-      if (!payload.workspaceId || !payload.jti) throw new UnauthorizedException('Invalid websocket ticket.')
+    } catch {
+      throw new UnauthorizedException('Invalid websocket ticket.')
+    }
+    if (!payload.workspaceId || !payload.jti) throw new UnauthorizedException('Invalid websocket ticket.')
+    // Only a ticket that is forged, expired or already used is a 401, which Core does not retry (the page must start
+    // over with a new ticket). A busy database or a slow Engine key lookup is a 503, which Core retries at once with
+    // the same ticket, so the entitlement is read before the single-use ticket is claimed.
+    try {
+      const entitlement = await this.entitlement(payload.workspaceId)
+      if (!entitlement.active) throw new ForbiddenException('Workspace access is inactive.')
+      const engineApiKey = 'engineApiKey' in entitlement ? entitlement.engineApiKey : undefined
+      if (!engineApiKey) throw new Error('Active workspace entitlement did not include an Engine key.')
       const claimedTickets = await prisma.$queryRaw<Array<{ tenantId: string }>>(Prisma.sql`
         UPDATE "core_ws_tickets"
         SET "usedAt" = NOW()
@@ -257,14 +269,11 @@ export class BuilderService {
       if (claimedTickets.length !== 1 || claimedTickets[0].tenantId !== payload.workspaceId) {
         throw new UnauthorizedException('Invalid websocket ticket.')
       }
-      const entitlement = await this.entitlement(payload.workspaceId)
-      if (!entitlement.active) throw new ForbiddenException('Workspace access is inactive.')
-      const engineApiKey = 'engineApiKey' in entitlement ? entitlement.engineApiKey : undefined
-      if (!engineApiKey) throw new Error('Active workspace entitlement did not include an Engine key.')
       return { workspaceId: payload.workspaceId, creditWorkspaceId: entitlement.creditWorkspaceId, userId: entitlement.userId, coreWorkspaceKey: entitlement.coreWorkspaceKey, storeSlug: entitlement.storeSlug, email: entitlement.email, plan: entitlement.plan, engineApiKey }
     } catch (error) {
-      if (error instanceof UnauthorizedException || error instanceof ForbiddenException) throw error
-      throw new UnauthorizedException('Invalid websocket ticket.')
+      if (error instanceof UnauthorizedException || error instanceof ForbiddenException || error instanceof NotFoundException) throw error
+      this.logger.warn(JSON.stringify({ event: 'ws_ticket_redeem_unavailable', projectId: payload.workspaceId, errorName: error instanceof Error ? error.name : 'unknown' }))
+      throw new ServiceUnavailableException('The builder is busy. Retrying.')
     }
   }
 

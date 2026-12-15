@@ -8,6 +8,8 @@ export function withDatabaseTimeouts(connectionString: string) {
   // pooler supports protocol-level prepared statements, so it is opt-in: set DATABASE_PGBOUNCER=true only for a
   // pooler that still requires it (older PgBouncer in transaction mode).
   if (isPooledNeon && process.env.DATABASE_PGBOUNCER === 'true' && !url.searchParams.has('pgbouncer')) url.searchParams.set('pgbouncer', 'true')
-  if (isPooledNeon && !url.searchParams.has('connection_limit')) url.searchParams.set('connection_limit', '15')
+  // Neon's pooler accepts thousands of client connections; 25 per instance keeps 100 merchants opening the builder
+  // at once from queueing behind each other. Set connection_limit in DATABASE_URL to override.
+  if (isPooledNeon && !url.searchParams.has('connection_limit')) url.searchParams.set('connection_limit', '25')
   return url.toString()
 }
