@@ -107,11 +107,21 @@ function withTimeout<T>(work: Promise<T>, timeoutMs: number): Promise<T> {
   })
 }
 
-function isRetryableGenerationError(error: unknown): boolean {
+export function isRetryableGenerationError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error)
   const status = message.match(/\bHTTP\s+(\d{3})\b/i)?.[1]
   if (/\bcancelled\b|\bcanceled\b|RUN_STOPPED/i.test(message)) return false
+  // Core reports a refusal by its code ("OUT_OF_CREDITS: …"), not "HTTP 402": asking again cannot succeed,
+  // and every attempt re-sends the whole image job list to the browser.
+  if (/\b(?:OUT_OF_CREDITS|CREDIT_IDENTITY_[A-Z_]+)\b/.test(message)) return false
   return !status || !/^(?:400|401|403|404|402)$/.test(status)
+}
+
+/** A rate limit needs real time to clear: wait seconds, not the quick retry of a dropped request. */
+export function generationRetryDelayMs(error: unknown, attempt: number, baseMs: number): number {
+  const message = error instanceof Error ? error.message : String(error)
+  const rateLimited = /\bRATE_LIMITED\b|\bHTTP\s+429\b/i.test(message)
+  return Math.max(baseMs, rateLimited ? 2_000 : 0) * (attempt + 1)
 }
 
 function delay(ms: number): Promise<void> {
@@ -157,7 +167,7 @@ export async function generateBlueprintPhotoAssets<TGenerated, TFallback>(
         } catch (error) {
           failureReason = error
           if (attempt === retries || !isRetryableGenerationError(error)) throw error
-          await delay(retryDelayMs * (attempt + 1))
+          await delay(generationRetryDelayMs(error, attempt, retryDelayMs))
         }
       }
       if (generated === undefined) throw failureReason ?? new Error('Image generation returned no result.')

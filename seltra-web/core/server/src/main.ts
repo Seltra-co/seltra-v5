@@ -3669,6 +3669,9 @@ async function main(): Promise<void> {
           let runtimeSessionId: string | undefined;
           let closed = false;
           let queuedRuntimeBytes = 0;
+          // Bytes sent toward the browser per channel (a machine snapshot per machine id), so a backpressure close
+          // says what filled the buffer. Names and byte counts only, never frame contents.
+          const channelBytes = new Map<string, number>();
           let runtimeMessageQueue = Promise.resolve();
           // A build turn is running in the sandbox (started, not yet ended or failed).
           let turnActive = false;
@@ -3703,6 +3706,14 @@ async function main(): Promise<void> {
                 browserBufferedBytes: browser.bufferedAmount,
                 runtimeBufferedBytes: runtime.bufferedAmount,
                 queuedRuntimeBytes,
+                ...(code === 1009
+                  ? {
+                      topChannels: [...channelBytes.entries()]
+                        .sort((a, b) => b[1] - a[1])
+                        .slice(0, 6)
+                        .map(([channel, bytes]) => `${channel}=${bytes}`),
+                    }
+                  : {}),
                 ...(detached ? { detached: true, turnActive } : {}),
               }),
             );
@@ -3814,6 +3825,13 @@ async function main(): Promise<void> {
                         seq?: unknown;
                       };
                       if (typeof frame.seq === "number") frameSeq = frame.seq;
+                      const machineId = (frame.payload as { machineId?: unknown } | undefined)?.machineId;
+                      const channelLabel =
+                        frame.channel === "distributed-machine:snapshot" && typeof machineId === "string"
+                          ? `snapshot:${machineId.slice(0, 40)}`
+                          : String(frame.channel ?? "unknown").slice(0, 60);
+                      if (channelBytes.size < 200 || channelBytes.has(channelLabel))
+                        channelBytes.set(channelLabel, (channelBytes.get(channelLabel) ?? 0) + size);
                       if (
                         frame.channel === "chat:stream:start" ||
                         frame.channel === "chat:response:ack" ||
