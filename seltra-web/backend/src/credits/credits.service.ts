@@ -130,14 +130,20 @@ export class CreditsService {
     const account = await this.getAccountSnapshot(userId, plan)
     const policy = creditPolicyForPlan(account.plan)
     const monthGranted = policy.monthlyCapUnits !== undefined ? await this.monthGrantedUnits(userId) : undefined
-    const periodUsed = await this.periodUsedUnits(userId, policy.period)
+    const periodUsed = await this.periodUsedUnits(userId, policy.period, new Date(), account.windowStartedAt)
     return { account, monthGranted, periodUsed }
   }
 
-  /** Units actually spent since the current period began (settled usage only; holds in flight are not counted). */
-  async periodUsedUnits(userId: string, period: CreditPeriod, now = new Date()) {
+  /**
+   * Units actually spent since the current period began (settled usage only; holds in flight are not counted).
+   * When the account's window restarted later than that (a plan change or a support reset mid-period), only usage
+   * since the restart counts, so the merchant sees the fresh allowance as unused.
+   */
+  async periodUsedUnits(userId: string, period: CreditPeriod, now = new Date(), windowStartedAt?: Date) {
+    const periodStart = currentUtcCreditPeriodStart(now, period)
+    const since = windowStartedAt && windowStartedAt > periodStart && windowStartedAt <= now ? windowStartedAt : periodStart
     const spent = await prisma.userCreditLedger.aggregate({
-      where: { userId, kind: 'usage', createdAt: { gte: currentUtcCreditPeriodStart(now, period) } },
+      where: { userId, kind: 'usage', createdAt: { gte: since } },
       _sum: { delta: true },
     })
     return Math.max(0, -(spent._sum.delta ?? 0))

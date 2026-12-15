@@ -29,6 +29,9 @@ const tx = {
     findMany: jest.fn(async ({ where }: any) =>
       ledgerRows.filter((row) => row.userId === where.userId && where.kind.in.includes(row.kind) && row.createdAt >= where.createdAt.gte),
     ),
+    aggregate: jest.fn(async ({ where }: any) => ({
+      _sum: { delta: ledgerRows.filter((row) => row.userId === where.userId && row.kind === where.kind && row.createdAt >= where.createdAt.gte).reduce((sum, row) => sum + row.delta, 0) || null },
+    })),
   },
 }
 const mockPrisma = { ...tx, $transaction: jest.fn(async (operation: any) => operation(tx)) }
@@ -107,5 +110,18 @@ describe('credit policy', () => {
     // 5-credit day, 0.8 spent, then a 5-credit top-up: the balance (9.2) is above the allowance, but "used" is 0.8.
     expect(creditSummary({ balance: 1840, windowAllowance: 1000, plan: 'free' }, 3000, 160)).toMatchObject({ used: 0.8, limit: 5, balance: 9.2 })
     expect(creditSummary({ balance: 1840, windowAllowance: 1000, plan: 'free' }, 3000)).toMatchObject({ used: 0 })
+  })
+
+  it('counts only usage since a reset made during the day, so the fresh allowance shows as unused', async () => {
+    const service = new CreditsService()
+    const now = new Date('2026-12-15T12:00:00Z')
+    ledgerRows.push({ userId: 'u1', kind: 'usage', delta: -243, createdAt: new Date('2026-12-15T09:00:00Z') })
+    ledgerRows.push({ userId: 'u1', kind: 'usage', delta: -40, createdAt: new Date('2026-12-15T11:30:00Z') })
+    expect(await service.periodUsedUnits('u1', 'day', now)).toBe(283)
+    expect(await service.periodUsedUnits('u1', 'day', now, new Date('2026-12-15T04:30:00Z'))).toBe(283)
+    expect(await service.periodUsedUnits('u1', 'day', now, new Date('2026-12-15T11:00:00Z'))).toBe(40)
+    // A window that began before today, or a clock skewed into the future, falls back to the start of the day.
+    expect(await service.periodUsedUnits('u1', 'day', now, new Date('2026-12-14T23:00:00Z'))).toBe(283)
+    expect(await service.periodUsedUnits('u1', 'day', now, new Date('2026-12-15T13:00:00Z'))).toBe(283)
   })
 })
