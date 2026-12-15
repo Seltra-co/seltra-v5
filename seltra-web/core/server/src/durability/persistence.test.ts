@@ -117,6 +117,16 @@ describe("Durability.saveNow", () => {
     });
   });
 
+  it("tells the Backend the app's name and folder, so an app the page never registered can still be saved", async () => {
+    const { github } = fakeGithub();
+    const { api } = backend();
+    saveSourceMock.mockResolvedValue({ sha: SHA_A, changed: true });
+    const nested: RuntimeApp = { id: 2, name: "Ribbon & Rind", path: "/workspace/apps/ribbon-rind" };
+    await durability(github, api).saveNow(target([app1, nested]));
+    expect(api.repositoryInfo).toHaveBeenCalledWith({ userId: "user-1", workspaceKey: KEY, coreAppId: 1, register: { name: "BeeJu Service", corePath: "beeju-service-modern-project" } });
+    expect(api.repositoryInfo).toHaveBeenCalledWith({ userId: "user-1", workspaceKey: KEY, coreAppId: 2, register: { name: "Ribbon & Rind", corePath: "ribbon-rind" } });
+  });
+
   it("reuses a known repo and skips the Backend report when nothing changed", async () => {
     const { github } = fakeGithub();
     const { api, state } = backend({ githubRepoFullName: "acme/r", lastPushedSha: SHA_A });

@@ -18,11 +18,15 @@ export type RepositoryInfo = {
   corePath?: string | null;
 };
 
+/** Sent with a save so the Backend records an app the page never registered (it dropped mid-build). */
+export type RegisterApp = { name: string; corePath?: string };
+
 export type DurabilityBackend = {
   repositoryInfo(input: {
     userId: string;
     workspaceKey: string;
     coreAppId: number;
+    register?: RegisterApp;
   }): Promise<RepositoryInfo>;
   repositorySaved(input: {
     userId: string;
@@ -209,7 +213,11 @@ export class Durability {
         workspaceKey: target.workspaceKey,
         coreAppId: app.id,
       };
-      let info = await this.deps.backend.repositoryInfo(common);
+      const folder = app.path.split(/[\\/]/).filter(Boolean).at(-1);
+      let info = await this.deps.backend.repositoryInfo({
+        ...common,
+        register: { name: app.name, ...(folder && FOLDER.test(folder) ? { corePath: folder } : {}) },
+      });
       let fullName = info.githubRepoFullName;
       let branch = info.githubDefaultBranch || "main";
       if (!fullName) {

@@ -222,6 +222,19 @@ class PublishRepositoryDto {
   @IsOptional() @IsString() githubDefaultBranch?: string
 }
 
+/** What Core knows about an app it is saving, so the Backend can record an app the page never got to register. */
+class RegisterAppDto {
+  @IsString() @MaxLength(200) name!: string
+  @IsOptional() @IsString() @Matches(/^[A-Za-z0-9._-]{1,120}$/) corePath?: string
+}
+
+class RepositoryInfoDto {
+  @IsString() userId!: string
+  @IsString() workspaceKey!: string
+  @IsInt() @Min(1) coreAppId!: number
+  @IsOptional() @ValidateNested() @Type(() => RegisterAppDto) register?: RegisterAppDto
+}
+
 class EditLeaseDto {
   @IsString() userId!: string
   @IsString() workspaceKey!: string
@@ -420,7 +433,7 @@ export class CoreInternalController {
   githubPushResult(@Body() body: GithubPushResultDto) { return this.publish.pushResult(body) }
 
   @Post('publish/repository-info')
-  publishRepositoryInfo(@Body() body: Pick<PublishRepositoryDto, 'userId' | 'workspaceKey' | 'coreAppId'>) { return this.publish.repositoryInfo(body) }
+  publishRepositoryInfo(@Body() body: RepositoryInfoDto) { return this.publish.repositoryInfo(body) }
 
   @Post('publish/repository-saved')
   publishRepositorySaved(@Body() body: PublishRepositoryDto) {

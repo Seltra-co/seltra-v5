@@ -401,6 +401,7 @@ export class SeltraBackendClient {
     userId: string;
     workspaceKey: string;
     coreAppId: number;
+    register?: { name: string; corePath?: string };
   }): Promise<{
     name: string;
     coreAppId: number;

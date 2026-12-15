@@ -7,7 +7,7 @@ import { PublishService } from '../publish/publish.service'
 jest.mock('../db', () => ({
   prisma: {
     tenant: { findFirst: jest.fn(), findUnique: jest.fn() },
-    tenantApp: { findFirst: jest.fn(), findUnique: jest.fn(), update: jest.fn(), updateMany: jest.fn(), findMany: jest.fn() },
+    tenantApp: { findFirst: jest.fn(), findUnique: jest.fn(), update: jest.fn(), updateMany: jest.fn(), findMany: jest.fn(), create: jest.fn() },
     deployment: { findUnique: jest.fn(), findFirst: jest.fn(), findMany: jest.fn(), count: jest.fn(), create: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
     publishEvent: { create: jest.fn(), findMany: jest.fn() },
     publishProviderEvent: { findUnique: jest.fn(), upsert: jest.fn() },
@@ -59,6 +59,42 @@ describe('PublishService', () => {
     delete process.env.PUBLISH_PROTECTED_SLUGS
     delete process.env.PUBLISH_MAX_PER_HOUR
     delete process.env.PUBLISH_MAX_PER_DAY
+  })
+
+  describe('repository info for a save', () => {
+    const lookup = { userId: 'user-1', workspaceKey: 'workspace-1', coreAppId: 7 }
+    const register = { name: 'Ribbon & Rind', corePath: 'ribbon-rind' }
+
+    it('records an app the page never registered when Core is saving it, then answers for it', async () => {
+      db.tenantApp.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce(app)
+      db.tenantApp.create.mockResolvedValue(app)
+      await expect(service.repositoryInfo({ ...lookup, register })).resolves.toMatchObject({ tenantAppId: app.id, coreAppId: 7 })
+      expect(db.tenantApp.create).toHaveBeenCalledWith({ data: { tenantId: tenant.id, coreAppId: 7, name: 'Ribbon & Rind', corePath: 'ribbon-rind', status: 'draft' } })
+    })
+
+    it('leaves a plain lookup alone: an unknown app is still not found, so a restore sees nothing saved', async () => {
+      db.tenantApp.findFirst.mockResolvedValue(null)
+      await expect(service.repositoryInfo(lookup)).rejects.toBeInstanceOf(NotFoundException)
+      expect(db.tenantApp.create).not.toHaveBeenCalled()
+    })
+
+    it('never records an app in a workspace the user does not own', async () => {
+      db.tenant.findFirst.mockResolvedValue(null)
+      await expect(service.repositoryInfo({ ...lookup, register })).rejects.toMatchObject({ status: 403 })
+      expect(db.tenantApp.create).not.toHaveBeenCalled()
+    })
+
+    it('does not touch an app that is already recorded', async () => {
+      db.tenantApp.findFirst.mockResolvedValue(app)
+      await service.repositoryInfo({ ...lookup, register })
+      expect(db.tenantApp.create).not.toHaveBeenCalled()
+    })
+
+    it('accepts the race where the page records the app at the same moment', async () => {
+      db.tenantApp.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce(app)
+      db.tenantApp.create.mockRejectedValue(Object.assign(new Error('unique'), { code: 'P2002' }))
+      await expect(service.repositoryInfo({ ...lookup, register })).resolves.toMatchObject({ tenantAppId: app.id })
+    })
   })
 
   it('returns 404 while publishing is disabled', async () => {
