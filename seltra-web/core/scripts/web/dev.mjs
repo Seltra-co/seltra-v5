@@ -684,6 +684,12 @@ try {
   });
   gateway.stdout.pipe(gatewayLog);
   gateway.stderr.pipe(gatewayLog);
+  // A hosted deployment's disk is temporary and not visible to the host's log view: send the gateway's own
+  // (already redacted, structured) log lines to stdout/stderr too, so publish, runtime and preview events are observable.
+  if (isWebDeployment) {
+    gateway.stdout.pipe(process.stdout, { end: false });
+    gateway.stderr.pipe(process.stderr, { end: false });
+  }
   await waitForHttp(
     `http://127.0.0.1:${gatewayPort}/healthz`,
     gateway,

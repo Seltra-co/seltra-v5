@@ -465,7 +465,8 @@ export function PublishPanel({ open, store, builderCoreAppId, isAgentBusy, getCo
           {failed && !active && (
             <div role="alert" className="mt-4 rounded-2xl bg-red-500/15 px-4 py-3.5 text-sm text-red-100">
               <p className="font-medium">{published ? tx('The latest update could not be published. Your live site is unchanged.') : tx('Publish failed.')}</p>
-              {(lastFailed?.errorMessage || lastFailed?.errorCode) && <p className="mt-1 break-words text-xs text-red-100/80">{lastFailed?.errorMessage || lastFailed?.errorCode}</p>}
+              {/* The technical reason stays in the publish record and server log; the merchant gets a plain next step. */}
+              <p className="mt-1 text-xs text-red-100/80">{lastFailed?.buildLogTail ? tx('Seltra found a problem in your app while preparing it. Fix it with Seltra, then publish again.') : tx('Your work is saved. Press Retry publish to try again.')}</p>
               {lastFailed?.buildLogTail && <button type="button" onClick={() => onFixWithSeltra(lastFailed.buildLogTail!)} className="mt-2 inline-flex items-center gap-1.5 text-xs font-semibold underline"><Sparkles className="h-3.5 w-3.5" />{tx('Fix with Seltra')}</button>}
             </div>
           )}
