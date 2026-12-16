@@ -53,3 +53,12 @@ export function storedReply(content: string, maxBytes = 28_000): string {
   const head = lines(out, maxBytes - bytes(tail) - 2, false)
   return `${head}\n\n${tail}`
 }
+
+/**
+ * The part of a streamed reply that is not already in the thread. A turn that paused for the merchant's answers carries
+ * on in the same stream, so what was said before the pause stays where it is and only the rest is new.
+ */
+export function unshownReply(content: string, shownOffset: number, shownPrefix: string): string {
+  const continues = shownOffset > 0 && content.length >= shownOffset && content.startsWith(shownPrefix)
+  return continues ? content.slice(shownOffset) : content
+}

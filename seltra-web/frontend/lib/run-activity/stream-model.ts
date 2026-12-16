@@ -122,6 +122,17 @@ export function imagesLabel(assets: StreamAsset[]): string {
   return `Created ${assets.length - failed} of ${assets.length} images`
 }
 
+/**
+ * The status line while a build's images sit in their own message above the reply. The reply is still empty then,
+ * so reading it alone said "Thinking…" while pictures were visibly arriving, and nothing when they had arrived.
+ */
+export function imageStepStatus(images: StreamAsset[], replyStarted: boolean): string | null {
+  if (!images.length) return null
+  const done = images.filter((asset) => FINISHED.test(asset.state) || FAILED.test(asset.state)).length
+  if (done < images.length) return `Creating your images (${done} of ${images.length} ready)`
+  return replyStarted ? null : 'Images done. Now writing your store…'
+}
+
 export function planStream(blocks: RawBlock[], options: { running: boolean; awaiting?: boolean; fromDesign?: boolean }): StreamPlan {
   const { running, awaiting = false } = options
   const items: StreamItem[] = []
