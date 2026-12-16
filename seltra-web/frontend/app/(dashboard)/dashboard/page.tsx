@@ -66,6 +66,7 @@ import { ATTACHMENT_REFUSED_REPLY, attachmentRefusalText, quickAttachmentRefusal
 import { FIGMA_CONTEXT_MARKER, FIGMA_IMPORT_ENABLED, figmaDesignContext, figmaThumbnail, isDesignBuildPrompt, sliceDesignPreview, FIGMA_STATUS_PATH, connectFigma, figmaDesignName, isFigmaOnlyPrompt, openFigmaPopup, previewFile, stripFigmaContext, withFigmaContext, type FigmaImportItem, type FigmaStatus } from '@/lib/builder/figma-connect'
 import { proseOf, storedReply, unshownReply } from '@/lib/workbench/stored-reply'
 import { followsStream } from '@/lib/workbench/chat-follow'
+import { CreditsStrip } from '@/components/dashboard/CreditsStrip'
 import { captureHeroAtDesktopWidth } from '@/lib/builder/hero-capture'
 import { FigmaImportCard } from '@/components/dashboard/FigmaImportCard'
 import { isRunSilent, latestTurnFinishedAt } from '@/lib/builder/run-silence'
@@ -2910,6 +2911,7 @@ export default function DashboardPage() {
   const pendingAttachmentRef = useRef<PendingAttachment | null>(null)
   const [credits, setCredits] = useState<{ used: number; limit: number; balance?: number; held?: number; resetsAt: string; period?: 'day' | 'month'; monthlyCap?: number; monthlyRemaining?: number; estimates?: { firstBuild: number; edit: number } } | null>(null)
   const [billingPlansOpen, setBillingPlansOpen] = useState(false)
+  const dashboardLanguage = useDashboardLanguage()
   // Set while a send is being checked, so a double press cannot slip a second prompt through.
   const sendGateRef = useRef(false)
   const [buildConversationId, setBuildConversationId] = useState<string | undefined>()
@@ -6927,6 +6929,7 @@ const handleAgentAttach = async (f: File) => {
             onUpgrade={() => setBillingPlansOpen(true)}
             onOpenBilling={() => setTab('billing')}
             showUpgrade={user?.plan !== 'premium'}
+            creditsStrip={<CreditsStrip credits={credits} isPro={user?.plan === 'premium'} onUpgrade={() => setBillingPlansOpen(true)} tx={(text) => translateDashboardText(text, dashboardLanguage)} />}
             onOpenSettings={() => setTab('settings')}
             onOpenHelp={() => setTab('help')}
             onSignOut={signOut}
@@ -7175,6 +7178,7 @@ const handleAgentAttach = async (f: File) => {
                   {visibleChips.length > 0 && <div className="mb-2 flex gap-2 overflow-x-auto px-1 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" aria-label="Suggestions" data-testid="suggestion-chips">
                     {visibleChips.map((chip, chipIndex) => <button key={chip.label} type="button" onClick={() => { if (chip.kind === 'publish') { setPublishPanelOpen(true); return } const last = coreLastPromptRef.current; const store = last?.store ?? activeStore; if (store && chip.prompt) void runCorePrompt(chip.prompt, 'build', store, [], false, false) }} className={cn('shrink-0 whitespace-nowrap rounded-full px-3 py-1.5 text-[13px] font-medium', chipIndex === 0 ? 'bg-[#16a34a] text-white hover:bg-[#15803d]' : 'border border-white/[0.14] text-white/80 hover:bg-white/[0.06]')}>{chip.label}</button>)}
                   </div>}
+                  <CreditsStrip credits={credits} isPro={user?.plan === 'premium'} onUpgrade={() => setBillingPlansOpen(true)} tx={(text) => translateDashboardText(text, dashboardLanguage)} className="lg:hidden" />
                   <ChatInput
                     input={input}
                     setInput={setInput}
@@ -8413,8 +8417,9 @@ function EmptyState({
   input, setInput, send, sending, name, email = '', userId, merchantProfile, onAttach, pendingAttachment, onClearAttachment, coreFiles = [], onRemoveCoreFile, onMoveCoreFile, figmaImport = null, onRemoveFigma, onMobileNav,
   builderMode = 'build', onBuilderModeChange, onOpenCoreComposer,
   stores, storesLoading = false, sidebarOpen, onToggleSidebar, onMenu, onUpgrade, onOpenBilling, showUpgrade, onOpenSettings, onOpenHelp, onSignOut, activeStore, onOpenStore, onWarmStore, onSeeAllStores,
-  announcementVisible, onDismissAnnouncement, runActive = false,
+  announcementVisible, onDismissAnnouncement, runActive = false, creditsStrip,
 }: {
+  creditsStrip?: React.ReactNode
   input: string; setInput: (v: string) => void; send: () => void
   userId: string
   email?: string
@@ -8732,6 +8737,7 @@ function EmptyState({
               </h1>
             </div>
 
+            {creditsStrip && <div className="mt-8 w-full empty:hidden lg:hidden [&+*]:mt-0">{creditsStrip}</div>}
             <div className="landing-composer-halo landing-composer-halo--crisp mt-8 w-full lg:mt-9" data-tour="main-composer">
               <div className="landing-prompt group relative flex min-h-[96px] w-full flex-col overflow-visible px-4 pb-3 pt-4 text-left">
                 {pendingAttachment && <div className="relative z-10 mb-3"><PendingImageChip attachment={pendingAttachment} onRemove={onClearAttachment} /></div>}
