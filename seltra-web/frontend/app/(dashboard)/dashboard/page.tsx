@@ -65,6 +65,7 @@ import { takePendingBuild } from '@/lib/builder/pending'
 import { ATTACHMENT_REFUSED_REPLY, attachmentRefusalText, quickAttachmentRefusal } from '@/lib/builder/attachment-refusal'
 import { FIGMA_CONTEXT_MARKER, FIGMA_IMPORT_ENABLED, figmaDesignContext, figmaThumbnail, isDesignBuildPrompt, sliceDesignPreview, FIGMA_STATUS_PATH, connectFigma, figmaDesignName, isFigmaOnlyPrompt, openFigmaPopup, previewFile, stripFigmaContext, withFigmaContext, type FigmaImportItem, type FigmaStatus } from '@/lib/builder/figma-connect'
 import { storedReply } from '@/lib/workbench/stored-reply'
+import { followsStream } from '@/lib/workbench/chat-follow'
 import { captureHeroAtDesktopWidth } from '@/lib/builder/hero-capture'
 import { FigmaImportCard } from '@/components/dashboard/FigmaImportCard'
 import { isRunSilent, latestTurnFinishedAt } from '@/lib/builder/run-silence'
@@ -93,7 +94,7 @@ import { AgentStream, LiveStatusLine, type StreamMeta } from '@/components/dashb
 import { PreviewBlurLoader } from '@/components/dashboard/PreviewBlurLoader'
 import { RunNotices, useRunMeta } from '@/components/dashboard/RunNotices'
 import { parseMessage } from '@/components/dashboard/CoreAgentMessage'
-import { planStream, suggestionChips, type RawBlock } from '@/lib/run-activity/stream-model'
+import { imageStepStatus, planStream, suggestionChips, type RawBlock } from '@/lib/run-activity/stream-model'
 import { decodeEntities } from '@/lib/run-activity/tool-presentation.mjs'
 import { WorkbenchPreviewDock } from '@/components/dashboard/WorkbenchPreviewDock'
 import { PREVIEW_TIPS, ReplayPreviewMock, WorkbenchPreviewSurface } from '@/components/dashboard/WorkbenchPreviewSurface'
@@ -4326,6 +4327,7 @@ export default function DashboardPage() {
 
   const scrollRef = useRef<HTMLDivElement>(null)
   const shouldFollowStreamRef = useRef(true)
+  const lastChatTopRef = useRef(0)
 
   const runPlanner = useCallback(async (prompt: string, signal?: AbortSignal): Promise<PlannerResult | null> => {
     const lower = prompt.toLowerCase()
@@ -6324,8 +6326,13 @@ useEffect(() => {
   const buildingFromDesign = isDesignBuildPrompt(msgs.findLast((message) => message.role === 'user')?.content ?? '')
   const liveStatus = useMemo(() => {
     if (!sending || awaitingUser) return null
-    return planStream(parseMessage(latestAssistantContent) as RawBlock[], { running: true, fromDesign: buildingFromDesign }).live ?? 'Thinking…'
-  }, [sending, awaitingUser, latestAssistantContent, buildingFromDesign])
+    const reply = parseMessage(latestAssistantContent) as RawBlock[]
+    // This turn's image grid is a message of its own, just before the reply.
+    const turn = msgs.slice(msgs.findLastIndex((message) => message.role === 'user') + 1)
+    const images = turn.flatMap((message) => parseMessage(message.content) as RawBlock[]).filter((block): block is Extract<RawBlock, { kind: 'asset' }> => block.kind === 'asset')
+    const replyStarted = reply.some((block) => block.kind === 'tool' || (block.kind === 'text' && block.content.trim()))
+    return imageStepStatus(images, replyStarted) ?? planStream(reply, { running: true, fromDesign: buildingFromDesign }).live ?? 'Thinking…'
+  }, [sending, awaitingUser, latestAssistantContent, buildingFromDesign, msgs])
   const runFailed = Boolean(runMeta.failure) || runMeta.interrupted
   // The mode of the newest reply: a Plan or Chat reply changed nothing, so nothing it says counts as a build.
   const latestReplyMode = msgs.findLast((message) => message.role === 'assistant')?.mode ?? coreLastPromptRef.current?.mode
@@ -6988,7 +6995,7 @@ const handleAgentAttach = async (f: File) => {
               <section className={cn('flex h-full min-h-0 min-w-0 flex-col overflow-x-clip', previewPaneOpen && mobileView === 'chat' && 'lg:pt-12', mobileView === 'store' && 'hidden lg:flex')}>
                 <div className="workbench-content relative mx-auto flex min-h-0 w-full min-w-0 flex-1 flex-col">
                 {coreGatewayError && <div role="status" className="mx-3 mt-3 flex items-center justify-between gap-3 rounded-xl border border-amber-300/20 bg-amber-300/5 px-3 py-2 text-xs text-amber-100"><span>{coreGatewayError}</span><button type="button" className="shrink-0 rounded-lg bg-amber-200/10 px-2.5 py-1.5 font-medium hover:bg-amber-200/20" onClick={() => void retryCoreConnection()}>Retry connection</button></div>}
-                <div ref={scrollRef} onScroll={(event) => { const viewport = event.currentTarget; shouldFollowStreamRef.current = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 96; if (shouldFollowStreamRef.current) setHasNewActivity(false); setScrolledUp(!shouldFollowStreamRef.current) }} className={cn('workbench-scroll flex min-h-0 w-full min-w-0 flex-1 flex-col gap-4 overflow-x-clip overflow-y-auto overscroll-y-contain px-5 pt-3', liveStatus ? 'pb-10' : 'pb-3')}>
+                <div ref={scrollRef} onScroll={(event) => { const viewport = event.currentTarget; shouldFollowStreamRef.current = followsStream(shouldFollowStreamRef.current, lastChatTopRef.current, viewport); lastChatTopRef.current = viewport.scrollTop; if (shouldFollowStreamRef.current) setHasNewActivity(false); setScrolledUp(!shouldFollowStreamRef.current) }} className={cn('workbench-scroll flex min-h-0 w-full min-w-0 flex-1 flex-col gap-4 overflow-x-clip overflow-y-auto overscroll-y-contain px-5 pt-3', liveStatus ? 'pb-10' : 'pb-3')}>
                   {msgs.map((message, index) => {
                     if (message.role === 'planner-question' && message.question) {
                       const isLatest = index === msgs.length - 1

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { isBuilderJargon, planStream, shortNarration, versionTitle, type RawBlock } from './stream-model.ts'
+import { imageStepStatus, isBuilderJargon, planStream, shortNarration, versionTitle, type RawBlock } from './stream-model.ts'
 
 const tool = (label: string, target?: string, state = 'finished'): RawBlock => ({ kind: 'tool', label, target, detail: target ? 'file body' : '', state })
 const text = (content: string): RawBlock => ({ kind: 'text', content })
@@ -99,4 +99,12 @@ test('a progress line about the build internals is not shown to the merchant', (
 test('a round that ends on a jargon progress line does not show it as the reply', () => {
   const plan = planStream([text('Looking around first.'), tool('Read file', 'src/App.tsx'), text('Now the shell and design tokens.')], { running: false })
   assert.equal(plan.items.some((item) => item.kind === 'final'), false)
+})
+
+test('the status line counts the images in, then says what comes next', () => {
+  const images = (states: string[]) => states.map((state) => ({ kind: 'asset' as const, prompt: 'p', path: 'public/assets/p.jpg', state }))
+  assert.equal(imageStepStatus(images(['finished', 'pending', 'failed']), false), 'Creating your images (2 of 3 ready)')
+  assert.equal(imageStepStatus(images(['finished', 'finished']), false), 'Images done. Now writing your store…')
+  assert.equal(imageStepStatus(images(['finished']), true), null)
+  assert.equal(imageStepStatus([], false), null)
 })
