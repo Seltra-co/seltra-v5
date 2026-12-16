@@ -66,6 +66,7 @@ import { ATTACHMENT_REFUSED_REPLY, attachmentRefusalText, quickAttachmentRefusal
 import { FIGMA_CONTEXT_MARKER, FIGMA_IMPORT_ENABLED, figmaDesignContext, figmaThumbnail, isDesignBuildPrompt, sliceDesignPreview, FIGMA_STATUS_PATH, connectFigma, figmaDesignName, isFigmaOnlyPrompt, openFigmaPopup, previewFile, stripFigmaContext, withFigmaContext, type FigmaImportItem, type FigmaStatus } from '@/lib/builder/figma-connect'
 import { proseOf, storedReply, unshownReply } from '@/lib/workbench/stored-reply'
 import { followsStream } from '@/lib/workbench/chat-follow'
+import { adoptRestoredThread } from '@/lib/workbench/restored-thread'
 import { CreditsStrip } from '@/components/dashboard/CreditsStrip'
 import { AccountMenu, AccountMenuContext } from '@/components/dashboard/AccountMenu'
 import { captureHeroAtDesktopWidth } from '@/lib/builder/hero-capture'
@@ -210,26 +211,6 @@ function getSafeErrorDetails(error: unknown) {
       .slice(0, 200)
   }
   return details
-}
-
-/**
- * A thread restored from Core replaces what is on screen only when it already contains it. While a new
- * prompt is being sent, the stored chat is older than the screen: replacing would make the user's own
- * message and the first reply vanish when the workspace finally connects.
- */
-function adoptRestoredThread<T extends { role: string; content: string }>(current: T[], restored: T[]): T[] {
-  if (current.length === 0) return restored
-  const lastUser = [...current].reverse().find((message) => message.role === 'user')
-  if (!lastUser) return restored
-  const wanted = lastUser.content.trim()
-  // Core may keep the prompt wrapped in instructions; the merchant's words inside it still identify the thread.
-  if (!restored.some((message) => message.role === 'user' && message.content.trim().includes(wanted))) return current
-  // Core's chat does not hold a Plan turn's plan (it arrives as plan:update), so its copy can lack the latest reply
-  // the saved conversation shows; never swap the merchant's plan away for it.
-  const lastReply = [...current].reverse().find((message) => message.role === 'assistant')?.content.trim()
-  if (!lastReply) return restored
-  const probe = lastReply.slice(-200)
-  return restored.some((message) => message.role === 'assistant' && message.content.includes(probe)) ? restored : current
 }
 
 function rememberRecentStore(store: StoreData) {

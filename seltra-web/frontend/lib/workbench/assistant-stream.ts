@@ -4,8 +4,8 @@ const INTERNAL_STREAM_CHATTER = /\b(?:playwright|node_modules|no terminal|tool (
 const MODEL_PREVIEW_CLAIM = /\bpreview\s+ready\b/i
 const INTERNAL_CORE_CONTROL_MESSAGE = /^(?:a model-backed planning turn has already completed without runtime tools|continue from the completed plan in this conversation|the app blueprint has been approved\. please build the app based on the following approved blueprint)\b/i
 // The dashboard puts a planning instruction ahead of the merchant's first prompt; it is not the merchant's words.
-const INTERNAL_CORE_USER_PREFIX = /^This app still needs its initial blueprint\.[\s\S]*?\n\s*\n/i
-const INTERNAL_CORE_CONTEXT_SUFFIX = /\s*Building a first version based on:[\s\S]*$/i
+const INTERNAL_CORE_USER_PREFIX = /^(?:This app still needs its initial blueprint\.|The merchant has already answered the planning questions \(|Continue the existing project from its current files and conversation\.)[\s\S]*?\n\s*\n/i
+const INTERNAL_CORE_CONTEXT_SUFFIX = /\s*(?:Building a first version based on:|The merchant answered these planning questions:)[\s\S]*$/i
 const PROMPT_CONTRACT = /for every new build request|first visible assistant output|streamed build narration|do not call update_todos|do not .*before the user approves|first call write_app_blueprint|do not create todos, edit files|before approval|prompt[- ]contract|system prompt/i
 
 /** Keep implementation traces out of customer-facing assistant text. Core phase events own preview status. */
