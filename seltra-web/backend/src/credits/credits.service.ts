@@ -154,11 +154,28 @@ export class CreditsService {
     const account = await this.getAccountSnapshot(userId, plan)
     const policy = creditPolicyForPlan(account.plan)
     // Independent reads: one database round trip instead of two.
-    const [monthGranted, periodUsed] = await Promise.all([
+    const [monthGranted, periodUsed, held] = await Promise.all([
       policy.monthlyCapUnits !== undefined ? this.monthGrantedUnits(userId) : Promise.resolve(undefined),
       this.periodUsedUnits(userId, policy.period, new Date(), account.windowStartedAt),
+      this.heldUnits(userId),
     ])
-    return { account, monthGranted, periodUsed }
+    return { account, monthGranted, periodUsed, heldUnits: held }
+  }
+
+  /**
+   * Units set aside by runs and images still in progress. A hold older than a run can last was left behind by
+   * something that never settled it, so it is not reported as work in progress.
+   */
+  async heldUnits(userId: string) {
+    const holds = await prisma.userCreditLedger.aggregate({
+      where: {
+        userId,
+        kind: { in: ['core_run_budget', 'core_usage_reservation'] },
+        createdAt: { gte: new Date(Date.now() - STALE_RUN_BUDGET_MS) },
+      },
+      _sum: { delta: true },
+    })
+    return Math.max(0, -(holds._sum.delta ?? 0))
   }
 
   /**

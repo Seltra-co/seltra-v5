@@ -190,8 +190,8 @@ export class BuilderService {
       plan = user.plan
     }
     // Merchant credits (one decimal), with the Free monthly cap and pre-build estimates.
-    const { account, monthGranted, periodUsed } = await this.credits.userFacingSummary(userId, plan ?? 'free')
-    return creditSummary(account, monthGranted, periodUsed)
+    const { account, monthGranted, periodUsed, heldUnits } = await this.credits.userFacingSummary(userId, plan ?? 'free')
+    return creditSummary(account, monthGranted, periodUsed, heldUnits)
   }
 
   async listApps(authorization: string | undefined, tenantId: string) {

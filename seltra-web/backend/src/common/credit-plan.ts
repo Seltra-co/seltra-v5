@@ -95,7 +95,7 @@ export function isCreditWindowExpired(startedAt: Date, now = new Date(), period:
  * `periodUsedUnits` is what the ledger says was spent this period. Without it, "used" is inferred from the balance,
  * which reads 0 whenever a top-up has lifted the balance above the period's allowance.
  */
-export function creditSummary(account: { balance: number; windowAllowance: number; plan: string }, monthGrantedUnits?: number, periodUsedUnits?: number) {
+export function creditSummary(account: { balance: number; windowAllowance: number; plan: string }, monthGrantedUnits?: number, periodUsedUnits?: number, heldUnits = 0) {
   const policy = creditPolicyForPlan(account.plan)
   const usedUnits = periodUsedUnits !== undefined
     ? Math.max(0, periodUsedUnits)
@@ -104,6 +104,8 @@ export function creditSummary(account: { balance: number; windowAllowance: numbe
     used: toUserCredits(usedUnits),
     limit: toUserCredits(account.windowAllowance),
     balance: toUserCredits(account.balance),
+    // Set aside by work still running: not spent, and what is not used comes back.
+    held: toUserCredits(Math.max(0, heldUnits)),
     resetsAt: nextUtcCreditReset(new Date(), policy.period).toISOString(),
     period: policy.period,
     plan: account.plan,

@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { ArrowRight } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
-type Credits = { used: number; limit: number; balance?: number; resetsAt: string; period?: 'day' | 'month' }
+type Credits = { used: number; limit: number; balance?: number; held?: number; resetsAt: string; period?: 'day' | 'month' }
 
 /** "in 5h 12m" until the reset, or null when the time is unknown or already past. */
 export function resetsIn(resetsAt: string | undefined, now: number): string | null {
@@ -34,7 +34,8 @@ export function CreditsLimitCard({ credits, isPro, onUpgrade, tx }: {
   }, [])
 
   const limit = Math.max(credits.limit, 0)
-  const balance = Math.max(0, credits.balance ?? limit - credits.used)
+  // Credits set aside by a running build are not spent, so they still count as left.
+  const balance = Math.max(0, (credits.balance ?? limit - credits.used) + (credits.held ?? 0))
   const used = Math.min(limit, Math.max(0, limit - balance))
   const empty = balance <= 0
   const percent = limit > 0 ? Math.round((used / limit) * 100) : 100

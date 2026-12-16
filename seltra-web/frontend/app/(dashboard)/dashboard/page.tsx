@@ -66,6 +66,8 @@ import { ATTACHMENT_REFUSED_REPLY, attachmentRefusalText, quickAttachmentRefusal
 import { FIGMA_CONTEXT_MARKER, FIGMA_IMPORT_ENABLED, figmaDesignContext, figmaThumbnail, isDesignBuildPrompt, sliceDesignPreview, FIGMA_STATUS_PATH, connectFigma, figmaDesignName, isFigmaOnlyPrompt, openFigmaPopup, previewFile, stripFigmaContext, withFigmaContext, type FigmaImportItem, type FigmaStatus } from '@/lib/builder/figma-connect'
 import { proseOf, storedReply, unshownReply } from '@/lib/workbench/stored-reply'
 import { followsStream } from '@/lib/workbench/chat-follow'
+import { CreditsStrip } from '@/components/dashboard/CreditsStrip'
+import { AccountMenu, AccountMenuContext } from '@/components/dashboard/AccountMenu'
 import { captureHeroAtDesktopWidth } from '@/lib/builder/hero-capture'
 import { FigmaImportCard } from '@/components/dashboard/FigmaImportCard'
 import { isRunSilent, latestTurnFinishedAt } from '@/lib/builder/run-silence'
@@ -1241,7 +1243,7 @@ function mergeAnswersIntoPrompt(originalPrompt: string, answers: Record<string, 
 
 type SidebarSharedProps = {
   user: { id?: string; email: string; name: string; joinedAt?: string; plan?: 'free' | 'premium'; preferences?: Record<string, unknown> } | null
-  credits: { used: number; limit: number; balance?: number; resetsAt: string; period?: 'day' | 'month'; monthlyCap?: number; monthlyRemaining?: number; estimates?: { firstBuild: number; edit: number } } | null
+  credits: { used: number; limit: number; balance?: number; held?: number; resetsAt: string; period?: 'day' | 'month'; monthlyCap?: number; monthlyRemaining?: number; estimates?: { firstBuild: number; edit: number } } | null
   onUpgrade: () => void
   tab: string
   setTab: (t: string) => void
@@ -2908,8 +2910,9 @@ export default function DashboardPage() {
   const [announcementVisible, setAnnouncementVisible] = useState(false)
   const [pendingAttachment, setPendingAttachment] = useState<PendingAttachment | null>(null)
   const pendingAttachmentRef = useRef<PendingAttachment | null>(null)
-  const [credits, setCredits] = useState<{ used: number; limit: number; balance?: number; resetsAt: string; period?: 'day' | 'month'; monthlyCap?: number; monthlyRemaining?: number; estimates?: { firstBuild: number; edit: number } } | null>(null)
+  const [credits, setCredits] = useState<{ used: number; limit: number; balance?: number; held?: number; resetsAt: string; period?: 'day' | 'month'; monthlyCap?: number; monthlyRemaining?: number; estimates?: { firstBuild: number; edit: number } } | null>(null)
   const [billingPlansOpen, setBillingPlansOpen] = useState(false)
+  const dashboardLanguage = useDashboardLanguage()
   // Set while a send is being checked, so a double press cannot slip a second prompt through.
   const sendGateRef = useRef(false)
   const [buildConversationId, setBuildConversationId] = useState<string | undefined>()
@@ -4517,7 +4520,7 @@ export default function DashboardPage() {
   useEffect(() => {
     let cancelled = false
     let inFlight = false
-    type CreditsData = { used: number; limit: number; balance: number; resetsAt: string; period?: 'day' | 'month'; monthlyCap?: number; monthlyRemaining?: number; estimates?: { firstBuild: number; edit: number } }
+    type CreditsData = { used: number; limit: number; balance: number; held?: number; resetsAt: string; period?: 'day' | 'month'; monthlyCap?: number; monthlyRemaining?: number; estimates?: { firstBuild: number; edit: number } }
     const key = cacheKey('credits', user?.id)
     const loadCredits = async () => {
       if (cancelled || inFlight || sending || buildId) return
@@ -4528,7 +4531,7 @@ export default function DashboardPage() {
       } finally { inFlight = false }
       if (cancelled || !data) return
       writeCache(key, data)
-      setCredits((current) => current?.balance === data.balance && current.limit === data.limit && current.resetsAt === data.resetsAt ? current : data)
+      setCredits((current) => current?.balance === data.balance && current.held === data.held && current.used === data.used && current.limit === data.limit && current.resetsAt === data.resetsAt ? current : data)
     }
     // Credits load once per login (shown instantly from the cache afterwards) and again only when a
     // build has just finished, which is the only time the balance moves. No timer, no focus refetch.
@@ -6888,6 +6891,7 @@ const handleAgentAttach = async (f: File) => {
   const previewActivityPayload = latestPreviewEvent?.sourcePayload && typeof latestPreviewEvent.sourcePayload === 'object' ? latestPreviewEvent.sourcePayload as Record<string, unknown> : {}
 
   return (
+    <AccountMenuContext.Provider value={{ credits, isPro: user?.plan === 'premium', onUpgrade: () => setBillingPlansOpen(true) }}>
     <DashboardFrame
       sidebarProps={sidebarProps}
       mobileOpen={mobileSidebar}
@@ -6927,6 +6931,7 @@ const handleAgentAttach = async (f: File) => {
             onUpgrade={() => setBillingPlansOpen(true)}
             onOpenBilling={() => setTab('billing')}
             showUpgrade={user?.plan !== 'premium'}
+            creditsStrip={<CreditsStrip credits={credits} isPro={user?.plan === 'premium'} onUpgrade={() => setBillingPlansOpen(true)} tx={(text) => translateDashboardText(text, dashboardLanguage)} />}
             onOpenSettings={() => setTab('settings')}
             onOpenHelp={() => setTab('help')}
             onSignOut={signOut}
@@ -7175,6 +7180,7 @@ const handleAgentAttach = async (f: File) => {
                   {visibleChips.length > 0 && <div className="mb-2 flex gap-2 overflow-x-auto px-1 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" aria-label="Suggestions" data-testid="suggestion-chips">
                     {visibleChips.map((chip, chipIndex) => <button key={chip.label} type="button" onClick={() => { if (chip.kind === 'publish') { setPublishPanelOpen(true); return } const last = coreLastPromptRef.current; const store = last?.store ?? activeStore; if (store && chip.prompt) void runCorePrompt(chip.prompt, 'build', store, [], false, false) }} className={cn('shrink-0 whitespace-nowrap rounded-full px-3 py-1.5 text-[13px] font-medium', chipIndex === 0 ? 'bg-[#16a34a] text-white hover:bg-[#15803d]' : 'border border-white/[0.14] text-white/80 hover:bg-white/[0.06]')}>{chip.label}</button>)}
                   </div>}
+                  <CreditsStrip credits={credits} isPro={user?.plan === 'premium'} onUpgrade={() => setBillingPlansOpen(true)} tx={(text) => translateDashboardText(text, dashboardLanguage)} className="lg:hidden" />
                   <ChatInput
                     input={input}
                     setInput={setInput}
@@ -7342,12 +7348,13 @@ const handleAgentAttach = async (f: File) => {
       <AnimatePresence>{projectLimitOpen && <ProjectLimitDialog open info={projectLimitInfo} onClose={() => setProjectLimitOpen(false)} onUpgrade={() => { setProjectLimitOpen(false); setTab('billing') }} />}</AnimatePresence>
       <AnimatePresence>{billingPlansOpen && <BillingPlansModal plan={user?.plan ?? 'free'} credits={credits} onClose={() => setBillingPlansOpen(false)} />}</AnimatePresence>
     </DashboardFrame>
+    </AccountMenuContext.Provider>
   )
 }
 
 function BillingPlansModal({ plan, credits, onClose }: {
   plan: 'free' | 'premium'
-  credits: { used: number; limit: number; resetsAt: string; period?: 'day' | 'month'; monthlyCap?: number; monthlyRemaining?: number } | null
+  credits: { used: number; limit: number; balance?: number; held?: number; resetsAt: string; period?: 'day' | 'month'; monthlyCap?: number; monthlyRemaining?: number } | null
   onClose: () => void
 }) {
   const [period, setPeriod] = useState<'monthly' | 'yearly'>('monthly')
@@ -7571,6 +7578,7 @@ function AccountAvatarButton({ name, email, onOpenSettings, onOpenHelp, onSignOu
   const language = useDashboardLanguage()
   const tx = (value: string) => translateDashboardText(value, language)
   const [open, setOpen] = useState(false)
+  const close = useCallback(() => setOpen(false), [])
   return (
     <div className="relative">
       <button type="button" onClick={() => setOpen((current) => !current)} aria-expanded={open} aria-haspopup="menu" aria-label={tx('Account menu')} className="grid h-11 w-11 place-items-center rounded-full">
@@ -7578,12 +7586,8 @@ function AccountAvatarButton({ name, email, onOpenSettings, onOpenHelp, onSignOu
       </button>
       {open && (
         <>
-          <button type="button" aria-label={tx('Close account menu')} className="fixed inset-0 z-40 cursor-default bg-transparent" onClick={() => setOpen(false)} />
-          <div role="menu" className="absolute left-0 top-full z-50 mt-2 w-52 overflow-hidden rounded-[22px] bg-[#262826] py-2 shadow-2xl">
-            <button type="button" role="menuitem" onClick={() => { setOpen(false); onOpenSettings() }} className="block w-full px-5 py-2.5 text-left text-[15px] text-white hover:bg-white/5">{tx('Settings')}</button>
-            <button type="button" role="menuitem" onClick={() => { setOpen(false); onOpenHelp() }} className="block w-full px-5 py-2.5 text-left text-[15px] text-white hover:bg-white/5">{tx('Help')}</button>
-            <button type="button" role="menuitem" onClick={() => { setOpen(false); onSignOut() }} className="block w-full px-5 py-2.5 text-left text-[15px] text-[#f07178] hover:bg-white/5">{tx('Log out')}</button>
-          </div>
+          <button type="button" aria-label={tx('Close account menu')} className="fixed inset-0 z-40 cursor-default bg-black/25" onClick={() => setOpen(false)} />
+          <AccountMenu name={name} email={email} avatar={<InitialAvatar name={name} email={email} className="h-9 w-9 text-xs" />} onOpenSettings={onOpenSettings} onOpenHelp={onOpenHelp} onSignOut={onSignOut} onClose={close} tx={tx} />
         </>
       )}
     </div>
@@ -7711,7 +7715,8 @@ function SidebarDesktop({
     void apiFetch('/api/v5/auth/preferences/dashboard', { method: 'PATCH', body: JSON.stringify({ preferences: { communityJoined: true } }) })
       .then(({ error }) => { if (!error) localStorage.setItem(communityKey, '1') }).catch(() => undefined)
   }
-  const creditBalance = credits?.balance ?? Math.max(0, (credits?.limit ?? 0) - (credits?.used ?? 0))
+  // Credits set aside by a running build are still the merchant's: they do not count towards "running low".
+  const creditBalance = (credits?.balance ?? Math.max(0, (credits?.limit ?? 0) - (credits?.used ?? 0))) + (credits?.held ?? 0)
   const creditsLow = Boolean(credits && creditBalance <= credits.limit * 0.2)
   const isPro = user?.plan === 'premium'
   // Account, Billing and Domains live inside Settings; Get Help keeps its own page.
@@ -8412,8 +8417,9 @@ function EmptyState({
   input, setInput, send, sending, name, email = '', userId, merchantProfile, onAttach, pendingAttachment, onClearAttachment, coreFiles = [], onRemoveCoreFile, onMoveCoreFile, figmaImport = null, onRemoveFigma, onMobileNav,
   builderMode = 'build', onBuilderModeChange, onOpenCoreComposer,
   stores, storesLoading = false, sidebarOpen, onToggleSidebar, onMenu, onUpgrade, onOpenBilling, showUpgrade, onOpenSettings, onOpenHelp, onSignOut, activeStore, onOpenStore, onWarmStore, onSeeAllStores,
-  announcementVisible, onDismissAnnouncement, runActive = false,
+  announcementVisible, onDismissAnnouncement, runActive = false, creditsStrip,
 }: {
+  creditsStrip?: React.ReactNode
   input: string; setInput: (v: string) => void; send: () => void
   userId: string
   email?: string
@@ -8731,12 +8737,13 @@ function EmptyState({
               </h1>
             </div>
 
+            {creditsStrip && <div className="-mb-8 mt-8 w-full empty:hidden lg:hidden">{creditsStrip}</div>}
             <div className="landing-composer-halo landing-composer-halo--crisp mt-8 w-full lg:mt-9" data-tour="main-composer">
               <div className="landing-prompt group relative flex min-h-[96px] w-full flex-col overflow-visible px-4 pb-3 pt-4 text-left">
                 {pendingAttachment && <div className="relative z-10 mb-3"><PendingImageChip attachment={pendingAttachment} onRemove={onClearAttachment} /></div>}
                 {figmaImport && <div className="relative z-10 mb-3 flex w-full"><FigmaImportCard item={figmaImport} onRemove={onRemoveFigma} /></div>}
                 {coreFiles.length > 0 && <div className="relative z-10 mb-3 flex w-full flex-wrap gap-2">{coreFiles.map((file, index) => <CoreAttachmentChip key={`${file.name}-${index}`} file={file} onRemove={() => onRemoveCoreFile?.(file.name)} onMoveEarlier={index > 0 && onMoveCoreFile ? () => onMoveCoreFile(index) : undefined} />)}</div>}
-                {!recording && <div className="relative z-10 w-full">
+                {!recording && <div className={cn('relative z-10 w-full', !input && !hasProjects && 'min-h-[44px] sm:min-h-[22px]')}>
                   {!input && !hasProjects && <TypewriterPlaceholder prompts={NEW_USER_PLACEHOLDERS.map(tx)} typingSpeed={35} deleteSpeed={18} pauseDuration={1600} active className="pointer-events-none absolute inset-x-0 top-0 z-0 text-[15px] leading-[22px] text-neutral-400" />}
                   <textarea
                     ref={composerRef}
@@ -9209,7 +9216,7 @@ function TabContentView({
   deleteStoreAppsFromCore: (tenantId: string) => Promise<string>
   onStoreUpdated: (s: StoreData) => void; reloadStores: () => Promise<void>
   user: { id?: string; email: string; name: string; joinedAt?: string; preferences?: Record<string, unknown> } | null
-  credits: { used: number; limit: number; resetsAt: string; period?: 'day' | 'month'; monthlyCap?: number; monthlyRemaining?: number } | null
+  credits: { used: number; limit: number; balance?: number; held?: number; resetsAt: string; period?: 'day' | 'month'; monthlyCap?: number; monthlyRemaining?: number } | null
   merchantProfile?: { businessType?: string; businessName?: string; storeName?: string; whatYouSell?: string; basedIn?: string } | null
   coreSettingsApi: CoreSettingsApi
   onProfileUpdated: (name: string) => void
@@ -11850,7 +11857,7 @@ function ProfileCenterTab({ mode, activeStore: activeStoreProp, user, stores, cr
   activeStore: StoreData | null
   user: { id?: string; email: string; name: string; joinedAt?: string; plan?: 'free' | 'premium'; preferences?: Record<string, unknown> } | null
   stores: StoreData[]
-  credits: { used: number; limit: number; balance?: number; resetsAt: string; period?: 'day' | 'month'; monthlyCap?: number; monthlyRemaining?: number } | null
+  credits: { used: number; limit: number; balance?: number; held?: number; resetsAt: string; period?: 'day' | 'month'; monthlyCap?: number; monthlyRemaining?: number } | null
   merchantProfile?: { businessType?: string; businessName?: string; storeName?: string; whatYouSell?: string; basedIn?: string } | null
   coreSettingsApi: CoreSettingsApi
   onStoreUpdated: (s: StoreData) => void
@@ -12691,13 +12698,13 @@ function ProfileCenterTab({ mode, activeStore: activeStoreProp, user, stores, cr
                 </div>
               </div>
               <div className="mt-3 inline-flex rounded-full border border-[#1f8f4a]/40 bg-[#14532d]/30 px-2.5 py-1 text-[12px] font-medium text-[#86efac]">
-                {credits ? `${credits.limit.toLocaleString()} ${tx(credits.period === 'month' ? 'credits / month' : 'credits / day')}${credits.monthlyCap ? ` · ${credits.monthlyRemaining ?? credits.monthlyCap} ${tx('of')} ${credits.monthlyCap} ${tx('left this month')}` : ''}` : tx('Credit allowance unavailable')}
+                {credits ? `${credits.limit.toLocaleString()} ${tx(credits.period === 'month' ? 'credits / month' : 'credits / day')}${credits.monthlyCap ? ` · ${credits.monthlyRemaining ?? credits.monthlyCap} ${tx('more after today, this month')}` : ''}` : tx('Credit allowance unavailable')}
               </div>
               <div className="mt-4 grid grid-cols-2 gap-2.5 lg:grid-cols-3">
                 {([
                   ['Used', credits ? credits.used.toLocaleString() : '—'],
                   // What can still be spent (a top-up can lift it above the daily or monthly limit shown above).
-                  ['Left', credits ? (credits.balance ?? Math.max(0, credits.limit - credits.used)).toLocaleString() : '—'],
+                  ['Left', credits ? Number(((credits.balance ?? Math.max(0, credits.limit - credits.used)) + (credits.held ?? 0)).toFixed(1)).toLocaleString() : '—'],
                   ['Resets', credits ? new Date(credits.resetsAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '—'],
                 ] as const).map(([label, value]) => (
                   <div key={label} className={cn('settings-billing-card rounded-lg border border-white/10 bg-[#202120] px-3.5 py-3', label === 'Resets' && 'col-span-2 lg:col-span-1')}>
@@ -12706,6 +12713,7 @@ function ProfileCenterTab({ mode, activeStore: activeStoreProp, user, stores, cr
                   </div>
                 ))}
               </div>
+              {credits?.held ? <p className="mt-2.5 text-[12px] leading-5 text-white/55">{credits.held.toLocaleString()} {tx('of what is left is set aside for the build running now. You only pay for what it uses.')}</p> : null}
               <div className="mt-3 grid grid-cols-2 gap-2.5">
                 {([
                   { name: 'Free Plan', price: '$0', current: plan === 'free' },
