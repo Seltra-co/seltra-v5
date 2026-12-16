@@ -21,3 +21,10 @@ test('the planning instruction ahead of the first prompt is hidden from the merc
   const stored = 'This app still needs its initial blueprint. Make planning_questionnaire your first tool call. Do not write files until the user approves the blueprint.\n\nBuild "Trotro Rush", a canvas game.'
   assert.equal(projectCoreConversationMessage('user', stored), 'Build "Trotro Rush", a canvas game.')
 })
+
+test('the answered-questions and resume instructions are never shown as the merchant’s words', () => {
+  const answered = 'The merchant has already answered the planning questions (their answers are below). Do not call planning_questionnaire. First call write_app_blueprint to present the initial app blueprint for approval.\n\nBuild a shea butter shop.\n\nThe merchant answered these planning questions:\n- Delivery?: Online delivery'
+  assert.equal(projectCoreConversationMessage('user', answered), 'Build a shea butter shop.')
+  const resumed = 'Continue the existing project from its current files and conversation. Preserve completed work.\n\ncontinue'
+  assert.equal(projectCoreConversationMessage('user', resumed), 'continue')
+})

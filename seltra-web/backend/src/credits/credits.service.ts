@@ -187,7 +187,8 @@ export class CreditsService {
     const periodStart = currentUtcCreditPeriodStart(now, period)
     const since = windowStartedAt && windowStartedAt > periodStart && windowStartedAt <= now ? windowStartedAt : periodStart
     const spent = await prisma.userCreditLedger.aggregate({
-      where: { userId, kind: 'usage', createdAt: { gte: since } },
+      // Images are charged under the engine's own kinds: a reservation, less anything released or adjusted.
+      where: { userId, kind: { in: ['usage', 'seltra_engine_reserve', 'seltra_engine_release', 'seltra_engine_usage'] }, createdAt: { gte: since } },
       _sum: { delta: true },
     })
     return Math.max(0, -(spent._sum.delta ?? 0))

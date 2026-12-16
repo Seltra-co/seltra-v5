@@ -7,6 +7,7 @@ import type { CoreTodo, CoreTodoRunOutcome } from '@/lib/builder/core-todos'
 import { decodeEntities, readableDiff, toolLabel } from '@/lib/run-activity/tool-presentation.mjs'
 import { classifyToolBlock, toPastTense } from '@/lib/run-activity/merchant-view'
 import { closeOrphanThinks } from '@/lib/workbench/think-tags'
+import { questionnaireDraftKey } from '@/lib/workbench/questionnaire-draft'
 
 export type { CoreTodo } from '@/lib/builder/core-todos'
 export type CoreQuestion = { id: string; type: 'text' | 'radio' | 'checkbox'; question: string; why?: string; shapes?: 'brand' | 'palette' | 'pages' | 'content' | 'imagery' | 'features' | 'integrations'; options?: string[]; required?: boolean; placeholder?: string }
@@ -145,9 +146,16 @@ export function parseMessage(rawSource: string): MessageBlock[] {
   })
 }
 
-export function CoreQuestionnaireCard({ questionnaire, onSubmit, onRetry }: { questionnaire: CoreQuestionnaire; onSubmit: (answers: Record<string, string> | null) => void; onRetry?: () => void }) {
+type QuestionnaireProps = { questionnaire: CoreQuestionnaire; onSubmit: (answers: Record<string, string> | null) => void; onRetry?: () => void }
+
+export function CoreQuestionnaireCard(props: QuestionnaireProps) {
+  // A new set of questions starts clean: its own saved draft, and nothing carried over on screen.
+  const storageKey = questionnaireDraftKey(props.questionnaire.requestId, props.questionnaire.questions)
+  return <QuestionnaireDraft key={storageKey} storageKey={storageKey} {...props} />
+}
+
+function QuestionnaireDraft({ questionnaire, onSubmit, onRetry, storageKey }: QuestionnaireProps & { storageKey: string }) {
   const { questions } = questionnaire
-  const storageKey = `seltra:core:questionnaire:${questionnaire.requestId}`
   const [index, setIndex] = useState(0)
   const [answers, setAnswers] = useState<Record<string, string>>({})
   const [draftLoaded, setDraftLoaded] = useState(false)
