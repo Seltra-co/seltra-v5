@@ -8319,7 +8319,7 @@ function StoreThumb({ store, variant = 'tile' }: { store: StoreData; variant?: '
   return (
     <span className={frameClass} aria-hidden="true">
       {image ? (
-        <img src={image} alt="" draggable={false} onError={() => setFailed(true)} className="block h-full w-full object-cover object-center" />
+        <img src={image} alt="" draggable={false} onError={() => setFailed(true)} className={`block h-full w-full object-cover ${image === shot ? 'object-center' : 'object-top'}`} />
       ) : (
         <span className="grid h-full w-full place-items-center bg-[#f6f7f6] text-[12px] font-semibold text-[#148754]">{storeInitials(store)}</span>
       )}
@@ -8375,7 +8375,7 @@ function ProjectCardPreview({ store, cover }: {
           sizes="(max-width: 768px) 50vw, 320px"
           onLoad={markLoaded}
           onError={() => setFailedCover(cover)}
-          className={`absolute inset-0 h-full w-full object-cover ${shownCovers.has(cover) ? '' : 'transition-opacity'} ${loaded ? 'opacity-100' : 'opacity-0'}`}
+          className={`absolute inset-0 h-full w-full object-cover object-top ${shownCovers.has(cover) ? '' : 'transition-opacity'} ${loaded ? 'opacity-100' : 'opacity-0'}`}
         />
       )}
     </div>
