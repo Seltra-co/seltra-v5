@@ -64,6 +64,7 @@ import { hasUnfinishedRunTodos, latestRunTodoSnapshot, projectTodoStatuses, runT
 import { takePendingBuild } from '@/lib/builder/pending'
 import { ATTACHMENT_REFUSED_REPLY, attachmentRefusalText, quickAttachmentRefusal } from '@/lib/builder/attachment-refusal'
 import { FIGMA_CONTEXT_MARKER, FIGMA_IMPORT_ENABLED, figmaDesignContext, figmaThumbnail, isDesignBuildPrompt, sliceDesignPreview, FIGMA_STATUS_PATH, connectFigma, figmaDesignName, isFigmaOnlyPrompt, openFigmaPopup, previewFile, stripFigmaContext, withFigmaContext, type FigmaImportItem, type FigmaStatus } from '@/lib/builder/figma-connect'
+import { captureHeroAtDesktopWidth } from '@/lib/builder/hero-capture'
 import { FigmaImportCard } from '@/components/dashboard/FigmaImportCard'
 import { isRunSilent, latestTurnFinishedAt } from '@/lib/builder/run-silence'
 import { decideRunCompletion } from '@/lib/core/run-completion.mjs'
@@ -1417,7 +1418,6 @@ export default function DashboardPage() {
   const completionTonePlayedForRef = useRef('')
   const finishSummaryRef = useRef('')
   const corePreviewScreenshotRequestRef = useRef<string>()
-  const heroCaptureRequestRef = useRef<string>()
   const heroCaptureAttemptedRef = useRef('')
   const persistHeroSnapshotRef = useRef<(dataUrl: string) => void>(() => undefined)
   // True from blueprint approval until the model finishes. While it is set, the dev server may already
@@ -2208,11 +2208,6 @@ export default function DashboardPage() {
       if (data.type === 'seltra:preview-auth-expired') {
         setPreviewRecoveryError('Preview access expired. Reconnecting to your app…')
         void recoverCorePreview()
-        return
-      }
-      if (data.type === 'dyad-screenshot-response' && data.requestId === heroCaptureRequestRef.current) {
-        heroCaptureRequestRef.current = undefined
-        if (data.success && typeof data.dataUrl === 'string' && data.dataUrl.startsWith('data:image/')) persistHeroSnapshotRef.current(data.dataUrl)
         return
       }
       if (data.type === 'dyad-screenshot-response' && data.requestId === corePreviewScreenshotRequestRef.current) {
@@ -4256,15 +4251,14 @@ export default function DashboardPage() {
   }
   useEffect(() => {
     if (!corePreviewLoaded || !corePreviewUrl || sending || !heroSnapshotMissing || heroCaptureAttemptedRef.current === corePreviewUrl) return
-    const timer = window.setTimeout(() => {
-      const frame = corePreviewFrameRef.current
-      if (!frame?.contentWindow) return
-      heroCaptureAttemptedRef.current = corePreviewUrl
-      const requestId = crypto.randomUUID()
-      heroCaptureRequestRef.current = requestId
-      try { frame.contentWindow.postMessage({ type: 'dyad-take-screenshot', requestId }, new URL(corePreviewUrl).origin) } catch { heroCaptureRequestRef.current = undefined }
-    }, 4_000)
-    return () => window.clearTimeout(timer)
+    heroCaptureAttemptedRef.current = corePreviewUrl
+    let done = false
+    const cancel = captureHeroAtDesktopWidth(corePreviewUrl, (dataUrl) => { done = true; persistHeroSnapshotRef.current(dataUrl) })
+    return () => {
+      cancel()
+      // Interrupted before the picture arrived (another turn started): let the next settled preview try again.
+      if (!done) heroCaptureAttemptedRef.current = ''
+    }
   }, [corePreviewLoaded, corePreviewUrl, sending, heroSnapshotMissing])
 
   const clearPendingAttachment = useCallback(() => {
