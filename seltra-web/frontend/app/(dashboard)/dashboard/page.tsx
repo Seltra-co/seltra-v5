@@ -67,6 +67,7 @@ import { FIGMA_CONTEXT_MARKER, FIGMA_IMPORT_ENABLED, figmaDesignContext, figmaTh
 import { proseOf, storedReply, unshownReply } from '@/lib/workbench/stored-reply'
 import { followsStream } from '@/lib/workbench/chat-follow'
 import { CreditsStrip } from '@/components/dashboard/CreditsStrip'
+import { AccountMenu, AccountMenuContext } from '@/components/dashboard/AccountMenu'
 import { captureHeroAtDesktopWidth } from '@/lib/builder/hero-capture'
 import { FigmaImportCard } from '@/components/dashboard/FigmaImportCard'
 import { isRunSilent, latestTurnFinishedAt } from '@/lib/builder/run-silence'
@@ -6890,6 +6891,7 @@ const handleAgentAttach = async (f: File) => {
   const previewActivityPayload = latestPreviewEvent?.sourcePayload && typeof latestPreviewEvent.sourcePayload === 'object' ? latestPreviewEvent.sourcePayload as Record<string, unknown> : {}
 
   return (
+    <AccountMenuContext.Provider value={{ credits, isPro: user?.plan === 'premium', onUpgrade: () => setBillingPlansOpen(true) }}>
     <DashboardFrame
       sidebarProps={sidebarProps}
       mobileOpen={mobileSidebar}
@@ -7346,6 +7348,7 @@ const handleAgentAttach = async (f: File) => {
       <AnimatePresence>{projectLimitOpen && <ProjectLimitDialog open info={projectLimitInfo} onClose={() => setProjectLimitOpen(false)} onUpgrade={() => { setProjectLimitOpen(false); setTab('billing') }} />}</AnimatePresence>
       <AnimatePresence>{billingPlansOpen && <BillingPlansModal plan={user?.plan ?? 'free'} credits={credits} onClose={() => setBillingPlansOpen(false)} />}</AnimatePresence>
     </DashboardFrame>
+    </AccountMenuContext.Provider>
   )
 }
 
@@ -7575,6 +7578,7 @@ function AccountAvatarButton({ name, email, onOpenSettings, onOpenHelp, onSignOu
   const language = useDashboardLanguage()
   const tx = (value: string) => translateDashboardText(value, language)
   const [open, setOpen] = useState(false)
+  const close = useCallback(() => setOpen(false), [])
   return (
     <div className="relative">
       <button type="button" onClick={() => setOpen((current) => !current)} aria-expanded={open} aria-haspopup="menu" aria-label={tx('Account menu')} className="grid h-11 w-11 place-items-center rounded-full">
@@ -7582,12 +7586,8 @@ function AccountAvatarButton({ name, email, onOpenSettings, onOpenHelp, onSignOu
       </button>
       {open && (
         <>
-          <button type="button" aria-label={tx('Close account menu')} className="fixed inset-0 z-40 cursor-default bg-transparent" onClick={() => setOpen(false)} />
-          <div role="menu" className="absolute left-0 top-full z-50 mt-2 w-52 overflow-hidden rounded-[22px] bg-[#262826] py-2 shadow-2xl">
-            <button type="button" role="menuitem" onClick={() => { setOpen(false); onOpenSettings() }} className="block w-full px-5 py-2.5 text-left text-[15px] text-white hover:bg-white/5">{tx('Settings')}</button>
-            <button type="button" role="menuitem" onClick={() => { setOpen(false); onOpenHelp() }} className="block w-full px-5 py-2.5 text-left text-[15px] text-white hover:bg-white/5">{tx('Help')}</button>
-            <button type="button" role="menuitem" onClick={() => { setOpen(false); onSignOut() }} className="block w-full px-5 py-2.5 text-left text-[15px] text-[#f07178] hover:bg-white/5">{tx('Log out')}</button>
-          </div>
+          <button type="button" aria-label={tx('Close account menu')} className="fixed inset-0 z-40 cursor-default bg-black/25" onClick={() => setOpen(false)} />
+          <AccountMenu name={name} email={email} avatar={<InitialAvatar name={name} email={email} className="h-9 w-9 text-xs" />} onOpenSettings={onOpenSettings} onOpenHelp={onOpenHelp} onSignOut={onSignOut} onClose={close} tx={tx} />
         </>
       )}
     </div>
@@ -8743,7 +8743,7 @@ function EmptyState({
                 {pendingAttachment && <div className="relative z-10 mb-3"><PendingImageChip attachment={pendingAttachment} onRemove={onClearAttachment} /></div>}
                 {figmaImport && <div className="relative z-10 mb-3 flex w-full"><FigmaImportCard item={figmaImport} onRemove={onRemoveFigma} /></div>}
                 {coreFiles.length > 0 && <div className="relative z-10 mb-3 flex w-full flex-wrap gap-2">{coreFiles.map((file, index) => <CoreAttachmentChip key={`${file.name}-${index}`} file={file} onRemove={() => onRemoveCoreFile?.(file.name)} onMoveEarlier={index > 0 && onMoveCoreFile ? () => onMoveCoreFile(index) : undefined} />)}</div>}
-                {!recording && <div className="relative z-10 w-full">
+                {!recording && <div className={cn('relative z-10 w-full', !input && !hasProjects && 'min-h-[44px] sm:min-h-[22px]')}>
                   {!input && !hasProjects && <TypewriterPlaceholder prompts={NEW_USER_PLACEHOLDERS.map(tx)} typingSpeed={35} deleteSpeed={18} pauseDuration={1600} active className="pointer-events-none absolute inset-x-0 top-0 z-0 text-[15px] leading-[22px] text-neutral-400" />}
                   <textarea
                     ref={composerRef}
