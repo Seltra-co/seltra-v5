@@ -1419,8 +1419,11 @@ export default function DashboardPage() {
   const completionTonePlayedForRef = useRef('')
   const finishSummaryRef = useRef('')
   const corePreviewScreenshotRequestRef = useRef<string>()
+  // The project whose app has already been on screen in the preview. After that the app itself is always shown (a
+  // reload mid-build never brings the tips back over a blank frame).
+  const [previewShownFor, setPreviewShownFor] = useState('')
   const heroCaptureAttemptedRef = useRef('')
-  const persistHeroSnapshotRef = useRef<(dataUrl: string) => void>(() => undefined)
+  const persistHeroSnapshotRef = useRef<(projectId: string, coreAppId: number, dataUrl: string) => void>(() => undefined)
   // True from blueprint approval until the model finishes. While it is set, the dev server may already
   // be serving a half-written app, so preview events must not end or fail the run.
   const coreBuildActiveRef = useRef(false)
@@ -1974,6 +1977,8 @@ export default function DashboardPage() {
           throw new Error(detail)
         }
       }
+      // The thread this build belongs to; the merchant may open another one while the images are being made.
+      const assetConversationId = coreDashboardConversationRef.current
       const parallelBuild = await generateBlueprintPhotoAssetsParallel(blueprint.visuals ?? [], {
         context: {
           appName: finalAppName,
@@ -2002,9 +2007,6 @@ export default function DashboardPage() {
         saveFallback: saveStockImage,
         fallbackSource: (asset) => ({ provider: asset.provider, attribution: asset.attribution }),
       }, async (generatedAssets) => {
-      // The image grid is its own message; without this it is gone when the project is reopened.
-      if (assetMarkup.size) void saveMessage(coreDashboardConversationRef.current, 'assistant', [...assetMarkup.values()].join('\n'), 'build')
-
       const visuals = blueprint.visuals?.length ? blueprint.visuals.map((visual) => `- ${visual.type}: ${visual.description}\n  Prompt: ${visual.prompt}`).join('\n') : 'No visuals planned'
       const { readyAssets, missingSlots } = projectBlueprintAssetManifest(generatedAssets, photoSlots)
       const assetManifest = readyAssets.map(({ slot, path }) => `- ${slot}: ${path}`).join('\n') || 'none'
@@ -2051,6 +2053,9 @@ export default function DashboardPage() {
       blueprintApprovalInFlightRef.current = false
       toast.success('Blueprint approved. Seltra is building your app.')
       })
+      // The image grid is its own message; without this it is gone when the project is reopened. Saved here, once
+      // every tile has its outcome: the build starts while the images are still being made.
+      if (assetMarkup.size) void saveMessage(assetConversationId, 'assistant', [...assetMarkup.values()].join('\n'), 'build')
       if (parallelBuild.mismatched.length) {
         // Failures are already recorded one by one (asset.failed). A photo saved under another name, or one that could not be made,
         // means the agent's reference may point at a missing file; the build's own verification will flag it.
@@ -4232,10 +4237,7 @@ export default function DashboardPage() {
   // The project card's thumbnail used to depend on a Playwright QA event that sandbox builds never
   // send, so finished apps showed an initials placeholder. Take it from the live preview instead.
   const heroSnapshotMissing = Boolean(activeStore?.id && !(activeStore.dashboardApp?.heroSnapshotUrl || activeStore.heroSnapshotUrl))
-  persistHeroSnapshotRef.current = (dataUrl: string) => {
-    const projectId = activeStore?.id
-    const coreAppId = coreAppRef.current
-    if (!projectId || typeof coreAppId !== 'number') return
+  persistHeroSnapshotRef.current = (projectId: string, coreAppId: number, dataUrl: string) => {
     void apiFetch<{ url: string; updatedAt?: string }>(`/api/v5/seltra/store/${encodeURIComponent(projectId)}/hero-snapshot`, {
       method: 'POST',
       body: JSON.stringify({ snapshotUrl: dataUrl, coreAppId }),
@@ -4253,16 +4255,21 @@ export default function DashboardPage() {
     }).catch(() => undefined)
   }
   useEffect(() => {
+    // Both ids are fixed here, and only once this project's own app is the one on screen: the picture arrives
+    // seconds later, and during a project switch the preview address can still be the previous project's.
+    const projectId = activeStore?.id
+    const coreAppId = coreAppRef.current
+    if (!projectId || typeof coreAppId !== 'number' || previewShownFor !== projectId) return
     if (!corePreviewLoaded || !corePreviewUrl || sending || !heroSnapshotMissing || heroCaptureAttemptedRef.current === corePreviewUrl) return
     heroCaptureAttemptedRef.current = corePreviewUrl
     let done = false
-    const cancel = captureHeroAtDesktopWidth(corePreviewUrl, (dataUrl) => { done = true; persistHeroSnapshotRef.current(dataUrl) })
+    const cancel = captureHeroAtDesktopWidth(corePreviewUrl, (dataUrl) => { done = true; persistHeroSnapshotRef.current(projectId, coreAppId, dataUrl) })
     return () => {
       cancel()
       // Interrupted before the picture arrived (another turn started): let the next settled preview try again.
       if (!done) heroCaptureAttemptedRef.current = ''
     }
-  }, [corePreviewLoaded, corePreviewUrl, sending, heroSnapshotMissing])
+  }, [activeStore?.id, previewShownFor, corePreviewLoaded, corePreviewUrl, sending, heroSnapshotMissing])
 
   const clearPendingAttachment = useCallback(() => {
     setPendingAttachment((current) => {
@@ -6340,9 +6347,6 @@ useEffect(() => {
   // Where the run's event list stood when the first page was written; a preview.ready after that means the app has reloaded with it.
   const firstVersionWriteBaselineRef = useRef(new Map<string, number>())
   const [scrolledUp, setScrolledUp] = useState(false)
-  // The project whose app has already been on screen in the preview. After that the app itself is always shown (a
-  // reload mid-build never brings the tips back over a blank frame).
-  const [previewShownFor, setPreviewShownFor] = useState('')
   const [ratings, setRatings] = useState<Record<string, 'up' | 'down'>>({})
   useEffect(() => {
     try { setRatings(JSON.parse(localStorage.getItem(`seltra:feedback:${activeStore?.id ?? ''}`) ?? '{}') as Record<string, 'up' | 'down'>) } catch { setRatings({}) }

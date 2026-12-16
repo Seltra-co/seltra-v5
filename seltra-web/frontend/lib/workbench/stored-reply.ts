@@ -6,6 +6,8 @@
  * project showed one progress line and no summary. Strip the bulk instead; if it is still too long, drop the
  * middle and keep the closing message.
  */
+import { closeOrphanThinks } from './think-tags.ts'
+
 const BLOCK = /<think\b[^>]*>[\s\S]*?(?:<\/think>|$)|<((?:dyad|seltra)-([a-z-]+))\b([^>]*)>([\s\S]*?)(?:<\/\1>|$)/gi
 /** Tags whose body is what the merchant reads or what the thread needs to redraw itself. */
 const KEEP_BODY = new Set(['image-generation', 'questionnaire', 'app-blueprint', 'write-plan', 'exit-plan'])
@@ -34,10 +36,16 @@ function lines(text: string, limit: number, fromEnd: boolean): string {
   return (fromEnd ? kept.reverse() : kept).join('\n')
 }
 
+/** What of a reply is prose, the same for the full copy and the saved one. */
+export function proseOf(content: string): string {
+  return closeOrphanThinks(content).replace(BLOCK, ' ').replace(/\s+/g, ' ').trim()
+}
+
 export function storedReply(content: string, maxBytes = 28_000): string {
-  let out = content
+  const source = closeOrphanThinks(content)
+  let out = source
   for (const limit of [400, 0]) {
-    out = strip(content, limit)
+    out = strip(source, limit)
     if (bytes(out) <= maxBytes) return out
   }
   // The end matters most: it holds the closing summary.

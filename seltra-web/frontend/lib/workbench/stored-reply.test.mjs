@@ -32,3 +32,9 @@ test('a reply that is still too long drops the middle and keeps the closing summ
   assert.ok(saved.startsWith('Start.'))
   assert.ok(saved.endsWith(summary))
 })
+
+test('reasoning that was never opened is not saved as prose', () => {
+  const saved = storedReply(`private plan</think>${summary}`)
+  assert.ok(!saved.includes('private plan'))
+  assert.ok(saved.includes(summary))
+})
