@@ -64,6 +64,7 @@ import { hasUnfinishedRunTodos, latestRunTodoSnapshot, projectTodoStatuses, runT
 import { takePendingBuild } from '@/lib/builder/pending'
 import { ATTACHMENT_REFUSED_REPLY, attachmentRefusalText, quickAttachmentRefusal } from '@/lib/builder/attachment-refusal'
 import { FIGMA_CONTEXT_MARKER, FIGMA_IMPORT_ENABLED, figmaDesignContext, figmaThumbnail, isDesignBuildPrompt, sliceDesignPreview, FIGMA_STATUS_PATH, connectFigma, figmaDesignName, isFigmaOnlyPrompt, openFigmaPopup, previewFile, stripFigmaContext, withFigmaContext, type FigmaImportItem, type FigmaStatus } from '@/lib/builder/figma-connect'
+import { storedReply } from '@/lib/workbench/stored-reply'
 import { captureHeroAtDesktopWidth } from '@/lib/builder/hero-capture'
 import { FigmaImportCard } from '@/components/dashboard/FigmaImportCard'
 import { isRunSilent, latestTurnFinishedAt } from '@/lib/builder/run-silence'
@@ -458,7 +459,7 @@ async function saveMessage(conversationId: string | undefined, role: 'user' | 'a
   if (!conversationId) return
   await apiFetch<MessageRecord>(`/api/v5/conversations/${encodeURIComponent(conversationId)}/messages`, {
     method: 'POST',
-    body: JSON.stringify({ role, content: clampUtf8Text(content, 28_000), ...(mode ? { mode } : {}) }),
+    body: JSON.stringify({ role, content: clampUtf8Text(role === 'assistant' ? storedReply(content) : content, 28_000), ...(mode ? { mode } : {}) }),
   })
 }
 
@@ -2001,6 +2002,8 @@ export default function DashboardPage() {
         saveFallback: saveStockImage,
         fallbackSource: (asset) => ({ provider: asset.provider, attribution: asset.attribution }),
       }, async (generatedAssets) => {
+      // The image grid is its own message; without this it is gone when the project is reopened.
+      if (assetMarkup.size) void saveMessage(coreDashboardConversationRef.current, 'assistant', [...assetMarkup.values()].join('\n'), 'build')
 
       const visuals = blueprint.visuals?.length ? blueprint.visuals.map((visual) => `- ${visual.type}: ${visual.description}\n  Prompt: ${visual.prompt}`).join('\n') : 'No visuals planned'
       const { readyAssets, missingSlots } = projectBlueprintAssetManifest(generatedAssets, photoSlots)
