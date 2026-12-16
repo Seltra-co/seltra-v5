@@ -8737,7 +8737,7 @@ function EmptyState({
               </h1>
             </div>
 
-            {creditsStrip && <div className="mt-8 w-full empty:hidden lg:hidden [&+*]:mt-0">{creditsStrip}</div>}
+            {creditsStrip && <div className="-mb-8 mt-8 w-full empty:hidden lg:hidden">{creditsStrip}</div>}
             <div className="landing-composer-halo landing-composer-halo--crisp mt-8 w-full lg:mt-9" data-tour="main-composer">
               <div className="landing-prompt group relative flex min-h-[96px] w-full flex-col overflow-visible px-4 pb-3 pt-4 text-left">
                 {pendingAttachment && <div className="relative z-10 mb-3"><PendingImageChip attachment={pendingAttachment} onRemove={onClearAttachment} /></div>}
