@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { conversationStoreId, preferThread, rememberConversationStore, replyCanUndo, type ThreadMessage } from './conversation-memory'
+import { conversationStoreId, preferThread, rememberConversationStore, replyCanUndo, type ThreadMessage } from './conversation-memory.ts'
+import { storedReply } from './workbench/stored-reply.ts'
 
 function memory() {
   const map = new Map<string, string>()
@@ -33,4 +34,11 @@ test('only a Build reply offers undo', () => {
   assert.equal(replyCanUndo(undefined, 'build'), true)
   assert.equal(replyCanUndo(undefined, 'plan'), false)
   assert.equal(replyCanUndo(undefined, undefined), false)
+})
+
+test('a longer browser thread is kept when the saved copy has its reasoning and file bodies cut out', () => {
+  const full = `<think>${'plan '.repeat(200)}</think>\n<dyad-write path="a.tsx">${'x'.repeat(2000)}</dyad-write>\nThe shop is built.`
+  const local: ThreadMessage[] = [{ role: 'user', content: 'Build it' }, { role: 'assistant', content: full }, { role: 'user', content: 'Thanks' }]
+  const saved: ThreadMessage[] = [{ role: 'user', content: 'Build it' }, { role: 'assistant', content: storedReply(full) }]
+  assert.deepEqual(preferThread(local, saved), local)
 })

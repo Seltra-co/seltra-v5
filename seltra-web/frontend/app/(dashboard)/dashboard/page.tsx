@@ -64,6 +64,8 @@ import { hasUnfinishedRunTodos, latestRunTodoSnapshot, projectTodoStatuses, runT
 import { takePendingBuild } from '@/lib/builder/pending'
 import { ATTACHMENT_REFUSED_REPLY, attachmentRefusalText, quickAttachmentRefusal } from '@/lib/builder/attachment-refusal'
 import { FIGMA_CONTEXT_MARKER, FIGMA_IMPORT_ENABLED, figmaDesignContext, figmaThumbnail, isDesignBuildPrompt, sliceDesignPreview, FIGMA_STATUS_PATH, connectFigma, figmaDesignName, isFigmaOnlyPrompt, openFigmaPopup, previewFile, stripFigmaContext, withFigmaContext, type FigmaImportItem, type FigmaStatus } from '@/lib/builder/figma-connect'
+import { storedReply } from '@/lib/workbench/stored-reply'
+import { captureHeroAtDesktopWidth } from '@/lib/builder/hero-capture'
 import { FigmaImportCard } from '@/components/dashboard/FigmaImportCard'
 import { isRunSilent, latestTurnFinishedAt } from '@/lib/builder/run-silence'
 import { decideRunCompletion } from '@/lib/core/run-completion.mjs'
@@ -457,7 +459,7 @@ async function saveMessage(conversationId: string | undefined, role: 'user' | 'a
   if (!conversationId) return
   await apiFetch<MessageRecord>(`/api/v5/conversations/${encodeURIComponent(conversationId)}/messages`, {
     method: 'POST',
-    body: JSON.stringify({ role, content: clampUtf8Text(content, 28_000), ...(mode ? { mode } : {}) }),
+    body: JSON.stringify({ role, content: clampUtf8Text(role === 'assistant' ? storedReply(content) : content, 28_000), ...(mode ? { mode } : {}) }),
   })
 }
 
@@ -1417,9 +1419,11 @@ export default function DashboardPage() {
   const completionTonePlayedForRef = useRef('')
   const finishSummaryRef = useRef('')
   const corePreviewScreenshotRequestRef = useRef<string>()
-  const heroCaptureRequestRef = useRef<string>()
+  // The project whose app has already been on screen in the preview. After that the app itself is always shown (a
+  // reload mid-build never brings the tips back over a blank frame).
+  const [previewShownFor, setPreviewShownFor] = useState('')
   const heroCaptureAttemptedRef = useRef('')
-  const persistHeroSnapshotRef = useRef<(dataUrl: string) => void>(() => undefined)
+  const persistHeroSnapshotRef = useRef<(projectId: string, coreAppId: number, dataUrl: string) => void>(() => undefined)
   // True from blueprint approval until the model finishes. While it is set, the dev server may already
   // be serving a half-written app, so preview events must not end or fail the run.
   const coreBuildActiveRef = useRef(false)
@@ -1973,6 +1977,8 @@ export default function DashboardPage() {
           throw new Error(detail)
         }
       }
+      // The thread this build belongs to; the merchant may open another one while the images are being made.
+      const assetConversationId = coreDashboardConversationRef.current
       const parallelBuild = await generateBlueprintPhotoAssetsParallel(blueprint.visuals ?? [], {
         context: {
           appName: finalAppName,
@@ -2001,7 +2007,6 @@ export default function DashboardPage() {
         saveFallback: saveStockImage,
         fallbackSource: (asset) => ({ provider: asset.provider, attribution: asset.attribution }),
       }, async (generatedAssets) => {
-
       const visuals = blueprint.visuals?.length ? blueprint.visuals.map((visual) => `- ${visual.type}: ${visual.description}\n  Prompt: ${visual.prompt}`).join('\n') : 'No visuals planned'
       const { readyAssets, missingSlots } = projectBlueprintAssetManifest(generatedAssets, photoSlots)
       const assetManifest = readyAssets.map(({ slot, path }) => `- ${slot}: ${path}`).join('\n') || 'none'
@@ -2048,6 +2053,9 @@ export default function DashboardPage() {
       blueprintApprovalInFlightRef.current = false
       toast.success('Blueprint approved. Seltra is building your app.')
       })
+      // The image grid is its own message; without this it is gone when the project is reopened. Saved here, once
+      // every tile has its outcome: the build starts while the images are still being made.
+      if (assetMarkup.size) void saveMessage(assetConversationId, 'assistant', [...assetMarkup.values()].join('\n'), 'build')
       if (parallelBuild.mismatched.length) {
         // Failures are already recorded one by one (asset.failed). A photo saved under another name, or one that could not be made,
         // means the agent's reference may point at a missing file; the build's own verification will flag it.
@@ -2208,11 +2216,6 @@ export default function DashboardPage() {
       if (data.type === 'seltra:preview-auth-expired') {
         setPreviewRecoveryError('Preview access expired. Reconnecting to your app…')
         void recoverCorePreview()
-        return
-      }
-      if (data.type === 'dyad-screenshot-response' && data.requestId === heroCaptureRequestRef.current) {
-        heroCaptureRequestRef.current = undefined
-        if (data.success && typeof data.dataUrl === 'string' && data.dataUrl.startsWith('data:image/')) persistHeroSnapshotRef.current(data.dataUrl)
         return
       }
       if (data.type === 'dyad-screenshot-response' && data.requestId === corePreviewScreenshotRequestRef.current) {
@@ -4234,10 +4237,7 @@ export default function DashboardPage() {
   // The project card's thumbnail used to depend on a Playwright QA event that sandbox builds never
   // send, so finished apps showed an initials placeholder. Take it from the live preview instead.
   const heroSnapshotMissing = Boolean(activeStore?.id && !(activeStore.dashboardApp?.heroSnapshotUrl || activeStore.heroSnapshotUrl))
-  persistHeroSnapshotRef.current = (dataUrl: string) => {
-    const projectId = activeStore?.id
-    const coreAppId = coreAppRef.current
-    if (!projectId || typeof coreAppId !== 'number') return
+  persistHeroSnapshotRef.current = (projectId: string, coreAppId: number, dataUrl: string) => {
     void apiFetch<{ url: string; updatedAt?: string }>(`/api/v5/seltra/store/${encodeURIComponent(projectId)}/hero-snapshot`, {
       method: 'POST',
       body: JSON.stringify({ snapshotUrl: dataUrl, coreAppId }),
@@ -4255,17 +4255,21 @@ export default function DashboardPage() {
     }).catch(() => undefined)
   }
   useEffect(() => {
+    // Both ids are fixed here, and only once this project's own app is the one on screen: the picture arrives
+    // seconds later, and during a project switch the preview address can still be the previous project's.
+    const projectId = activeStore?.id
+    const coreAppId = coreAppRef.current
+    if (!projectId || typeof coreAppId !== 'number' || previewShownFor !== projectId) return
     if (!corePreviewLoaded || !corePreviewUrl || sending || !heroSnapshotMissing || heroCaptureAttemptedRef.current === corePreviewUrl) return
-    const timer = window.setTimeout(() => {
-      const frame = corePreviewFrameRef.current
-      if (!frame?.contentWindow) return
-      heroCaptureAttemptedRef.current = corePreviewUrl
-      const requestId = crypto.randomUUID()
-      heroCaptureRequestRef.current = requestId
-      try { frame.contentWindow.postMessage({ type: 'dyad-take-screenshot', requestId }, new URL(corePreviewUrl).origin) } catch { heroCaptureRequestRef.current = undefined }
-    }, 4_000)
-    return () => window.clearTimeout(timer)
-  }, [corePreviewLoaded, corePreviewUrl, sending, heroSnapshotMissing])
+    heroCaptureAttemptedRef.current = corePreviewUrl
+    let done = false
+    const cancel = captureHeroAtDesktopWidth(corePreviewUrl, (dataUrl) => { done = true; persistHeroSnapshotRef.current(projectId, coreAppId, dataUrl) })
+    return () => {
+      cancel()
+      // Interrupted before the picture arrived (another turn started): let the next settled preview try again.
+      if (!done) heroCaptureAttemptedRef.current = ''
+    }
+  }, [activeStore?.id, previewShownFor, corePreviewLoaded, corePreviewUrl, sending, heroSnapshotMissing])
 
   const clearPendingAttachment = useCallback(() => {
     setPendingAttachment((current) => {
@@ -6343,9 +6347,6 @@ useEffect(() => {
   // Where the run's event list stood when the first page was written; a preview.ready after that means the app has reloaded with it.
   const firstVersionWriteBaselineRef = useRef(new Map<string, number>())
   const [scrolledUp, setScrolledUp] = useState(false)
-  // The project whose app has already been on screen in the preview. After that the app itself is always shown (a
-  // reload mid-build never brings the tips back over a blank frame).
-  const [previewShownFor, setPreviewShownFor] = useState('')
   const [ratings, setRatings] = useState<Record<string, 'up' | 'down'>>({})
   useEffect(() => {
     try { setRatings(JSON.parse(localStorage.getItem(`seltra:feedback:${activeStore?.id ?? ''}`) ?? '{}') as Record<string, 'up' | 'down'>) } catch { setRatings({}) }
@@ -8319,7 +8320,7 @@ function StoreThumb({ store, variant = 'tile' }: { store: StoreData; variant?: '
   return (
     <span className={frameClass} aria-hidden="true">
       {image ? (
-        <img src={image} alt="" draggable={false} onError={() => setFailed(true)} className="block h-full w-full object-cover object-center" />
+        <img src={image} alt="" draggable={false} onError={() => setFailed(true)} className={`block h-full w-full object-cover ${image === shot ? 'object-center' : 'object-top'}`} />
       ) : (
         <span className="grid h-full w-full place-items-center bg-[#f6f7f6] text-[12px] font-semibold text-[#148754]">{storeInitials(store)}</span>
       )}
@@ -8375,7 +8376,7 @@ function ProjectCardPreview({ store, cover }: {
           sizes="(max-width: 768px) 50vw, 320px"
           onLoad={markLoaded}
           onError={() => setFailedCover(cover)}
-          className={`absolute inset-0 h-full w-full object-cover ${shownCovers.has(cover) ? '' : 'transition-opacity'} ${loaded ? 'opacity-100' : 'opacity-0'}`}
+          className={`absolute inset-0 h-full w-full object-cover object-top ${shownCovers.has(cover) ? '' : 'transition-opacity'} ${loaded ? 'opacity-100' : 'opacity-0'}`}
         />
       )}
     </div>

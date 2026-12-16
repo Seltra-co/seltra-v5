@@ -6,6 +6,7 @@ import { cn } from '@/lib/utils'
 import type { CoreTodo, CoreTodoRunOutcome } from '@/lib/builder/core-todos'
 import { decodeEntities, readableDiff, toolLabel } from '@/lib/run-activity/tool-presentation.mjs'
 import { classifyToolBlock, toPastTense } from '@/lib/run-activity/merchant-view'
+import { closeOrphanThinks } from '@/lib/workbench/think-tags'
 
 export type { CoreTodo } from '@/lib/builder/core-todos'
 export type CoreQuestion = { id: string; type: 'text' | 'radio' | 'checkbox'; question: string; why?: string; shapes?: 'brand' | 'palette' | 'pages' | 'content' | 'imagery' | 'features' | 'integrations'; options?: string[]; required?: boolean; placeholder?: string }
@@ -30,23 +31,6 @@ function attributes(source: string) {
   const result: Record<string, string> = {}
   for (const match of source.matchAll(/([\w-]+)="([^"]*)"/g)) result[match[1]] = decodeAttribute(match[2])
   return result
-}
-
-// Some models close their reasoning with </think> without ever opening it, and can do so more than once in a
-// message. Everything before an orphan closing tag is reasoning, so wrap it as a thought block instead of
-// showing it as chat.
-export function closeOrphanThinks(raw: string): string {
-  let out = ''
-  let rest = raw
-  for (;;) {
-    const close = rest.match(/<\/think\s*>/i)
-    if (!close || close.index === undefined) return out + rest
-    const open = rest.search(/<think\s*>/i)
-    const end = close.index + close[0].length
-    if (open >= 0 && open < close.index) out += rest.slice(0, end)
-    else out += `<think>${rest.slice(0, close.index)}</think>`
-    rest = rest.slice(end)
-  }
 }
 
 export function parseMessage(rawSource: string): MessageBlock[] {

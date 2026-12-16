@@ -6,6 +6,8 @@
  * it is used unless the browser holds a newer copy of the same thread (a reply saved here but not yet stored there).
  */
 
+import { proseOf } from './workbench/stored-reply.ts'
+
 export type ThreadMode = 'build' | 'plan' | 'chat'
 export type ThreadMessage = { role: 'user' | 'assistant'; content: string; createdAt?: string; mode?: ThreadMode }
 
@@ -33,7 +35,9 @@ export function preferThread<T extends ThreadMessage>(local: T[] | null | undefi
   const database = remote ?? []
   if (!database.length) return browser
   if (browser.length <= database.length) return database
-  const sameStart = database.every((message, index) => browser[index]?.role === message.role && browser[index]?.content.trim().slice(0, 200) === message.content.trim().slice(0, 200))
+  // Compared on prose alone: the saved copy has the reasoning and file bodies cut out of it.
+  const opening = (message?: ThreadMessage) => message && proseOf(message.content).slice(0, 200)
+  const sameStart = database.every((message, index) => browser[index]?.role === message.role && opening(browser[index]) === opening(message))
   return sameStart ? browser : database
 }
 
