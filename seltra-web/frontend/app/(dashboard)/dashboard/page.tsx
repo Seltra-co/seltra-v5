@@ -64,7 +64,7 @@ import { hasUnfinishedRunTodos, latestRunTodoSnapshot, projectTodoStatuses, runT
 import { takePendingBuild } from '@/lib/builder/pending'
 import { ATTACHMENT_REFUSED_REPLY, attachmentRefusalText, quickAttachmentRefusal } from '@/lib/builder/attachment-refusal'
 import { FIGMA_CONTEXT_MARKER, FIGMA_IMPORT_ENABLED, figmaDesignContext, figmaThumbnail, isDesignBuildPrompt, sliceDesignPreview, FIGMA_STATUS_PATH, connectFigma, figmaDesignName, isFigmaOnlyPrompt, openFigmaPopup, previewFile, stripFigmaContext, withFigmaContext, type FigmaImportItem, type FigmaStatus } from '@/lib/builder/figma-connect'
-import { storedReply } from '@/lib/workbench/stored-reply'
+import { proseOf, storedReply, unshownReply } from '@/lib/workbench/stored-reply'
 import { followsStream } from '@/lib/workbench/chat-follow'
 import { captureHeroAtDesktopWidth } from '@/lib/builder/hero-capture'
 import { FigmaImportCard } from '@/components/dashboard/FigmaImportCard'
@@ -1677,6 +1677,7 @@ export default function DashboardPage() {
       setAgentStreamPhase('narrating')
       setCoreStartupStatus('')
       coreMessageRef.current = undefined
+      const saidBeforeAnswers = saveSaidSoFar()
       coreReplyShownOffsetRef.current = coreReplyRef.current.length
       coreReplyShownPrefixRef.current = coreReplyRef.current
       // The answers are the merchant's turn: they go into the conversation where they were given (before the reply
@@ -1688,7 +1689,9 @@ export default function DashboardPage() {
       })].join('\n')
       const answerMode = coreLastPromptRef.current?.mode
       setMsgs((current) => [...current, { role: 'user', content: answerText, createdAt: new Date().toISOString(), ...(answerMode ? { mode: answerMode } : {}) }])
-      void saveMessage(coreDashboardConversationRef.current, 'user', answerText, answerMode)
+      // In this order, so the question comes before its answers when reopened.
+      const conversationId = coreDashboardConversationRef.current
+      void saidBeforeAnswers.finally(() => saveMessage(conversationId, 'user', answerText, answerMode))
     }
     try {
       await client.invoke('user-input:respond', [{ requestId: questionnaire.requestId, response: { kind: 'questionnaire', answers } }], runtime)
@@ -2035,6 +2038,7 @@ export default function DashboardPage() {
       const payloadHash = Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('')
       coreIntentRef.current = intentId
       coreCompletedIntentRef.current = undefined
+      void saveSaidSoFar()
       coreReplyRef.current = ''; coreReplyShownOffsetRef.current = 0; corePlanTextRef.current = ''; corePlanSavedRef.current = false
       shouldFollowStreamRef.current = true
       setMsgs((current) => {
@@ -2124,6 +2128,16 @@ export default function DashboardPage() {
   useEffect(() => {
     setCorePreviewLoaded(false)
   }, [corePreviewUrl, previewReloadKey])
+
+  // What Seltra said before stopping to ask (or before the build takes over the reply) is part of the conversation
+  // too; without this a reopened project starts at the merchant's answers. Prose only: the cards redraw themselves.
+  const saveSaidSoFar = async () => {
+    const said = proseOf(projectAssistantStreamText(unshownReply(coreReplyRef.current, coreReplyShownOffsetRef.current, coreReplyShownPrefixRef.current)))
+    const key = `${coreDashboardConversationRef.current}:${said}`
+    if (!said || key === savedSaidRef.current || corePlanSavedRef.current) return
+    savedSaidRef.current = key
+    await saveMessage(coreDashboardConversationRef.current, 'assistant', said, coreLastPromptRef.current?.mode)
+  }
 
   const updateCoreAssistantMessage = (content: string) => {
     const offset = coreReplyShownOffsetRef.current
@@ -4150,7 +4164,7 @@ export default function DashboardPage() {
           } else {
             setSending(false)
           }
-          const visibleReply = projectAssistantStreamText(coreReplyRef.current)
+          const visibleReply = projectAssistantStreamText(unshownReply(coreReplyRef.current, coreReplyShownOffsetRef.current, coreReplyShownPrefixRef.current))
           if (process.env.NODE_ENV !== 'production') console.info('[agent-stream] completion ' + JSON.stringify({ outcome: completion.outcome, awaitingUser, questionnaire: Boolean(coreQuestionnaireRef.current), blueprint: Boolean(coreBlueprintRef.current), plan: Boolean(corePlanTextRef.current), planSaved: corePlanSavedRef.current, replyChars: visibleReply.length, conversation: Boolean(coreDashboardConversationRef.current) }))
           if (visibleReply && !awaitingUser && !corePlanSavedRef.current) void saveMessage(coreDashboardConversationRef.current, 'assistant', visibleReply, coreLastPromptRef.current?.mode)
           if (corePlanTextRef.current) corePlanSavedRef.current = true
@@ -4327,6 +4341,7 @@ export default function DashboardPage() {
 
   const scrollRef = useRef<HTMLDivElement>(null)
   const shouldFollowStreamRef = useRef(true)
+  const savedSaidRef = useRef('')
   const lastChatTopRef = useRef(0)
 
   const runPlanner = useCallback(async (prompt: string, signal?: AbortSignal): Promise<PlannerResult | null> => {
@@ -8323,7 +8338,7 @@ function StoreThumb({ store, variant = 'tile' }: { store: StoreData; variant?: '
   const image = (cover && !failed) ? cover : shot
   const frameClass = variant === 'banner'
     ? 'absolute inset-0 block h-full w-full overflow-hidden bg-[#f7f7f5]'
-    : 'relative block h-16 w-16 shrink-0 overflow-hidden rounded-[16px] bg-[#f7f7f5]'
+    : 'relative block h-[50px] w-20 shrink-0 overflow-hidden rounded-[10px] bg-[#f7f7f5]'
   return (
     <span className={frameClass} aria-hidden="true">
       {image ? (

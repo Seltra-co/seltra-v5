@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { storedReply } from './stored-reply.ts'
+import { storedReply, unshownReply } from './stored-reply.ts'
 
 const summary = 'The shop is built and working. The phone number is a placeholder.'
 const size = (value) => new TextEncoder().encode(value).byteLength
@@ -37,4 +37,10 @@ test('reasoning that was never opened is not saved as prose', () => {
   const saved = storedReply(`private plan</think>${summary}`)
   assert.ok(!saved.includes('private plan'))
   assert.ok(saved.includes(summary))
+})
+
+test('what was said before a question is not saved a second time', () => {
+  const before = 'A bakery in Kumasi.'
+  assert.equal(unshownReply(`${before} Built.`, before.length, before), ' Built.')
+  assert.equal(unshownReply('A new reply.', before.length, before), 'A new reply.')
 })
