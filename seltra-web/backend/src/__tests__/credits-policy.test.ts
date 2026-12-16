@@ -110,6 +110,8 @@ describe('credit policy', () => {
     // 5-credit day, 0.8 spent, then a 5-credit top-up: the balance (9.2) is above the allowance, but "used" is 0.8.
     expect(creditSummary({ balance: 1840, windowAllowance: 1000, plan: 'free' }, 3000, 160)).toMatchObject({ used: 0.8, limit: 5, balance: 9.2 })
     expect(creditSummary({ balance: 1840, windowAllowance: 1000, plan: 'free' }, 3000)).toMatchObject({ used: 0 })
+    // A build in progress: what is set aside is reported on its own, so the merchant is not shown it as gone.
+    expect(creditSummary({ balance: 140, windowAllowance: 1000, plan: 'free' }, 3000, 0, 860)).toMatchObject({ used: 0, balance: 0.7, held: 4.3 })
   })
 
   it('counts only usage since a reset made during the day, so the fresh allowance shows as unused', async () => {

@@ -1241,7 +1241,7 @@ function mergeAnswersIntoPrompt(originalPrompt: string, answers: Record<string, 
 
 type SidebarSharedProps = {
   user: { id?: string; email: string; name: string; joinedAt?: string; plan?: 'free' | 'premium'; preferences?: Record<string, unknown> } | null
-  credits: { used: number; limit: number; balance?: number; resetsAt: string; period?: 'day' | 'month'; monthlyCap?: number; monthlyRemaining?: number; estimates?: { firstBuild: number; edit: number } } | null
+  credits: { used: number; limit: number; balance?: number; held?: number; resetsAt: string; period?: 'day' | 'month'; monthlyCap?: number; monthlyRemaining?: number; estimates?: { firstBuild: number; edit: number } } | null
   onUpgrade: () => void
   tab: string
   setTab: (t: string) => void
@@ -2908,7 +2908,7 @@ export default function DashboardPage() {
   const [announcementVisible, setAnnouncementVisible] = useState(false)
   const [pendingAttachment, setPendingAttachment] = useState<PendingAttachment | null>(null)
   const pendingAttachmentRef = useRef<PendingAttachment | null>(null)
-  const [credits, setCredits] = useState<{ used: number; limit: number; balance?: number; resetsAt: string; period?: 'day' | 'month'; monthlyCap?: number; monthlyRemaining?: number; estimates?: { firstBuild: number; edit: number } } | null>(null)
+  const [credits, setCredits] = useState<{ used: number; limit: number; balance?: number; held?: number; resetsAt: string; period?: 'day' | 'month'; monthlyCap?: number; monthlyRemaining?: number; estimates?: { firstBuild: number; edit: number } } | null>(null)
   const [billingPlansOpen, setBillingPlansOpen] = useState(false)
   // Set while a send is being checked, so a double press cannot slip a second prompt through.
   const sendGateRef = useRef(false)
@@ -4517,7 +4517,7 @@ export default function DashboardPage() {
   useEffect(() => {
     let cancelled = false
     let inFlight = false
-    type CreditsData = { used: number; limit: number; balance: number; resetsAt: string; period?: 'day' | 'month'; monthlyCap?: number; monthlyRemaining?: number; estimates?: { firstBuild: number; edit: number } }
+    type CreditsData = { used: number; limit: number; balance: number; held?: number; resetsAt: string; period?: 'day' | 'month'; monthlyCap?: number; monthlyRemaining?: number; estimates?: { firstBuild: number; edit: number } }
     const key = cacheKey('credits', user?.id)
     const loadCredits = async () => {
       if (cancelled || inFlight || sending || buildId) return
@@ -4528,7 +4528,7 @@ export default function DashboardPage() {
       } finally { inFlight = false }
       if (cancelled || !data) return
       writeCache(key, data)
-      setCredits((current) => current?.balance === data.balance && current.limit === data.limit && current.resetsAt === data.resetsAt ? current : data)
+      setCredits((current) => current?.balance === data.balance && current.held === data.held && current.used === data.used && current.limit === data.limit && current.resetsAt === data.resetsAt ? current : data)
     }
     // Credits load once per login (shown instantly from the cache afterwards) and again only when a
     // build has just finished, which is the only time the balance moves. No timer, no focus refetch.
@@ -7347,7 +7347,7 @@ const handleAgentAttach = async (f: File) => {
 
 function BillingPlansModal({ plan, credits, onClose }: {
   plan: 'free' | 'premium'
-  credits: { used: number; limit: number; resetsAt: string; period?: 'day' | 'month'; monthlyCap?: number; monthlyRemaining?: number } | null
+  credits: { used: number; limit: number; balance?: number; held?: number; resetsAt: string; period?: 'day' | 'month'; monthlyCap?: number; monthlyRemaining?: number } | null
   onClose: () => void
 }) {
   const [period, setPeriod] = useState<'monthly' | 'yearly'>('monthly')
@@ -7711,7 +7711,8 @@ function SidebarDesktop({
     void apiFetch('/api/v5/auth/preferences/dashboard', { method: 'PATCH', body: JSON.stringify({ preferences: { communityJoined: true } }) })
       .then(({ error }) => { if (!error) localStorage.setItem(communityKey, '1') }).catch(() => undefined)
   }
-  const creditBalance = credits?.balance ?? Math.max(0, (credits?.limit ?? 0) - (credits?.used ?? 0))
+  // Credits set aside by a running build are still the merchant's: they do not count towards "running low".
+  const creditBalance = (credits?.balance ?? Math.max(0, (credits?.limit ?? 0) - (credits?.used ?? 0))) + (credits?.held ?? 0)
   const creditsLow = Boolean(credits && creditBalance <= credits.limit * 0.2)
   const isPro = user?.plan === 'premium'
   // Account, Billing and Domains live inside Settings; Get Help keeps its own page.
@@ -9209,7 +9210,7 @@ function TabContentView({
   deleteStoreAppsFromCore: (tenantId: string) => Promise<string>
   onStoreUpdated: (s: StoreData) => void; reloadStores: () => Promise<void>
   user: { id?: string; email: string; name: string; joinedAt?: string; preferences?: Record<string, unknown> } | null
-  credits: { used: number; limit: number; resetsAt: string; period?: 'day' | 'month'; monthlyCap?: number; monthlyRemaining?: number } | null
+  credits: { used: number; limit: number; balance?: number; held?: number; resetsAt: string; period?: 'day' | 'month'; monthlyCap?: number; monthlyRemaining?: number } | null
   merchantProfile?: { businessType?: string; businessName?: string; storeName?: string; whatYouSell?: string; basedIn?: string } | null
   coreSettingsApi: CoreSettingsApi
   onProfileUpdated: (name: string) => void
@@ -11850,7 +11851,7 @@ function ProfileCenterTab({ mode, activeStore: activeStoreProp, user, stores, cr
   activeStore: StoreData | null
   user: { id?: string; email: string; name: string; joinedAt?: string; plan?: 'free' | 'premium'; preferences?: Record<string, unknown> } | null
   stores: StoreData[]
-  credits: { used: number; limit: number; balance?: number; resetsAt: string; period?: 'day' | 'month'; monthlyCap?: number; monthlyRemaining?: number } | null
+  credits: { used: number; limit: number; balance?: number; held?: number; resetsAt: string; period?: 'day' | 'month'; monthlyCap?: number; monthlyRemaining?: number } | null
   merchantProfile?: { businessType?: string; businessName?: string; storeName?: string; whatYouSell?: string; basedIn?: string } | null
   coreSettingsApi: CoreSettingsApi
   onStoreUpdated: (s: StoreData) => void
@@ -12691,13 +12692,13 @@ function ProfileCenterTab({ mode, activeStore: activeStoreProp, user, stores, cr
                 </div>
               </div>
               <div className="mt-3 inline-flex rounded-full border border-[#1f8f4a]/40 bg-[#14532d]/30 px-2.5 py-1 text-[12px] font-medium text-[#86efac]">
-                {credits ? `${credits.limit.toLocaleString()} ${tx(credits.period === 'month' ? 'credits / month' : 'credits / day')}${credits.monthlyCap ? ` · ${credits.monthlyRemaining ?? credits.monthlyCap} ${tx('of')} ${credits.monthlyCap} ${tx('left this month')}` : ''}` : tx('Credit allowance unavailable')}
+                {credits ? `${credits.limit.toLocaleString()} ${tx(credits.period === 'month' ? 'credits / month' : 'credits / day')}${credits.monthlyCap ? ` · ${credits.monthlyRemaining ?? credits.monthlyCap} ${tx('more after today, this month')}` : ''}` : tx('Credit allowance unavailable')}
               </div>
               <div className="mt-4 grid grid-cols-2 gap-2.5 lg:grid-cols-3">
                 {([
                   ['Used', credits ? credits.used.toLocaleString() : '—'],
                   // What can still be spent (a top-up can lift it above the daily or monthly limit shown above).
-                  ['Left', credits ? (credits.balance ?? Math.max(0, credits.limit - credits.used)).toLocaleString() : '—'],
+                  ['Left', credits ? Number(((credits.balance ?? Math.max(0, credits.limit - credits.used)) + (credits.held ?? 0)).toFixed(1)).toLocaleString() : '—'],
                   ['Resets', credits ? new Date(credits.resetsAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '—'],
                 ] as const).map(([label, value]) => (
                   <div key={label} className={cn('settings-billing-card rounded-lg border border-white/10 bg-[#202120] px-3.5 py-3', label === 'Resets' && 'col-span-2 lg:col-span-1')}>
@@ -12706,6 +12707,7 @@ function ProfileCenterTab({ mode, activeStore: activeStoreProp, user, stores, cr
                   </div>
                 ))}
               </div>
+              {credits?.held ? <p className="mt-2.5 text-[12px] leading-5 text-white/55">{credits.held.toLocaleString()} {tx('of what is left is set aside for the build running now. You only pay for what it uses.')}</p> : null}
               <div className="mt-3 grid grid-cols-2 gap-2.5">
                 {([
                   { name: 'Free Plan', price: '$0', current: plan === 'free' },
