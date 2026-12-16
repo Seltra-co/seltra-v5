@@ -67,6 +67,7 @@ import { FIGMA_CONTEXT_MARKER, FIGMA_IMPORT_ENABLED, figmaDesignContext, figmaTh
 import { proseOf, storedReply, unshownReply } from '@/lib/workbench/stored-reply'
 import { followsStream } from '@/lib/workbench/chat-follow'
 import { adoptRestoredThread } from '@/lib/workbench/restored-thread'
+import { ConversationActions } from '@/components/dashboard/ConversationActions'
 import { CreditsStrip } from '@/components/dashboard/CreditsStrip'
 import { AccountMenu, AccountMenuContext } from '@/components/dashboard/AccountMenu'
 import { captureHeroAtDesktopWidth } from '@/lib/builder/hero-capture'
@@ -4514,15 +4515,27 @@ export default function DashboardPage() {
       writeCache(key, data)
       setCredits((current) => current?.balance === data.balance && current.held === data.held && current.used === data.used && current.limit === data.limit && current.resetsAt === data.resetsAt ? current : data)
     }
-    // Credits load once per login (shown instantly from the cache afterwards) and again only when a
-    // build has just finished, which is the only time the balance moves. No timer, no focus refetch.
+    // The cached figure only paints at once. It is always checked again: it can have been taken in the middle of a
+    // build, while credits were set aside, and would otherwise be shown as the balance after it.
     const cached = readCache<CreditsData>(key, CREDITS_TTL_MS)
     if (cached) setCredits((current) => current ?? cached.value)
-    if (!cached?.fresh || creditsDirtyRef.current) { creditsDirtyRef.current = false; void loadCredits() }
+    void loadCredits()
     return () => { cancelled = true }
   }, [sending, buildId, user?.id])
-  const creditsDirtyRef = useRef(false)
-  useEffect(() => { if (sending || buildId) creditsDirtyRef.current = true }, [sending, buildId])
+  // A run settles after its stream ends. Until nothing is set aside, look again.
+  const creditsHeld = Boolean(credits?.held)
+  useEffect(() => {
+    if (!creditsHeld) return
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return
+      void apiFetch<NonNullable<typeof credits>>('/api/v5/builder/credits', { cache: 'no-store' }).then((fresh) => {
+        if (!fresh.data) return
+        setCredits(fresh.data)
+        writeCache(cacheKey('credits', user?.id), fresh.data)
+      })
+    }, 15_000)
+    return () => window.clearInterval(timer)
+  }, [creditsHeld, user?.id])
 
   useEffect(() => {
     if (!coreWorkspaceOpened) return
@@ -6760,6 +6773,7 @@ const handleAgentAttach = async (f: File) => {
             <MobileHistoryScreen
               conversations={conversations}
               onOpen={(conversation) => { void loadConversationMessages(conversation) }}
+              onDelete={(conversationId) => { void deleteConversation(conversationId) }}
               onNew={() => sidebarProps.setTab('home')}
               onMenu={() => setMobileSidebar(true)}
             />
@@ -7804,13 +7818,10 @@ function SidebarDesktop({
                       <summary className="grid h-7 w-7 cursor-pointer list-none place-items-center rounded-lg text-white/40 marker:content-none hover:bg-white/5 hover:text-white [&::-webkit-details-marker]:hidden" aria-label={`${tx('Conversation actions for')} ${conv.title}`}>
                         <MoreHorizontal className="h-4 w-4" />
                       </summary>
-                      <button
-                        type="button"
-                        onClick={() => onDeleteConversation(conv.id)}
-                        className="absolute right-0 top-8 z-20 whitespace-nowrap rounded-lg border border-white/10 bg-[#262826] px-3 py-2 text-left text-xs text-white/80 shadow-xl hover:text-red-300"
-                      >
-                        {tx('Delete')}
-                      </button>
+                      <div className="absolute right-0 top-8 z-20 w-28 overflow-hidden rounded-lg border border-white/10 bg-[#262826] py-1 shadow-xl">
+                        <button type="button" onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); onLoadConversation(conv) }} className="block w-full px-3 py-2 text-left text-xs text-white/80 hover:bg-white/5">{tx('Open')}</button>
+                        <button type="button" onClick={() => onDeleteConversation(conv.id)} className="block w-full px-3 py-2 text-left text-xs text-white/80 hover:bg-white/5 hover:text-red-300">{tx('Delete')}</button>
+                      </div>
                     </details>
                   </div>
                 ))}
@@ -8020,14 +8031,16 @@ function MobileScreenHeader({ title, query, onQuery, menu }: {
 }
 
 function MobileHistoryScreen({
-  conversations, onOpen, onNew, onMenu,
+  conversations, onOpen, onDelete, onNew, onMenu,
 }: {
   conversations: Conversation[]
   onOpen: (conversation: Conversation) => void
+  onDelete: (conversationId: string) => void
   onNew: () => void
   onMenu: () => void
 }) {
   const [query, setQuery] = useState('')
+  const [chosen, setChosen] = useState<Conversation | null>(null)
   const shown = conversations.filter((conversation) => (conversation.title || 'Conversation').toLowerCase().includes(query.trim().toLowerCase()))
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-[#1c1c1c] px-4 pb-4 pt-4 text-white">
@@ -8043,18 +8056,21 @@ function MobileHistoryScreen({
             </div>
           </div>
         ) : shown.map((conversation) => (
-          <button key={conversation.id} type="button" onClick={() => onOpen(conversation)} className="flex w-full items-start gap-3 border-b border-white/[0.04] py-4 text-left">
-            <span className="min-w-0 flex-1">
+          <div key={conversation.id} className="flex items-center gap-1 border-b border-white/[0.04]">
+            <button type="button" onClick={() => onOpen(conversation)} className="min-w-0 flex-1 py-4 text-left">
               <span className="block truncate text-[15px]">{conversation.title || 'Conversation'}</span>
               <span className="mt-0.5 block text-[13px] text-white/40">{relativeAgo(conversation.updated_at || conversation.created_at)}</span>
-            </span>
-            <MoreHorizontal className="mt-1 h-4 w-4 shrink-0 text-white/35" />
-          </button>
+            </button>
+            <button type="button" aria-label="Conversation options" aria-haspopup="menu" onClick={() => setChosen(conversation)} className="grid h-11 w-11 shrink-0 place-items-center rounded-full text-white/45 active:bg-white/10">
+              <MoreHorizontal className="h-4 w-4" />
+            </button>
+          </div>
         ))}
       </div>
       <button type="button" onClick={onNew} className="mx-auto mt-3 inline-flex h-11 items-center gap-2 rounded-full border border-white/15 px-5 text-sm text-white/90">
         <Plus className="h-4 w-4" /> New chat
       </button>
+      {chosen && <ConversationActions title={chosen.title || 'Conversation'} onOpen={() => onOpen(chosen)} onDelete={() => onDelete(chosen.id)} onClose={() => setChosen(null)} />}
     </div>
   )
 }

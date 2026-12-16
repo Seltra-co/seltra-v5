@@ -70,6 +70,7 @@ export function AccountMenu({ name, email, avatar, onOpenSettings, onOpenHelp, o
             <span>{oneDecimal(credits.used)} {tx(credits.period === 'month' ? 'used this month' : 'used today')}</span>
             {wait ? <span>{tx('Resets in')} {wait}</span> : null}
           </div>
+          {credits.held ? <p className="mt-1 text-[11.5px] leading-4 text-amber-200/80">{oneDecimal(credits.held)} {tx('of this is set aside for a build still running')}</p> : null}
           {!account.isPro && <button type="button" role="menuitem" onClick={act(account.onUpgrade)} className="mt-2 h-9 w-full rounded-full bg-[#22c55e] text-[13px] font-semibold text-[#06210f] active:bg-[#1eb254]">{tx('Upgrade to Pro')}</button>}
         </div>
       )}
