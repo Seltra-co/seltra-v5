@@ -30,7 +30,7 @@ const tx = {
       ledgerRows.filter((row) => row.userId === where.userId && where.kind.in.includes(row.kind) && row.createdAt >= where.createdAt.gte),
     ),
     aggregate: jest.fn(async ({ where }: any) => ({
-      _sum: { delta: ledgerRows.filter((row) => row.userId === where.userId && row.kind === where.kind && row.createdAt >= where.createdAt.gte).reduce((sum, row) => sum + row.delta, 0) || null },
+      _sum: { delta: ledgerRows.filter((row) => row.userId === where.userId && (where.kind.in ? where.kind.in.includes(row.kind) : row.kind === where.kind) && row.createdAt >= where.createdAt.gte).reduce((sum, row) => sum + row.delta, 0) || null },
     })),
   },
 }
@@ -125,5 +125,9 @@ describe('credit policy', () => {
     // A window that began before today, or a clock skewed into the future, falls back to the start of the day.
     expect(await service.periodUsedUnits('u1', 'day', now, new Date('2026-12-14T23:00:00Z'))).toBe(283)
     expect(await service.periodUsedUnits('u1', 'day', now, new Date('2026-12-15T13:00:00Z'))).toBe(283)
+    // Images are spent credits too: what was reserved, less what was given back.
+    ledgerRows.push({ userId: 'u1', kind: 'seltra_engine_reserve', delta: -6, createdAt: new Date('2026-12-15T11:40:00Z') })
+    ledgerRows.push({ userId: 'u1', kind: 'seltra_engine_release', delta: 3, createdAt: new Date('2026-12-15T11:41:00Z') })
+    expect(await service.periodUsedUnits('u1', 'day', now)).toBe(286)
   })
 })
