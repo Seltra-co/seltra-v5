@@ -332,7 +332,7 @@ export class StoreService {
       this.uniqueSlug(baseSlug),
     ])
     // Fast refusal before any work; the authoritative count is repeated under the owner's lock below.
-    const limitError = getStoreCreationError(user?.plan, storeCount)
+    const limitError = startsAsConversation(input.mode) ? null : getStoreCreationError(user?.plan, storeCount)
     if (limitError) throw new BadRequestException(limitError)
 
     const projectId = crypto.randomUUID()
@@ -1094,7 +1094,7 @@ export class StoreService {
 
     if (tenant.coreWorkspaceKey) {
       try {
-        await destroyCoreWorkspace(tenant.coreWorkspaceKey, 'store_delete', runId)
+        await destroyCoreWorkspace(tenant.coreWorkspaceKey, 'store_delete', runId, true)
         await prisma.workspaceCleanup.deleteMany({ where: { workspaceKey: tenant.coreWorkspaceKey } })
       } catch (error) {
         const code = error instanceof Error && 'code' in error && typeof error.code === 'string' ? error.code : 'GATEWAY_DESTROY_FAILED'

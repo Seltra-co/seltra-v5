@@ -13,7 +13,7 @@ describe('store count', () => {
     await expect(countStores('owner-1', db as never)).resolves.toBe(2)
     const sql = (db.$queryRaw.mock.calls[0][0] as readonly string[]).join('?')
     expect(sql).toContain("conversationOnly")
-    expect(sql).toContain('NOT EXISTS')
+    expect(sql).not.toContain('TenantApp')
     expect(db.$queryRaw.mock.calls[0][1]).toBe('owner-1')
   })
 })

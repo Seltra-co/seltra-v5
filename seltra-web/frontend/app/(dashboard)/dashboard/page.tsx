@@ -1,7 +1,9 @@
 //seltra-web/frontend/app/(dashboard)/dashboard/page.tsx
 'use client'
 import { createContext, memo, useContext, useEffect, useRef, useState, useCallback, useMemo } from 'react'
+import { DeleteStoreDialog } from '@/components/dashboard/DeleteStoreDialog'
 import { conversationTitle, quickAnswer } from '@/lib/quick-answers'
+import { routeMode } from '@/lib/prompt-intent'
 import { createPortal } from 'react-dom'
 import { flushSync } from 'react-dom'
 import { phoneTransition, usePhoneMotion } from '@/lib/phone-motion'
@@ -5801,9 +5803,9 @@ export default function DashboardPage() {
  * joins the chat or anything is created: the prompt stays in the composer and the right dialog opens at once.
  * Blocks only on a fresh answer from the Backend, never on a cached figure alone.
  */
-const blockedBeforeSend = async (): Promise<boolean> => {
+const blockedBeforeSend = async (mode: 'build' | 'plan' | 'chat' = builderMode): Promise<boolean> => {
   // Only a build makes a store, so a chat or a plan is never held back by the store limit.
-  if (!activeStore && builderMode === 'build') {
+  if (!activeStore && mode === 'build') {
     const premium = user?.plan === 'premium'
     if (stores.filter((store) => !isConversationOnly(store)).length >= (premium ? 3 : 1)) {
       const limitCheck = await apiFetch<{ allowed: boolean; currentStoreCount?: number; maxStores?: number; plan?: 'free' | 'premium' }>('/api/v5/seltra/store/check-limit')
@@ -5815,8 +5817,8 @@ const blockedBeforeSend = async (): Promise<boolean> => {
     }
   }
   // Chat is free, so it is never held back by credits.
-  if (builderMode === 'chat' || !credits) return false
-  const firstBuild = builderMode === 'build' && !coreAppRef.current && !activeStore?.dashboardApp
+  if (mode === 'chat' || !credits) return false
+  const firstBuild = mode === 'build' && !coreAppRef.current && !activeStore?.dashboardApp
   const balanceOf = (value: NonNullable<typeof credits>) => value.balance ?? Math.max(0, value.limit - value.used)
   const neededOf = (value: NonNullable<typeof credits>) => value.estimates ? (firstBuild ? value.estimates.firstBuild : value.estimates.edit) : 0
   const short = (value: NonNullable<typeof credits>) => balanceOf(value) <= 0 || balanceOf(value) < neededOf(value)
@@ -5846,6 +5848,8 @@ const queueIfOffline = () => {
 const send = async () => {
   const text = input.trim()
   const figma = figmaImport
+  // A question never starts a store, and a clear build request is never answered with advice alone.
+  const mode = routeMode(text, builderMode, Boolean(pendingAttachment) || coreFiles.length > 0 || Boolean(figma))
   if ((!text && !pendingAttachment && coreFiles.length === 0 && !figma) || sending) return
   if (sendGateRef.current) return
   // Who Seltra is, what it won't do, and plain facts about the merchant's account answer instantly: no model, no
@@ -5870,7 +5874,7 @@ const send = async () => {
   sendGateRef.current = true
   setSendPending(true)
   try {
-    if (await blockedBeforeSend()) return
+    if (await blockedBeforeSend(mode)) return
   } finally {
     sendGateRef.current = false
     setSendPending(false)
@@ -5899,10 +5903,10 @@ const send = async () => {
     ? `${text || 'Use this image as visual context for my app.'}\n\nReference image: ${pendingAttachment.url}`
     : text || (pendingAttachment || coreFiles.length ? 'Use the attached files as context for my app.' : ''), figma)
   if (!activeStore && earlyCorePrompt && !projectCreatePromiseRef.current) {
-    const name = nameForMode(earlyCorePrompt, builderMode)
+    const name = nameForMode(earlyCorePrompt, mode)
     logAgentTiming('project_create_requested')
     const createPromise = apiFetch<{ store: StoreData }>('/api/v5/seltra/store/core-workspace', {
-      method: 'POST', body: JSON.stringify({ name, prompt: earlyCorePrompt, mode: builderMode }),
+      method: 'POST', body: JSON.stringify({ name, prompt: earlyCorePrompt, mode: mode }),
     })
     // Start the new project's sandbox the moment the project exists, in parallel with session setup and the
     // first questions, so the workspace connection does not wait for a cold start. Best effort: the connection
@@ -5917,6 +5921,10 @@ const send = async () => {
     projectCreatePromiseRef.current = { prompt: earlyCorePrompt, promise: createPromise }
   }
 
+  if (mode !== builderMode) {
+    setBuilderMode(mode)
+    toast.message(mode === 'chat' ? 'Answering that as a question. Nothing was built.' : 'Switched to Build to make that.', { id: 'mode-routed', duration: 4000 })
+  }
   setProjectSessionActive(true)
   agentTimingRef.current = { sentAt: Date.now(), firstNarrationLogged: false }
   logAgentTiming('send', agentTimingRef.current.sentAt)
@@ -5960,9 +5968,9 @@ const send = async () => {
   // A short, complete first reply that never quotes (and so never truncates) the user's own prompt.
   // On a project that already exists it is a plain edit: keep the project's name and say so.
   const existingProject = Boolean(coreAppRef.current || activeStore?.dashboardApp)
-  const fallbackIntent = () => builderMode === 'chat'
+  const fallbackIntent = () => mode === 'chat'
     ? 'Let me think about that.'
-    : builderMode === 'plan'
+    : mode === 'plan'
     ? 'I’ll put a plan together before changing anything.'
     : existingProject
     ? 'On it. I’ll make that change now.'
@@ -5970,7 +5978,7 @@ const send = async () => {
     ? 'Got your design. I’m getting your workspace ready, then I’ll rebuild it section by section.'
     : 'Got it. I’m getting your workspace ready, then I’ll ask a couple of quick questions so I build exactly what you need.'
   // A follow-up in an open store keeps that store's name; only a brand-new project is named from its first prompt.
-  const intent = { name: activeStore?.name ? activeStore.name : nameForMode(corePrompt, builderMode), intent: fallbackIntent() }
+  const intent = { name: activeStore?.name ? activeStore.name : nameForMode(corePrompt, mode), intent: fallbackIntent() }
   fastIntentPromiseRef.current = Promise.resolve(intent)
   const intentEvent = { type: 'intent' as const, name: intent.name, sentence: intent.intent }
   captureWorkbenchEvent(intentEvent)
@@ -6045,10 +6053,10 @@ const send = async () => {
       const holder = window as Window & { __seltraBuilderFiles?: File[] }
       holder.__seltraBuilderFiles = [...(holder.__seltraBuilderFiles ?? []), ...figmaFiles]
     }
-    await openCoreBuilder({ prompt: corePrompt, mode: builderMode, autoSubmit: true, optimistic: true })
+    await openCoreBuilder({ prompt: corePrompt, mode: mode, autoSubmit: true, optimistic: true })
     return
   }
-  await runCorePrompt(corePrompt, builderMode, activeStore, figmaFiles, false, true)
+  await runCorePrompt(corePrompt, mode, activeStore, figmaFiles, false, true)
 }
 
 // A message typed while offline is sent once the connection is back (or on the next visit).
@@ -8381,7 +8389,7 @@ function StoreThumb({ store, variant = 'tile' }: { store: StoreData; variant?: '
 
 /** A project that began as a chat or a plan and has no app yet is a conversation, not a store. */
 function isConversationOnly(store: StoreData) {
-  return store.canonical?.conversationOnly === true && !store.apps?.length && !store.dashboardApp
+  return store.canonical?.conversationOnly === true
 }
 
 function storeStatusLabel(store: StoreData) {
@@ -9259,7 +9267,7 @@ function TabContentView({
   onCloseSettings?: () => void
 }) {
   if (tab === 'notifications') return <NotificationsTab activeStore={activeStore} />
-  if (tab === 'store') return <StoreTab stores={stores} activeStore={activeStore} onSelectStore={onSelectStore} onStoreDeleted={onStoreDeleted} deleteStoreAppsFromCore={deleteStoreAppsFromCore} reloadStores={reloadStores} />
+  if (tab === 'store') return <StoreTab stores={stores} activeStore={activeStore} onSelectStore={onSelectStore} onStoreDeleted={onStoreDeleted} reloadStores={reloadStores} />
   if (tab === 'customers' || tab === 'marketing') return <CustomersTab activeStore={activeStore} mode={tab} onCreateStore={() => onNavigate?.('home')} />
   if (['account', 'billing', 'domains', 'help', 'agent', 'advanced', 'site-analytics', 'settings', 'danger'].includes(tab)) {
     return (
@@ -9863,41 +9871,31 @@ function InvoicesTab({ activeStore, onCreateStore }: { activeStore: StoreData | 
   )
 }
 
-function StoreTab({ stores, activeStore, onSelectStore, onStoreDeleted, deleteStoreAppsFromCore, reloadStores }: {
+function StoreTab({ stores, activeStore, onSelectStore, onStoreDeleted, reloadStores }: {
   stores: StoreData[]; activeStore: StoreData | null
   onSelectStore: (s: StoreData) => void; onStoreDeleted: (id: string) => void
-  deleteStoreAppsFromCore: (tenantId: string) => Promise<string>; reloadStores: () => Promise<void>
+  deleteStoreAppsFromCore?: (tenantId: string) => Promise<string>; reloadStores: () => Promise<void>
 }) {
   const [storeToDelete, setStoreToDelete] = useState<StoreData | null>(null)
-  const [confirmName, setConfirmName] = useState('')
-  const [deleting, setDeleting] = useState(false)
   const [storePage, setStorePage] = useState(1)
   const storePageSize = 6
-  const canDelete = confirmName.trim() === storeToDelete?.name
   const visibleStores = activeStore && !stores.some((s) => s.id === activeStore.id || s.slug === activeStore.slug) ? [activeStore, ...stores] : stores
   const paginatedStores = visibleStores.slice((storePage - 1) * storePageSize, storePage * storePageSize)
 
   useEffect(() => { setStorePage(1) }, [activeStore, stores.length])
 
-  const confirmDelete = async () => {
-    if (!storeToDelete || !canDelete || deleting) return
-    const id = storeToDelete.id ?? storeToDelete.slug
-    setDeleting(true)
-    let traceId = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`
-    try {
-      if (storeToDelete.id) traceId = await deleteStoreAppsFromCore(storeToDelete.id)
-    } catch {
-      setDeleting(false)
-      console.warn('[dashboard] Could not remove project app files before deletion.')
-      toast.error('Seltra could not remove this project’s app files. The project was not deleted; retry shortly.')
-      return
-    }
-    const { error } = await apiFetch<{ success: boolean }>(`/api/v5/seltra/store/${encodeURIComponent(id)}`, { method: 'DELETE', headers: { 'x-seltra-run-id': traceId } })
-    setDeleting(false)
-    if (error) { toast.error(error); return }
-    onStoreDeleted(id); setStoreToDelete(null); setConfirmName('')
-    toast.success(`${storeToDelete.name} deleted`)
-  }
+  // The server removes the whole workspace itself (and keeps retrying if the sandbox is asleep), so the browser no
+  // longer has to wake the sandbox first. That wake-up was what made deleting fail. A store that is already gone
+  // counts as deleted, which makes this safe to retry.
+  const deleteStore = useCallback(async (store: StoreData): Promise<string | null> => {
+    const id = store.id ?? store.slug
+    const traceId = globalThis.crypto?.randomUUID?.() ?? ''
+    const { error, status } = await apiFetch<{ success: boolean }>(`/api/v5/seltra/store/${encodeURIComponent(id)}`, {
+      method: 'DELETE', headers: traceId ? { 'x-seltra-run-id': traceId } : {},
+    })
+    if (!error || status === 404) return null
+    return status ? error : 'Seltra could not be reached. Check your connection.'
+  }, [])
 
   return (
     <div className="flex-1 overflow-y-auto">
@@ -9916,23 +9914,19 @@ function StoreTab({ stores, activeStore, onSelectStore, onStoreDeleted, deleteSt
               const providers = (store as StoreData & { paymentProviders?: { provider: string }[] }).paymentProviders?.map((p) => p.provider).join(' / ') || 'Moolre'
               const active = activeStore?.id === store.id || activeStore?.slug === store.slug
               return (
-                <div key={store.id ?? store.slug} className={`rounded-2xl border p-5 transition-colors hover:border-primary/50 ${active ? 'border-primary/60 bg-primary/5' : 'border-border bg-card/40'}`}>
-                  <div className="mb-3 flex items-start justify-between gap-3">
-                    <button type="button" onClick={() => onSelectStore(store)} className="min-w-0 flex-1 text-left">
-                      <h2 className="truncate text-[15px] font-semibold">{store.name}</h2>
-                      <p className="break-words font-mono text-[11px] text-primary">{store.slug}.seltra.co</p>
-                    </button>
-                    <div className="flex items-center gap-1.5">
-                      <span className="rounded-full border border-border px-2.5 py-1 font-mono text-[10px] text-muted-foreground">{(store as StoreData & { status?: string }).status ?? 'active'}</span>
-                      <Button type="button" variant="ghost" size="icon" onClick={() => { setStoreToDelete(store); setConfirmName('') }}
-                        className="h-8 w-8 rounded-xl text-muted-foreground hover:bg-destructive/10 hover:text-destructive" aria-label={`Delete ${store.name}`}>
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
+                <div key={store.id ?? store.slug} className={`group relative flex flex-col overflow-hidden rounded-2xl border transition-all hover:-translate-y-0.5 hover:shadow-lg ${active ? 'border-primary/60 bg-primary/5' : 'border-border bg-card/40 hover:border-primary/40'}`}>
+                  <button type="button" onClick={() => onSelectStore(store)} className="flex-1 p-5 pb-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                    <div className="mb-3 flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <h2 className="truncate text-[15px] font-semibold">{store.name}</h2>
+                        {isConversationOnly(store)
+                          ? <p className="text-[11px] text-muted-foreground">Conversation, no site yet</p>
+                          : <p className="break-words font-mono text-[11px] text-primary">{store.slug}.seltra.co</p>}
+                      </div>
+                      <span className="shrink-0 rounded-full border border-border px-2.5 py-1 font-mono text-[10px] text-muted-foreground">{isConversationOnly(store) ? 'chat' : (store as StoreData & { status?: string }).status ?? 'active'}</span>
                     </div>
-                  </div>
-                  <button type="button" onClick={() => onSelectStore(store)} className="w-full text-left">
-                    <p className="line-clamp-2 text-sm text-muted-foreground">{store.targetAudience || store.businessType || 'AI-generated Seltra storefront'}</p>
-                    <div className="mt-4 grid grid-cols-2 gap-2 text-xs">
+                    <p className="line-clamp-2 text-sm text-muted-foreground">{isConversationOnly(store) ? 'A chat. It does not use one of your stores until you ask Seltra to build in it.' : store.targetAudience || store.businessType || 'AI-generated Seltra storefront'}</p>
+                    {!isConversationOnly(store) && <div className="mt-4 grid grid-cols-2 gap-2 text-xs">
                       <div className="rounded-xl bg-background/60 p-2.5">
                         <div className="font-mono text-[10px] text-muted-foreground">products</div>
                         <div className="mt-0.5 font-semibold">{Array.isArray(store.products) ? store.products.length : 0}</div>
@@ -9941,8 +9935,15 @@ function StoreTab({ stores, activeStore, onSelectStore, onStoreDeleted, deleteSt
                         <div className="font-mono text-[10px] text-muted-foreground">payments</div>
                         <div className="mt-0.5 truncate font-semibold">{providers}</div>
                       </div>
-                    </div>
+                    </div>}
                   </button>
+                  <div className="flex items-center justify-between gap-2 border-t border-border/70 px-4 py-2.5">
+                    <button type="button" onClick={() => onSelectStore(store)} className="rounded-lg px-2.5 py-2 text-[13px] font-medium text-foreground/80 transition-colors hover:bg-muted hover:text-foreground">Open</button>
+                    <button type="button" onClick={() => setStoreToDelete(store)} aria-label={`Delete ${store.name}`}
+                      className="grid h-11 w-11 place-items-center rounded-xl border border-red-500/20 bg-red-500/[0.07] text-red-400 transition-colors hover:border-red-500/50 hover:bg-red-500/15 hover:text-red-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400 active:scale-95">
+                      <Trash2 className="h-[18px] w-[18px]" />
+                    </button>
+                  </div>
                 </div>
               )
             })}
@@ -9951,21 +9952,17 @@ function StoreTab({ stores, activeStore, onSelectStore, onStoreDeleted, deleteSt
         <PaginationControls page={storePage} total={visibleStores.length} pageSize={storePageSize} onPage={setStorePage} />
       </div>
       {storeToDelete && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 px-4 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-2xl border border-border bg-card p-6 shadow-2xl">
-            <h2 className="text-lg font-semibold">Delete {storeToDelete.name}</h2>
-            <p className="mt-2 text-sm text-muted-foreground">This removes this project’s storefront, orders, generated app files, images, and project activity. Your Seltra account, shared credits, and other projects stay intact. To confirm, type the store name exactly.</p>
-            <div className="mt-4 rounded-xl border border-border bg-muted/30 px-3 py-2 font-mono text-sm">{storeToDelete.name}</div>
-            <label className="mt-4 grid gap-1.5 text-sm">Store name
-              <input value={confirmName} onChange={(e) => setConfirmName(e.target.value)} placeholder={storeToDelete.name}
-                className="rounded-xl border border-border bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring" />
-            </label>
-            <div className="mt-5 flex justify-end gap-2">
-              <Button type="button" variant="outline" className="rounded-full" onClick={() => { setStoreToDelete(null); setConfirmName('') }} disabled={deleting}>Keep store</Button>
-              <Button type="button" variant="destructive" className="rounded-full" onClick={() => void confirmDelete()} disabled={!canDelete || deleting}>{deleting ? 'Deleting…' : 'Delete store'}</Button>
-            </div>
-          </div>
-        </div>
+        <DeleteStoreDialog
+          name={storeToDelete.name}
+          onCancel={() => setStoreToDelete(null)}
+          onDelete={() => deleteStore(storeToDelete)}
+          onDeleted={() => {
+            const gone = storeToDelete
+            setStoreToDelete(null)
+            onStoreDeleted(gone.id ?? gone.slug)
+            toast.success(`${gone.name} deleted`)
+          }}
+        />
       )}
     </div>
   )

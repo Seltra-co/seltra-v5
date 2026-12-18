@@ -10,18 +10,15 @@ export function startsAsConversation(mode?: string | null) {
 }
 
 /**
- * How many projects count toward the plan's store limit. A project that was started as a conversation (chat or plan
- * mode) and has never had an app made in it is a chat, not a store, so asking "who are you" does not use a slot.
- * It counts again the moment an app exists for it or a build is requested in it (clearConversationOnly).
+ * How many projects count toward the plan's store limit. A project started as a conversation (chat or plan mode) is a
+ * chat, not a store, so asking "who are you" does not use a slot. Core still creates an app record to hold the chat's
+ * history, so the app's existence proves nothing: only a build request (clearConversationOnly) makes it a store.
  */
 export async function countStores(ownerId: string, db: Db = prisma): Promise<number> {
   const rows = await db.$queryRaw<Array<{ n: bigint }>>`
     SELECT count(*)::bigint AS n FROM "Tenant" t
     WHERE t."ownerId" = ${ownerId}
-      AND NOT (
-        COALESCE(t."canonical"->>'conversationOnly', 'false') = 'true'
-        AND NOT EXISTS (SELECT 1 FROM "TenantApp" a WHERE a."tenantId" = t."id")
-      )`
+      AND COALESCE(t."canonical"->>'conversationOnly', 'false') <> 'true'`
   return Number(rows[0]?.n ?? 0)
 }
 
