@@ -10,5 +10,6 @@ import { AgentEventsService } from '../agent/agent-events.service'
   imports: [JwtModule.register({ secret: process.env.JWT_SECRET || 'change-me' })],
   controllers: [InvoicesController],
   providers: [InvoicesService, ResendService, TenantEventsService, AgentEventsService],
+  exports: [InvoicesService],
 })
 export class InvoicesModule {}

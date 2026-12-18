@@ -4,6 +4,7 @@ import type { Request, Response } from 'express'
 import { AgentService } from './agent.service'
 import { StoreService } from '../store/store.service'
 import { ChatService } from './chat.service'
+import { CommerceActionsService } from './commerce-actions.service'
 import { JwtService } from '@nestjs/jwt'
 import { resolveUserIdFromAuthorization } from '../auth/resolve-user'
 
@@ -30,6 +31,7 @@ export class AgentController {
     private readonly agentService: AgentService,
     private readonly storeService: StoreService,
     private readonly chatService: ChatService,
+    private readonly commerceActions: CommerceActionsService,
     private readonly jwt: JwtService,
   ) {}
 
@@ -39,6 +41,14 @@ export class AgentController {
   async chat(@Body() body: { message?: string; history?: Array<{ role?: string; content?: string }>; projectId?: string; language?: string }, @Headers('authorization') authorization?: string) {
     const userId = await resolveUserIdFromAuthorization(authorization, this.jwt, true)
     return this.chatService.reply(userId as string, body)
+  }
+
+  /** Carries out an invoice or customer message the merchant just confirmed on a card in the chat. */
+  @Post('commerce/confirm')
+  @HttpCode(200)
+  async confirmCommerceAction(@Body() body: { token?: string }, @Headers('authorization') authorization?: string) {
+    const userId = await resolveUserIdFromAuthorization(authorization, this.jwt, true)
+    return this.commerceActions.confirm(authorization, userId as string, body?.token)
   }
 
   @Post('build')

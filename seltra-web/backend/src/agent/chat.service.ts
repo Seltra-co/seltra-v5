@@ -2,6 +2,7 @@ import { Injectable, BadRequestException, HttpException } from '@nestjs/common'
 import { prisma } from '../db'
 import { chat, type ChatMessage } from '../ai/client'
 import { answerCommerce, detectCommerceIntent, type CommerceLoader } from './commerce-answers'
+import { looksLikeAction, proposeAction, signProposal, type ActionContext } from './commerce-actions'
 
 const MAX_MESSAGE = 2_000
 const MAX_HISTORY = 10
@@ -73,6 +74,25 @@ export async function commerceLoader(userId: string, projectId?: string): Promis
   }
 }
 
+/** The merchant's real stores and who can be reached, so a request is checked against facts before it is proposed. */
+export async function actionContext(userId: string, projectId?: string): Promise<ActionContext> {
+  const owned = await prisma.tenant.findMany({ where: { ownerId: userId }, select: { id: true, name: true, storeUrl: true, canonical: true } })
+  const stores = owned.filter((tenant) => (tenant.canonical as { conversationOnly?: boolean } | null)?.conversationOnly !== true)
+  const currencies = await prisma.product.groupBy({ by: ['tenantId', 'currency'], where: { tenantId: { in: stores.map((s) => s.id) } }, _count: { _all: true } }).catch(() => [])
+  const currencyOf = (id: string) => currencies.filter((row) => row.tenantId === id).sort((a, b) => b._count._all - a._count._all)[0]?.currency ?? 'GHS'
+  return {
+    stores: stores.map((tenant) => ({ id: tenant.id, name: tenant.name, storeUrl: tenant.storeUrl, currency: currencyOf(tenant.id) })),
+    currentStoreId: projectId,
+    audience: async (tenantId) => {
+      const [email, sms] = await Promise.all([
+        prisma.customer.count({ where: { tenantId, marketingOptIn: true, email: { not: '' } } }),
+        prisma.customer.count({ where: { tenantId, marketingOptIn: true, phone: { not: null } } }),
+      ])
+      return { email, sms }
+    },
+  }
+}
+
 @Injectable()
 export class ChatService {
   private readonly hits = new Map<string, number[]>()
@@ -87,10 +107,19 @@ export class ChatService {
   }
 
   /** One free, read-only answer. No sandbox, no credits, no changes to the store. */
-  async reply(userId: string, input: { message?: string; history?: Array<{ role?: string; content?: string }>; projectId?: string; language?: string }): Promise<{ reply: string }> {
+  async reply(userId: string, input: { message?: string; history?: Array<{ role?: string; content?: string }>; projectId?: string; language?: string }): Promise<{ reply: string; action?: { token: string; kind: string; confirmLabel: string } }> {
     const message = typeof input.message === 'string' ? input.message.trim().slice(0, MAX_MESSAGE) : ''
     if (!message) throw new BadRequestException('Say what you would like to know.')
     this.limit(userId)
+    // "Send an invoice to…", "message my customers…": prepare it and wait for a confirm; nothing is sent from here.
+    const proposed = looksLikeAction(message)
+      ? await actionContext(userId, typeof input.projectId === 'string' ? input.projectId : undefined).then((context) => proposeAction(message, context)).catch(() => ({ kind: 'none' as const }))
+      : ({ kind: 'none' as const })
+    if (proposed.kind === 'ask') return { reply: proposed.reply }
+    if (proposed.kind === 'proposal') {
+      const { token } = signProposal(proposed.proposal, userId)
+      return { reply: proposed.reply, action: { token, kind: proposed.proposal.type, confirmLabel: proposed.proposal.type === 'send_invoice' ? 'Send invoice' : 'Send message' } }
+    }
     // A plain question about their own products, orders, sales or customers is answered from their data, no model.
     const intent = detectCommerceIntent(message)
     if (intent) {

@@ -97,6 +97,7 @@ import { PublishPanel } from '@/components/dashboard/PublishPanel'
 import { hasPublishableVersion } from '@/lib/builder/publishable'
 import { plainFailureMessage } from '@/lib/run-activity/tool-presentation.mjs'
 import { OtpInput, type OtpResult } from '@/components/ui/otp-input'
+import { CommerceActionCard, type CommerceAction } from '@/components/dashboard/CommerceActionCard'
 import { CoreAgentMessage, CoreQuestionnaireCard, CoreTodoProgress, FinishedBuildingCard, type CoreBlueprint, type CoreQuestion, type CoreQuestionnaire, type CoreTodo } from '@/components/dashboard/CoreAgentMessage'
 import { AdvancedBuildSettingsPanel, BuildAgentPermissionsPanel, CORE_ADVANCED_SETTINGS_KEY, CORE_AGENT_CONSENTS_KEY, CORE_AGENT_TOOLS_CACHE_KEY, type CoreAgentTool, type CoreSettingsApi, type AgentToolConsent, type WebAdvancedSettings } from '@/components/dashboard/CoreSettingsPanels'
 import { AgentStream, LiveStatusLine, type StreamMeta } from '@/components/dashboard/AgentStream'
@@ -753,7 +754,7 @@ function merchantFacingAgentReply(reply: string): string {
 
 // Msg now supports an inline 'planner-question' role so clarifying questions
 // render as part of the normal chat thread instead of a blocking modal.
-type Msg = { role: 'user' | 'assistant' | 'planner-question' | 'stopped'; content: string; question?: PlannerQuestion; attachments?: MessageAttachment[]; createdAt?: string; dismissed?: boolean; mode?: ThreadMode }
+type Msg = { role: 'user' | 'assistant' | 'planner-question' | 'stopped'; content: string; question?: PlannerQuestion; attachments?: MessageAttachment[]; createdAt?: string; dismissed?: boolean; mode?: ThreadMode; commerceAction?: CommerceAction }
 
 function formatChatTime(iso?: string) {
   if (!iso) return ''
@@ -5953,7 +5954,7 @@ const runChatTurn = async (question: string) => {
       .filter((message): message is Msg & { role: 'user' | 'assistant' } => (message.role === 'user' || message.role === 'assistant') && Boolean(message.content?.trim()))
       .slice(-10)
       .map((message) => ({ role: message.role, content: message.content.slice(0, 2000) }))
-    const answer = await apiFetch<{ reply: string }>('/api/v5/seltra/agent/chat', {
+    const answer = await apiFetch<{ reply: string; action?: { token: string; kind: string; confirmLabel: string } }>('/api/v5/seltra/agent/chat', {
       method: 'POST',
       body: JSON.stringify({ message: question, history, projectId: store.id, language: assistantLanguage() }),
     })
@@ -5962,12 +5963,13 @@ const runChatTurn = async (question: string) => {
       return
     }
     const reply = answer.data.reply
+    const commerceAction = answer.data.action ? { ...answer.data.action, state: 'ready' as const } : undefined
     setMsgs((current) => {
       const next = [...current]
       const last = next[next.length - 1]
       if (last?.role === 'assistant' && !last.content.trim()) next.pop()
-      else if (last?.role === 'assistant') return current.map((message, index) => index === current.length - 1 ? { ...message, content: reply, mode: 'chat' as const } : message)
-      return [...next, { role: 'assistant', content: reply, mode: 'chat' as const, createdAt: new Date().toISOString() }]
+      else if (last?.role === 'assistant') return current.map((message, index) => index === current.length - 1 ? { ...message, content: reply, mode: 'chat' as const, commerceAction } : message)
+      return [...next, { role: 'assistant', content: reply, mode: 'chat' as const, createdAt: new Date().toISOString(), commerceAction }]
     })
     setSending(false)
     setAgentStreamPhase('idle')
@@ -6578,6 +6580,26 @@ useEffect(() => {
   useEffect(() => {
     try { setRatings(JSON.parse(localStorage.getItem(`seltra:feedback:${activeStore?.id ?? ''}`) ?? '{}') as Record<string, 'up' | 'down'>) } catch { setRatings({}) }
   }, [activeStore?.id])
+  const setCommerceActionState = useCallback((index: number, patch: Partial<CommerceAction>) => {
+    setMsgs((current) => current.map((message, position) => position === index && message.commerceAction ? { ...message, commerceAction: { ...message.commerceAction, ...patch } } : message))
+  }, [])
+
+  // The merchant tapped Confirm on an invoice or customer-message card: only now does the server send anything.
+  const confirmCommerceAction = useCallback(async (index: number) => {
+    const action = msgs[index]?.commerceAction
+    if (!action || action.state === 'sending' || action.state === 'done') return
+    setCommerceActionState(index, { state: 'sending', error: undefined })
+    const result = await apiFetch<{ reply: string }>('/api/v5/seltra/agent/commerce/confirm', { method: 'POST', body: JSON.stringify({ token: action.token }) })
+    if (!result.data?.reply) {
+      const expired = result.status === 400
+      setCommerceActionState(index, { state: 'ready', error: expired ? (result.error || 'This request has expired. Ask me again and I will prepare it fresh.') : result.status === 409 ? 'This is already being sent.' : 'It could not be sent just now. Nothing was lost; you can try again.' })
+      return
+    }
+    const reply = result.data.reply
+    setCommerceActionState(index, { state: 'done' })
+    setMsgs((current) => [...current, { role: 'assistant', content: reply, mode: 'chat' as const, createdAt: new Date().toISOString() }])
+  }, [msgs, setCommerceActionState])
+
   const rateMessage = useCallback((messageKey: string, value: 'up' | 'down' | null) => {
     setRatings((current) => {
       const next = { ...current }
@@ -7288,6 +7310,7 @@ const handleAgentAttach = async (f: File) => {
                           onUndo={isLatestAssistant && index !== firstAssistantIndex && !sending && activeStore && message.content !== ATTACHMENT_REFUSED_REPLY && replyCanUndo(message.mode, coreLastPromptRef.current?.mode) ? () => { void runCorePrompt('Undo the last change you made and put the store back exactly as it was before it. Then tell me in one sentence what you reverted.', 'build', activeStore, [], false, false) } : undefined}
                           planNote={isLatestAssistant && workflowBlueprint ? [workflowBlueprint.designDirection, workflowBlueprint.primaryColor ? `Brand colour ${workflowBlueprint.primaryColor}` : ''].filter(Boolean).join(' · ') : undefined}
                         />
+                        {message.commerceAction && <CommerceActionCard action={message.commerceAction} onConfirm={() => void confirmCommerceAction(index)} onCancel={() => setCommerceActionState(index, { state: 'cancelled' })} />}
                         {isLatestAssistant && coreFrameError && !runMeta.failure && <section className="my-3 rounded-xl border border-red-400/25 bg-red-400/[0.06] px-3.5 py-3" role="alert"><p className="text-sm font-medium text-red-100">That did not finish</p><p className="mt-1 text-[13px] leading-5 text-white/70">{plainFailureMessage({ error: coreFrameError })}</p></section>}
                         {!structuredWorkflow && isLatestAssistant && builderMode === 'plan' && !sending && !coreQuestionnaire && message.content.trim() && activeStore && <button type="button" onClick={() => { setBuilderMode('build'); void runCorePrompt('Build my store from the plan above.', 'build', activeStore) }} className="mt-3 inline-flex items-center gap-2 rounded-xl bg-[#22c55e] px-4 py-2.5 text-sm font-semibold text-[#07210f] shadow-sm hover:bg-[#4ade80]">Continue to build <ArrowRight className="h-4 w-4" /></button>}
                         {!structuredWorkflow && isLatestAssistant && builderMode === 'plan' && !sending && activeStore && typeof planAppId === 'number' && (

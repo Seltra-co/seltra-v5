@@ -8,11 +8,14 @@ import { AgentEventsService } from './agent-events.service'
 import { MoolreService } from '../payment/moolre.service'
 import { ChatService } from './chat.service'
 import { JwtModule } from '@nestjs/jwt'
+import { InvoicesModule } from '../invoices/invoices.module'
+import { MarketingModule } from '../marketing/marketing.module'
+import { CommerceActionsService } from './commerce-actions.service'
 
 @Module({
-  imports: [StoreModule, JwtModule.register({})],
+  imports: [StoreModule, JwtModule.register({}), InvoicesModule, MarketingModule],
   controllers: [AgentController],
-  providers: [AgentService, ContextEngine, AgentEventsService, MoolreService, ChatService],
+  providers: [AgentService, ContextEngine, AgentEventsService, MoolreService, ChatService, CommerceActionsService],
   exports: [AgentEventsService],
 })
 export class AgentModule {}

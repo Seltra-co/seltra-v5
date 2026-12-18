@@ -43,3 +43,11 @@ test('changing their business data is not mistaken for a lookup', () => {
     assert.notEqual(classifyIntent(q), 'question', q)
   }
 })
+
+test('invoice and customer-message requests are handled as chat from any mode, never built', () => {
+  for (const q of ['Send an invoice to ama@example.com for 2 bags at 450', 'create an invoice for kofi@example.com: 1 tote 450', 'message all my customers about black friday', 'Email my customers: sale today', 'sms all my customers about the new arrivals']) {
+    assert.equal(routeMode(q, 'build'), 'chat', q)
+    assert.equal(routeMode(q, 'plan'), 'chat', q)
+    assert.equal(routeMode(q, 'chat'), 'chat', q)
+  }
+})

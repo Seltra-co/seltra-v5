@@ -25,6 +25,12 @@ const COMMERCE_LOOKUP = [
   /^(check|see|find|show|tell)( me)? (out )?who (buys|bought|orders|ordered|shops)\b/,
 ]
 
+/** "send an invoice to…", "message all my customers…": things Seltra does for the merchant's business, never a store build. */
+const COMMERCE_ACTION = [
+  /^(please |pls |can you |could you |kindly )?(send|create|make|issue|raise|email)\b.*\binvoice\b/,
+  /^(please |pls |can you |could you |kindly )?(message|email|e-mail|sms|text|notify|whatsapp|tell)\b.*\b(all\b.*)?(my\s+)?(customers?|buyers?|clients?|shoppers?|subscribers?)\b/,
+]
+
 function clean(text: string) {
   return text.trim().toLowerCase().replace(/[’']/g, '').replace(/\s+/g, ' ')
 }
@@ -32,6 +38,7 @@ function clean(text: string) {
 export function classifyIntent(text: string): Intent | null {
   const said = clean(text)
   if (!said || said.length > 600 || said.includes('\n\n')) return null
+  if (COMMERCE_ACTION.some((pattern) => pattern.test(said))) return 'question'
   const build = BUILD_REQUEST.some((pattern) => pattern.test(said))
   if (build) return 'build'
   const asking = said.endsWith('?') || QUESTION_START.test(said) || COMMERCE_LOOKUP.some((pattern) => pattern.test(said))

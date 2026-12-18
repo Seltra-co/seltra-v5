@@ -474,15 +474,17 @@ export class ResendService {
     subject: string
     message: string
     storeName?: string | null
+    replyTo?: string | null
   }) {
-    await resend.emails.send({
+    const { error } = await resend.emails.send({
       from: FROM,
       to: input.to,
+      ...(input.replyTo ? { replyTo: input.replyTo } : {}),
       subject: input.subject,
       html: emailShell(`
         <tr><td style="background:#18181b;border-left:3px solid #22c55e;padding:20px 40px">
           <p style="margin:0;font-size:11px;color:#71717a;font-family:monospace;letter-spacing:1px;text-transform:uppercase">// message via seltra</p>
-          <p style="margin:6px 0 0;font-size:18px;font-weight:600;color:#ffffff">${input.storeName || 'Seltra merchant'}</p>
+          <p style="margin:6px 0 0;font-size:18px;font-weight:600;color:#ffffff">${escapeHtml(input.storeName || 'Seltra merchant')}</p>
         </td></tr>
         <tr><td style="background:#ffffff;padding:36px 40px">
           <p style="margin:0 0 20px;font-size:14px;color:#18181b;line-height:1.8;white-space:pre-line">${escapeHtml(input.message)}</p>
@@ -490,6 +492,8 @@ export class ResendService {
         </td></tr>
       `),
     })
+    // Resend reports a refusal in its result instead of throwing, so check it: an unsent message must not count as sent.
+    if (error) throw new Error(error.message || 'The message could not be sent')
   }
 
   /** The customer's receipt after a storefront payment is confirmed. */
