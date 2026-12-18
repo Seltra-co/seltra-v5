@@ -1,6 +1,7 @@
 //seltra-web/frontend/app/(dashboard)/dashboard/page.tsx
 'use client'
 import { createContext, memo, useContext, useEffect, useRef, useState, useCallback, useMemo } from 'react'
+import { conversationTitle, quickAnswer } from '@/lib/quick-answers'
 import { createPortal } from 'react-dom'
 import { flushSync } from 'react-dom'
 import { phoneTransition, usePhoneMotion } from '@/lib/phone-motion'
@@ -406,6 +407,11 @@ function deterministicProjectName(input: string): string {
   const useful = words.filter((word) => !ignored.has(word.toLowerCase())).slice(0, 3)
   const title = useful.map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase()).join(' ')
   return title ? `${title} Project` : 'New Project'
+}
+
+/** A chat or a plan is titled by the question; only a build gets a project name. */
+function nameForMode(input: string, mode?: string): string {
+  return mode === 'chat' || mode === 'plan' ? conversationTitle(input) : deterministicProjectName(input)
 }
 
 const money = (value: string | number | null | undefined, currency = 'GHS') =>
@@ -5701,7 +5707,7 @@ export default function DashboardPage() {
     if (!store) {
       setSending(true)
       try {
-        const name = deterministicProjectName(prompt)
+        const name = nameForMode(prompt, options.mode ?? builderMode)
         const pendingCreate = projectCreatePromiseRef.current?.prompt === prompt ? projectCreatePromiseRef.current.promise : null
         projectCreatePromiseRef.current = null
         const result = await (pendingCreate ?? apiFetch<{ store: StoreData }>('/api/v5/seltra/store/core-workspace', {
@@ -5796,9 +5802,10 @@ export default function DashboardPage() {
  * Blocks only on a fresh answer from the Backend, never on a cached figure alone.
  */
 const blockedBeforeSend = async (): Promise<boolean> => {
-  if (!activeStore) {
+  // Only a build makes a store, so a chat or a plan is never held back by the store limit.
+  if (!activeStore && builderMode === 'build') {
     const premium = user?.plan === 'premium'
-    if (stores.length >= (premium ? 3 : 1)) {
+    if (stores.filter((store) => !isConversationOnly(store)).length >= (premium ? 3 : 1)) {
       const limitCheck = await apiFetch<{ allowed: boolean; currentStoreCount?: number; maxStores?: number; plan?: 'free' | 'premium' }>('/api/v5/seltra/store/check-limit')
       if (limitCheck.data && !limitCheck.data.allowed) {
         setProjectLimitInfo(limitCheck.data)
@@ -5841,6 +5848,25 @@ const send = async () => {
   const figma = figmaImport
   if ((!text && !pendingAttachment && coreFiles.length === 0 && !figma) || sending) return
   if (sendGateRef.current) return
+  // Who Seltra is, what it won't do, and plain facts about the merchant's account answer instantly: no model, no
+  // credits, no project. This holds in every mode, so asking "who are you" in Build never starts a store.
+  const quick = text && !pendingAttachment && coreFiles.length === 0 && !figma
+    ? quickAnswer(text, {
+        firstName: user?.name?.split(' ')[0],
+        plan: user?.plan,
+        stores: storesLoading ? undefined : stores.map((store) => ({ name: store.name, live: Boolean(store.dashboardApp) })),
+        maxStores: user?.plan === 'premium' ? 3 : 1,
+        credits: credits ? { balance: credits.balance ?? Math.max(0, credits.limit - credits.used), period: credits.period } : null,
+      })
+    : null
+  if (quick) {
+    const askedAt = new Date().toISOString()
+    setInput('')
+    setProjectSessionActive(true)
+    setMsgs((current) => [...current, { role: 'user', content: text, createdAt: askedAt }, { role: 'assistant', content: quick, createdAt: askedAt }])
+    if (!activeStore) dispatchWorkbench({ type: 'intent', name: conversationTitle(text), sentence: '' })
+    return
+  }
   sendGateRef.current = true
   setSendPending(true)
   try {
@@ -5868,11 +5894,12 @@ const send = async () => {
     return
   }
 
+
   const earlyCorePrompt = withFigmaContext(pendingAttachment?.url
     ? `${text || 'Use this image as visual context for my app.'}\n\nReference image: ${pendingAttachment.url}`
     : text || (pendingAttachment || coreFiles.length ? 'Use the attached files as context for my app.' : ''), figma)
   if (!activeStore && earlyCorePrompt && !projectCreatePromiseRef.current) {
-    const name = deterministicProjectName(earlyCorePrompt)
+    const name = nameForMode(earlyCorePrompt, builderMode)
     logAgentTiming('project_create_requested')
     const createPromise = apiFetch<{ store: StoreData }>('/api/v5/seltra/store/core-workspace', {
       method: 'POST', body: JSON.stringify({ name, prompt: earlyCorePrompt, mode: builderMode }),
@@ -5943,7 +5970,7 @@ const send = async () => {
     ? 'Got your design. I’m getting your workspace ready, then I’ll rebuild it section by section.'
     : 'Got it. I’m getting your workspace ready, then I’ll ask a couple of quick questions so I build exactly what you need.'
   // A follow-up in an open store keeps that store's name; only a brand-new project is named from its first prompt.
-  const intent = { name: activeStore?.name ? activeStore.name : deterministicProjectName(corePrompt), intent: fallbackIntent() }
+  const intent = { name: activeStore?.name ? activeStore.name : nameForMode(corePrompt, builderMode), intent: fallbackIntent() }
   fastIntentPromiseRef.current = Promise.resolve(intent)
   const intentEvent = { type: 'intent' as const, name: intent.name, sentence: intent.intent }
   captureWorkbenchEvent(intentEvent)
@@ -8352,7 +8379,13 @@ function StoreThumb({ store, variant = 'tile' }: { store: StoreData; variant?: '
   )
 }
 
+/** A project that began as a chat or a plan and has no app yet is a conversation, not a store. */
+function isConversationOnly(store: StoreData) {
+  return store.canonical?.conversationOnly === true && !store.apps?.length && !store.dashboardApp
+}
+
 function storeStatusLabel(store: StoreData) {
+  if (isConversationOnly(store)) return 'Chat'
   if (store.dashboardApp) {
     const app = store.dashboardApp
     if (app.publishedUrl || ['published', 'deployed'].includes(app.status.toLowerCase())) return 'Published'
@@ -12727,7 +12760,7 @@ function ProfileCenterTab({ mode, activeStore: activeStoreProp, user, stores, cr
               </div>
               <div className="mt-3 grid grid-cols-2 gap-2.5">
                 {([
-                  ['Stores used', `${stores.length}/${planCaps.maxStores}`],
+                  ['Stores used', `${stores.filter((store) => !isConversationOnly(store)).length}/${planCaps.maxStores}`],
                   ['Products in this store', productCount === null ? '…' : `${productCount} of ${planCaps.maxProductsPerStore}`],
                 ] as const).map(([label, value]) => (
                   <div key={label} className="settings-billing-card rounded-lg border border-white/10 bg-[#202120] px-3.5 py-3">

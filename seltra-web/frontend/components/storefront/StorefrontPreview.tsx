@@ -13,7 +13,7 @@ export type StoreData = {
   payoutMethod?: string | null; payoutProvider?: string | null; payoutProviderCode?: string | null
   payoutAccount?: string | null; payoutAccountName?: string | null; payoutValidatedAt?: string | null
   heroTitle?: string; heroSubtitle?: string
-  canonical?: { brandName?: string; businessName?: string; storeFeatures?: string[]; productCategories?: string[]; layoutVariant?: string; recommendedTechStack?: { paymentGateways?: string[] }; heroImageUrl?: string; storyImageUrl?: string; logoUrl?: string; heroSpec?: { imageTreatment?: string } }
+  canonical?: { brandName?: string; businessName?: string; storeFeatures?: string[]; productCategories?: string[]; layoutVariant?: string; conversationOnly?: boolean; recommendedTechStack?: { paymentGateways?: string[] }; heroImageUrl?: string; storyImageUrl?: string; logoUrl?: string; heroSpec?: { imageTreatment?: string } }
   shippingZones?: Array<{ name: string; metadata?: { content?: string } | null }>
   storeDNA?: { brandPersonality?: string; industry?: string }
   products?: Array<{ id: string; name: string; description?: string | null; price: string | number; currency?: string; category?: string | null; images?: Array<{ url: string; isPrimary?: boolean }>; variants?: Array<{ name: string; value: string }> }>
