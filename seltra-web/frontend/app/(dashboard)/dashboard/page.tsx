@@ -628,7 +628,7 @@ function getActivityStageDuration(stage: ActivityStage, phase: ActivityPhase): n
 
 // ── Business Planner Agent types (mirrors backend/src/ai/agents/business-planner.agent.ts) ──
 type PlannerQuestion = { id: string; question: string; why: string; options?: string[] }
-type PlannerResult = { readyToBuild: boolean; questions: PlannerQuestion[]; inferredSummary: string; source?: 'model' | 'fallback' }
+type PlannerResult = { readyToBuild: boolean; questions: PlannerQuestion[]; inferredSummary: string; source?: 'model' | 'fallback'; enhancedBrief?: string }
 
 type MessageAttachment = {
   type: 'image'
@@ -1362,6 +1362,7 @@ export default function DashboardPage() {
   const corePromptInFlightRef = useRef(false)
   const coreAppRef = useRef<number>()
   // Dynamic questions generated from the prompt by the Backend planner while the sandbox is still booting.
+  const preBriefRef = useRef('')
   const prePlanRef = useRef<{ promise: Promise<Record<string, string> | null>; resolve: (answers: Record<string, string> | null) => void } | null>(null)
   const preAnswersRef = useRef<Record<string, string> | null>(null)
   const preAnsweredRef = useRef(false)
@@ -5272,6 +5273,7 @@ export default function DashboardPage() {
     preAnsweredRef.current = false
     preShownRef.current = false
     preAnswersRef.current = null
+    preBriefRef.current = ''
     prePlanRef.current = null
     // An imported design is the specification: no questions or blueprint step, now or on later edits.
     const fromDesign = requestedMode === 'build' && text.includes(FIGMA_CONTEXT_MARKER)
@@ -5287,6 +5289,8 @@ export default function DashboardPage() {
           new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 30_000)),
         ]).catch(() => null)
         // Only questions a model wrote for THIS prompt are shown; the canned fallback is never presented as a questionnaire.
+        // A short or vague prompt comes back with a specific brief written from the merchant's signup profile; the build agent gets it too.
+        if (plan?.source === 'model' && typeof plan.enhancedBrief === 'string') preBriefRef.current = plan.enhancedBrief.slice(0, 1200)
         const usable = plan && plan.source === 'model' && Array.isArray(plan.questions) ? plan.questions.filter((question) => question?.id && question.question).slice(0, 4) : []
         // The name the merchant signed up with is the store's name unless they say otherwise; it is also the web address.
         const registeredName = usableProfileValue(merchantProfile?.storeName) || usableProfileValue(merchantProfile?.businessName)
@@ -5587,9 +5591,10 @@ export default function DashboardPage() {
       }
       const answeredPairs = preAnswers ? Object.entries(preAnswers).filter(([id]) => id !== 'store_name_custom') : []
       const nameLine = chosenStoreName ? `\n\nThe store's name is "${chosenStoreName}". Use exactly this name for the brand, headings, page titles and web address. Do not invent a different name.` : ''
+      const briefLine = preBriefRef.current ? `\n\nExpanded brief (the request was short, so Seltra filled it in from the merchant's profile; follow it, and treat guesses as assumptions to confirm):\n${preBriefRef.current}` : ''
       const promptWithAnswers = preAnswers
-        ? `${userPrompt}\n\nThe merchant answered these planning questions:\n${answeredPairs.map(([id, answer]) => `- ${preQuestionTextRef.current[id] ?? id}: ${answer}`).join('\n')}${nameLine}`
-        : userPrompt
+        ? `${userPrompt}${briefLine}\n\nThe merchant answered these planning questions:\n${answeredPairs.map(([id, answer]) => `- ${preQuestionTextRef.current[id] ?? id}: ${answer}`).join('\n')}${nameLine}`
+        : `${userPrompt}${briefLine}`
       setCoreStreamingPreview('')
       // The merchant already answered the plan questions and pressed Continue to build: a questionnaire the build agent
       // still raises is answered from the approved plan in the background, so the build never stalls on a repeat question.

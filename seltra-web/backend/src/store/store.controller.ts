@@ -142,9 +142,10 @@ export class StoreController {
   }
 
   @Post('plan')
-  async plan(@Body() body: { prompt: string }) {
+  async plan(@Body() body: { prompt: string }, @Headers('authorization') authorization?: string) {
     if (!body?.prompt?.trim()) throw new BadRequestException('Prompt is required')
-    return planFromPrompt(body.prompt)
+    const context = await this.storeService.merchantPlanContext(authorization).catch(() => null)
+    return planFromPrompt(body.prompt, context)
   }
 
   @Get('check-limit')

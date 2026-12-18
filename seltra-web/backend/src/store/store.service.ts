@@ -376,6 +376,23 @@ export class StoreService {
     return { ...tenant, products: [], categories: [], paymentProviders: [], shippingZones: [], apps: [] }
   }
 
+  /** The signup answers that shape planning questions (where the merchant is, what they sell). Empty when not signed in. */
+  async merchantPlanContext(authorization?: string) {
+    const userId = await this.getUserIdFromAuth(authorization, false)
+    if (!userId) return null
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { name: true, application: { select: { storeName: true, businessName: true, businessType: true, whatYouSell: true, city: true, country: true, region: true } } },
+    })
+    if (!user) return null
+    const clean = (value?: string | null) => (typeof value === 'string' && value.trim() ? value.trim() : undefined)
+    const app = user.application
+    return {
+      name: clean(user.name), storeName: clean(app?.storeName), businessName: clean(app?.businessName), businessType: clean(app?.businessType),
+      whatYouSell: clean(app?.whatYouSell), city: clean(app?.city), country: clean(app?.country), region: clean(app?.region),
+    }
+  }
+
   async checkStoreCreationLimit(authorization?: string) {
     const ownerId = await this.getUserIdFromAuth(authorization, false)
     if (!ownerId) {
