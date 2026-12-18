@@ -4,6 +4,7 @@ import { createContext, memo, useContext, useEffect, useRef, useState, useCallba
 import { DeleteStoreDialog } from '@/components/dashboard/DeleteStoreDialog'
 import { conversationTitle, quickAnswer } from '@/lib/quick-answers'
 import { routeMode } from '@/lib/prompt-intent'
+import { chosenStoreNameFrom, slugifyStoreName } from '@/lib/store-name'
 import { createPortal } from 'react-dom'
 import { flushSync } from 'react-dom'
 import { phoneTransition, usePhoneMotion } from '@/lib/phone-motion'
@@ -391,6 +392,21 @@ function routeLabel(path: string): string {
   const last = path.split('/').filter(Boolean).pop() ?? ''
   const words = decodeURIComponent(last).replace(/[-_]+/g, ' ').trim()
   return words ? words.replace(/\b\w/g, (char) => char.toUpperCase()) : 'Homepage'
+}
+
+/** A profile field the merchant really filled in, not a placeholder. */
+function usableProfileValue(value?: string | null) {
+  const trimmed = value?.trim()
+  if (!trimmed || /^(other|placeholder|unknown|n\/a)\b/i.test(trimmed) || /update during onboarding/i.test(trimmed)) return undefined
+  return trimmed
+}
+
+/** The first planning question: keep the name they signed up with, or choose another. */
+function storeNameQuestions(registered: string): CoreQuestionnaire['questions'] {
+  return [
+    { id: 'store_name', type: 'radio', question: `Use “${registered}” as your store name? It also becomes your web address.`, why: 'This is the name on your site, and the address people visit.', options: [`Yes, use ${registered}`, 'No, I want a different name'], required: false },
+    { id: 'store_name_custom', type: 'text', question: 'If you want a different name, type it here', required: false, placeholder: 'Only if you chose a different name' },
+  ] as CoreQuestionnaire['questions']
 }
 
 function deterministicProjectName(input: string): string {
@@ -5272,17 +5288,20 @@ export default function DashboardPage() {
         ]).catch(() => null)
         // Only questions a model wrote for THIS prompt are shown; the canned fallback is never presented as a questionnaire.
         const usable = plan && plan.source === 'model' && Array.isArray(plan.questions) ? plan.questions.filter((question) => question?.id && question.question).slice(0, 4) : []
-        if (!usable.length || coreQuestionnaireRef.current || prePlanRef.current?.promise !== promise) { resolveAnswers(null); return }
-        preQuestionTextRef.current = Object.fromEntries(usable.map((question) => [question.id, question.question]))
-        const questions: CoreQuestionnaire['questions'] = usable.map((question) => ({
+        // The name the merchant signed up with is the store's name unless they say otherwise; it is also the web address.
+        const registeredName = usableProfileValue(merchantProfile?.storeName) || usableProfileValue(merchantProfile?.businessName)
+        const nameQuestions: CoreQuestionnaire['questions'] = registeredName ? storeNameQuestions(registeredName) : []
+        if ((!usable.length && !nameQuestions.length) || coreQuestionnaireRef.current || prePlanRef.current?.promise !== promise) { resolveAnswers(null); return }
+        preQuestionTextRef.current = { ...Object.fromEntries(usable.map((question) => [question.id, question.question])), ...Object.fromEntries(nameQuestions.map((question) => [question.id, question.question])) }
+        const questions: CoreQuestionnaire['questions'] = [...nameQuestions, ...usable.map((question) => ({
           id: question.id,
-          type: question.options?.length ? 'radio' : 'text',
+          type: (question.options?.length ? 'radio' : 'text') as 'radio' | 'text',
           question: question.question,
           why: question.why,
           options: question.options?.length ? question.options : undefined,
           required: false,
           placeholder: question.options?.length ? undefined : 'Your answer (or leave empty and Seltra will decide)',
-        }))
+        }))]
         const questionnaire = { requestId: 'pre-plan', chatId: coreChatRef.current ?? -1, questions }
         coreQuestionnaireRef.current = questionnaire
         preShownRef.current = true
@@ -5547,8 +5566,23 @@ export default function DashboardPage() {
         : null
       logCorePhase(`pre-plan answers ready (${preAnswers ? Object.keys(preAnswers).length : 0} answers go to the agent)`)
       prePlanRef.current = null
+      const registeredStoreName = usableProfileValue(merchantProfile?.storeName) || usableProfileValue(merchantProfile?.businessName) || ''
+      const chosenStoreName = preAnswers ? chosenStoreNameFrom(preAnswers, registeredStoreName) : ''
+      if (chosenStoreName && chosenStoreName !== store.name) {
+        const slug = slugifyStoreName(chosenStoreName)
+        let renamed = await apiFetch<StoreData>(`/api/v5/seltra/store/${encodeURIComponent(tenantId)}`, { method: 'PATCH', body: JSON.stringify({ name: chosenStoreName, ...(slug ? { slug } : {}) }) })
+        if (renamed.error && slug) renamed = await apiFetch<StoreData>(`/api/v5/seltra/store/${encodeURIComponent(tenantId)}`, { method: 'PATCH', body: JSON.stringify({ name: chosenStoreName }) })
+        if (renamed.data) {
+          const named = { ...store, ...renamed.data, name: chosenStoreName } as StoreData
+          setStores((current) => current.map((item) => item.id === tenantId ? named : item))
+          storeContext.setActiveStore(named)
+          localStorage.setItem(`seltra:core:project-title:${tenantId}`, chosenStoreName)
+        }
+      }
+      const answeredPairs = preAnswers ? Object.entries(preAnswers).filter(([id]) => id !== 'store_name_custom') : []
+      const nameLine = chosenStoreName ? `\n\nThe store's name is "${chosenStoreName}". Use exactly this name for the brand, headings, page titles and web address. Do not invent a different name.` : ''
       const promptWithAnswers = preAnswers
-        ? `${userPrompt}\n\nThe merchant answered these planning questions:\n${Object.entries(preAnswers).map(([id, answer]) => `- ${preQuestionTextRef.current[id] ?? id}: ${answer}`).join('\n')}`
+        ? `${userPrompt}\n\nThe merchant answered these planning questions:\n${answeredPairs.map(([id, answer]) => `- ${preQuestionTextRef.current[id] ?? id}: ${answer}`).join('\n')}${nameLine}`
         : userPrompt
       setCoreStreamingPreview('')
       // The merchant already answered the plan questions and pressed Continue to build: a questionnaire the build agent
@@ -8783,11 +8817,6 @@ function EmptyState({
     if (next) setInput(next)
     cancelVoice()
     void send()
-  }
-  const usableProfileValue = (value?: string | null) => {
-    const trimmed = value?.trim()
-    if (!trimmed || /^(other|placeholder|unknown|n\/a)\b/i.test(trimmed) || /update during onboarding/i.test(trimmed)) return undefined
-    return trimmed
   }
   const industry = usableProfileValue(activeStore?.businessType) || usableProfileValue(activeStore?.storeDNA?.industry) || usableProfileValue(merchantProfile?.businessType) || 'online retail'
   const businessName = usableProfileValue(activeStore?.name) || usableProfileValue(merchantProfile?.storeName) || usableProfileValue(merchantProfile?.businessName) || 'your business'
