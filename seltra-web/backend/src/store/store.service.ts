@@ -16,6 +16,7 @@ import type { BuildContext } from './build-events.service'
 import { getStoreCreationError, planLimits } from '../common/plan-limits'
 import { CreditsService } from '../credits/credits.service'
 import { destroyCoreWorkspace } from './workspace-cleanup'
+import { requestShowcaseRefresh } from '../showcase/showcase-refresh'
 import { sanitizeDeliveryRules } from '../storefront/delivery-rules'
 import { currentDeliveryRules } from '../storefront/delivery-rules-store'
 import * as crypto from 'crypto'
@@ -1124,6 +1125,7 @@ export class StoreService {
     }
 
     await this.takeDownPublishedSites(tenant.id, tenant.slug)
+    await this.releaseDomains(tenant.id)
 
     await prisma.$transaction(async (tx) => {
       const projectFiles = await tx.projectFile.findMany({
@@ -1158,7 +1160,27 @@ export class StoreService {
         `
       }
     }, { timeout: 30_000 })
+    // The Businesses page keeps its list until told it changed: a deleted store must leave it now, not at the next publish.
+    requestShowcaseRefresh('store deleted')
     return { success: true }
+  }
+
+  /**
+   * A domain the merchant bought stays theirs, but it must stop serving the deleted store: remove its router records
+   * and detach it from the project, so it can be connected to another store later.
+   */
+  private async releaseDomains(tenantId: string) {
+    try {
+      const domains = await prisma.domain.findMany({ where: { tenantId }, select: { id: true } })
+      if (!domains.length) return
+      const { disconnectHostnames } = await import('../billing/domain-connector')
+      for (const domain of domains) {
+        await disconnectHostnames(domain.id).catch((error) => console.error(JSON.stringify({ event: 'project_delete_domain_disconnect_failed', tenantId, error: error instanceof Error ? error.name : 'unknown' })))
+        await prisma.domain.update({ where: { id: domain.id }, data: { tenantId: null, connection: 'not_connected', connectionDetail: null, connectedAt: null, connectAttempts: 0 } })
+      }
+    } catch (error) {
+      console.error(JSON.stringify({ event: 'project_delete_domains_failed', tenantId, error: error instanceof Error ? error.name : 'unknown' }))
+    }
   }
 
   /**

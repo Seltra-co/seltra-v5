@@ -1,6 +1,8 @@
-import { Injectable } from '@nestjs/common'
+import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common'
+import { Cron } from '@nestjs/schedule'
 import { PublishPublicationStatus } from '@prisma/client'
 import { prisma } from '../db'
+import { requestShowcaseRefresh } from './showcase-refresh'
 
 /** A published store as the public Businesses page shows it. Nothing private: name, address, picture and kind. */
 export type ShowcaseStoreDto = {
@@ -41,7 +43,19 @@ function blueprintWords(blueprint: unknown): string {
 }
 
 @Injectable()
-export class ShowcaseService {
+export class ShowcaseService implements OnApplicationBootstrap {
+  private readonly logger = new Logger(ShowcaseService.name)
+
+  /**
+   * The Businesses page is refreshed on every publish, unpublish, rename and delete. This is the safety net for a
+   * missed notice (the site was unreachable at that moment): once a start and every 6 hours the page is told to look again.
+   * It only costs one rebuild on the next visit.
+   */
+  onApplicationBootstrap() { requestShowcaseRefresh('startup') }
+
+  @Cron('0 */6 * * *')
+  refreshSafetyNet() { requestShowcaseRefresh('schedule'); this.logger.debug('Showcase refresh requested') }
+
   /**
    * Every live store: published, with a picture of its home page, and not opted out. A store keeps its seltra.co
    * address and, when connected, also shows its own domain. Only the marketing site asks, once per publish/unpublish/rename
