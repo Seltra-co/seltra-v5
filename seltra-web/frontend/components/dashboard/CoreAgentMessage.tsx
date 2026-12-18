@@ -10,7 +10,7 @@ import { closeOrphanThinks } from '@/lib/workbench/think-tags'
 import { questionnaireDraftKey } from '@/lib/workbench/questionnaire-draft'
 
 export type { CoreTodo } from '@/lib/builder/core-todos'
-export type CoreQuestion = { id: string; type: 'text' | 'radio' | 'checkbox'; question: string; why?: string; shapes?: 'brand' | 'palette' | 'pages' | 'content' | 'imagery' | 'features' | 'integrations'; options?: string[]; required?: boolean; placeholder?: string }
+export type CoreQuestion = { id: string; type: 'text' | 'radio' | 'checkbox'; question: string; why?: string; shapes?: 'brand' | 'palette' | 'pages' | 'content' | 'imagery' | 'features' | 'integrations'; options?: string[]; required?: boolean; placeholder?: string; showWhen?: { id: string; equals: string } }
 export type CoreQuestionnaire = { requestId: string; chatId: number; questions: CoreQuestion[]; isResponding?: boolean; generationError?: boolean }
 export type CoreBlueprint = { chatId: number; appName: string; userPrompt: string; templateId: string; themeId: string; designDirection: string; primaryColor: string; visuals?: Array<{ type: string; description: string; prompt: string }> }
 
@@ -155,7 +155,7 @@ export function CoreQuestionnaireCard(props: QuestionnaireProps) {
 }
 
 function QuestionnaireDraft({ questionnaire, onSubmit, onRetry, storageKey }: QuestionnaireProps & { storageKey: string }) {
-  const { questions } = questionnaire
+  const { questions: allQuestions } = questionnaire
   const [index, setIndex] = useState(0)
   const [answers, setAnswers] = useState<Record<string, string>>({})
   const [draftLoaded, setDraftLoaded] = useState(false)
@@ -164,18 +164,17 @@ function QuestionnaireDraft({ questionnaire, onSubmit, onRetry, storageKey }: Qu
     try {
       const saved = JSON.parse(localStorage.getItem(storageKey) ?? 'null') as { index?: number; answers?: Record<string, string> } | null
       if (saved) {
-        setIndex(Math.min(saved.index ?? 0, Math.max(questions.length - 1, 0)))
+        setIndex(Math.min(saved.index ?? 0, Math.max(allQuestions.length - 1, 0)))
         setAnswers(saved.answers ?? {})
       }
     } catch { /* Ignore an invalid local draft and keep the current questionnaire usable. */ }
     setDraftLoaded(true)
-  }, [storageKey, questions.length])
+  }, [storageKey, allQuestions.length])
   useEffect(() => {
     if (!draftLoaded || questionnaire.isResponding) return
     localStorage.setItem(storageKey, JSON.stringify({ index, answers }))
   }, [storageKey, index, answers, questionnaire.isResponding, draftLoaded])
-  const question = questions[index]
-  if (!questions.length && questionnaire.generationError) {
+  if (!allQuestions.length && questionnaire.generationError) {
     return <section className="rounded-2xl border border-amber-400/20 bg-amber-400/5 p-4" role="alert">
       <p className="text-sm text-white/80">Seltra could not generate project-specific questions. Retry, or skip questions and continue with the original prompt.</p>
       <div className="mt-3 flex gap-2">
@@ -184,11 +183,14 @@ function QuestionnaireDraft({ questionnaire, onSubmit, onRetry, storageKey }: Qu
       </div>
     </section>
   }
-  if (!question) return null
   // Single-choice questions arrive with the first option preselected as "Seltra's pick"; the merchant can
   // change it or write their own. Multi-select and free-text questions are never preselected.
   const recommended = (item: CoreQuestion) => (item.type === 'checkbox' || item.type === 'text' ? undefined : item.options?.find((option) => option !== 'Other'))
-  const merged: Record<string, string> = { ...Object.fromEntries(questions.flatMap((item) => { const pick = recommended(item); return pick ? [[item.id, pick]] : [] })), ...answers }
+  const merged: Record<string, string> = { ...Object.fromEntries(allQuestions.flatMap((item) => { const pick = recommended(item); return pick ? [[item.id, pick]] : [] })), ...answers }
+  // A follow-up that only matters for one answer ("type your own name") is skipped for every other answer.
+  const questions = allQuestions.filter((item) => !item.showWhen || merged[item.showWhen.id] === item.showWhen.equals)
+  const question = questions[Math.min(index, Math.max(questions.length - 1, 0))]
+  if (!question) return null
   const recommendedOption = recommended(question)
   const answer = merged[question.id] ?? ''
   const isLast = index === questions.length - 1

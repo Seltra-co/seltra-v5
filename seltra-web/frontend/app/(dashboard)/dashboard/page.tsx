@@ -406,7 +406,7 @@ function usableProfileValue(value?: string | null) {
 function storeNameQuestions(registered: string): CoreQuestionnaire['questions'] {
   return [
     { id: 'store_name', type: 'radio', question: `Use “${registered}” as your store name? It also becomes your web address.`, why: 'This is the name on your site, and the address people visit.', options: [`Yes, use ${registered}`, 'No, I want a different name'], required: false },
-    { id: 'store_name_custom', type: 'text', question: 'If you want a different name, type it here', required: false, placeholder: 'Only if you chose a different name' },
+    { id: 'store_name_custom', type: 'text', question: 'If you want a different name, type it here', required: false, placeholder: 'Your store name', showWhen: { id: 'store_name', equals: 'No, I want a different name' } },
   ] as CoreQuestionnaire['questions']
 }
 
