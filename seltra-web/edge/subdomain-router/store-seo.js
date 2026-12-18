@@ -82,10 +82,11 @@ function jsonLdScript(graph) {
   return `<script type="application/ld+json">${JSON.stringify({ '@context': 'https://schema.org', '@graph': graph }).replace(/</g, '\\u003c')}</script>`
 }
 
-export function structuredData(origin, b, title) {
+export function structuredData(origin, b, title, ownDescription = '') {
   const home = `${origin}/`
-  const graph = [{ '@type': 'WebSite', '@id': `${home}#website`, url: home, name: b.name, description: describe(b), publisher: { '@id': `${home}#business` } }]
-  const business = { '@type': b.tier === 'premium' ? 'Store' : 'Organization', '@id': `${home}#business`, name: b.name, url: home, description: describe(b) }
+  const text = ownDescription || describe(b)
+  const graph = [{ '@type': 'WebSite', '@id': `${home}#website`, url: home, name: b.name, description: text, publisher: { '@id': `${home}#business` } }]
+  const business = { '@type': b.tier === 'premium' ? 'Store' : 'Organization', '@id': `${home}#business`, name: b.name, url: home, description: text }
   if (b.tier === 'premium') {
     if (b.city || b.country) business.address = { '@type': 'PostalAddress', ...(b.city ? { addressLocality: b.city } : {}), ...(b.country ? { addressCountry: b.country } : {}) }
     if (b.products[0]?.image) business.image = b.products[0].image
@@ -115,7 +116,8 @@ export function pageTitle(b) {
 export function missingHead(origin, pathname, b, seen) {
   const out = []
   const title = seen.title || pageTitle(b)
-  const description = describe(b)
+  // The store's own description beats a generic one built from its name.
+  const description = seen.descriptionText || describe(b)
   const canonical = `${origin}${pathname === '/index.html' ? '/' : pathname.replace(/\/index\.html$/, '/')}`
   if (!seen.icon) out.push('<link rel="icon" type="image/svg+xml" href="/seltra-favicon.svg">')
   if (!seen.description) out.push(`<meta name="description" content="${escapeHtml(description)}">`)
@@ -128,6 +130,6 @@ export function missingHead(origin, pathname, b, seen) {
     out.push(`<meta name="twitter:card" content="${b.products[0]?.image ? 'summary_large_image' : 'summary'}"><meta name="twitter:title" content="${escapeHtml(title)}"><meta name="twitter:description" content="${escapeHtml(description)}">`)
     if (b.products[0]?.image) out.push(`<meta name="twitter:image" content="${escapeHtml(b.products[0].image)}">`)
   }
-  if (!seen.ld) out.push(structuredData(origin, b, title))
+  if (!seen.ld) out.push(structuredData(origin, b, title, seen.descriptionText))
   return out.join('\n')
 }

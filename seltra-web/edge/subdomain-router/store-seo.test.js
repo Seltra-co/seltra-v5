@@ -89,3 +89,11 @@ test('a store robots.txt gets a sitemap line only when it has none', async () =>
   assert.equal(withSitemapLine(own, 'https://a.seltra.co'), own)
   assert.equal(withSitemapLine('', 'https://a.seltra.co'), 'Sitemap: https://a.seltra.co/sitemap.xml\n')
 })
+
+test("a store's own page description is used for its social card and structured data", () => {
+  const b = cleanBranding({ badge: true, tier: 'free', name: 'Tech2Solution' })
+  const html = missingHead('https://t.seltra.co', '/', b, { icon: true, description: true, descriptionText: 'Laptops and networking gear in Accra.', canonical: false, og: false, twitter: false, ld: false, title: 'Tech2Solution' })
+  assert.match(html, /og:description" content="Laptops and networking gear in Accra\."/)
+  assert.match(html, /"description":"Laptops and networking gear in Accra\."/)
+  assert.doesNotMatch(html, /Browse and order online/)
+})
