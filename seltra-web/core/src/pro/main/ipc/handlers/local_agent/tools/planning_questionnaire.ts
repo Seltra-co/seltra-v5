@@ -72,7 +72,7 @@ Skip only when blueprint mode is not enabled and the request is a specific, conc
 </when_to_use>
 
 <never_ask>
-Seltra is the platform. Every site is a React app that Seltra builds and hosts. Never ask about platforms (WordPress, Shopify, Wix...), CMSs, frameworks (React, Vue, plain HTML...), hosting or deployment. Every site works on phones, tablets and desktops, so never ask which devices or screen sizes to support. Ask only about the business, content, look and features.
+Seltra is the platform. Every site is a React app that Seltra builds and hosts. Never ask which payment provider to use or offer Stripe, PayPal or similar: Seltra wires in payments itself (Moolre, with mobile money and cards, in Ghana). Never ask about platforms (WordPress, Shopify, Wix...), CMSs, frameworks (React, Vue, plain HTML...), hosting or deployment. Every site works on phones, tablets and desktops, so never ask which devices or screen sizes to support. Ask only about the business, content, look and features.
 </never_ask>
 
 <input_schema>
@@ -139,7 +139,13 @@ const TECH_QUESTION =
 const DEVICE_QUESTION = /\b(which|what)\b[^?]*\b(devices?|screen sizes?)\b|\bresponsive|\bbreakpoint|\bmobile[- ]first\b/i;
 const DEVICE_ONLY_OPTION = /\b(desktop|mobile|tablet|phone)s?[- ]only\b/i;
 
+// Seltra wires payments into every store itself (Moolre in Ghana), so a question that asks the merchant to pick a payment
+// provider, or that offers Stripe, PayPal and the like, is never shown. The planner adds its own payment question.
+const PAYMENT_PROVIDER =
+  /\b(stripe|paypal|square|braintree|razorpay|flutterwave|paystack|which payment (provider|gateway|processor)|payment (provider|gateway|processor))\b/i;
+
 export function isStackQuestion(question: { question: string; options?: string[] }): boolean {
+  if (PAYMENT_PROVIDER.test(question.question) || (question.options ?? []).some((option) => PAYMENT_PROVIDER.test(option))) return true;
   if (TECH_QUESTION.test(question.question) || DEVICE_QUESTION.test(question.question)) return true;
   if ((question.options ?? []).some((option) => DEVICE_ONLY_OPTION.test(option))) return true;
   return (question.options ?? []).some((option) => TECH_NAMES.test(option));

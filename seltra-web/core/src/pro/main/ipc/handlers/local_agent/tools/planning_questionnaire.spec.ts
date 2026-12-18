@@ -106,6 +106,9 @@ describe("platform and stack questions", () => {
     expect(isStackQuestion({ question: "Which platform do you want to use for this site?", options: ["WordPress", "Shopify", "Custom HTML/CSS/JS"] })).toBe(true);
     expect(isStackQuestion({ question: "How should it be built?", options: ["React/Vue SPA", "Static"] })).toBe(true);
     expect(isStackQuestion({ question: "Where should we host it?" })).toBe(true);
+    expect(isStackQuestion({ question: "How will customers pay?", options: ["Stripe", "PayPal", "Cash"] })).toBe(true);
+    expect(isStackQuestion({ question: "Which payment provider do you prefer?" })).toBe(true);
+    expect(isStackQuestion({ question: "Do you take orders for delivery or pickup?", options: ["Delivery", "Pickup"] })).toBe(false);
     expect(isStackQuestion({ question: "What visual style do you prefer?", options: ["Minimal", "Playful", "Dark"] })).toBe(false);
     expect(isStackQuestion({ question: "Which social platforms should the footer link to?", options: ["Instagram", "TikTok", "WhatsApp"] })).toBe(false);
   });
