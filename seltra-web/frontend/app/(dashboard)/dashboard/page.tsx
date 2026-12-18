@@ -1306,6 +1306,8 @@ export default function DashboardPage() {
   const [coreWatchdogAcceptedRunId, setCoreWatchdogAcceptedRunId] = useState('')
   const [coreUnderstanding, setCoreUnderstanding] = useState('')
   const previewOpenedForRunRef = useRef('')
+  // Set when a build starts, cleared when its preview has opened the pane.
+  const buildAwaitingPreviewRef = useRef(false)
   const coreRunEventQueueRef = useRef<Promise<void>>(Promise.resolve())
   const pendingBrowserQaRef = useRef<Array<Record<string, unknown>>>([])
   const flushPendingBrowserQaRef = useRef<() => void>(() => undefined)
@@ -4497,6 +4499,17 @@ export default function DashboardPage() {
     },
   })
   runEventStreamRef.current = runEventStream
+  // A chat has no app to preview or publish.
+  const conversationProject = Boolean(activeStore && isConversationOnly(activeStore))
+  // The preview must open on its own when a build produces one. Opening hung on a single run event; if that event was
+  // missed or came before the sandbox gave a URL, the pane stayed shut until a refresh. A build in progress now opens
+  // the pane as soon as any path supplies a live preview URL, once per build.
+  useEffect(() => {
+    if (!buildAwaitingPreviewRef.current || conversationProject) return
+    if (!corePreviewUrl || corePreviewUrl === 'about:blank#seltra-replay') return
+    buildAwaitingPreviewRef.current = false
+    setPreviewOpen(true)
+  }, [corePreviewUrl, conversationProject, sending])
   const workflowEvents = runEventStream.events
   const workflowEventCount = workflowEvents.length
   const workflowLastSeq = workflowEvents.at(-1)?.seq
@@ -5135,6 +5148,7 @@ export default function DashboardPage() {
       setStores((current) => current.map((item) => item.id === promoted.id ? promoted : item))
       if (activeStore?.id === promoted.id) storeContext.setActiveStore(promoted)
     }
+    if (requestedMode === 'build') buildAwaitingPreviewRef.current = true
     const tenantId = store.id
     coreLastPromptRef.current = { text, mode: requestedMode, store }
     quietConnectRef.current = false
@@ -6926,8 +6940,6 @@ const handleAgentAttach = async (f: File) => {
     building: sending,
     replies: msgs.filter((message) => message.role === 'assistant').map((message) => message.content),
   })
-  // A chat has no app to preview or publish: the pane, its toggle and Publish only exist for a store.
-  const conversationProject = Boolean(activeStore && isConversationOnly(activeStore))
   const visibleChips = conversationProject ? [] : canPublish ? finishedChips : finishedChips.filter((chip) => chip.kind !== 'publish')
   const publishBlockedTitle = canPublish ? undefined : 'Publish is available once your first version is built'
   const holdForFirstVersion = Boolean(sending && coreLastPromptRef.current?.mode === 'build' && projectKey && !firstVersionSeenRef.current.has(projectKey))
@@ -8714,7 +8726,7 @@ function EmptyState({
     `Design a homepage and product pages that make ${businessName} stand out${location}.`,
     `Set up checkout, delivery details, and a welcome message for ${businessName}.`,
   ]
-  const hasProjects = stores.length > 0 || Boolean(activeStore)
+  const hasProjects = stores.length > 0 || Boolean(activeStore && !isConversationOnly(activeStore))
   // Said once: it waits for the name and the stores, then stays the same however often this screen is rebuilt.
   const greetingReady = Boolean(greetingContext && userId && !storesLoading)
   const [greetingWasShown] = useState(() => Boolean(settledGreeting))
@@ -9900,7 +9912,8 @@ function StoreTab({ stores, activeStore, onSelectStore, onStoreDeleted, reloadSt
   const [storeToDelete, setStoreToDelete] = useState<StoreData | null>(null)
   const [storePage, setStorePage] = useState(1)
   const storePageSize = 6
-  const visibleStores = activeStore && !stores.some((s) => s.id === activeStore.id || s.slug === activeStore.slug) ? [activeStore, ...stores] : stores
+  // The open project is added if the list has not caught up with it yet, but a chat is never a store.
+  const visibleStores = activeStore && !isConversationOnly(activeStore) && !stores.some((s) => s.id === activeStore.id || s.slug === activeStore.slug) ? [activeStore, ...stores] : stores
   const paginatedStores = visibleStores.slice((storePage - 1) * storePageSize, storePage * storePageSize)
 
   useEffect(() => { setStorePage(1) }, [activeStore, stores.length])
