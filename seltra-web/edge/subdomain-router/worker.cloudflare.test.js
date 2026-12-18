@@ -113,7 +113,8 @@ test('conditional and HEAD requests are answered without a body', async () => {
   assert.equal(notModified.status, 304)
   const head = await worker.fetch(new Request('https://shop.seltra.co/robots.txt', { method: 'HEAD' }), env())
   assert.equal(head.status, 200)
-  assert.equal(head.headers.get('content-length'), String('User-agent: *'.length))
+  // The store's file gets a sitemap line, so the length is that of the served text.
+  assert.equal(head.headers.get('content-length'), String('User-agent: *\n\nSitemap: https://shop.seltra.co/sitemap.xml\n'.length))
   assert.equal(await head.text(), '')
 })
 

@@ -1,4 +1,4 @@
-import { cleanBranding, isGenericTitle, llmsTxt, missingHead, monogramSvg, pageTitle, robotsTxt, sitemapXml } from './store-seo.js'
+import { cleanBranding, isGenericTitle, llmsTxt, missingHead, monogramSvg, pageTitle, robotsTxt, sitemapXml, withSitemapLine } from './store-seo.js'
 
 const ROOT_DOMAIN = 'seltra.co'
 const PREVIEW_DOMAIN = `preview.${ROOT_DOMAIN}`
@@ -415,7 +415,7 @@ function applyBranding(response, branding, url) {
   if (!badge) rewriter.on('#seltra-attribution', new RemoveElement())
   if (branding.name) {
     // The store's own search identity: fill in only what the page lacks, and never the Seltra mark as its icon.
-    const seen = { icon: false, description: false, canonical: false, og: false, twitter: false, ld: false, title: '' }
+    const seen = { icon: false, description: false, canonical: false, og: false, twitter: false, ld: false, title: '', siteName: '' }
     let titleText = ''
     rewriter
       .on('link[rel~="icon"], link[rel="shortcut icon"], link[rel="apple-touch-icon"]', { element(el) {
@@ -425,6 +425,13 @@ function applyBranding(response, branding, url) {
       .on('meta[name="description"]', { element(el) { if ((el.getAttribute('content') || '').trim()) seen.description = true; else el.remove() } })
       .on('link[rel="canonical"]', { element() { seen.canonical = true } })
       .on('meta[property^="og:"]', { element() { seen.og = true } })
+      // The store's own name for itself, when it states one, is what search and assistants should show.
+      .on('meta[property="og:site_name"]', { element(el) { seen.siteName = (el.getAttribute('content') || '').trim().slice(0, 120) } })
+      // Link previews in chat apps ignore a relative image address, so it is made absolute.
+      .on('meta[property="og:image"], meta[name="twitter:image"]', { element(el) {
+        const content = (el.getAttribute('content') || '').trim()
+        if (content.startsWith('/') && !content.startsWith('//')) el.setAttribute('content', url.origin + content)
+      } })
       .on('meta[name^="twitter:"]', { element() { seen.twitter = true } })
       .on('script[type="application/ld+json"]', { element() { seen.ld = true } })
       .on('title', { text(chunk) {
@@ -437,7 +444,7 @@ function applyBranding(response, branding, url) {
     const origin = url.origin
     rewriter.on('head', { element(el) {
       if (badge) el.prepend(BADGE_REVEAL_EVERY_LOAD, { html: true })
-      el.onEndTag((end) => { end.before(missingHead(origin, url.pathname, branding, seen), { html: true }) })
+      el.onEndTag((end) => { end.before(missingHead(origin, url.pathname, seen.siteName ? { ...branding, name: seen.siteName } : branding, seen), { html: true }) })
     } })
   } else if (badge) rewriter.on('head', new PrependToHead(BADGE_REVEAL_EVERY_LOAD))
   return rewriter.transform(response)
@@ -496,11 +503,18 @@ async function serveSite(request, env, ctx, url, route, slug) {
     discard(file.body)
     return new Response(null, { status: 304, headers })
   }
-  if (!isHtml && typeof file.size === 'number' && Number.isFinite(file.size)) headers.set('content-length', String(file.size))
+  // robots.txt is rewritten below (a sitemap line is added when the store's own file has none), so its size is not the file's.
+  const isRobots = servedPath === 'robots.txt'
+  let robotsBody = ''
+  if (isRobots) {
+    robotsBody = withSitemapLine(await new Response(file.body).text(), url.origin)
+    headers.set('content-length', String(new TextEncoder().encode(robotsBody).length))
+  } else if (!isHtml && typeof file.size === 'number' && Number.isFinite(file.size)) headers.set('content-length', String(file.size))
   if (request.method === 'HEAD') {
     discard(file.body)
     return new Response(null, { status: 200, headers })
   }
+  if (isRobots) return new Response(robotsBody, { status: 200, headers })
   const response = new Response(file.body, { status: 200, headers })
   return isHtml ? applyBranding(response, branding, url) : response
 }

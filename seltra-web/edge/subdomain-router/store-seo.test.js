@@ -81,3 +81,11 @@ test('llms.txt is a premium feature, the rest is for every store', () => {
   for (const p of ['robots.txt', 'sitemap.xml', 'seltra-favicon.svg']) assert.equal(syntheticFile(p, url, free, 'kente', 'd1').status, 200)
   assert.equal(syntheticFile('robots.txt', url, { name: '', products: [] }, 'kente', 'd1'), null)
 })
+
+test('a store robots.txt gets a sitemap line only when it has none', async () => {
+  const { withSitemapLine } = await import('./store-seo.js')
+  assert.equal(withSitemapLine('User-agent: *\nAllow: /\n', 'https://a.seltra.co'), 'User-agent: *\nAllow: /\n\nSitemap: https://a.seltra.co/sitemap.xml\n')
+  const own = 'User-agent: *\nSitemap: https://a.seltra.co/own.xml\n'
+  assert.equal(withSitemapLine(own, 'https://a.seltra.co'), own)
+  assert.equal(withSitemapLine('', 'https://a.seltra.co'), 'Sitemap: https://a.seltra.co/sitemap.xml\n')
+})
