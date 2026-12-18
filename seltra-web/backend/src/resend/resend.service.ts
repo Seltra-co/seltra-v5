@@ -24,7 +24,16 @@ const resend = {
     },
   },
 }
-const FROM = process.env.RESEND_FROM ?? 'Seltra <careers@send.seltra.co>'
+// Who each kind of email comes from. Every address is on the verified send.seltra.co domain, so none needs its own
+// setup in Resend. Replies go to the support inbox shown in every footer (send.seltra.co receives no mail).
+//  - account and store email (welcome, approvals, receipts, alerts): hello@
+//  - one-time codes: security@, so inboxes recognise them as security codes
+//  - job applications: careers@ (the only use of the careers mailbox)
+// RESEND_FROM used to set the sender for everything and pointed at careers@; it now only sets the careers sender.
+const FROM = process.env.RESEND_FROM_DEFAULT?.trim() || 'Seltra <hello@send.seltra.co>'
+const SECURITY_FROM = process.env.RESEND_FROM_SECURITY?.trim() || 'Seltra <security@send.seltra.co>'
+const CAREERS_FROM = process.env.RESEND_FROM_CAREERS?.trim() || process.env.RESEND_FROM?.trim() || 'Seltra Careers <careers@send.seltra.co>'
+const SUPPORT_REPLY_TO = process.env.RESEND_REPLY_TO?.trim() || 'seltra.commerce@gmail.com'
 const NOTIFY_TO = process.env.SIGNUP_NOTIFY_EMAIL?.trim()
   || process.env.RESEND_NOTIFY_TO?.trim()
   || ''
@@ -211,7 +220,7 @@ export class ResendService {
     const line = ([k, v]: [string, string]) =>
       `<p style="margin:0 0 6px;font-size:14px;color:#52525b"><strong>${escapeHtml(k)}:</strong> ${escapeHtml(v)}</p>`
     const result = await resend.emails.send({
-      from: FROM,
+      from: CAREERS_FROM,
       to: NOTIFY_TO,
       replyTo: a.email,
       subject: `Application: ${a.role_title} - ${a.full_name}`,
@@ -230,7 +239,7 @@ export class ResendService {
     // The candidate confirmation is best-effort: the application is already delivered.
     try {
       await resend.emails.send({
-        from: FROM,
+        from: CAREERS_FROM,
         to: a.email,
         subject: `We received your application - ${a.role_title}`,
         text: `Hi ${a.full_name.split(' ')[0]},\n\nThanks for applying for ${a.role_title} at Seltra. Your application has reached the founding team and we read every one ourselves.\n\nYour technical assessment is shown right after you submit the form. If you closed the page, reply to this email and we will resend the link.\n\nSeltra`,
@@ -254,7 +263,7 @@ export class ResendService {
     const line = ([k, v]: [string, string]) =>
       `<p style="margin:0 0 6px;font-size:14px;color:#52525b"><strong>${escapeHtml(k)}:</strong> ${escapeHtml(v)}</p>`
     const result = await resend.emails.send({
-      from: FROM,
+      from: CAREERS_FROM,
       to: NOTIFY_TO,
       replyTo: a.email,
       subject: `Assessment submitted: ${a.role_title} - ${a.name || a.email}`,
@@ -319,7 +328,8 @@ export class ResendService {
 
   async sendPasswordResetOtp(input: { to: string; code: string }) {
     await resend.emails.send({
-      from: FROM,
+      from: SECURITY_FROM,
+      replyTo: SUPPORT_REPLY_TO,
       to: input.to,
       subject: `Your Seltra password reset code: ${input.code}`,
       headers: { 'OTP-Token': otpTokenHeader(input.code) },
@@ -337,7 +347,8 @@ export class ResendService {
   async sendSignupEmailCode(input: { to: string; code: string }) {
     if (!getResend()) throw new Error('RESEND_API_KEY is not configured')
     const result = await resend.emails.send({
-      from: FROM,
+      from: SECURITY_FROM,
+      replyTo: SUPPORT_REPLY_TO,
       to: input.to,
       subject: `Your Seltra verification code: ${input.code}`,
       headers: { 'OTP-Token': otpTokenHeader(input.code) },
@@ -356,7 +367,8 @@ export class ResendService {
   async sendLoginOtp(input: { to: string; code: string }) {
     if (!getResend()) throw new Error('RESEND_API_KEY is not configured')
     const result = await resend.emails.send({
-      from: FROM,
+      from: SECURITY_FROM,
+      replyTo: SUPPORT_REPLY_TO,
       to: input.to,
       subject: `Your Seltra security code: ${input.code}`,
       headers: { 'OTP-Token': otpTokenHeader(input.code) },
