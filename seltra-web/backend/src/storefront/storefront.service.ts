@@ -33,10 +33,53 @@ export class StorefrontService {
   constructor(private readonly orders: OrdersService, private readonly payments: PaymentService) {}
 
   /** Free stores carry the Seltra badge; premium (including billing-exempt and granted) stores never do. */
+  /**
+   * What the store router needs to serve a page: whether the Seltra badge shows, and the store's own search identity.
+   * Free stores get a basic identity (name, description, canonical). Premium stores also get their catalogue for rich
+   * results and AI discovery. Nothing here refers to Seltra Company: each store is described as its own business.
+   */
   async getBranding(slug: string) {
     const tenant = await this.findTenant(slug)
-    const owner = await prisma.tenant.findUnique({ where: { id: tenant.id }, select: { owner: { select: { plan: true } } } })
-    return { badge: owner?.owner?.plan !== 'premium' }
+    const row = await prisma.tenant.findUnique({
+      where: { id: tenant.id },
+      select: { name: true, businessType: true, city: true, country: true, canonical: true, owner: { select: { plan: true } } },
+    })
+    const premium = row?.owner?.plan === 'premium'
+    const canonical = (row?.canonical && typeof row.canonical === 'object' ? row.canonical : {}) as Record<string, unknown>
+    const theme = (canonical.theme && typeof canonical.theme === 'object' ? canonical.theme : {}) as Record<string, unknown>
+    const text = (value: unknown, max: number) => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, max) : '')
+    const color = typeof theme.primaryColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(theme.primaryColor) ? theme.primaryColor : null
+    let products: Array<{ name: string; description: string; price: string; currency: string; image: string | null; inStock: boolean }> = []
+    let shipping = ''
+    if (premium) {
+      const rows = await prisma.product.findMany({
+        where: { tenantId: tenant.id, status: 'active' },
+        select: { name: true, description: true, price: true, currency: true, trackInventory: true, quantity: true, images: { select: { url: true, isPrimary: true }, orderBy: { position: 'asc' }, take: 3 } },
+        orderBy: { createdAt: 'desc' },
+        take: 24,
+      })
+      products = rows.map((p) => ({
+        name: text(p.name, 120),
+        description: text(p.description, 300),
+        price: p.price.toString(),
+        currency: p.currency || 'GHS',
+        image: (p.images.find((i) => i.isPrimary) ?? p.images[0])?.url ?? null,
+        inStock: !p.trackInventory || (p.quantity ?? 0) > 0,
+      }))
+      shipping = text(tenant.deliveryEstimate, 200)
+    }
+    return {
+      badge: !premium,
+      tier: premium ? 'premium' : 'free',
+      name: text(row?.name ?? tenant.name, 80),
+      description: text(canonical.description ?? canonical.tagline, 300),
+      businessType: text(row?.businessType, 80),
+      city: text(row?.city, 80),
+      country: text(row?.country, 80),
+      color,
+      products,
+      shipping,
+    }
   }
 
   async getStore(slug: string) {

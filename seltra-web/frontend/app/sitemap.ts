@@ -5,6 +5,7 @@ import { siteUrl } from '@/lib/seo'
 const staticRoutes: Array<{ path: string; changeFrequency: MetadataRoute.Sitemap[number]['changeFrequency']; priority: number }> = [
   { path: '/', changeFrequency: 'weekly', priority: 1 },
   { path: '/features', changeFrequency: 'monthly', priority: 0.8 },
+  { path: '/businesses', changeFrequency: 'weekly', priority: 0.7 },
   { path: '/careers', changeFrequency: 'weekly', priority: 0.7 },
   { path: '/apply', changeFrequency: 'monthly', priority: 0.8 },
   { path: '/privacy', changeFrequency: 'yearly', priority: 0.3 },

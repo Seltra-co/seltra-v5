@@ -86,9 +86,13 @@ export const metadata: Metadata = {
   },
 
   icons: {
-    icon: [{ url: '/assets/brand/favicon.png', type: 'image/png' }],
-    shortcut: '/assets/brand/favicon.png',
-    apple: '/assets/brand/favicon.png',
+    icon: [
+      { url: '/assets/brand/icon.svg', type: 'image/svg+xml' },
+      { url: '/assets/brand/icon-48.png', type: 'image/png', sizes: '48x48' },
+      { url: '/assets/brand/icon-192.png', type: 'image/png', sizes: '192x192' },
+    ],
+    shortcut: '/assets/brand/icon-48.png',
+    apple: [{ url: '/assets/brand/apple-touch-icon.png', sizes: '180x180', type: 'image/png' }],
   },
 
   openGraph: {
@@ -148,14 +152,23 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                   '@type': 'Organization',
                   '@id': `${siteUrl}/#organization`,
                   name: siteName,
+                  legalName: 'Seltra Company Limited',
+                  alternateName: ['seltra', 'Seltra', 'seltra.co', 'Seltra Company Limited'],
                   url: siteUrl,
-                  logo: `${siteUrl}/assets/brand/mark.png`,
+                  logo: { '@type': 'ImageObject', url: `${siteUrl}/assets/brand/icon-512.png`, width: 512, height: 512 },
+                  image: `${siteUrl}${ogImage}`,
+                  description: defaultDescription,
+                  foundingLocation: { '@type': 'Place', address: { '@type': 'PostalAddress', addressCountry: 'GH' } },
+                  areaServed: ['GH', 'Africa'],
+                  sameAs: ['https://www.linkedin.com/company/seltra-inc/', 'https://www.instagram.com/seltra.co/'],
                 },
                 {
                   '@type': 'WebSite',
                   '@id': `${siteUrl}/#website`,
                   name: siteName,
+                  alternateName: ['seltra', 'seltra.co', 'Seltra Company Limited'],
                   url: siteUrl,
+                  inLanguage: 'en',
                   description: defaultDescription,
                   publisher: { '@id': `${siteUrl}/#organization` },
                 },
