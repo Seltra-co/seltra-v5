@@ -5993,6 +5993,14 @@ const runChatTurn = async (question: string) => {
   }
 }
 
+const quickAnswerContext = () => ({
+  firstName: user?.name?.split(' ')[0],
+  plan: user?.plan,
+  stores: storesLoading ? undefined : storeList.map((store) => ({ name: store.name, live: Boolean(store.dashboardApp) })),
+  maxStores: user?.plan === 'premium' ? 3 : 1,
+  credits: credits ? { balance: creditsLeft(credits), period: credits.period } : null,
+})
+
 const send = async () => {
   const text = input.trim()
   const figma = figmaImport
@@ -6003,13 +6011,7 @@ const send = async () => {
   // Who Seltra is, what it won't do, and plain facts about the merchant's account answer instantly: no model, no
   // credits, no project. This holds in every mode, so asking "who are you" in Build never starts a store.
   const quick = text && !pendingAttachment && coreFiles.length === 0 && !figma
-    ? quickAnswer(text, {
-        firstName: user?.name?.split(' ')[0],
-        plan: user?.plan,
-        stores: storesLoading ? undefined : storeList.map((store) => ({ name: store.name, live: Boolean(store.dashboardApp) })),
-        maxStores: user?.plan === 'premium' ? 3 : 1,
-        credits: credits ? { balance: creditsLeft(credits), period: credits.period } : null,
-      })
+    ? quickAnswer(text, quickAnswerContext())
     : null
   if (quick) {
     const askedAt = new Date().toISOString()
@@ -6454,6 +6456,21 @@ useEffect(() => {
   const sendFromHome = async () => {
     if (sending) { await send(); return }
     if (sendGateRef.current || queueIfOffline()) return
+    // "Who made you?" and plain account facts are answered on the spot. They never start or open a project, so the
+    // project limit is not in their way, and the question must not be carried into the project the user already has.
+    const typed = input.trim()
+    if (typed && !pendingAttachment && coreFiles.length === 0 && !figmaImport && quickAnswer(typed, quickAnswerContext())) {
+      if (!activeStore) { await send(); return }
+      coreAppRef.current = undefined
+      coreChatRef.current = undefined
+      coreIntentRef.current = undefined
+      coreCompletedIntentRef.current = undefined
+      coreDashboardConversationRef.current = undefined
+      setConvId(undefined)
+      homeSendPendingRef.current = true
+      storeContext.setActiveStore(null)
+      return
+    }
     setSendPending(true)
     const limitCheck = await apiFetch<{ allowed: boolean; reason?: string; currentStoreCount?: number; maxStores?: number; plan?: 'free' | 'premium' }>('/api/v5/seltra/store/check-limit').finally(() => setSendPending(false))
     if (limitCheck.error || !limitCheck.data) { toast.error(limitCheck.error || 'Could not check your project limit. Please try again.'); return }
@@ -6464,7 +6481,7 @@ useEffect(() => {
         // Chat starts no project: a question about the store ("who buys from me most?") goes to the project the user
         // already has, as long as there are credits. Only a new build or plan is held back by the project limit.
         const question = input.trim()
-        if (builderMode === 'chat' && question && existing.id) {
+        if (routeMode(question, builderMode, Boolean(pendingAttachment) || coreFiles.length > 0 || Boolean(figmaImport)) === 'chat' && question && existing.id) {
           chatIntoProjectRef.current = { storeId: existing.id, text: question }
           toast.message(`Asking Seltra about ${existing.name || 'your store'}.`)
           openStoreProject(existing as StoreData)
