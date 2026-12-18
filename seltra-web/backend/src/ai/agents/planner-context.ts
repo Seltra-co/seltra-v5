@@ -64,8 +64,11 @@ export function paymentsQuestion(ctx: MerchantPlanContext | null | undefined): P
 /** Questions that name a payment provider the merchant cannot use here are dropped; ours replaces them. */
 const FOREIGN_PAYMENT_QUESTION = /\b(stripe|paypal|square|braintree|razorpay|flutterwave|paystack|which payment (provider|gateway|processor)|payment (provider|gateway|processor))\b/i
 
+const PAYMENT_TOPIC = /\bpayments?\b|\bhow (will|do|would|should)\b[^?]*\bpay\b|\bpay(ing)? (for|with|by|through)\b|\bmobile money\b/i
+
 export function withRegionalQuestions(questions: PlannerQuestion[], prompt: string, ctx: MerchantPlanContext | null | undefined): PlannerQuestion[] {
-  const kept = questions.filter((q) => q.id !== 'payments' && !FOREIGN_PAYMENT_QUESTION.test(`${q.question} ${(q.options ?? []).join(' ')}`))
+  // Any question about how customers pay is replaced by the one Seltra asks itself, so the merchant is never asked twice.
+  const kept = questions.filter((q) => !/^pay/i.test(q.id) && !PAYMENT_TOPIC.test(q.question) && !FOREIGN_PAYMENT_QUESTION.test(`${q.question} ${(q.options ?? []).join(' ')}`))
   if (!isCommercePrompt(prompt)) return kept.slice(0, 4)
   return [...kept.slice(0, 3), paymentsQuestion(ctx)]
 }

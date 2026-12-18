@@ -24,6 +24,11 @@ describe('planner context', () => {
     expect(out.length).toBeLessThanOrEqual(4)
   })
 
+  it('drops the model\'s own payment question so the merchant is asked once', () => {
+    const out = withRegionalQuestions([q('city', 'Which city?'), q('payment', 'Which local payment methods will customers use?', ['Mobile money']), q('x', 'How will customers pay you?')], 'a bakery', ghana)
+    expect(out.map((x) => x.id)).toEqual(['city', 'payments'])
+  })
+
   it('keeps four questions at most and the payment question when the model wrote many', () => {
     const many = ['a', 'b', 'c', 'd'].map((id) => q(id, `Question ${id}?`))
     const out = withRegionalQuestions(many, 'a bakery that sells cakes', ghana)
