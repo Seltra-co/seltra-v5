@@ -38,6 +38,16 @@ function escapeHtml(value: unknown) {
     .replace(/'/g, '&#39;')
 }
 
+/**
+ * Plain-text copy of a code email. Phones read the code out of the message and offer it above the keyboard, so the
+ * text states the code in a plain sentence, and ends with the domain-bound line (`@host #code`) that browsers and
+ * Android use to fill the right site only.
+ */
+function otpText(code: string, purpose: string, minutes = 10) {
+  const host = new URL(process.env.SELTRA_FRONTEND_URL || 'https://seltra.co').host.replace(/^www\./, '')
+  return `Your Seltra ${purpose} code is ${code}.\n\nIt works once and expires in ${minutes} minutes. If you did not ask for it, ignore this message. Never share this code with anyone.\n\n@${host} #${code}`
+}
+
 function otpTokenHeader(code: string) {
   const frontendUrl = process.env.SELTRA_FRONTEND_URL || 'https://seltra.co'
   const origin = new URL(frontendUrl).origin
@@ -311,8 +321,9 @@ export class ResendService {
     await resend.emails.send({
       from: FROM,
       to: input.to,
-      subject: 'Your Seltra password reset code',
+      subject: `${input.code} is your Seltra password reset code`,
       headers: { 'OTP-Token': otpTokenHeader(input.code) },
+      text: otpText(input.code, 'password reset'),
       html: emailShell(`
         <tr><td style="background:#ffffff;padding:36px 40px">
           <p style="margin:0 0 8px;font-size:15px;font-weight:600;color:#0a0a0a">Reset your password</p>
@@ -330,10 +341,11 @@ export class ResendService {
       to: input.to,
       subject: `${input.code} confirms your Seltra email`,
       headers: { 'OTP-Token': otpTokenHeader(input.code) },
+      text: otpText(input.code, 'email confirmation'),
       html: emailShell(`
         <tr><td style="background:#ffffff;padding:36px 40px">
           <p style="margin:0 0 14px;font-size:15px;font-weight:600;color:#0a0a0a">Confirm this email address</p>
-          <p style="margin:0 0 16px;font-size:34px;font-weight:750;letter-spacing:0.22em;color:#111827">✦ ${escapeHtml(input.code)}</p>
+          <p style="margin:0 0 16px;font-size:34px;font-weight:750;letter-spacing:0.22em;color:#111827">${escapeHtml(input.code)}</p>
           <p style="margin:0;font-size:14px;color:#52525b;line-height:1.7">Enter this code to finish creating your Seltra account. It expires in 10 minutes. If you don’t see it, this inbox can’t receive mail and the account will not be created.</p>
         </td></tr>
       `, true),
@@ -348,10 +360,11 @@ export class ResendService {
       to: input.to,
       subject: `${input.code} is your Seltra sign-in code`,
       headers: { 'OTP-Token': otpTokenHeader(input.code) },
+      text: otpText(input.code, 'sign-in'),
       html: emailShell(`
         <tr><td style="background:#ffffff;padding:36px 40px">
           <p style="margin:0 0 14px;font-size:15px;font-weight:600;color:#0a0a0a">Your Seltra sign-in code:</p>
-          <p style="margin:0 0 16px;font-size:34px;font-weight:750;letter-spacing:0.22em;color:#111827">✦ ${escapeHtml(input.code)}</p>
+          <p style="margin:0 0 16px;font-size:34px;font-weight:750;letter-spacing:0.22em;color:#111827">${escapeHtml(input.code)}</p>
           <p style="margin:0;font-size:14px;color:#52525b;line-height:1.7">Enter this code in Seltra to finish signing in. It works once and expires in 10 minutes. If you didn’t request it, you can ignore this email.</p>
         </td></tr>
       `, true),
