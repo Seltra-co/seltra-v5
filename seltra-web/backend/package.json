@@ -47,14 +47,14 @@
     "@prisma/client": "^5",
     "bcryptjs": "^2",
     "class-transformer": "^0.5.1",
-    "class-validator": "^0.14.1",
-    "cloudinary": "^2.10.0",
+    "class-validator": "^0.15.1",
+    "cloudinary": "^2.12.0",
     "dotenv": "^16",
-    "libphonenumber-js": "^1.13.17",
+    "libphonenumber-js": "^1.13.18",
     "passport": "^0.7",
     "passport-jwt": "^4",
     "reflect-metadata": "^0.2",
-    "resend": "^6.12.4",
+    "resend": "^6.45.0",
     "rxjs": "^7",
     "swagger-ui-express": "^5.0.1",
     "tall": "^8.0.0"
@@ -68,7 +68,7 @@
     "embedded-postgres": "^19.0.0-beta.20",
     "jest": "^30.4.2",
     "prisma": "^5",
-    "ts-jest": "^29.4.12",
+    "ts-jest": "^29.4.15",
     "typescript": "^5"
   },
   "overrides": {
