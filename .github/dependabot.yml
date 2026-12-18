@@ -1,22 +1,25 @@
-# Dependency and CI-action updates arrive as reviewed pull requests, never silently. Security fixes open immediately;
-# routine version bumps are grouped weekly so they stay reviewable. Lockfiles pin every transitive package.
+# Version-update pull requests are switched off (limit 0): upgrades to a live product are made deliberately, with
+# tests, never in bulk and never as unreviewed major jumps. Dependabot SECURITY updates still open pull requests
+# for vulnerable packages, because those are enabled in the repository settings, not here.
+# Lockfiles pin every transitive package.
 version: 2
 updates:
   - package-ecosystem: npm
     directory: /seltra-web/frontend
     schedule: { interval: weekly, day: monday }
-    open-pull-requests-limit: 5
-    groups: { minor-and-patch: { update-types: [minor, patch] } }
+    open-pull-requests-limit: 0
   - package-ecosystem: npm
     directory: /seltra-web/backend
     schedule: { interval: weekly, day: monday }
-    open-pull-requests-limit: 5
-    groups: { minor-and-patch: { update-types: [minor, patch] } }
+    open-pull-requests-limit: 0
   - package-ecosystem: npm
     directory: /seltra-web/core
     schedule: { interval: weekly, day: monday }
-    open-pull-requests-limit: 5
-    groups: { minor-and-patch: { update-types: [minor, patch] } }
+    open-pull-requests-limit: 0
   - package-ecosystem: github-actions
     directory: /
-    schedule: { interval: weekly, day: monday }
+    schedule: { interval: monthly }
+    open-pull-requests-limit: 2
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
