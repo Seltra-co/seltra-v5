@@ -10,6 +10,7 @@ import { Observable } from 'rxjs'
 import { EventEmitter } from 'node:events'
 import { assertRunEventPayloadSize } from './run-payload-limits'
 import { runItemCost } from '../credits/credits.service'
+import { promoteConversation } from '../store/store-count'
 
 const RUN_EVENT_TRANSACTION_OPTIONS = { maxWait: 10_000, timeout: 20_000 }
 
@@ -464,8 +465,13 @@ export class RunService implements OnModuleInit, OnModuleDestroy {
     return userId
   }
 
-  async start(projectId: string, workspaceId: string | undefined, authorization: string | undefined, idempotencyKey?: string) {
+  async start(projectId: string, workspaceId: string | undefined, authorization: string | undefined, idempotencyKey?: string, mode?: string) {
     const userId = await this.ownerId(projectId, authorization)
+    // A project that began as a conversation becomes a store (and counts toward the plan) once a build is asked for in it.
+    if (mode !== 'chat' && mode !== 'plan') {
+      const refusal = await promoteConversation(projectId, userId)
+      if (refusal) throw new BadRequestException(refusal)
+    }
     await this.sweepIfDue()
     if (idempotencyKey) {
       const existing = await prisma.run.findUnique({ where: { idempotencyKey } })

@@ -5285,7 +5285,7 @@ export default function DashboardPage() {
         : apiFetch<{ id: string }>(`/api/v5/runs`, {
           method: 'POST',
           headers: { 'Idempotency-Key': runKey },
-          body: JSON.stringify({ projectId: tenantId, workspaceId: user?.id, idempotencyKey: runKey }),
+          body: JSON.stringify({ projectId: tenantId, workspaceId: user?.id, idempotencyKey: runKey, mode: requestedMode }),
         })
     })()
     void runStartPromise.then((runStart) => {
@@ -5705,7 +5705,7 @@ export default function DashboardPage() {
         const pendingCreate = projectCreatePromiseRef.current?.prompt === prompt ? projectCreatePromiseRef.current.promise : null
         projectCreatePromiseRef.current = null
         const result = await (pendingCreate ?? apiFetch<{ store: StoreData }>('/api/v5/seltra/store/core-workspace', {
-          method: 'POST', body: JSON.stringify({ name, prompt }),
+          method: 'POST', body: JSON.stringify({ name, prompt, mode: options.mode ?? builderMode }),
         }))
         if (!result.data?.store) throw new Error(result.error || 'Could not create the Core workspace.')
         logAgentTiming('project_create_response')
@@ -5875,7 +5875,7 @@ const send = async () => {
     const name = deterministicProjectName(earlyCorePrompt)
     logAgentTiming('project_create_requested')
     const createPromise = apiFetch<{ store: StoreData }>('/api/v5/seltra/store/core-workspace', {
-      method: 'POST', body: JSON.stringify({ name, prompt: earlyCorePrompt }),
+      method: 'POST', body: JSON.stringify({ name, prompt: earlyCorePrompt, mode: builderMode }),
     })
     // Start the new project's sandbox the moment the project exists, in parallel with session setup and the
     // first questions, so the workspace connection does not wait for a cold start. Best effort: the connection

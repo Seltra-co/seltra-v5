@@ -1,6 +1,7 @@
 //store/store.service.ts
 import { Injectable, Logger, NotFoundException, UnauthorizedException, BadRequestException, ConflictException } from '@nestjs/common'
 import { fetchSiteVisits } from './site-visits'
+import { countStores, startsAsConversation } from './store-count'
 import { Prisma } from '@prisma/client'
 import { JwtService } from '@nestjs/jwt'
 import { generateBlueprint, generateProducts, classifyLayout, generateManifest, generateHeroNavSources } from '../ai'
@@ -315,7 +316,7 @@ export class StoreService {
     return result.tenant
   }
 
-  async createCoreWorkspace(input: { name?: string; prompt?: string }, authorization?: string) {
+  async createCoreWorkspace(input: { name?: string; prompt?: string; mode?: string }, authorization?: string) {
     const ownerId = await this.getUserIdFromAuth(authorization, true)
     const prompt = input.prompt?.trim().slice(0, 4000) || ''
     const name = coreWorkspaceTenantName(input.name, prompt)
@@ -327,7 +328,7 @@ export class StoreService {
     const slugAuto = brandSlug.length < 3
     const [user, storeCount, slug] = await Promise.all([
       prisma.user.findUnique({ where: { id: ownerId }, select: { plan: true } }),
-      prisma.tenant.count({ where: { ownerId } }),
+      countStores(ownerId),
       this.uniqueSlug(baseSlug),
     ])
     // Fast refusal before any work; the authoritative count is repeated under the owner's lock below.
@@ -350,9 +351,13 @@ export class StoreService {
         this.logger.log(JSON.stringify({ event: 'core_project_duplicate_create', projectId: duplicate.id }))
         return duplicate
       }
-      const lockedCount = await tx.tenant.count({ where: { ownerId } })
-      const lockedLimitError = getStoreCreationError(user?.plan, lockedCount)
-      if (lockedLimitError) throw new BadRequestException(lockedLimitError)
+      // A conversation (chat or plan mode) is not a store, so it neither needs a free slot nor uses one.
+      const conversation = startsAsConversation(input.mode)
+      if (!conversation) {
+        const lockedCount = await countStores(ownerId, tx)
+        const lockedLimitError = getStoreCreationError(user?.plan, lockedCount)
+        if (lockedLimitError) throw new BadRequestException(lockedLimitError)
+      }
       return tx.tenant.create({
         data: {
           id: projectId,
@@ -363,7 +368,7 @@ export class StoreService {
           slug,
           storeUrl: `${slug}.seltra.co`,
           status: 'active',
-          canonical: { businessName: name, initialPrompt: prompt, generatedBy: 'seltra-core', slugAuto },
+          canonical: { businessName: name, initialPrompt: prompt, generatedBy: 'seltra-core', slugAuto, ...(conversation ? { conversationOnly: true } : {}) },
         },
       })
     })
@@ -378,7 +383,7 @@ export class StoreService {
     }
 
     const [currentStoreCount, owner] = await Promise.all([
-      prisma.tenant.count({ where: { ownerId } }),
+      countStores(ownerId),
       prisma.user.findUnique({ where: { id: ownerId }, select: { plan: true } }),
     ])
 
@@ -430,7 +435,7 @@ export class StoreService {
     let maxProducts = planLimits(undefined).maxProductsPerStore // free-tier default for guests
     if (ownerId) {
       const [existingCount, owner] = await Promise.all([
-        prisma.tenant.count({ where: { ownerId } }),
+        countStores(ownerId),
         prisma.user.findUnique({ where: { id: ownerId }, select: { plan: true } }),
       ])
       const { maxProductsPerStore } = planLimits(owner?.plan)

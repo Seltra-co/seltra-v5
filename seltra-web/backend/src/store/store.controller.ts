@@ -117,7 +117,7 @@ export class StoreController {
   }
 
   @Post('core-workspace')
-  async createCoreWorkspace(@Body() body: { name?: string; prompt?: string }, @Headers('authorization') authorization?: string) {
+  async createCoreWorkspace(@Body() body: { name?: string; prompt?: string; mode?: string }, @Headers('authorization') authorization?: string) {
     const store = await this.storeService.createCoreWorkspace(body, authorization)
     return { store }
   }

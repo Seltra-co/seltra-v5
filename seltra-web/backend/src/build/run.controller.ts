@@ -21,8 +21,8 @@ export class RunController {
   }
 
   @Post()
-  start(@Body() body: { projectId: string; workspaceId?: string; idempotencyKey?: string }, @Headers('authorization') authorization?: string, @Headers('idempotency-key') headerKey?: string) {
-    return this.runs.start(body.projectId, body.workspaceId, authorization, body.idempotencyKey ?? headerKey)
+  start(@Body() body: { projectId: string; workspaceId?: string; idempotencyKey?: string; mode?: string }, @Headers('authorization') authorization?: string, @Headers('idempotency-key') headerKey?: string) {
+    return this.runs.start(body.projectId, body.workspaceId, authorization, body.idempotencyKey ?? headerKey, body.mode)
   }
 
   @Get(':id/usage')
