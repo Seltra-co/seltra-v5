@@ -29,3 +29,17 @@ test('unclear messages and attachments keep the chosen mode', () => {
   assert.equal(routeMode('Nkuto Naturals, handmade shea butter in Kumasi', 'build'), 'build')
   assert.equal(routeMode('what is this?', 'build', true), 'build')
 })
+
+test('looking up their own business data is a question, even without a question word', () => {
+  for (const q of ['show my orders', 'check who buys from me', 'list my products', 'give me my sales for today', 'see my customers']) {
+    assert.equal(classifyIntent(q), 'question', q)
+    assert.equal(routeMode(q, 'build'), 'chat', q)
+    assert.equal(routeMode(q, 'plan'), 'chat', q)
+  }
+})
+
+test('changing their business data is not mistaken for a lookup', () => {
+  for (const q of ['add a product', 'change my prices to 50', 'delete my orders']) {
+    assert.notEqual(classifyIntent(q), 'question', q)
+  }
+})

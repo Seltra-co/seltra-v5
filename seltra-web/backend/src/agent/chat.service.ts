@@ -1,6 +1,7 @@
 import { Injectable, BadRequestException, HttpException } from '@nestjs/common'
 import { prisma } from '../db'
 import { chat, type ChatMessage } from '../ai/client'
+import { answerCommerce, detectCommerceIntent, type CommerceLoader } from './commerce-answers'
 
 const MAX_MESSAGE = 2_000
 const MAX_HISTORY = 10
@@ -45,6 +46,33 @@ export async function merchantFacts(userId: string, projectId?: string): Promise
   return lines.join('\n')
 }
 
+const ORDER_CAP = 5_000
+
+/**
+ * Loads only what the merchant owns. A chat-only project is not a store, so it is never counted. When the chat sits
+ * inside one store the answer is about that store; otherwise it covers all of the merchant's stores.
+ */
+export async function commerceLoader(userId: string, projectId?: string): Promise<CommerceLoader> {
+  const owned = await prisma.tenant.findMany({ where: { ownerId: userId }, select: { id: true, name: true, canonical: true } })
+  const stores = owned.filter((tenant) => (tenant.canonical as { conversationOnly?: boolean } | null)?.conversationOnly !== true)
+  const inThisStore = projectId ? stores.filter((tenant) => tenant.id === projectId) : []
+  const scope = inThisStore.length ? inThisStore : stores
+  const tenantIds = scope.map((tenant) => tenant.id)
+  const number = (value: unknown) => Number(value)
+  return {
+    storeNames: scope.map((tenant) => tenant.name),
+    products: async () => (await prisma.product.findMany({ where: { tenantId: { in: tenantIds } }, select: { name: true, price: true, currency: true, quantity: true, trackInventory: true, status: true }, orderBy: { name: 'asc' }, take: 2_000 }))
+      .map((row) => ({ ...row, price: number(row.price) })),
+    orders: async (since) => (await prisma.order.findMany({
+      where: { tenantId: { in: tenantIds }, ...(since ? { createdAt: { gte: since } } : {}) },
+      select: { createdAt: true, totalAmount: true, merchantAmount: true, currency: true, status: true, customerEmail: true, customerName: true, items: true },
+      orderBy: { createdAt: 'desc' },
+      take: ORDER_CAP,
+    })).map((row) => ({ ...row, totalAmount: number(row.totalAmount), merchantAmount: row.merchantAmount === null ? null : number(row.merchantAmount) })),
+    customers: async () => prisma.customer.findMany({ where: { tenantId: { in: tenantIds } }, select: { email: true, name: true, createdAt: true }, take: 20_000 }),
+  }
+}
+
 @Injectable()
 export class ChatService {
   private readonly hits = new Map<string, number[]>()
@@ -63,6 +91,12 @@ export class ChatService {
     const message = typeof input.message === 'string' ? input.message.trim().slice(0, MAX_MESSAGE) : ''
     if (!message) throw new BadRequestException('Say what you would like to know.')
     this.limit(userId)
+    // A plain question about their own products, orders, sales or customers is answered from their data, no model.
+    const intent = detectCommerceIntent(message)
+    if (intent) {
+      const answer = await answerCommerce(intent, await commerceLoader(userId, typeof input.projectId === 'string' ? input.projectId : undefined)).catch(() => null)
+      if (answer) return { reply: answer }
+    }
     const facts = await merchantFacts(userId, typeof input.projectId === 'string' ? input.projectId : undefined)
     const history: ChatMessage[] = (Array.isArray(input.history) ? input.history : [])
       .filter((turn): turn is { role: 'user' | 'assistant'; content: string } => (turn?.role === 'user' || turn?.role === 'assistant') && typeof turn.content === 'string' && turn.content.trim().length > 0)

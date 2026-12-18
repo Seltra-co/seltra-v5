@@ -19,6 +19,12 @@ const BUILD_REQUEST = [
 
 const QUESTION_START = /^(how|what|whats|why|when|where|who|which|does|do|is|are|can|could|should|would|will|explain|tell me|describe|difference|compare|any idea|is there)\b/
 
+/** "show my orders", "check who buys from me": looking something up in their own business is a question, not a build. */
+const COMMERCE_LOOKUP = [
+  /^(show|list|check|see|view|give|tell|find|display)( me)?\b.*\b(my|our|the)\b.*\b(orders?|products?|customers?|buyers?|sales|revenue|prices?|stock|inventory|income|earnings)\b/,
+  /^(check|see|find|show|tell)( me)? (out )?who (buys|bought|orders|ordered|shops)\b/,
+]
+
 function clean(text: string) {
   return text.trim().toLowerCase().replace(/[’']/g, '').replace(/\s+/g, ' ')
 }
@@ -28,7 +34,7 @@ export function classifyIntent(text: string): Intent | null {
   if (!said || said.length > 600 || said.includes('\n\n')) return null
   const build = BUILD_REQUEST.some((pattern) => pattern.test(said))
   if (build) return 'build'
-  const asking = said.endsWith('?') || QUESTION_START.test(said)
+  const asking = said.endsWith('?') || QUESTION_START.test(said) || COMMERCE_LOOKUP.some((pattern) => pattern.test(said))
   if (asking && said.length <= MAX_QUESTION_LENGTH) return 'question'
   return null
 }
