@@ -6017,7 +6017,7 @@ const send = async () => {
     const askedAt = new Date().toISOString()
     setInput('')
     setProjectSessionActive(true)
-    setMsgs((current) => [...current, { role: 'user', content: text, createdAt: askedAt }, { role: 'assistant', content: quick, createdAt: askedAt }])
+    setMsgs((current) => [...current, { role: 'user', content: text, createdAt: askedAt }, { role: 'assistant', content: quick, mode: 'chat' as const, createdAt: askedAt }])
     if (!activeStore) dispatchWorkbench({ type: 'intent', name: conversationTitle(text), sentence: '' })
     return
   }
