@@ -2895,6 +2895,8 @@ export default function DashboardPage() {
   useEffect(() => installReloadDiagnostic(() => ({ building: sendingRef.current, view: reloadDiagnosticViewRef.current })), [])
   const [stores, setStores] = useState<StoreData[]>([])
   const [storesLoading, setStoresLoading] = useState(true)
+  // Chats live in History. Everything that lists or counts stores uses this, never the raw list.
+  const storeList = useMemo(() => stores.filter((store) => !isConversationOnly(store)), [stores])
   const [projectLimitOpen, setProjectLimitOpen] = useState(false)
   const [projectLimitInfo, setProjectLimitInfo] = useState<{ currentStoreCount?: number; maxStores?: number; plan?: 'free' | 'premium' }>({})
   const [announcementVisible, setAnnouncementVisible] = useState(false)
@@ -4821,6 +4823,8 @@ export default function DashboardPage() {
     const storeId = conversationStoreId(conversation)
     const store = storeId ? stores.find((candidate) => candidate.id === storeId) : undefined
     if (store && store.id !== activeStore?.id) openStoreProject(store, { conversationId: conversation.id })
+    // A saved chat reopens as a chat, so the next message is a conversation, not a build.
+    if (store && isConversationOnly(store)) setBuilderMode('chat')
     const cached = readCache<Msg[]>(cacheKey(`conv:${conversation.id}`, user?.id), Number.MAX_SAFE_INTEGER)?.value
     setConvId(conversation.id)
     coreDashboardConversationRef.current = conversation.id
@@ -4935,8 +4939,17 @@ export default function DashboardPage() {
   }, [])
 
   const deleteConversation = async (conversationId: string) => {
+    const conversation = conversations.find((item) => item.id === conversationId)
+    const owningId = conversation ? conversationStoreId(conversation) : undefined
     const { error } = await apiFetch<{ success: boolean }>(`/api/v5/conversations/${encodeURIComponent(conversationId)}`, { method: 'DELETE' })
     if (error) { toast.error(error); return }
+    // A chat's project exists only to hold the chat. Deleting the chat removes it (and its sandbox) too, so nothing is left behind.
+    const owning = owningId ? stores.find((store) => store.id === owningId) : undefined
+    if (owning && isConversationOnly(owning)) {
+      void apiFetch(`/api/v5/seltra/store/${encodeURIComponent(owning.id ?? owning.slug)}`, { method: 'DELETE' }).then((result) => {
+        if (!result.error || result.status === 404) setStores((current) => current.filter((store) => store.id !== owning.id))
+      })
+    }
     setConversations((c) => c.filter((x) => x.id !== conversationId))
     if (convId === conversationId) { setConvId(undefined); setMsgs([]) }
     toast.success('Conversation deleted')
@@ -5115,6 +5128,13 @@ export default function DashboardPage() {
     coreSourceEditsRef.current = 0
     completionTonePlayedForRef.current = ''
     unlockCompletionTone()
+    // A build asked for in a chat turns it into a store: the server clears the flag on run start, this keeps the screen in step.
+    if (requestedMode === 'build' && isConversationOnly(store)) {
+      const promoted = { ...store, canonical: { ...store.canonical, conversationOnly: false } } as StoreData
+      store = promoted
+      setStores((current) => current.map((item) => item.id === promoted.id ? promoted : item))
+      if (activeStore?.id === promoted.id) storeContext.setActiveStore(promoted)
+    }
     const tenantId = store.id
     coreLastPromptRef.current = { text, mode: requestedMode, store }
     quietConnectRef.current = false
@@ -5807,7 +5827,7 @@ const blockedBeforeSend = async (mode: 'build' | 'plan' | 'chat' = builderMode):
   // Only a build makes a store, so a chat or a plan is never held back by the store limit.
   if (!activeStore && mode === 'build') {
     const premium = user?.plan === 'premium'
-    if (stores.filter((store) => !isConversationOnly(store)).length >= (premium ? 3 : 1)) {
+    if (storeList.length >= (premium ? 3 : 1)) {
       const limitCheck = await apiFetch<{ allowed: boolean; currentStoreCount?: number; maxStores?: number; plan?: 'free' | 'premium' }>('/api/v5/seltra/store/check-limit')
       if (limitCheck.data && !limitCheck.data.allowed) {
         setProjectLimitInfo(limitCheck.data)
@@ -5858,7 +5878,7 @@ const send = async () => {
     ? quickAnswer(text, {
         firstName: user?.name?.split(' ')[0],
         plan: user?.plan,
-        stores: storesLoading ? undefined : stores.map((store) => ({ name: store.name, live: Boolean(store.dashboardApp) })),
+        stores: storesLoading ? undefined : storeList.map((store) => ({ name: store.name, live: Boolean(store.dashboardApp) })),
         maxStores: user?.plan === 'premium' ? 3 : 1,
         credits: credits ? { balance: credits.balance ?? Math.max(0, credits.limit - credits.used), period: credits.period } : null,
       })
@@ -6814,7 +6834,7 @@ const handleAgentAttach = async (f: File) => {
             />
           ) : tab === 'library' ? (
             <MobileStoresScreen
-              stores={stores}
+              stores={storeList}
               owner={user?.name || 'You'}
               onOpen={openStoreProject}
               onNew={newStore}
@@ -6822,7 +6842,7 @@ const handleAgentAttach = async (f: File) => {
             />
           ) : (
           <TabContent
-            tab={tab} activeStore={activeStore} stores={stores}
+            tab={tab} activeStore={activeStore} stores={storeList}
             onSelectStore={openStoreProject}
             onStoreDeleted={handleStoreDeleted}
             deleteStoreAppsFromCore={deleteStoreAppsFromCore}
@@ -6906,10 +6926,12 @@ const handleAgentAttach = async (f: File) => {
     building: sending,
     replies: msgs.filter((message) => message.role === 'assistant').map((message) => message.content),
   })
-  const visibleChips = canPublish ? finishedChips : finishedChips.filter((chip) => chip.kind !== 'publish')
+  // A chat has no app to preview or publish: the pane, its toggle and Publish only exist for a store.
+  const conversationProject = Boolean(activeStore && isConversationOnly(activeStore))
+  const visibleChips = conversationProject ? [] : canPublish ? finishedChips : finishedChips.filter((chip) => chip.kind !== 'publish')
   const publishBlockedTitle = canPublish ? undefined : 'Publish is available once your first version is built'
   const holdForFirstVersion = Boolean(sending && coreLastPromptRef.current?.mode === 'build' && projectKey && !firstVersionSeenRef.current.has(projectKey))
-  const previewPaneOpen = previewOpen && !holdForFirstVersion
+  const previewPaneOpen = previewOpen && !holdForFirstVersion && !conversationProject
   const previewRevealed = corePreviewLoaded && !firstBuildHold
   const livePreviewVisible = Boolean(corePreviewUrl && corePreviewUrl !== 'about:blank#seltra-replay' && activeStore?.id && previewShownFor === activeStore.id && previewRevealed && previewSettled && !previewRecovering)
   const showLastGoodPreview = Boolean(lastGoodPreview && lastGoodPreview.storeId === activeStore?.id && !livePreviewVisible && !firstBuildHold)
@@ -6953,7 +6975,7 @@ const handleAgentAttach = async (f: File) => {
             onMoveCoreFile={(index) => setCoreFiles((current) => moveEarlier(current, index))}
             figmaImport={figmaImport}
             onRemoveFigma={() => setFigmaImport(null)}
-            stores={stores}
+            stores={storeList}
             storesLoading={storesLoading}
             sidebarOpen={sidebarOpen}
             onToggleSidebar={() => setSidebarOpen((p) => !p)}
@@ -7018,10 +7040,10 @@ const handleAgentAttach = async (f: File) => {
                   </div>
                 )}
               </div>
-              <button type="button" onClick={() => phoneTransition(() => { setPreviewOpen(true); setMobileView('store') }, 'forward')} className="ml-auto h-9 shrink-0 rounded-full border border-white/15 px-4 text-[13px] text-white/85 lg:ml-0 lg:hidden" aria-label="Open preview">
+              {!conversationProject && <button type="button" onClick={() => phoneTransition(() => { setPreviewOpen(true); setMobileView('store') }, 'forward')} className="ml-auto h-9 shrink-0 rounded-full border border-white/15 px-4 text-[13px] text-white/85 lg:ml-0 lg:hidden" aria-label="Open preview">
                 Preview
-              </button>
-              {!previewPaneOpen && (
+              </button>}
+              {!previewPaneOpen && !conversationProject && (
                 <button type="button" onClick={() => setPreviewOpen(true)} className="hidden h-8 w-8 place-items-center rounded-lg border border-white/10 text-white/80 hover:text-white lg:ml-auto lg:grid" aria-label="Open app preview" title="Open app preview">
                   <Expand className="h-4 w-4" />
                 </button>
@@ -8393,7 +8415,6 @@ function isConversationOnly(store: StoreData) {
 }
 
 function storeStatusLabel(store: StoreData) {
-  if (isConversationOnly(store)) return 'Chat'
   if (store.dashboardApp) {
     const app = store.dashboardApp
     if (app.publishedUrl || ['published', 'deployed'].includes(app.status.toLowerCase())) return 'Published'
@@ -9919,14 +9940,12 @@ function StoreTab({ stores, activeStore, onSelectStore, onStoreDeleted, reloadSt
                     <div className="mb-3 flex items-start justify-between gap-3">
                       <div className="min-w-0">
                         <h2 className="truncate text-[15px] font-semibold">{store.name}</h2>
-                        {isConversationOnly(store)
-                          ? <p className="text-[11px] text-muted-foreground">Conversation, no site yet</p>
-                          : <p className="break-words font-mono text-[11px] text-primary">{store.slug}.seltra.co</p>}
+                        <p className="break-words font-mono text-[11px] text-primary">{store.slug}.seltra.co</p>
                       </div>
-                      <span className="shrink-0 rounded-full border border-border px-2.5 py-1 font-mono text-[10px] text-muted-foreground">{isConversationOnly(store) ? 'chat' : (store as StoreData & { status?: string }).status ?? 'active'}</span>
+                      <span className="shrink-0 rounded-full border border-border px-2.5 py-1 font-mono text-[10px] text-muted-foreground">{(store as StoreData & { status?: string }).status ?? 'active'}</span>
                     </div>
-                    <p className="line-clamp-2 text-sm text-muted-foreground">{isConversationOnly(store) ? 'A chat. It does not use one of your stores until you ask Seltra to build in it.' : store.targetAudience || store.businessType || 'AI-generated Seltra storefront'}</p>
-                    {!isConversationOnly(store) && <div className="mt-4 grid grid-cols-2 gap-2 text-xs">
+                    <p className="line-clamp-2 text-sm text-muted-foreground">{store.targetAudience || store.businessType || 'AI-generated Seltra storefront'}</p>
+                    <div className="mt-4 grid grid-cols-2 gap-2 text-xs">
                       <div className="rounded-xl bg-background/60 p-2.5">
                         <div className="font-mono text-[10px] text-muted-foreground">products</div>
                         <div className="mt-0.5 font-semibold">{Array.isArray(store.products) ? store.products.length : 0}</div>
@@ -9935,7 +9954,7 @@ function StoreTab({ stores, activeStore, onSelectStore, onStoreDeleted, reloadSt
                         <div className="font-mono text-[10px] text-muted-foreground">payments</div>
                         <div className="mt-0.5 truncate font-semibold">{providers}</div>
                       </div>
-                    </div>}
+                    </div>
                   </button>
                   <div className="flex items-center justify-between gap-2 border-t border-border/70 px-4 py-2.5">
                     <button type="button" onClick={() => onSelectStore(store)} className="rounded-lg px-2.5 py-2 text-[13px] font-medium text-foreground/80 transition-colors hover:bg-muted hover:text-foreground">Open</button>
@@ -12757,7 +12776,7 @@ function ProfileCenterTab({ mode, activeStore: activeStoreProp, user, stores, cr
               </div>
               <div className="mt-3 grid grid-cols-2 gap-2.5">
                 {([
-                  ['Stores used', `${stores.filter((store) => !isConversationOnly(store)).length}/${planCaps.maxStores}`],
+                  ['Stores used', `${stores.length}/${planCaps.maxStores}`],
                   ['Products in this store', productCount === null ? '…' : `${productCount} of ${planCaps.maxProductsPerStore}`],
                 ] as const).map(([label, value]) => (
                   <div key={label} className="settings-billing-card rounded-lg border border-white/10 bg-[#202120] px-3.5 py-3">
