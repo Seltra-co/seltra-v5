@@ -127,9 +127,13 @@ describe('return addresses and payment URL fields', () => {
     expect(url.searchParams.get('trxref')).toBe('sf_abc')
   })
   it('builds the Seltra confirmation page address on the Seltra domain', () => {
+    // SELTRA_FRONTEND_URL wins over FRONTEND_URL, so a developer's own setting must not leak into this test.
+    const previous = process.env.SELTRA_FRONTEND_URL
+    delete process.env.SELTRA_FRONTEND_URL
     process.env.FRONTEND_URL = 'https://seltra.co/'
     const url = new URL(confirmationPageUrl('kente', 'sf_abc'))
     delete process.env.FRONTEND_URL
+    if (previous !== undefined) process.env.SELTRA_FRONTEND_URL = previous
     expect(url.toString()).toBe('https://seltra.co/store/kente/order/success?reference=sf_abc')
   })
 
