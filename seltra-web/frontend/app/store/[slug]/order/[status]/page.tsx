@@ -8,6 +8,7 @@ import { AlertCircle, CheckCircle, Loader2, ShoppingBag } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { motion } from 'framer-motion'
 import { formatAmount } from '@/lib/utils'
+import { SecuredBySeltra } from '@/components/ui/secured-by-seltra'
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? 'http://localhost:3001'
 const SELTRA_LOGO = '/assets/brand/logo.png'
@@ -157,6 +158,7 @@ export default function OrderStatusPage() {
         <p className="mt-5 text-xs text-muted-foreground">
           Checkout, receipt, and order updates powered by Seltra.
         </p>
+        <SecuredBySeltra className="mt-3" />
       </motion.div>
     </div>
   )

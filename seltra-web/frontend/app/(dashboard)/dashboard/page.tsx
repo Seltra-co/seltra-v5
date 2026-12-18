@@ -5309,11 +5309,13 @@ export default function DashboardPage() {
         setAgentStreamPhase('asking')
         setSidebarOpen(false)
         if (plan?.inferredSummary && !/^Building a first version based on/i.test(plan.inferredSummary)) updateCoreAssistantMessage(plan.inferredSummary)
-        // Never leave the run hanging on an unanswered question.
+        // A merchant who steps away is not skipped after a few minutes: the card waits for them. Only after a long absence
+        // (30 minutes, the page in the background) does the run carry on with Seltra's own choices.
         window.setTimeout(() => {
           if (coreQuestionnaireRef.current?.requestId !== 'pre-plan') return
+          if (typeof document !== 'undefined' && document.visibilityState === 'visible') return
           void respondToCoreQuestionnaireRef.current(null)
-        }, 180_000)
+        }, 30 * 60_000)
       })()
     }
     // Intent starts on send without waiting for project session or workspace.
@@ -5502,8 +5504,12 @@ export default function DashboardPage() {
       }
       coreAppRef.current = appId
       if (coreChatRef.current !== chatId) {
-        coreQuestionnaireRef.current = null
-        setCoreQuestionnaire(null)
+        // The questions shown while the workspace boots belong to this run, not to the chat that is just being created:
+        // clearing them here made the card vanish for anyone who took a moment, and the build carried on without their answers.
+        if (coreQuestionnaireRef.current?.requestId !== 'pre-plan') {
+          coreQuestionnaireRef.current = null
+          setCoreQuestionnaire(null)
+        }
         corePendingInputsRef.current = []
         setCorePendingInputs([])
         setCoreGenericEvents([])
