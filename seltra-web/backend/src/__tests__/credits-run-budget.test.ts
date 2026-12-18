@@ -1,5 +1,7 @@
 const ledger = new Map<string, Record<string, any>>()
 const account = { userId: 'user-1', balance: 1000, lifetimeUsed: 0 }
+// A ledger filter on `kind` is either one kind or `{ in: [...] }`.
+const kindMatches = (kind: string, filter: any) => (filter && typeof filter === 'object' && Array.isArray(filter.in) ? filter.in.includes(kind) : kind === filter)
 
 const transactionClient = {
   userCredit: {
@@ -18,8 +20,8 @@ const transactionClient = {
   userCreditLedger: {
     findUnique: jest.fn(async ({ where }: any) => ledger.get(where.id) ?? null),
     findFirst: jest.fn(async ({ where }: any) => [...ledger.values()].find((row) => Object.entries(where).every(([key, value]) => row[key] === value)) ?? null),
-    findMany: jest.fn(async ({ where }: any) => [...ledger.values()].filter((row) => row.kind === where.kind && row.userId === where.userId && row.createdAt < where.createdAt.lt)),
-    aggregate: jest.fn(async ({ where }: any) => ({ _sum: { delta: [...ledger.values()].filter((row) => row.kind === where.kind && row.userId === where.userId).reduce((sum, row) => sum + row.delta, 0) || null } })),
+    findMany: jest.fn(async ({ where }: any) => [...ledger.values()].filter((row) => kindMatches(row.kind, where.kind) && row.userId === where.userId && row.createdAt < where.createdAt.lt)),
+    aggregate: jest.fn(async ({ where }: any) => ({ _sum: { delta: [...ledger.values()].filter((row) => kindMatches(row.kind, where.kind) && row.userId === where.userId).reduce((sum, row) => sum + row.delta, 0) || null } })),
     create: jest.fn(async ({ data }: any) => {
       if (ledger.has(data.id)) throw Object.assign(new Error('duplicate key'), { code: 'P2002' })
       ledger.set(data.id, { createdAt: new Date(), ...data })
@@ -27,7 +29,7 @@ const transactionClient = {
     }),
     updateMany: jest.fn(async ({ where, data }: any) => {
       const current = ledger.get(where.id)
-      if (!current || current.kind !== where.kind) return { count: 0 }
+      if (!current || !kindMatches(current.kind, where.kind)) return { count: 0 }
       ledger.set(where.id, { ...current, ...data })
       return { count: 1 }
     }),
