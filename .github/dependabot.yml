@@ -1,0 +1,22 @@
+# Dependency and CI-action updates arrive as reviewed pull requests, never silently. Security fixes open immediately;
+# routine version bumps are grouped weekly so they stay reviewable. Lockfiles pin every transitive package.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /seltra-web/frontend
+    schedule: { interval: weekly, day: monday }
+    open-pull-requests-limit: 5
+    groups: { minor-and-patch: { update-types: [minor, patch] } }
+  - package-ecosystem: npm
+    directory: /seltra-web/backend
+    schedule: { interval: weekly, day: monday }
+    open-pull-requests-limit: 5
+    groups: { minor-and-patch: { update-types: [minor, patch] } }
+  - package-ecosystem: npm
+    directory: /seltra-web/core
+    schedule: { interval: weekly, day: monday }
+    open-pull-requests-limit: 5
+    groups: { minor-and-patch: { update-types: [minor, patch] } }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly, day: monday }
