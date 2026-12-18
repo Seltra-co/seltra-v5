@@ -8,13 +8,11 @@ name: Deploy frontend to Vercel
 #
 # The CLI runs from the repository root because the Vercel project already sets
 # Root Directory = seltra-web/frontend (and includes files outside it).
+# NOTE (2026-12-18): the site now runs on the Vercel Hobby project "seltra-v5", which deploys from this repository through
+# Vercel's own Git integration (every push to main is a Production deploy, other branches are Previews). This workflow is
+# therefore manual only: it is kept for when the deployment moves back to a team project with VERCEL_TOKEN,
+# VERCEL_ORG_ID and VERCEL_PROJECT_ID set. If you run it, turn Git deployments off again in seltra-web/frontend/vercel.json.
 on:
-  push:
-    branches:
-      - "**"
-    paths:
-      - "seltra-web/frontend/**"
-      - ".github/workflows/deploy-vercel.yml"
   # Available once this file is on the default branch.
   workflow_dispatch:
     inputs:
