@@ -321,7 +321,7 @@ export class ResendService {
     await resend.emails.send({
       from: FROM,
       to: input.to,
-      subject: `${input.code} is your Seltra password reset code`,
+      subject: `Your Seltra password reset code: ${input.code}`,
       headers: { 'OTP-Token': otpTokenHeader(input.code) },
       text: otpText(input.code, 'password reset'),
       html: emailShell(`
@@ -339,7 +339,7 @@ export class ResendService {
     const result = await resend.emails.send({
       from: FROM,
       to: input.to,
-      subject: `${input.code} is your Seltra email confirmation code`,
+      subject: `Your Seltra verification code: ${input.code}`,
       headers: { 'OTP-Token': otpTokenHeader(input.code) },
       text: otpText(input.code, 'email confirmation'),
       html: emailShell(`
@@ -358,7 +358,7 @@ export class ResendService {
     const result = await resend.emails.send({
       from: FROM,
       to: input.to,
-      subject: `${input.code} is your Seltra sign-in code`,
+      subject: `Your Seltra security code: ${input.code}`,
       headers: { 'OTP-Token': otpTokenHeader(input.code) },
       text: otpText(input.code, 'sign-in'),
       html: emailShell(`

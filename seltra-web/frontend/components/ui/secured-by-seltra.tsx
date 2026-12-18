@@ -6,12 +6,12 @@ export function SecuredBySeltra({ className, tone = 'muted' }: { className?: str
   return (
     <p
       className={cn(
-        'flex items-center justify-center gap-1.5 text-[11px] font-medium leading-none',
+        'flex items-center justify-center gap-1.5 text-[12px] font-normal leading-none',
         tone === 'light' ? 'text-white/60' : 'text-neutral-500',
         className,
       )}
     >
-      <Lock aria-hidden className="h-3 w-3" strokeWidth={2.25} />
+      <Lock aria-hidden className="h-3 w-3" fill="currentColor" strokeWidth={2.5} />
       <span>Secured by Seltra</span>
     </p>
   )
