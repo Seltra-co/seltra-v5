@@ -49,9 +49,19 @@ describe('validateData', () => {
   })
   it('enforces declared field types', () => {
     expect(validateData({ n: 1, d: '2026-01-02' }, { n: 'number', d: 'date' })).toEqual({ n: 1, d: '2026-01-02' })
-    expect(() => validateData({ n: '1' }, { n: 'number' })).toThrow()
+    expect(validateData({ n: '1' }, { n: 'number' })).toEqual({ n: 1 })
+    expect(() => validateData({ n: 'abc' }, { n: 'number' })).toThrow()
     expect(() => validateData({ d: 'yesterday-ish' }, { d: 'date' })).toThrow()
-    expect(() => validateData({ other: 1 }, { n: 'number' })).toThrow()
+    // A field the manifest forgot is kept, not refused: this is the booking form's "customerName" error.
+    expect(validateData({ n: 1, customerName: 'Ama' }, { n: 'number' })).toEqual({ n: 1, _undeclared: { customerName: 'Ama' } })
+    expect(validateData({ phone: 233 }, { n: 'number' })).toEqual({ _undeclared: { phone: 233 } })
+  })
+  it('still refuses undeclared fields that are nested, oversized, oddly named or too many', () => {
+    expect(() => validateData({ other: { a: 1 } }, { n: 'number' })).toThrow(/not declared/)
+    expect(() => validateData({ other: 'x'.repeat(2_001) }, { n: 'number' })).toThrow(/not declared/)
+    expect(() => validateData({ _undeclared: 'x' }, { n: 'number' })).toThrow(/not declared/)
+    expect(() => validateData({ 'a b': 1 }, { n: 'number' })).toThrow(/not declared/)
+    expect(() => validateData(Object.fromEntries(Array.from({ length: 21 }, (_, i) => [`f${i}`, 'x'])), { n: 'number' })).toThrow(/not declared/)
   })
 })
 

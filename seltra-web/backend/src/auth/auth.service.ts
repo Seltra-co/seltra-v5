@@ -16,6 +16,7 @@ import { creditAllowanceForPlan } from '../common/credit-plan'
 import { mirrorWorkspaceCredit } from '../credits/workspace_credit_mirror'
 import { canOptOutOfAiTraining, dashboardPreferencePatch, publicPreferences } from './dashboard-preferences'
 import { revokeCoreWorkspaceAccess } from '../store/workspace-cleanup'
+import { checkRealName, inboxIdentity, isDisposableEmail, phoneIdentity, PLUS_ADDRESSING } from './signup-guard'
 
 const NO_ACCOUNT_ERROR = 'No account for this email. Sign up to continue.'
 const WRONG_PASSWORD_ERROR = 'That password is incorrect.'
@@ -121,6 +122,7 @@ export class AuthService {
     if (Object.values(normalized).some((value) => typeof value === 'string' && value.length > 600)) {
       throw new BadRequestException('One or more fields are too long.')
     }
+    await this.assertSignupIsGenuine({ name, email, phone: normalized.phone })
     await this.assertDeliverableEmail(email)
     const emailCode = String(input.email_code || '').trim()
     if (!emailCode) {
@@ -785,6 +787,37 @@ export class AuthService {
 
   private signupEmailKey(email: string) {
     return `SIGNUP:${email}`
+  }
+
+  /**
+   * Keeps the free plan honest: a real-looking name, no throwaway inbox, one inbox and one phone line per account.
+   * The refusals say what to fix and never reveal which other account holds the inbox or number.
+   */
+  private async assertSignupIsGenuine(input: { name: string; email: string; phone: string }) {
+    const name = checkRealName(input.name)
+    if (!name.ok) throw new BadRequestException(name.message)
+    if (isDisposableEmail(input.email)) throw new BadRequestException('Use a permanent email address, not a temporary inbox.')
+    const identity = inboxIdentity(input.email)
+    const phone = phoneIdentity(input.phone)
+    if (!phone) throw new BadRequestException('Enter a phone number we can reach you on.')
+    const domain = identity.split('@')[1]
+    const sameInbox = PLUS_ADDRESSING.has(domain)
+      ? await prisma.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM "User"
+          WHERE split_part(lower(email), '@', 2) IN ('gmail.com', 'googlemail.com', 'outlook.com', 'hotmail.com', 'live.com', 'icloud.com', 'me.com', 'proton.me', 'protonmail.com', 'yahoo.com', 'fastmail.com')
+            AND (CASE WHEN split_part(lower(email), '@', 2) IN ('gmail.com', 'googlemail.com')
+                      THEN replace(split_part(split_part(lower(email), '@', 1), '+', 1), '.', '')
+                      ELSE split_part(split_part(lower(email), '@', 1), '+', 1) END)
+                = ${identity.split('@')[0]}
+            AND (CASE WHEN split_part(lower(email), '@', 2) = 'googlemail.com' THEN 'gmail.com' ELSE split_part(lower(email), '@', 2) END) = ${domain}
+          LIMIT 1`
+      : []
+    if (sameInbox.length) throw new BadRequestException('An account with this email already exists. Log in instead.')
+    const samePhone = await prisma.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM "MerchantApplication"
+      WHERE "userId" IS NOT NULL AND right(regexp_replace(phone, '\\D', '', 'g'), 9) = ${phone}
+      LIMIT 1`
+    if (samePhone.length) throw new BadRequestException('This phone number is already linked to a Seltra account. Log in to that account, or use a different number.')
   }
 
   private async assertDeliverableEmail(email: string) {

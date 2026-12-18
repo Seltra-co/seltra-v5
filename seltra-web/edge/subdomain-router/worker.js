@@ -1,3 +1,5 @@
+import { cleanBranding, isGenericTitle, llmsTxt, missingHead, monogramSvg, pageTitle, robotsTxt, sitemapXml } from './store-seo.js'
+
 const ROOT_DOMAIN = 'seltra.co'
 const PREVIEW_DOMAIN = `preview.${ROOT_DOMAIN}`
 const LEGACY_ORIGIN = 'https://seltra-merchant.vercel.app'
@@ -360,16 +362,19 @@ const BRANDING_CACHE_MAX = 2000
 const brandingCache = new Map()
 const DEFAULT_BRANDING_API = 'https://seltra-v5-merchant-backend.onrender.com'
 
-async function storeShowsBadge(env, ctx, slug) {
-  if (!slug) return false
+const NO_BRANDING = Object.freeze({ badge: false, tier: 'free', name: '', products: [] })
+
+/** What the Backend says about a store: the badge decision and the store's own search identity. Unknown means no badge, no extras. */
+async function loadBranding(env, ctx, slug) {
+  if (!slug) return NO_BRANDING
   const now = Date.now()
   const hit = brandingCache.get(slug)
-  if (hit && now - hit.at < BRANDING_TTL_MS) return hit.badge
+  if (hit && now - hit.at < BRANDING_TTL_MS) return hit.data
   const origin = String(env.BRANDING_API_ORIGIN || DEFAULT_BRANDING_API).replace(/\/+$/, '')
   const url = `${origin}/api/v5/storefront/${encodeURIComponent(slug)}/branding`
   const cache = typeof caches !== 'undefined' && caches.default ? caches.default : null
   const cacheKey = new Request(`https://branding-cache.seltra.internal/${slug}`)
-  let badge = hit ? hit.badge : false
+  let data = hit ? hit.data : NO_BRANDING
   try {
     let response = cache ? await cache.match(cacheKey).catch(() => null) : null
     if (!response) {
@@ -381,12 +386,21 @@ async function storeShowsBadge(env, ctx, slug) {
     }
     if (response.ok) {
       const body = await response.json()
-      badge = body?.badge === true
+      data = typeof body?.badge === 'boolean' ? cleanBranding(body) : NO_BRANDING
       if (brandingCache.size >= BRANDING_CACHE_MAX) brandingCache.clear()
-      brandingCache.set(slug, { badge, at: now })
+      brandingCache.set(slug, { data, at: now })
     }
   } catch { /* keep the last known answer, or no badge */ }
-  return badge
+  return data
+}
+
+async function storeShowsBadge(env, ctx, slug) { return (await loadBranding(env, ctx, slug)).badge }
+
+function brandingFingerprint(b) {
+  const text = JSON.stringify([b.badge, b.tier, b.name, b.description, b.businessType, b.city, b.country, b.products])
+  let h = 2166136261
+  for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 16777619) }
+  return (h >>> 0).toString(36)
 }
 
 const BADGE_REVEAL_EVERY_LOAD = '<script>try{localStorage.removeItem("seltra-attribution-seen")}catch(e){}</script>'
@@ -394,12 +408,54 @@ const BADGE_REVEAL_EVERY_LOAD = '<script>try{localStorage.removeItem("seltra-att
 class RemoveElement { element(element) { element.remove() } }
 class PrependToHead { constructor(html) { this.html = html } element(element) { element.prepend(this.html, { html: true }) } }
 
-function applyBranding(response, badge) {
+function applyBranding(response, branding, url) {
   if (typeof HTMLRewriter === 'undefined') return response
   const rewriter = new HTMLRewriter()
-  if (badge) rewriter.on('head', new PrependToHead(BADGE_REVEAL_EVERY_LOAD))
-  else rewriter.on('#seltra-attribution', new RemoveElement())
+  const badge = branding.badge
+  if (!badge) rewriter.on('#seltra-attribution', new RemoveElement())
+  if (branding.name) {
+    // The store's own search identity: fill in only what the page lacks, and never the Seltra mark as its icon.
+    const seen = { icon: false, description: false, canonical: false, og: false, twitter: false, ld: false, title: '' }
+    let titleText = ''
+    rewriter
+      .on('link[rel~="icon"], link[rel="shortcut icon"], link[rel="apple-touch-icon"]', { element(el) {
+        if (/seltra-mark|vite\.svg|(^|\/)favicon\.ico$/i.test(el.getAttribute('href') || '')) el.remove()
+        else seen.icon = true
+      } })
+      .on('meta[name="description"]', { element(el) { if ((el.getAttribute('content') || '').trim()) seen.description = true; else el.remove() } })
+      .on('link[rel="canonical"]', { element() { seen.canonical = true } })
+      .on('meta[property^="og:"]', { element() { seen.og = true } })
+      .on('meta[name^="twitter:"]', { element() { seen.twitter = true } })
+      .on('script[type="application/ld+json"]', { element() { seen.ld = true } })
+      .on('title', { text(chunk) {
+        titleText += chunk.text
+        if (!chunk.lastInTextNode) { chunk.remove(); return }
+        const generic = isGenericTitle(titleText)
+        seen.title = generic ? '' : titleText.trim()
+        chunk.replace(generic ? pageTitle(branding) : titleText)
+      } })
+    const origin = url.origin
+    rewriter.on('head', { element(el) {
+      if (badge) el.prepend(BADGE_REVEAL_EVERY_LOAD, { html: true })
+      el.onEndTag((end) => { end.before(missingHead(origin, url.pathname, branding, seen), { html: true }) })
+    } })
+  } else if (badge) rewriter.on('head', new PrependToHead(BADGE_REVEAL_EVERY_LOAD))
   return rewriter.transform(response)
+}
+
+const SYNTHETIC_FILES = new Set(['robots.txt', 'sitemap.xml', 'llms.txt', 'seltra-favicon.svg'])
+
+/** Files every store should have even when its own build ships none: robots, sitemap, llms.txt (premium) and its favicon. */
+function syntheticFile(path, url, branding, slug, deploymentId) {
+  if (!SYNTHETIC_FILES.has(path) || !branding.name) return null
+  const origin = url.origin
+  let body, type
+  if (path === 'robots.txt') { body = robotsTxt(origin); type = 'text/plain; charset=utf-8' }
+  else if (path === 'sitemap.xml') { body = sitemapXml(origin); type = 'application/xml; charset=utf-8' }
+  else if (path === 'seltra-favicon.svg') { body = monogramSvg(branding.name, branding.color, slug); type = 'image/svg+xml' }
+  else if (branding.tier === 'premium') { body = llmsTxt(origin, branding); type = 'text/plain; charset=utf-8' }
+  else return null
+  return new Response(body, { status: 200, headers: { 'content-type': type, 'cache-control': 'public, max-age=300', 'x-content-type-options': 'nosniff', 'x-seltra-deployment': deploymentId } })
 }
 
 function discard(body) {
@@ -414,6 +470,10 @@ async function serveSite(request, env, ctx, url, route, slug) {
   if (!path) return new Response('Bad request', { status: 400, headers: { 'cache-control': 'no-store', 'x-seltra-deployment': route.deploymentId } })
   let servedPath = path
   let file = await readSiteFile(env, ctx, route.site, path)
+  if (!file && SYNTHETIC_FILES.has(path)) {
+    const synthetic = syntheticFile(path, url, await loadBranding(env, ctx, slug || route.slug), slug || route.slug, route.deploymentId)
+    if (synthetic) return request.method === 'HEAD' ? new Response(null, { status: 200, headers: synthetic.headers }) : synthetic
+  }
   if (!file && extensionOf(path)) {
     // Version skew: a page loaded just before a publish may still ask for the previous build's hashed files.
     const previous = slug ? await getRoute(env, slug, true) : null
@@ -427,9 +487,9 @@ async function serveSite(request, env, ctx, url, route, slug) {
     if (!file) return unavailable()
   }
   const isHtml = servedPath.endsWith('.html')
-  const badge = isHtml ? await storeShowsBadge(env, ctx, slug || route.slug) : false
-  // The badge decision is part of the page: a plan change must not be hidden behind a 304 for the old page.
-  const etag = isHtml && file.etag ? `${file.etag.replace(/"$/, '')}-b${badge ? 1 : 0}"` : file.etag
+  const branding = isHtml ? await loadBranding(env, ctx, slug || route.slug) : NO_BRANDING
+  // The badge and the store's search identity are part of the page: a plan or catalogue change must not be hidden behind a 304 for the old page.
+  const etag = isHtml && file.etag ? `${file.etag.replace(/"$/, '')}-b${branding.badge ? 1 : 0}${branding.name ? `-${brandingFingerprint(branding)}` : ''}"` : file.etag
   const headers = siteHeaders(servedPath, etag, route.deploymentId)
   const match = request.headers.get('if-none-match')
   if (etag && match && match.split(',').some((tag) => tag.trim() === etag || tag.trim() === `W/${etag}`)) {
@@ -442,7 +502,7 @@ async function serveSite(request, env, ctx, url, route, slug) {
     return new Response(null, { status: 200, headers })
   }
   const response = new Response(file.body, { status: 200, headers })
-  return isHtml ? applyBranding(response, badge) : response
+  return isHtml ? applyBranding(response, branding, url) : response
 }
 
 /** Serves a published route from wherever its deployment lives. */
@@ -564,4 +624,4 @@ export default {
   },
 }
 
-export { brandingCache, storeShowsBadge, browserCacheControl, hardenStoreResponse, classifyDevice, classifySource, getHostRecord, getRoute, hostCache, proxyToApp, routeCache, serveRoute, sitePath, trackVisit, validateHostRecord, validateRoute }
+export { applyBranding, brandingCache, loadBranding, storeShowsBadge, syntheticFile, browserCacheControl, hardenStoreResponse, classifyDevice, classifySource, getHostRecord, getRoute, hostCache, proxyToApp, routeCache, serveRoute, sitePath, trackVisit, validateHostRecord, validateRoute }

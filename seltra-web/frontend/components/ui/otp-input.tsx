@@ -72,6 +72,18 @@ export function OtpInput({
   useEffect(() => { if (autoFocus) focusBox(digits.length >= length ? length - 1 : digits.length) }, []) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => window.clearTimeout(timer.current), [])
 
+  // Where the browser supports it (Chrome on Android), read a code from an incoming SMS and fill it in with no tap.
+  useEffect(() => {
+    if (disabled || typeof window === 'undefined' || !('OTPCredential' in window) || !navigator.credentials) return
+    const controller = new AbortController()
+    const request = { otp: { transport: ['sms'] }, signal: controller.signal } as unknown as CredentialRequestOptions
+    navigator.credentials.get(request).then((credential) => {
+      const code = (credential as { code?: string } | null)?.code?.replace(/\D/g, '').slice(0, length)
+      if (code && code.length === length) changeRef.current(code)
+    }).catch(() => undefined)
+    return () => controller.abort()
+  }, [disabled, length])
+
   // Verify automatically as soon as the last digit lands.
   useEffect(() => {
     if (digits.length < length) {
@@ -99,6 +111,8 @@ export function OtpInput({
   const setAt = (index: number, incoming: string) => {
     const clean = incoming.replace(/\D/g, '')
     if (!clean) return
+    // A whole code dropped into any box (keyboard suggestion, autofill, paste) always fills from the first box.
+    if (clean.length >= length) { changeRef.current(clean.slice(0, length)); focusBox(length - 1); return }
     const chars = digits.split('')
     for (let i = 0; i < clean.length && index + i < length; i++) chars[index + i] = clean[i]
     const next = chars.join('').slice(0, length)
@@ -119,8 +133,13 @@ export function OtpInput({
             value={digits[index] ?? ''}
             inputMode="numeric"
             pattern="[0-9]*"
-            autoComplete={index === 0 ? 'one-time-code' : 'off'}
-            maxLength={index === 0 ? length : 1}
+            autoComplete="one-time-code"
+            name="one-time-code"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            enterKeyHint="done"
+            maxLength={length}
             aria-label={`${label}, digit ${index + 1} of ${length}`}
             aria-invalid={status === 'error'}
             disabled={disabled}

@@ -7,6 +7,7 @@ import { Eye, EyeOff } from 'lucide-react'
 import { toast } from 'sonner'
 import { storeSeltraSession } from '@/lib/auth-session'
 import { OtpInput, type OtpResult } from '@/components/ui/otp-input'
+import { SecuredBySeltra } from '@/components/ui/secured-by-seltra'
 
 const SELTRA_PROXY = '/api/v5'
 const MERCHANT_ID_PATTERN = /^SELTRA-[A-Z0-9]+-[0-9A-Z]+$/i
@@ -486,6 +487,7 @@ export function AuthFlowModal({
             </button>
           </p>
         ) : null}
+        <SecuredBySeltra className="pt-[clamp(0.4rem,1.4dvh,1rem)]" />
       </form>
     </div>
   )

@@ -9,6 +9,11 @@ const NAME_RE = /^[a-z][a-z0-9_]{0,39}$/
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const MAX_DEPTH = 5
 const MAX_KEY_LENGTH = 60
+/** Where values for fields the collection did not declare are kept (see validateData). */
+export const UNDECLARED_BUCKET = '_undeclared'
+const UNDECLARED_KEY_RE = /^[A-Za-z][A-Za-z0-9_]{0,59}$/
+const UNDECLARED_MAX_KEYS = 20
+const UNDECLARED_MAX_LENGTH = 2_000
 
 /** Who is making the call. Derived server-side from the app key + verified session; never from request bodies. */
 export type Actor =
@@ -53,16 +58,36 @@ export function validateData(input: unknown, fields?: Record<string, string>): R
   const data = input as Record<string, unknown>
   if (Buffer.byteLength(JSON.stringify(data)) > 60_000) throw new ServiceError(413, 'RECORD_TOO_LARGE', 'Record data exceeds 60KB.')
   if (fields && Object.keys(fields).length) {
-    for (const [key, value] of Object.entries(data)) {
+    const out: Record<string, unknown> = {}
+    const undeclared: Record<string, string | number | boolean | null> = {}
+    for (const [key, raw] of Object.entries(data)) {
       const type = fields[key]
-      if (!type) throw new ServiceError(400, 'UNKNOWN_FIELD', `Field "${key}" is not declared for this collection.`)
+      if (!type) {
+        // A form field the manifest forgot to declare must not cost the merchant a booking or an order. A short
+        // plain value is kept in a reserved bucket (never a new column, never a schema change), so the data is
+        // not lost and the merchant can see it. Anything bigger, nested or oddly named is still refused.
+        const plain = raw === null || ['string', 'number', 'boolean'].includes(typeof raw)
+        if (!plain || !UNDECLARED_KEY_RE.test(key) || (typeof raw === 'string' && raw.length > UNDECLARED_MAX_LENGTH) || Object.keys(undeclared).length >= UNDECLARED_MAX_KEYS) {
+          throw new ServiceError(400, 'UNKNOWN_FIELD', `Field "${key}" is not declared for this collection.`)
+        }
+        undeclared[key] = raw as string | number | boolean | null
+        continue
+      }
+      // Forms send text. Accept the obvious spellings of a number, a yes/no and a plain value for a text field.
+      let value = raw
+      if (type === 'number' && typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value))) value = Number(value)
+      else if (type === 'boolean' && (value === 'true' || value === 'false')) value = value === 'true'
+      else if (type === 'string' && (typeof value === 'number' || typeof value === 'boolean')) value = String(value)
       const ok = type === 'json' || value === null
         || (type === 'string' && typeof value === 'string' && value.length <= 10_000)
         || (type === 'number' && typeof value === 'number' && Number.isFinite(value))
         || (type === 'boolean' && typeof value === 'boolean')
         || (type === 'date' && typeof value === 'string' && !Number.isNaN(Date.parse(value)))
       if (!ok) throw new ServiceError(400, 'INVALID_FIELD', `Field "${key}" must be of type ${type}.`)
+      out[key] = value
     }
+    if (Object.keys(undeclared).length) out[UNDECLARED_BUCKET] = undeclared
+    return out
   }
   return data
 }

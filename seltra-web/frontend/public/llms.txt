@@ -1,0 +1,21 @@
+# Seltra
+
+> Seltra (seltra.co, Seltra Company Limited) is an AI commerce platform. A merchant describes a business and Seltra builds and runs the online store: storefront, products, orders, payments (Moolre mobile money and cards in Ghana), customer messages, marketing and fulfilment. Stores go live at their own address on seltra.co.
+
+## About
+- [Home](https://www.seltra.co/): what Seltra is and how to start
+- [Features](https://www.seltra.co/features): what the platform does for a merchant
+- [Businesses](https://www.seltra.co/businesses): examples of stores built on Seltra
+- [Security](https://www.seltra.co/security): how Seltra protects merchants and their customers
+- [Support](https://www.seltra.co/support): contact and help
+
+## Facts
+- Name: Seltra (also written seltra, seltra.co). Legal entity: Seltra Company Limited.
+- Free plan: one store with a "Powered by Seltra" badge. Pro plan: more stores, no badge and advanced search visibility for each store.
+- Seltra takes 2% of each order processed through a store it hosts.
+- Stores are independent businesses. Each has its own name, address, catalogue and customers; they are not operated by Seltra.
+
+## Policies
+- [Terms](https://www.seltra.co/terms)
+- [Privacy](https://www.seltra.co/privacy)
+- [Acceptable use](https://www.seltra.co/aup)

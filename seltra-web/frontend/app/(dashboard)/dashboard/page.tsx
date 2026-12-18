@@ -1,6 +1,11 @@
 //seltra-web/frontend/app/(dashboard)/dashboard/page.tsx
 'use client'
 import { createContext, memo, useContext, useEffect, useRef, useState, useCallback, useMemo } from 'react'
+import { DeleteStoreDialog } from '@/components/dashboard/DeleteStoreDialog'
+import { conversationTitle, quickAnswer } from '@/lib/quick-answers'
+import { creditsLeft, creditsUsed } from '@/lib/credits-view'
+import { routeMode } from '@/lib/prompt-intent'
+import { chosenStoreNameFrom, slugifyStoreName } from '@/lib/store-name'
 import { createPortal } from 'react-dom'
 import { flushSync } from 'react-dom'
 import { phoneTransition, usePhoneMotion } from '@/lib/phone-motion'
@@ -390,6 +395,21 @@ function routeLabel(path: string): string {
   return words ? words.replace(/\b\w/g, (char) => char.toUpperCase()) : 'Homepage'
 }
 
+/** A profile field the merchant really filled in, not a placeholder. */
+function usableProfileValue(value?: string | null) {
+  const trimmed = value?.trim()
+  if (!trimmed || /^(other|placeholder|unknown|n\/a)\b/i.test(trimmed) || /update during onboarding/i.test(trimmed)) return undefined
+  return trimmed
+}
+
+/** The first planning question: keep the name they signed up with, or choose another. */
+function storeNameQuestions(registered: string): CoreQuestionnaire['questions'] {
+  return [
+    { id: 'store_name', type: 'radio', question: `Use “${registered}” as your store name? It also becomes your web address.`, why: 'This is the name on your site, and the address people visit.', options: [`Yes, use ${registered}`, 'No, I want a different name'], required: false },
+    { id: 'store_name_custom', type: 'text', question: 'If you want a different name, type it here', required: false, placeholder: 'Only if you chose a different name' },
+  ] as CoreQuestionnaire['questions']
+}
+
 function deterministicProjectName(input: string): string {
   // A design sent without words is named after the Figma file, never after Seltra's own instruction.
   if (isFigmaOnlyPrompt(input)) return figmaDesignName(input) || 'Figma Design Project'
@@ -406,6 +426,11 @@ function deterministicProjectName(input: string): string {
   const useful = words.filter((word) => !ignored.has(word.toLowerCase())).slice(0, 3)
   const title = useful.map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase()).join(' ')
   return title ? `${title} Project` : 'New Project'
+}
+
+/** A chat or a plan is titled by the question; only a build gets a project name. */
+function nameForMode(input: string, mode?: string): string {
+  return mode === 'chat' || mode === 'plan' ? conversationTitle(input) : deterministicProjectName(input)
 }
 
 const money = (value: string | number | null | undefined, currency = 'GHS') =>
@@ -604,7 +629,7 @@ function getActivityStageDuration(stage: ActivityStage, phase: ActivityPhase): n
 
 // ── Business Planner Agent types (mirrors backend/src/ai/agents/business-planner.agent.ts) ──
 type PlannerQuestion = { id: string; question: string; why: string; options?: string[] }
-type PlannerResult = { readyToBuild: boolean; questions: PlannerQuestion[]; inferredSummary: string; source?: 'model' | 'fallback' }
+type PlannerResult = { readyToBuild: boolean; questions: PlannerQuestion[]; inferredSummary: string; source?: 'model' | 'fallback'; enhancedBrief?: string }
 
 type MessageAttachment = {
   type: 'image'
@@ -1298,6 +1323,8 @@ export default function DashboardPage() {
   const [coreWatchdogAcceptedRunId, setCoreWatchdogAcceptedRunId] = useState('')
   const [coreUnderstanding, setCoreUnderstanding] = useState('')
   const previewOpenedForRunRef = useRef('')
+  // Set when a build starts, cleared when its preview has opened the pane.
+  const buildAwaitingPreviewRef = useRef(false)
   const coreRunEventQueueRef = useRef<Promise<void>>(Promise.resolve())
   const pendingBrowserQaRef = useRef<Array<Record<string, unknown>>>([])
   const flushPendingBrowserQaRef = useRef<() => void>(() => undefined)
@@ -1336,6 +1363,7 @@ export default function DashboardPage() {
   const corePromptInFlightRef = useRef(false)
   const coreAppRef = useRef<number>()
   // Dynamic questions generated from the prompt by the Backend planner while the sandbox is still booting.
+  const preBriefRef = useRef('')
   const prePlanRef = useRef<{ promise: Promise<Record<string, string> | null>; resolve: (answers: Record<string, string> | null) => void } | null>(null)
   const preAnswersRef = useRef<Record<string, string> | null>(null)
   const preAnsweredRef = useRef(false)
@@ -2887,12 +2915,14 @@ export default function DashboardPage() {
   useEffect(() => installReloadDiagnostic(() => ({ building: sendingRef.current, view: reloadDiagnosticViewRef.current })), [])
   const [stores, setStores] = useState<StoreData[]>([])
   const [storesLoading, setStoresLoading] = useState(true)
+  // Chats live in History. Everything that lists or counts stores uses this, never the raw list.
+  const storeList = useMemo(() => stores.filter((store) => !isConversationOnly(store)), [stores])
   const [projectLimitOpen, setProjectLimitOpen] = useState(false)
   const [projectLimitInfo, setProjectLimitInfo] = useState<{ currentStoreCount?: number; maxStores?: number; plan?: 'free' | 'premium' }>({})
   const [announcementVisible, setAnnouncementVisible] = useState(false)
   const [pendingAttachment, setPendingAttachment] = useState<PendingAttachment | null>(null)
   const pendingAttachmentRef = useRef<PendingAttachment | null>(null)
-  const [credits, setCredits] = useState<{ used: number; limit: number; balance?: number; held?: number; resetsAt: string; period?: 'day' | 'month'; monthlyCap?: number; monthlyRemaining?: number; estimates?: { firstBuild: number; edit: number } } | null>(null)
+  const [credits, setCredits] = useState<{ used: number; limit: number; balance?: number; held?: number; left?: number; resetsAt: string; period?: 'day' | 'month'; monthlyCap?: number; monthlyRemaining?: number; estimates?: { firstBuild: number; edit: number } } | null>(null)
   const [billingPlansOpen, setBillingPlansOpen] = useState(false)
   const dashboardLanguage = useDashboardLanguage()
   // Set while a send is being checked, so a double press cannot slip a second prompt through.
@@ -4487,6 +4517,17 @@ export default function DashboardPage() {
     },
   })
   runEventStreamRef.current = runEventStream
+  // A chat has no app to preview or publish.
+  const conversationProject = Boolean(activeStore && isConversationOnly(activeStore))
+  // The preview must open on its own when a build produces one. Opening hung on a single run event; if that event was
+  // missed or came before the sandbox gave a URL, the pane stayed shut until a refresh. A build in progress now opens
+  // the pane as soon as any path supplies a live preview URL, once per build.
+  useEffect(() => {
+    if (!buildAwaitingPreviewRef.current || conversationProject) return
+    if (!corePreviewUrl || corePreviewUrl === 'about:blank#seltra-replay') return
+    buildAwaitingPreviewRef.current = false
+    setPreviewOpen(true)
+  }, [corePreviewUrl, conversationProject, sending])
   const workflowEvents = runEventStream.events
   const workflowEventCount = workflowEvents.length
   const workflowLastSeq = workflowEvents.at(-1)?.seq
@@ -4502,7 +4543,7 @@ export default function DashboardPage() {
   useEffect(() => {
     let cancelled = false
     let inFlight = false
-    type CreditsData = { used: number; limit: number; balance: number; held?: number; resetsAt: string; period?: 'day' | 'month'; monthlyCap?: number; monthlyRemaining?: number; estimates?: { firstBuild: number; edit: number } }
+    type CreditsData = { used: number; limit: number; balance: number; held?: number; left?: number; resetsAt: string; period?: 'day' | 'month'; monthlyCap?: number; monthlyRemaining?: number; estimates?: { firstBuild: number; edit: number } }
     const key = cacheKey('credits', user?.id)
     const loadCredits = async () => {
       if (cancelled || inFlight || sending || buildId) return
@@ -4813,6 +4854,8 @@ export default function DashboardPage() {
     const storeId = conversationStoreId(conversation)
     const store = storeId ? stores.find((candidate) => candidate.id === storeId) : undefined
     if (store && store.id !== activeStore?.id) openStoreProject(store, { conversationId: conversation.id })
+    // A saved chat reopens as a chat, so the next message is a conversation, not a build.
+    if (store && isConversationOnly(store)) setBuilderMode('chat')
     const cached = readCache<Msg[]>(cacheKey(`conv:${conversation.id}`, user?.id), Number.MAX_SAFE_INTEGER)?.value
     setConvId(conversation.id)
     coreDashboardConversationRef.current = conversation.id
@@ -4927,8 +4970,17 @@ export default function DashboardPage() {
   }, [])
 
   const deleteConversation = async (conversationId: string) => {
+    const conversation = conversations.find((item) => item.id === conversationId)
+    const owningId = conversation ? conversationStoreId(conversation) : undefined
     const { error } = await apiFetch<{ success: boolean }>(`/api/v5/conversations/${encodeURIComponent(conversationId)}`, { method: 'DELETE' })
     if (error) { toast.error(error); return }
+    // A chat's project exists only to hold the chat. Deleting the chat removes it (and its sandbox) too, so nothing is left behind.
+    const owning = owningId ? stores.find((store) => store.id === owningId) : undefined
+    if (owning && isConversationOnly(owning)) {
+      void apiFetch(`/api/v5/seltra/store/${encodeURIComponent(owning.id ?? owning.slug)}`, { method: 'DELETE' }).then((result) => {
+        if (!result.error || result.status === 404) setStores((current) => current.filter((store) => store.id !== owning.id))
+      })
+    }
     setConversations((c) => c.filter((x) => x.id !== conversationId))
     if (convId === conversationId) { setConvId(undefined); setMsgs([]) }
     toast.success('Conversation deleted')
@@ -5107,6 +5159,14 @@ export default function DashboardPage() {
     coreSourceEditsRef.current = 0
     completionTonePlayedForRef.current = ''
     unlockCompletionTone()
+    // A build asked for in a chat turns it into a store: the server clears the flag on run start, this keeps the screen in step.
+    if (requestedMode === 'build' && isConversationOnly(store)) {
+      const promoted = { ...store, canonical: { ...store.canonical, conversationOnly: false } } as StoreData
+      store = promoted
+      setStores((current) => current.map((item) => item.id === promoted.id ? promoted : item))
+      if (activeStore?.id === promoted.id) storeContext.setActiveStore(promoted)
+    }
+    if (requestedMode === 'build') buildAwaitingPreviewRef.current = true
     const tenantId = store.id
     coreLastPromptRef.current = { text, mode: requestedMode, store }
     quietConnectRef.current = false
@@ -5214,6 +5274,7 @@ export default function DashboardPage() {
     preAnsweredRef.current = false
     preShownRef.current = false
     preAnswersRef.current = null
+    preBriefRef.current = ''
     prePlanRef.current = null
     // An imported design is the specification: no questions or blueprint step, now or on later edits.
     const fromDesign = requestedMode === 'build' && text.includes(FIGMA_CONTEXT_MARKER)
@@ -5229,18 +5290,23 @@ export default function DashboardPage() {
           new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 30_000)),
         ]).catch(() => null)
         // Only questions a model wrote for THIS prompt are shown; the canned fallback is never presented as a questionnaire.
+        // A short or vague prompt comes back with a specific brief written from the merchant's signup profile; the build agent gets it too.
+        if (plan?.source === 'model' && typeof plan.enhancedBrief === 'string') preBriefRef.current = plan.enhancedBrief.slice(0, 1200)
         const usable = plan && plan.source === 'model' && Array.isArray(plan.questions) ? plan.questions.filter((question) => question?.id && question.question).slice(0, 4) : []
-        if (!usable.length || coreQuestionnaireRef.current || prePlanRef.current?.promise !== promise) { resolveAnswers(null); return }
-        preQuestionTextRef.current = Object.fromEntries(usable.map((question) => [question.id, question.question]))
-        const questions: CoreQuestionnaire['questions'] = usable.map((question) => ({
+        // The name the merchant signed up with is the store's name unless they say otherwise; it is also the web address.
+        const registeredName = usableProfileValue(merchantProfile?.storeName) || usableProfileValue(merchantProfile?.businessName)
+        const nameQuestions: CoreQuestionnaire['questions'] = registeredName ? storeNameQuestions(registeredName) : []
+        if ((!usable.length && !nameQuestions.length) || coreQuestionnaireRef.current || prePlanRef.current?.promise !== promise) { resolveAnswers(null); return }
+        preQuestionTextRef.current = { ...Object.fromEntries(usable.map((question) => [question.id, question.question])), ...Object.fromEntries(nameQuestions.map((question) => [question.id, question.question])) }
+        const questions: CoreQuestionnaire['questions'] = [...nameQuestions, ...usable.map((question) => ({
           id: question.id,
-          type: question.options?.length ? 'radio' : 'text',
+          type: (question.options?.length ? 'radio' : 'text') as 'radio' | 'text',
           question: question.question,
           why: question.why,
           options: question.options?.length ? question.options : undefined,
           required: false,
           placeholder: question.options?.length ? undefined : 'Your answer (or leave empty and Seltra will decide)',
-        }))
+        }))]
         const questionnaire = { requestId: 'pre-plan', chatId: coreChatRef.current ?? -1, questions }
         coreQuestionnaireRef.current = questionnaire
         preShownRef.current = true
@@ -5248,11 +5314,13 @@ export default function DashboardPage() {
         setAgentStreamPhase('asking')
         setSidebarOpen(false)
         if (plan?.inferredSummary && !/^Building a first version based on/i.test(plan.inferredSummary)) updateCoreAssistantMessage(plan.inferredSummary)
-        // Never leave the run hanging on an unanswered question.
+        // A merchant who steps away is not skipped after a few minutes: the card waits for them. Only after a long absence
+        // (30 minutes, the page in the background) does the run carry on with Seltra's own choices.
         window.setTimeout(() => {
           if (coreQuestionnaireRef.current?.requestId !== 'pre-plan') return
+          if (typeof document !== 'undefined' && document.visibilityState === 'visible') return
           void respondToCoreQuestionnaireRef.current(null)
-        }, 180_000)
+        }, 30 * 60_000)
       })()
     }
     // Intent starts on send without waiting for project session or workspace.
@@ -5285,7 +5353,7 @@ export default function DashboardPage() {
         : apiFetch<{ id: string }>(`/api/v5/runs`, {
           method: 'POST',
           headers: { 'Idempotency-Key': runKey },
-          body: JSON.stringify({ projectId: tenantId, workspaceId: user?.id, idempotencyKey: runKey }),
+          body: JSON.stringify({ projectId: tenantId, workspaceId: user?.id, idempotencyKey: runKey, mode: requestedMode }),
         })
     })()
     void runStartPromise.then((runStart) => {
@@ -5441,8 +5509,12 @@ export default function DashboardPage() {
       }
       coreAppRef.current = appId
       if (coreChatRef.current !== chatId) {
-        coreQuestionnaireRef.current = null
-        setCoreQuestionnaire(null)
+        // The questions shown while the workspace boots belong to this run, not to the chat that is just being created:
+        // clearing them here made the card vanish for anyone who took a moment, and the build carried on without their answers.
+        if (coreQuestionnaireRef.current?.requestId !== 'pre-plan') {
+          coreQuestionnaireRef.current = null
+          setCoreQuestionnaire(null)
+        }
         corePendingInputsRef.current = []
         setCorePendingInputs([])
         setCoreGenericEvents([])
@@ -5505,9 +5577,25 @@ export default function DashboardPage() {
         : null
       logCorePhase(`pre-plan answers ready (${preAnswers ? Object.keys(preAnswers).length : 0} answers go to the agent)`)
       prePlanRef.current = null
+      const registeredStoreName = usableProfileValue(merchantProfile?.storeName) || usableProfileValue(merchantProfile?.businessName) || ''
+      const chosenStoreName = preAnswers ? chosenStoreNameFrom(preAnswers, registeredStoreName) : ''
+      if (chosenStoreName && chosenStoreName !== store.name) {
+        const slug = slugifyStoreName(chosenStoreName)
+        let renamed = await apiFetch<StoreData>(`/api/v5/seltra/store/${encodeURIComponent(tenantId)}`, { method: 'PATCH', body: JSON.stringify({ name: chosenStoreName, ...(slug ? { slug } : {}) }) })
+        if (renamed.error && slug) renamed = await apiFetch<StoreData>(`/api/v5/seltra/store/${encodeURIComponent(tenantId)}`, { method: 'PATCH', body: JSON.stringify({ name: chosenStoreName }) })
+        if (renamed.data) {
+          const named = { ...store, ...renamed.data, name: chosenStoreName } as StoreData
+          setStores((current) => current.map((item) => item.id === tenantId ? named : item))
+          storeContext.setActiveStore(named)
+          localStorage.setItem(`seltra:core:project-title:${tenantId}`, chosenStoreName)
+        }
+      }
+      const answeredPairs = preAnswers ? Object.entries(preAnswers).filter(([id]) => id !== 'store_name_custom') : []
+      const nameLine = chosenStoreName ? `\n\nThe store's name is "${chosenStoreName}". Use exactly this name for the brand, headings, page titles and web address. Do not invent a different name.` : ''
+      const briefLine = preBriefRef.current ? `\n\nExpanded brief (the request was short, so Seltra filled it in from the merchant's profile; follow it, and treat guesses as assumptions to confirm):\n${preBriefRef.current}` : ''
       const promptWithAnswers = preAnswers
-        ? `${userPrompt}\n\nThe merchant answered these planning questions:\n${Object.entries(preAnswers).map(([id, answer]) => `- ${preQuestionTextRef.current[id] ?? id}: ${answer}`).join('\n')}`
-        : userPrompt
+        ? `${userPrompt}${briefLine}\n\nThe merchant answered these planning questions:\n${answeredPairs.map(([id, answer]) => `- ${preQuestionTextRef.current[id] ?? id}: ${answer}`).join('\n')}${nameLine}`
+        : `${userPrompt}${briefLine}`
       setCoreStreamingPreview('')
       // The merchant already answered the plan questions and pressed Continue to build: a questionnaire the build agent
       // still raises is answered from the approved plan in the background, so the build never stalls on a repeat question.
@@ -5701,11 +5789,11 @@ export default function DashboardPage() {
     if (!store) {
       setSending(true)
       try {
-        const name = deterministicProjectName(prompt)
+        const name = nameForMode(prompt, options.mode ?? builderMode)
         const pendingCreate = projectCreatePromiseRef.current?.prompt === prompt ? projectCreatePromiseRef.current.promise : null
         projectCreatePromiseRef.current = null
         const result = await (pendingCreate ?? apiFetch<{ store: StoreData }>('/api/v5/seltra/store/core-workspace', {
-          method: 'POST', body: JSON.stringify({ name, prompt }),
+          method: 'POST', body: JSON.stringify({ name, prompt, mode: options.mode ?? builderMode }),
         }))
         if (!result.data?.store) throw new Error(result.error || 'Could not create the Core workspace.')
         logAgentTiming('project_create_response')
@@ -5795,10 +5883,11 @@ export default function DashboardPage() {
  * joins the chat or anything is created: the prompt stays in the composer and the right dialog opens at once.
  * Blocks only on a fresh answer from the Backend, never on a cached figure alone.
  */
-const blockedBeforeSend = async (): Promise<boolean> => {
-  if (!activeStore) {
+const blockedBeforeSend = async (mode: 'build' | 'plan' | 'chat' = builderMode): Promise<boolean> => {
+  // Only a build makes a store, so a chat or a plan is never held back by the store limit.
+  if (!activeStore && mode === 'build') {
     const premium = user?.plan === 'premium'
-    if (stores.length >= (premium ? 3 : 1)) {
+    if (storeList.length >= (premium ? 3 : 1)) {
       const limitCheck = await apiFetch<{ allowed: boolean; currentStoreCount?: number; maxStores?: number; plan?: 'free' | 'premium' }>('/api/v5/seltra/store/check-limit')
       if (limitCheck.data && !limitCheck.data.allowed) {
         setProjectLimitInfo(limitCheck.data)
@@ -5808,8 +5897,8 @@ const blockedBeforeSend = async (): Promise<boolean> => {
     }
   }
   // Chat is free, so it is never held back by credits.
-  if (builderMode === 'chat' || !credits) return false
-  const firstBuild = builderMode === 'build' && !coreAppRef.current && !activeStore?.dashboardApp
+  if (mode === 'chat' || !credits) return false
+  const firstBuild = mode === 'build' && !coreAppRef.current && !activeStore?.dashboardApp
   const balanceOf = (value: NonNullable<typeof credits>) => value.balance ?? Math.max(0, value.limit - value.used)
   const neededOf = (value: NonNullable<typeof credits>) => value.estimates ? (firstBuild ? value.estimates.firstBuild : value.estimates.edit) : 0
   const short = (value: NonNullable<typeof credits>) => balanceOf(value) <= 0 || balanceOf(value) < neededOf(value)
@@ -5836,15 +5925,104 @@ const queueIfOffline = () => {
   return true
 }
 
+// One chat turn: no sandbox, no run, no credits. The project exists only to keep the conversation (it is not a store).
+const runChatTurn = async (question: string) => {
+  const failed = (message: string) => {
+    setSending(false)
+    setAgentStreamPhase('idle')
+    setMsgs((current) => {
+      const next = [...current]
+      const last = next[next.length - 1]
+      if (last?.role === 'assistant' && !last.content.trim()) next.pop()
+      return [...next, { role: 'assistant', content: message, mode: 'chat' as const }]
+    })
+  }
+  try {
+    let store = activeStore
+    if (!store) {
+      const created = await projectCreatePromiseRef.current?.promise
+      projectCreatePromiseRef.current = null
+      store = created?.data?.store ?? null
+      if (!store) throw new Error(created?.error || 'Could not start this conversation.')
+      storeContext.setActiveStore(store)
+      setStores((current) => [store!, ...current.filter((item) => item.id !== store!.id)])
+    }
+    const history = msgs
+      .filter((message): message is Msg & { role: 'user' | 'assistant' } => (message.role === 'user' || message.role === 'assistant') && Boolean(message.content?.trim()))
+      .slice(-10)
+      .map((message) => ({ role: message.role, content: message.content.slice(0, 2000) }))
+    const answer = await apiFetch<{ reply: string }>('/api/v5/seltra/agent/chat', {
+      method: 'POST',
+      body: JSON.stringify({ message: question, history, projectId: store.id, language: assistantLanguage() }),
+    })
+    if (!answer.data?.reply) {
+      failed(answer.status === 429 ? 'You are sending messages very quickly. Give it a moment and try again.' : 'I could not answer that just now. Please try again.')
+      return
+    }
+    const reply = answer.data.reply
+    setMsgs((current) => {
+      const next = [...current]
+      const last = next[next.length - 1]
+      if (last?.role === 'assistant' && !last.content.trim()) next.pop()
+      else if (last?.role === 'assistant') return current.map((message, index) => index === current.length - 1 ? { ...message, content: reply, mode: 'chat' as const } : message)
+      return [...next, { role: 'assistant', content: reply, mode: 'chat' as const, createdAt: new Date().toISOString() }]
+    })
+    setSending(false)
+    setAgentStreamPhase('idle')
+    // Keep it in History so the chat can be resumed.
+    let conversationId = coreDashboardConversationRef.current
+    if (!conversationId) {
+      const created = await createConversation(stripFigmaContext(question) || store.name, undefined, store.id)
+      if (created.data) {
+        conversationId = created.data.id
+        coreDashboardConversationRef.current = conversationId
+        setConvId(conversationId)
+        setConversations((current) => [created.data!, ...current])
+        if (store.id) rememberConversationStore(conversationId, store.id)
+      }
+    } else if (store.id) {
+      const known = conversations.find((conversation) => conversation.id === conversationId)
+      if (!known?.store_id) linkConversationStore(conversationId, store.id)
+    }
+    if (conversationId) {
+      await saveMessage(conversationId, 'user', question, 'chat')
+      await saveMessage(conversationId, 'assistant', reply, 'chat')
+    }
+  } catch (error) {
+    failed(error instanceof Error && error.message ? 'I could not answer that just now. Please try again.' : 'I could not answer that just now. Please try again.')
+  }
+}
+
 const send = async () => {
   const text = input.trim()
   const figma = figmaImport
+  // A question never starts a store, and a clear build request is never answered with advice alone.
+  const mode = routeMode(text, builderMode, Boolean(pendingAttachment) || coreFiles.length > 0 || Boolean(figma))
   if ((!text && !pendingAttachment && coreFiles.length === 0 && !figma) || sending) return
   if (sendGateRef.current) return
+  // Who Seltra is, what it won't do, and plain facts about the merchant's account answer instantly: no model, no
+  // credits, no project. This holds in every mode, so asking "who are you" in Build never starts a store.
+  const quick = text && !pendingAttachment && coreFiles.length === 0 && !figma
+    ? quickAnswer(text, {
+        firstName: user?.name?.split(' ')[0],
+        plan: user?.plan,
+        stores: storesLoading ? undefined : storeList.map((store) => ({ name: store.name, live: Boolean(store.dashboardApp) })),
+        maxStores: user?.plan === 'premium' ? 3 : 1,
+        credits: credits ? { balance: creditsLeft(credits), period: credits.period } : null,
+      })
+    : null
+  if (quick) {
+    const askedAt = new Date().toISOString()
+    setInput('')
+    setProjectSessionActive(true)
+    setMsgs((current) => [...current, { role: 'user', content: text, createdAt: askedAt }, { role: 'assistant', content: quick, createdAt: askedAt }])
+    if (!activeStore) dispatchWorkbench({ type: 'intent', name: conversationTitle(text), sentence: '' })
+    return
+  }
   sendGateRef.current = true
   setSendPending(true)
   try {
-    if (await blockedBeforeSend()) return
+    if (await blockedBeforeSend(mode)) return
   } finally {
     sendGateRef.current = false
     setSendPending(false)
@@ -5868,21 +6046,23 @@ const send = async () => {
     return
   }
 
+
   const earlyCorePrompt = withFigmaContext(pendingAttachment?.url
     ? `${text || 'Use this image as visual context for my app.'}\n\nReference image: ${pendingAttachment.url}`
     : text || (pendingAttachment || coreFiles.length ? 'Use the attached files as context for my app.' : ''), figma)
   if (!activeStore && earlyCorePrompt && !projectCreatePromiseRef.current) {
-    const name = deterministicProjectName(earlyCorePrompt)
+    const name = nameForMode(earlyCorePrompt, mode)
     logAgentTiming('project_create_requested')
     const createPromise = apiFetch<{ store: StoreData }>('/api/v5/seltra/store/core-workspace', {
-      method: 'POST', body: JSON.stringify({ name, prompt: earlyCorePrompt }),
+      method: 'POST', body: JSON.stringify({ name, prompt: earlyCorePrompt, mode: mode }),
     })
     // Start the new project's sandbox the moment the project exists, in parallel with session setup and the
     // first questions, so the workspace connection does not wait for a cold start. Best effort: the connection
     // starts the sandbox itself if this does not reach Core.
     void createPromise.then((result) => {
       const id = result.data?.store?.id
-      if (!id || warmedProjectsRef.current.has(id)) return
+      // A chat is answered without a sandbox, so there is nothing to warm up for it.
+      if (!id || mode === 'chat' || warmedProjectsRef.current.has(id)) return
       warmedProjectsRef.current.add(id)
       logAgentTiming('sandbox_warm_requested')
       return new CoreClient(() => getCoreSession(id), () => getCoreSession(id, true)).warm()
@@ -5890,6 +6070,10 @@ const send = async () => {
     projectCreatePromiseRef.current = { prompt: earlyCorePrompt, promise: createPromise }
   }
 
+  if (mode !== builderMode) {
+    setBuilderMode(mode)
+    toast.message(mode === 'chat' ? 'Answering that as a question. Nothing was built.' : 'Switched to Build to make that.', { id: 'mode-routed', duration: 4000 })
+  }
   setProjectSessionActive(true)
   agentTimingRef.current = { sentAt: Date.now(), firstNarrationLogged: false }
   logAgentTiming('send', agentTimingRef.current.sentAt)
@@ -5933,9 +6117,9 @@ const send = async () => {
   // A short, complete first reply that never quotes (and so never truncates) the user's own prompt.
   // On a project that already exists it is a plain edit: keep the project's name and say so.
   const existingProject = Boolean(coreAppRef.current || activeStore?.dashboardApp)
-  const fallbackIntent = () => builderMode === 'chat'
+  const fallbackIntent = () => mode === 'chat'
     ? 'Let me think about that.'
-    : builderMode === 'plan'
+    : mode === 'plan'
     ? 'I’ll put a plan together before changing anything.'
     : existingProject
     ? 'On it. I’ll make that change now.'
@@ -5943,7 +6127,7 @@ const send = async () => {
     ? 'Got your design. I’m getting your workspace ready, then I’ll rebuild it section by section.'
     : 'Got it. I’m getting your workspace ready, then I’ll ask a couple of quick questions so I build exactly what you need.'
   // A follow-up in an open store keeps that store's name; only a brand-new project is named from its first prompt.
-  const intent = { name: activeStore?.name ? activeStore.name : deterministicProjectName(corePrompt), intent: fallbackIntent() }
+  const intent = { name: activeStore?.name ? activeStore.name : nameForMode(corePrompt, mode), intent: fallbackIntent() }
   fastIntentPromiseRef.current = Promise.resolve(intent)
   const intentEvent = { type: 'intent' as const, name: intent.name, sentence: intent.intent }
   captureWorkbenchEvent(intentEvent)
@@ -6011,6 +6195,11 @@ const send = async () => {
     })
     return
   }
+  // A chat answer is free and read-only, so it never boots a sandbox or starts a run: one quick request to the Backend.
+  if (mode === 'chat' && !pendingAttachment && !figma && coreFiles.length === 0) {
+    await runChatTurn(corePrompt)
+    return
+  }
   // The design render goes to the builder as an image, like any attached screenshot.
   const figmaFiles = figma?.file ? await sliceDesignPreview(figma.file, MAX_PROMPT_ATTACHMENTS - coreFiles.length) : []
   if (!activeStore) {
@@ -6018,10 +6207,10 @@ const send = async () => {
       const holder = window as Window & { __seltraBuilderFiles?: File[] }
       holder.__seltraBuilderFiles = [...(holder.__seltraBuilderFiles ?? []), ...figmaFiles]
     }
-    await openCoreBuilder({ prompt: corePrompt, mode: builderMode, autoSubmit: true, optimistic: true })
+    await openCoreBuilder({ prompt: corePrompt, mode: mode, autoSubmit: true, optimistic: true })
     return
   }
-  await runCorePrompt(corePrompt, builderMode, activeStore, figmaFiles, false, true)
+  await runCorePrompt(corePrompt, mode, activeStore, figmaFiles, false, true)
 }
 
 // A message typed while offline is sent once the connection is back (or on the next visit).
@@ -6779,7 +6968,7 @@ const handleAgentAttach = async (f: File) => {
             />
           ) : tab === 'library' ? (
             <MobileStoresScreen
-              stores={stores}
+              stores={storeList}
               owner={user?.name || 'You'}
               onOpen={openStoreProject}
               onNew={newStore}
@@ -6787,7 +6976,7 @@ const handleAgentAttach = async (f: File) => {
             />
           ) : (
           <TabContent
-            tab={tab} activeStore={activeStore} stores={stores}
+            tab={tab} activeStore={activeStore} stores={storeList}
             onSelectStore={openStoreProject}
             onStoreDeleted={handleStoreDeleted}
             deleteStoreAppsFromCore={deleteStoreAppsFromCore}
@@ -6871,10 +7060,10 @@ const handleAgentAttach = async (f: File) => {
     building: sending,
     replies: msgs.filter((message) => message.role === 'assistant').map((message) => message.content),
   })
-  const visibleChips = canPublish ? finishedChips : finishedChips.filter((chip) => chip.kind !== 'publish')
+  const visibleChips = conversationProject ? [] : canPublish ? finishedChips : finishedChips.filter((chip) => chip.kind !== 'publish')
   const publishBlockedTitle = canPublish ? undefined : 'Publish is available once your first version is built'
   const holdForFirstVersion = Boolean(sending && coreLastPromptRef.current?.mode === 'build' && projectKey && !firstVersionSeenRef.current.has(projectKey))
-  const previewPaneOpen = previewOpen && !holdForFirstVersion
+  const previewPaneOpen = previewOpen && !holdForFirstVersion && !conversationProject
   const previewRevealed = corePreviewLoaded && !firstBuildHold
   const livePreviewVisible = Boolean(corePreviewUrl && corePreviewUrl !== 'about:blank#seltra-replay' && activeStore?.id && previewShownFor === activeStore.id && previewRevealed && previewSettled && !previewRecovering)
   const showLastGoodPreview = Boolean(lastGoodPreview && lastGoodPreview.storeId === activeStore?.id && !livePreviewVisible && !firstBuildHold)
@@ -6918,7 +7107,7 @@ const handleAgentAttach = async (f: File) => {
             onMoveCoreFile={(index) => setCoreFiles((current) => moveEarlier(current, index))}
             figmaImport={figmaImport}
             onRemoveFigma={() => setFigmaImport(null)}
-            stores={stores}
+            stores={storeList}
             storesLoading={storesLoading}
             sidebarOpen={sidebarOpen}
             onToggleSidebar={() => setSidebarOpen((p) => !p)}
@@ -6983,10 +7172,10 @@ const handleAgentAttach = async (f: File) => {
                   </div>
                 )}
               </div>
-              <button type="button" onClick={() => phoneTransition(() => { setPreviewOpen(true); setMobileView('store') }, 'forward')} className="ml-auto h-9 shrink-0 rounded-full border border-white/15 px-4 text-[13px] text-white/85 lg:ml-0 lg:hidden" aria-label="Open preview">
+              {!conversationProject && <button type="button" onClick={() => phoneTransition(() => { setPreviewOpen(true); setMobileView('store') }, 'forward')} className="ml-auto h-9 shrink-0 rounded-full border border-white/15 px-4 text-[13px] text-white/85 lg:ml-0 lg:hidden" aria-label="Open preview">
                 Preview
-              </button>
-              {!previewPaneOpen && (
+              </button>}
+              {!previewPaneOpen && !conversationProject && (
                 <button type="button" onClick={() => setPreviewOpen(true)} className="hidden h-8 w-8 place-items-center rounded-lg border border-white/10 text-white/80 hover:text-white lg:ml-auto lg:grid" aria-label="Open app preview" title="Open app preview">
                   <Expand className="h-4 w-4" />
                 </button>
@@ -7356,7 +7545,7 @@ function BillingPlansModal({ plan, credits, onClose }: {
   const [review, setReview] = useState<'monthly' | 'yearly' | null>(null)
   const freeFeatures = ['1 store or project', '5 AI credits daily, resetting at 12am UTC', 'Conversation agent with commerce tools', 'Edit your store through chat', 'Seltra subdomain (shop.seltra.co)', '“Powered by Seltra” badge', 'Customer and store data opted in to internal model training', '2% per transaction']
   const proFeatures = ['3 stores or projects', 'Capped shared AI credits sized for all your projects', 'Pro Design Intelligence: chat, component edits, and annotator', 'Custom domain search with managed purchase and store setup', 'Conversation agents with commerce tools', 'Advanced SEO, GEO and AEO for search and AI recommendations', 'Tier 2 support with priority', 'Remove the Seltra badge', 'Opt out of internal model training at any time']
-  const creditUsage = credits ? Math.min(100, Math.round((credits.used / Math.max(credits.limit, 1)) * 100)) : 0
+  const creditUsage = credits ? Math.min(100, Math.round((creditsUsed(credits) / Math.max(credits.limit, 1)) * 100)) : 0
 
   // Same approved Pro benefits as desktop; no rollover, top-up or other unapproved promises.
   const mobileUnlocks = proFeatures
@@ -7383,7 +7572,7 @@ function BillingPlansModal({ plan, credits, onClose }: {
           <div className="mt-4 flex justify-center"><div className="inline-flex items-center rounded-full border border-slate-200 bg-white p-1 shadow-sm" aria-label="Billing period"><button type="button" onClick={() => setPeriod('monthly')} aria-pressed={period === 'monthly'} className={cn('rounded-full px-4 py-2 text-sm font-medium transition', period === 'monthly' ? 'bg-slate-100 text-slate-950 shadow-sm' : 'text-slate-500 hover:text-slate-800')}>Monthly</button><button type="button" onClick={() => setPeriod('yearly')} aria-pressed={period === 'yearly'} className={cn('rounded-full px-4 py-2 text-sm font-medium transition', period === 'yearly' ? 'bg-slate-100 text-slate-950 shadow-sm' : 'text-slate-500 hover:text-slate-800')}>Yearly <span className="ml-1 text-emerald-700">Save 20%</span></button></div></div>
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-7"><div className="mx-auto grid max-w-[1040px] items-stretch gap-4 lg:grid-cols-2 lg:gap-6">
-          <article className="flex flex-col rounded-[22px] border border-slate-200 bg-white p-5 shadow-[0_8px_24px_rgba(15,23,42,.045)] sm:p-6"><div className="flex items-start justify-between gap-3"><div><p className="text-[11px] font-semibold tracking-[0.16em] text-slate-500">FREE</p><h3 className="mt-2 text-xl font-semibold">Start building</h3><p className="mt-1 text-sm leading-5 text-slate-500">For your first store or project.</p></div>{plan === 'free' && <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-600">Current plan</span>}</div><p className="mt-5 text-[34px] font-semibold tracking-[-0.05em]">$0<span className="ml-1 text-sm font-normal tracking-normal text-slate-500">/ month</span></p>{credits && plan === 'free' && <div className="mt-1"><div className="flex justify-between text-xs text-slate-500"><span>AI credit usage</span><span>{credits.used.toLocaleString()} / {credits.limit.toLocaleString()}</span></div><div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-emerald-500" style={{ width: `${creditUsage}%` }}/></div></div>}<div className="mt-4 space-y-2.5 border-t border-slate-100 pt-4 text-[13px] leading-5 text-slate-700">{freeFeatures.map((item) => <p key={item} className="flex gap-2.5"><CheckCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700"/><span>{item}</span></p>)}</div><div className="mt-auto pt-5"><div className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-center text-sm font-medium text-slate-500">{plan === 'free' ? 'You’re on Free' : 'Free plan'}</div></div></article>
+          <article className="flex flex-col rounded-[22px] border border-slate-200 bg-white p-5 shadow-[0_8px_24px_rgba(15,23,42,.045)] sm:p-6"><div className="flex items-start justify-between gap-3"><div><p className="text-[11px] font-semibold tracking-[0.16em] text-slate-500">FREE</p><h3 className="mt-2 text-xl font-semibold">Start building</h3><p className="mt-1 text-sm leading-5 text-slate-500">For your first store or project.</p></div>{plan === 'free' && <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-600">Current plan</span>}</div><p className="mt-5 text-[34px] font-semibold tracking-[-0.05em]">$0<span className="ml-1 text-sm font-normal tracking-normal text-slate-500">/ month</span></p>{credits && plan === 'free' && <div className="mt-1"><div className="flex justify-between text-xs text-slate-500"><span>AI credit usage</span><span>{creditsUsed(credits).toLocaleString()} / {credits.limit.toLocaleString()}</span></div><div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-emerald-500" style={{ width: `${creditUsage}%` }}/></div></div>}<div className="mt-4 space-y-2.5 border-t border-slate-100 pt-4 text-[13px] leading-5 text-slate-700">{freeFeatures.map((item) => <p key={item} className="flex gap-2.5"><CheckCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700"/><span>{item}</span></p>)}</div><div className="mt-auto pt-5"><div className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-center text-sm font-medium text-slate-500">{plan === 'free' ? 'You’re on Free' : 'Free plan'}</div></div></article>
           <article className="relative flex flex-col overflow-hidden rounded-[22px] border border-emerald-700/35 bg-white p-5 pt-0 shadow-[0_12px_34px_rgba(16,185,129,.12)] sm:p-6 sm:pt-0"><div className="-mx-5 mb-5 flex h-14 items-center justify-center rounded-t-[22px] bg-gradient-to-r from-emerald-800 via-emerald-600 to-teal-700 shadow-[inset_0_-1px_0_rgba(255,255,255,.2)] sm:-mx-6"><span className="text-xs font-bold uppercase tracking-[0.24em] text-white drop-shadow-sm">Most Popular</span></div><div className="flex items-start justify-between gap-3"><div><p className="text-[11px] font-semibold tracking-[0.16em] text-emerald-800">SELTRA PRO</p><h3 className="mt-2 text-xl font-semibold">For ambitious brands</h3><p className="mt-1 text-sm leading-5 text-slate-500">More reach, control, and room to grow.</p></div></div><p className="mt-5 text-[34px] font-semibold tracking-[-0.05em]">{period === 'monthly' ? '$15' : '$144'}<span className="ml-1 text-sm font-normal tracking-normal text-slate-500">/ {period === 'monthly' ? 'month' : 'year'}</span></p><p className="-mt-1 text-xs text-slate-500">{period === 'yearly' ? 'Billed annually, 20% savings' : 'Billed monthly'}</p><div className="mt-4 space-y-2.5 border-t border-slate-100 pt-4 text-[13px] leading-5 text-slate-700">{proFeatures.map((item) => <p key={item} className="flex gap-2.5"><CheckCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700"/><span>{item}</span></p>)}</div><div className="mt-auto pt-5"><button type="button" onClick={() => setReview(period)} disabled={plan === 'premium'} className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-3.5 text-sm font-semibold text-white shadow-sm shadow-emerald-900/10 transition-colors hover:bg-emerald-700 active:bg-emerald-800 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-emerald-500/30 disabled:cursor-default disabled:bg-emerald-100 disabled:text-emerald-800 disabled:shadow-none disabled:hover:bg-emerald-100">{plan === 'premium' ? 'Current plan' : 'Upgrade'}{plan !== 'premium' && <ArrowRight className="h-4 w-4"/>}</button>{plan !== 'premium' && <p className="mt-2 text-center text-xs text-slate-500">You review the price before paying.</p>}</div></article>
         </div></div>
       </motion.section>
@@ -7711,7 +7900,7 @@ function SidebarDesktop({
       .then(({ error }) => { if (!error) localStorage.setItem(communityKey, '1') }).catch(() => undefined)
   }
   // Credits set aside by a running build are still the merchant's: they do not count towards "running low".
-  const creditBalance = (credits?.balance ?? Math.max(0, (credits?.limit ?? 0) - (credits?.used ?? 0))) + (credits?.held ?? 0)
+  const creditBalance = credits ? creditsLeft(credits) : 0
   const creditsLow = Boolean(credits && creditBalance <= credits.limit * 0.2)
   const isPro = user?.plan === 'premium'
   // Account, Billing and Domains live inside Settings; Get Help keeps its own page.
@@ -8352,6 +8541,11 @@ function StoreThumb({ store, variant = 'tile' }: { store: StoreData; variant?: '
   )
 }
 
+/** A project that began as a chat or a plan and has no app yet is a conversation, not a store. */
+function isConversationOnly(store: StoreData) {
+  return store.canonical?.conversationOnly === true
+}
+
 function storeStatusLabel(store: StoreData) {
   if (store.dashboardApp) {
     const app = store.dashboardApp
@@ -8636,11 +8830,6 @@ function EmptyState({
     cancelVoice()
     void send()
   }
-  const usableProfileValue = (value?: string | null) => {
-    const trimmed = value?.trim()
-    if (!trimmed || /^(other|placeholder|unknown|n\/a)\b/i.test(trimmed) || /update during onboarding/i.test(trimmed)) return undefined
-    return trimmed
-  }
   const industry = usableProfileValue(activeStore?.businessType) || usableProfileValue(activeStore?.storeDNA?.industry) || usableProfileValue(merchantProfile?.businessType) || 'online retail'
   const businessName = usableProfileValue(activeStore?.name) || usableProfileValue(merchantProfile?.storeName) || usableProfileValue(merchantProfile?.businessName) || 'your business'
   const productFocus = usableProfileValue(merchantProfile?.whatYouSell) || industry
@@ -8652,7 +8841,7 @@ function EmptyState({
     `Design a homepage and product pages that make ${businessName} stand out${location}.`,
     `Set up checkout, delivery details, and a welcome message for ${businessName}.`,
   ]
-  const hasProjects = stores.length > 0 || Boolean(activeStore)
+  const hasProjects = stores.length > 0 || Boolean(activeStore && !isConversationOnly(activeStore))
   // Said once: it waits for the name and the stores, then stays the same however often this screen is rebuilt.
   const greetingReady = Boolean(greetingContext && userId && !storesLoading)
   const [greetingWasShown] = useState(() => Boolean(settledGreeting))
@@ -9226,7 +9415,7 @@ function TabContentView({
   onCloseSettings?: () => void
 }) {
   if (tab === 'notifications') return <NotificationsTab activeStore={activeStore} />
-  if (tab === 'store') return <StoreTab stores={stores} activeStore={activeStore} onSelectStore={onSelectStore} onStoreDeleted={onStoreDeleted} deleteStoreAppsFromCore={deleteStoreAppsFromCore} reloadStores={reloadStores} />
+  if (tab === 'store') return <StoreTab stores={stores} activeStore={activeStore} onSelectStore={onSelectStore} onStoreDeleted={onStoreDeleted} reloadStores={reloadStores} />
   if (tab === 'customers' || tab === 'marketing') return <CustomersTab activeStore={activeStore} mode={tab} onCreateStore={() => onNavigate?.('home')} />
   if (['account', 'billing', 'domains', 'help', 'agent', 'advanced', 'site-analytics', 'settings', 'danger'].includes(tab)) {
     return (
@@ -9830,41 +10019,32 @@ function InvoicesTab({ activeStore, onCreateStore }: { activeStore: StoreData | 
   )
 }
 
-function StoreTab({ stores, activeStore, onSelectStore, onStoreDeleted, deleteStoreAppsFromCore, reloadStores }: {
+function StoreTab({ stores, activeStore, onSelectStore, onStoreDeleted, reloadStores }: {
   stores: StoreData[]; activeStore: StoreData | null
   onSelectStore: (s: StoreData) => void; onStoreDeleted: (id: string) => void
-  deleteStoreAppsFromCore: (tenantId: string) => Promise<string>; reloadStores: () => Promise<void>
+  deleteStoreAppsFromCore?: (tenantId: string) => Promise<string>; reloadStores: () => Promise<void>
 }) {
   const [storeToDelete, setStoreToDelete] = useState<StoreData | null>(null)
-  const [confirmName, setConfirmName] = useState('')
-  const [deleting, setDeleting] = useState(false)
   const [storePage, setStorePage] = useState(1)
   const storePageSize = 6
-  const canDelete = confirmName.trim() === storeToDelete?.name
-  const visibleStores = activeStore && !stores.some((s) => s.id === activeStore.id || s.slug === activeStore.slug) ? [activeStore, ...stores] : stores
+  // The open project is added if the list has not caught up with it yet, but a chat is never a store.
+  const visibleStores = activeStore && !isConversationOnly(activeStore) && !stores.some((s) => s.id === activeStore.id || s.slug === activeStore.slug) ? [activeStore, ...stores] : stores
   const paginatedStores = visibleStores.slice((storePage - 1) * storePageSize, storePage * storePageSize)
 
   useEffect(() => { setStorePage(1) }, [activeStore, stores.length])
 
-  const confirmDelete = async () => {
-    if (!storeToDelete || !canDelete || deleting) return
-    const id = storeToDelete.id ?? storeToDelete.slug
-    setDeleting(true)
-    let traceId = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`
-    try {
-      if (storeToDelete.id) traceId = await deleteStoreAppsFromCore(storeToDelete.id)
-    } catch {
-      setDeleting(false)
-      console.warn('[dashboard] Could not remove project app files before deletion.')
-      toast.error('Seltra could not remove this project’s app files. The project was not deleted; retry shortly.')
-      return
-    }
-    const { error } = await apiFetch<{ success: boolean }>(`/api/v5/seltra/store/${encodeURIComponent(id)}`, { method: 'DELETE', headers: { 'x-seltra-run-id': traceId } })
-    setDeleting(false)
-    if (error) { toast.error(error); return }
-    onStoreDeleted(id); setStoreToDelete(null); setConfirmName('')
-    toast.success(`${storeToDelete.name} deleted`)
-  }
+  // The server removes the whole workspace itself (and keeps retrying if the sandbox is asleep), so the browser no
+  // longer has to wake the sandbox first. That wake-up was what made deleting fail. A store that is already gone
+  // counts as deleted, which makes this safe to retry.
+  const deleteStore = useCallback(async (store: StoreData): Promise<string | null> => {
+    const id = store.id ?? store.slug
+    const traceId = globalThis.crypto?.randomUUID?.() ?? ''
+    const { error, status } = await apiFetch<{ success: boolean }>(`/api/v5/seltra/store/${encodeURIComponent(id)}`, {
+      method: 'DELETE', headers: traceId ? { 'x-seltra-run-id': traceId } : {},
+    })
+    if (!error || status === 404) return null
+    return status ? error : 'Seltra could not be reached. Check your connection.'
+  }, [])
 
   return (
     <div className="flex-1 overflow-y-auto">
@@ -9883,21 +10063,15 @@ function StoreTab({ stores, activeStore, onSelectStore, onStoreDeleted, deleteSt
               const providers = (store as StoreData & { paymentProviders?: { provider: string }[] }).paymentProviders?.map((p) => p.provider).join(' / ') || 'Moolre'
               const active = activeStore?.id === store.id || activeStore?.slug === store.slug
               return (
-                <div key={store.id ?? store.slug} className={`rounded-2xl border p-5 transition-colors hover:border-primary/50 ${active ? 'border-primary/60 bg-primary/5' : 'border-border bg-card/40'}`}>
-                  <div className="mb-3 flex items-start justify-between gap-3">
-                    <button type="button" onClick={() => onSelectStore(store)} className="min-w-0 flex-1 text-left">
-                      <h2 className="truncate text-[15px] font-semibold">{store.name}</h2>
-                      <p className="break-words font-mono text-[11px] text-primary">{store.slug}.seltra.co</p>
-                    </button>
-                    <div className="flex items-center gap-1.5">
-                      <span className="rounded-full border border-border px-2.5 py-1 font-mono text-[10px] text-muted-foreground">{(store as StoreData & { status?: string }).status ?? 'active'}</span>
-                      <Button type="button" variant="ghost" size="icon" onClick={() => { setStoreToDelete(store); setConfirmName('') }}
-                        className="h-8 w-8 rounded-xl text-muted-foreground hover:bg-destructive/10 hover:text-destructive" aria-label={`Delete ${store.name}`}>
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
+                <div key={store.id ?? store.slug} className={`group relative flex flex-col overflow-hidden rounded-2xl border transition-all hover:-translate-y-0.5 hover:shadow-lg ${active ? 'border-primary/60 bg-primary/5' : 'border-border bg-card/40 hover:border-primary/40'}`}>
+                  <button type="button" onClick={() => onSelectStore(store)} className="flex-1 p-5 pb-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                    <div className="mb-3 flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <h2 className="truncate text-[15px] font-semibold">{store.name}</h2>
+                        <p className="break-words font-mono text-[11px] text-primary">{store.slug}.seltra.co</p>
+                      </div>
+                      <span className="shrink-0 rounded-full border border-border px-2.5 py-1 font-mono text-[10px] text-muted-foreground">{(store as StoreData & { status?: string }).status ?? 'active'}</span>
                     </div>
-                  </div>
-                  <button type="button" onClick={() => onSelectStore(store)} className="w-full text-left">
                     <p className="line-clamp-2 text-sm text-muted-foreground">{store.targetAudience || store.businessType || 'AI-generated Seltra storefront'}</p>
                     <div className="mt-4 grid grid-cols-2 gap-2 text-xs">
                       <div className="rounded-xl bg-background/60 p-2.5">
@@ -9910,6 +10084,13 @@ function StoreTab({ stores, activeStore, onSelectStore, onStoreDeleted, deleteSt
                       </div>
                     </div>
                   </button>
+                  <div className="flex items-center justify-between gap-2 border-t border-border/70 px-4 py-2.5">
+                    <button type="button" onClick={() => onSelectStore(store)} className="rounded-lg px-2.5 py-2 text-[13px] font-medium text-foreground/80 transition-colors hover:bg-muted hover:text-foreground">Open</button>
+                    <button type="button" onClick={() => setStoreToDelete(store)} aria-label={`Delete ${store.name}`}
+                      className="grid h-11 w-11 place-items-center rounded-xl border border-red-500/20 bg-red-500/[0.07] text-red-400 transition-colors hover:border-red-500/50 hover:bg-red-500/15 hover:text-red-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400 active:scale-95">
+                      <Trash2 className="h-[18px] w-[18px]" />
+                    </button>
+                  </div>
                 </div>
               )
             })}
@@ -9918,21 +10099,17 @@ function StoreTab({ stores, activeStore, onSelectStore, onStoreDeleted, deleteSt
         <PaginationControls page={storePage} total={visibleStores.length} pageSize={storePageSize} onPage={setStorePage} />
       </div>
       {storeToDelete && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 px-4 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-2xl border border-border bg-card p-6 shadow-2xl">
-            <h2 className="text-lg font-semibold">Delete {storeToDelete.name}</h2>
-            <p className="mt-2 text-sm text-muted-foreground">This removes this project’s storefront, orders, generated app files, images, and project activity. Your Seltra account, shared credits, and other projects stay intact. To confirm, type the store name exactly.</p>
-            <div className="mt-4 rounded-xl border border-border bg-muted/30 px-3 py-2 font-mono text-sm">{storeToDelete.name}</div>
-            <label className="mt-4 grid gap-1.5 text-sm">Store name
-              <input value={confirmName} onChange={(e) => setConfirmName(e.target.value)} placeholder={storeToDelete.name}
-                className="rounded-xl border border-border bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring" />
-            </label>
-            <div className="mt-5 flex justify-end gap-2">
-              <Button type="button" variant="outline" className="rounded-full" onClick={() => { setStoreToDelete(null); setConfirmName('') }} disabled={deleting}>Keep store</Button>
-              <Button type="button" variant="destructive" className="rounded-full" onClick={() => void confirmDelete()} disabled={!canDelete || deleting}>{deleting ? 'Deleting…' : 'Delete store'}</Button>
-            </div>
-          </div>
-        </div>
+        <DeleteStoreDialog
+          name={storeToDelete.name}
+          onCancel={() => setStoreToDelete(null)}
+          onDelete={() => deleteStore(storeToDelete)}
+          onDeleted={() => {
+            const gone = storeToDelete
+            setStoreToDelete(null)
+            onStoreDeleted(gone.id ?? gone.slug)
+            toast.success(`${gone.name} deleted`)
+          }}
+        />
       )}
     </div>
   )
@@ -12699,9 +12876,9 @@ function ProfileCenterTab({ mode, activeStore: activeStoreProp, user, stores, cr
               </div>
               <div className="mt-4 grid grid-cols-2 gap-2.5 lg:grid-cols-3">
                 {([
-                  ['Used', credits ? credits.used.toLocaleString() : '—'],
+                  ['Used', credits ? creditsUsed(credits).toLocaleString() : '—'],
                   // What can still be spent (a top-up can lift it above the daily or monthly limit shown above).
-                  ['Left', credits ? Number(((credits.balance ?? Math.max(0, credits.limit - credits.used)) + (credits.held ?? 0)).toFixed(1)).toLocaleString() : '—'],
+                  ['Left', credits ? creditsLeft(credits).toLocaleString() : '—'],
                   ['Resets', credits ? new Date(credits.resetsAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '—'],
                 ] as const).map(([label, value]) => (
                   <div key={label} className={cn('settings-billing-card rounded-lg border border-white/10 bg-[#202120] px-3.5 py-3', label === 'Resets' && 'col-span-2 lg:col-span-1')}>

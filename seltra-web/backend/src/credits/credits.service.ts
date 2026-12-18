@@ -1,5 +1,6 @@
 //backend/src/credits/credits.service.ts
 import { HttpException, Injectable } from '@nestjs/common'
+import { Cron } from '@nestjs/schedule'
 import { randomUUID } from 'node:crypto'
 import { prisma } from '../db'
 import { type CreditPeriod, creditPolicyForPlan, currentUtcCreditPeriodStart, isCreditWindowExpired, runStartMinimumUnits, toUserCredits, utcMonthStart } from '../common/credit-plan'
@@ -151,6 +152,8 @@ export class CreditsService {
 
   /** The merchant-facing credit view, including the Free monthly allowance still to come. */
   async userFacingSummary(userId: string, plan?: string | null) {
+    // Credits left behind by a build that never finished come back as soon as anyone looks, so what is shown adds up.
+    await this.releaseStaleHolds(userId).catch(() => undefined)
     const account = await this.getAccountSnapshot(userId, plan)
     const policy = creditPolicyForPlan(account.plan)
     // Independent reads: one database round trip instead of two.
@@ -467,15 +470,33 @@ export class CreditsService {
     return { reservationId: input.reservationId, ...result, rates }
   }
 
+  /** Gives back every hold of this user that outlived its run. Safe to call at any time and from many places at once. */
+  async releaseStaleHolds(userId: string) {
+    await prisma.$transaction((tx) => this.releaseStaleRunBudgets(tx, userId), CREDIT_TRANSACTION_OPTIONS)
+  }
+
+  /** Every few minutes, so credits held by a run that died come back without waiting for the merchant to open the page. */
+  @Cron('*/5 * * * *')
+  async releaseAllStaleHolds() {
+    const cutoff = new Date(Date.now() - STALE_RUN_BUDGET_MS)
+    const owners = await prisma.userCreditLedger.findMany({
+      where: { kind: { in: ['core_run_budget', 'core_usage_reservation'] }, createdAt: { lt: cutoff } },
+      distinct: ['userId'],
+      select: { userId: true },
+      take: 200,
+    })
+    for (const { userId } of owners) await this.releaseStaleHolds(userId).catch((error) => console.error('[credits] stale hold release failed', error instanceof Error ? error.name : 'unknown'))
+  }
+
   /** Releases holds left behind by a gateway that stopped before it could settle. */
   private async releaseStaleRunBudgets(tx: any, userId: string) {
     const stale = await tx.userCreditLedger.findMany({
-      where: { userId, kind: 'core_run_budget', createdAt: { lt: new Date(Date.now() - STALE_RUN_BUDGET_MS) } },
+      where: { userId, kind: { in: ['core_run_budget', 'core_usage_reservation'] }, createdAt: { lt: new Date(Date.now() - STALE_RUN_BUDGET_MS) } },
     })
     for (const row of stale as Array<{ id: string; delta: number; meta: Record<string, unknown> | null }>) {
       const held = -row.delta
       const flipped = await tx.userCreditLedger.updateMany({
-        where: { id: row.id, kind: 'core_run_budget' },
+        where: { id: row.id, kind: { in: ['core_run_budget', 'core_usage_reservation'] } },
         data: { kind: 'usage_reservation_released', delta: 0, meta: { ...(row.meta ?? {}), state: 'released_stale' } },
       })
       if (flipped.count === 1 && held > 0) await tx.userCredit.update({ where: { userId }, data: { balance: { increment: held } } })

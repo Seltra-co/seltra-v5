@@ -18,13 +18,17 @@ const tenantApi = {
   create: async ({ data }: { data: Row }) => { await tick(); const row = { ...data, createdAt: new Date() }; rows.push(row); return row },
 }
 
+// The store count is one raw query (it leaves conversations out), so the fake answers it from the same table.
+const countRaw = async (_strings: unknown, ownerId: string) => { await tick(); return [{ n: BigInt(rows.filter((row) => row.ownerId === ownerId).length) }] }
+
 jest.mock('../db', () => ({
   prisma: {
     user: { findUnique: async () => ({ plan }) },
     deployment: { findFirst: async () => null },
     tenant: tenantApi,
+    $queryRaw: (...args: [unknown, string]) => countRaw(...args),
     $transaction: (work: (tx: unknown) => Promise<unknown>) => {
-      const run = lockTail.then(() => work({ tenant: tenantApi, $executeRaw: async () => 1 }))
+      const run = lockTail.then(() => work({ tenant: tenantApi, $executeRaw: async () => 1, $queryRaw: (...args: [unknown, string]) => countRaw(...args) }))
       lockTail = run.catch(() => undefined)
       return run
     },

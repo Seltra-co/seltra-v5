@@ -6,11 +6,13 @@ import { StoreModule } from '../store/store.module'
 import { ContextEngine } from '../ai/context-engine.service'
 import { AgentEventsService } from './agent-events.service'
 import { MoolreService } from '../payment/moolre.service'
+import { ChatService } from './chat.service'
+import { JwtModule } from '@nestjs/jwt'
 
 @Module({
-  imports: [StoreModule],
+  imports: [StoreModule, JwtModule.register({})],
   controllers: [AgentController],
-  providers: [AgentService, ContextEngine, AgentEventsService, MoolreService],
+  providers: [AgentService, ContextEngine, AgentEventsService, MoolreService, ChatService],
   exports: [AgentEventsService],
 })
 export class AgentModule {}

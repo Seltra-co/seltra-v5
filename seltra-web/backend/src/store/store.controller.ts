@@ -117,7 +117,7 @@ export class StoreController {
   }
 
   @Post('core-workspace')
-  async createCoreWorkspace(@Body() body: { name?: string; prompt?: string }, @Headers('authorization') authorization?: string) {
+  async createCoreWorkspace(@Body() body: { name?: string; prompt?: string; mode?: string }, @Headers('authorization') authorization?: string) {
     const store = await this.storeService.createCoreWorkspace(body, authorization)
     return { store }
   }
@@ -142,9 +142,10 @@ export class StoreController {
   }
 
   @Post('plan')
-  async plan(@Body() body: { prompt: string }) {
+  async plan(@Body() body: { prompt: string }, @Headers('authorization') authorization?: string) {
     if (!body?.prompt?.trim()) throw new BadRequestException('Prompt is required')
-    return planFromPrompt(body.prompt)
+    const context = await this.storeService.merchantPlanContext(authorization).catch(() => null)
+    return planFromPrompt(body.prompt, context)
   }
 
   @Get('check-limit')

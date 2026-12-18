@@ -97,7 +97,7 @@ const caps = normalizeCapabilities({
     it('rejects undeclared collections, undeclared fields, wrong types and prototype pollution', async () => {
       const anon = { kind: 'anonymous' } as const
       await expect(data.create(A, 'ghosts', anon, {})).rejects.toMatchObject({ code: 'COLLECTION_NOT_FOUND' })
-      await expect(data.create(A, 'leads', anon, { email: 'x@y.z', evil: 1 })).rejects.toMatchObject({ code: 'UNKNOWN_FIELD' })
+      await expect(data.create(A, 'leads', anon, { email: 'x@y.z', evil: { nested: 1 } })).rejects.toMatchObject({ code: 'UNKNOWN_FIELD' })
       await expect(data.create(A, 'leads', anon, { email: 42 })).rejects.toMatchObject({ code: 'INVALID_FIELD' })
       await expect(data.create(A, 'leads', anon, JSON.parse('{"__proto__": {"x": 1}}'))).rejects.toMatchObject({ code: 'INVALID_DATA' })
       await expect(data.create(A, 'leads; DROP TABLE x', anon, {})).rejects.toMatchObject({ code: 'INVALID_COLLECTION' })
