@@ -3,6 +3,7 @@
 import { createContext, memo, useContext, useEffect, useRef, useState, useCallback, useMemo } from 'react'
 import { DeleteStoreDialog } from '@/components/dashboard/DeleteStoreDialog'
 import { conversationTitle, quickAnswer } from '@/lib/quick-answers'
+import { creditsLeft, creditsUsed } from '@/lib/credits-view'
 import { routeMode } from '@/lib/prompt-intent'
 import { chosenStoreNameFrom, slugifyStoreName } from '@/lib/store-name'
 import { createPortal } from 'react-dom'
@@ -2921,7 +2922,7 @@ export default function DashboardPage() {
   const [announcementVisible, setAnnouncementVisible] = useState(false)
   const [pendingAttachment, setPendingAttachment] = useState<PendingAttachment | null>(null)
   const pendingAttachmentRef = useRef<PendingAttachment | null>(null)
-  const [credits, setCredits] = useState<{ used: number; limit: number; balance?: number; held?: number; resetsAt: string; period?: 'day' | 'month'; monthlyCap?: number; monthlyRemaining?: number; estimates?: { firstBuild: number; edit: number } } | null>(null)
+  const [credits, setCredits] = useState<{ used: number; limit: number; balance?: number; held?: number; left?: number; resetsAt: string; period?: 'day' | 'month'; monthlyCap?: number; monthlyRemaining?: number; estimates?: { firstBuild: number; edit: number } } | null>(null)
   const [billingPlansOpen, setBillingPlansOpen] = useState(false)
   const dashboardLanguage = useDashboardLanguage()
   // Set while a send is being checked, so a double press cannot slip a second prompt through.
@@ -4542,7 +4543,7 @@ export default function DashboardPage() {
   useEffect(() => {
     let cancelled = false
     let inFlight = false
-    type CreditsData = { used: number; limit: number; balance: number; held?: number; resetsAt: string; period?: 'day' | 'month'; monthlyCap?: number; monthlyRemaining?: number; estimates?: { firstBuild: number; edit: number } }
+    type CreditsData = { used: number; limit: number; balance: number; held?: number; left?: number; resetsAt: string; period?: 'day' | 'month'; monthlyCap?: number; monthlyRemaining?: number; estimates?: { firstBuild: number; edit: number } }
     const key = cacheKey('credits', user?.id)
     const loadCredits = async () => {
       if (cancelled || inFlight || sending || buildId) return
@@ -6007,7 +6008,7 @@ const send = async () => {
         plan: user?.plan,
         stores: storesLoading ? undefined : storeList.map((store) => ({ name: store.name, live: Boolean(store.dashboardApp) })),
         maxStores: user?.plan === 'premium' ? 3 : 1,
-        credits: credits ? { balance: credits.balance ?? Math.max(0, credits.limit - credits.used), period: credits.period } : null,
+        credits: credits ? { balance: creditsLeft(credits), period: credits.period } : null,
       })
     : null
   if (quick) {
@@ -7544,7 +7545,7 @@ function BillingPlansModal({ plan, credits, onClose }: {
   const [review, setReview] = useState<'monthly' | 'yearly' | null>(null)
   const freeFeatures = ['1 store or project', '5 AI credits daily, resetting at 12am UTC', 'Conversation agent with commerce tools', 'Edit your store through chat', 'Seltra subdomain (shop.seltra.co)', '“Powered by Seltra” badge', 'Customer and store data opted in to internal model training', '2% per transaction']
   const proFeatures = ['3 stores or projects', 'Capped shared AI credits sized for all your projects', 'Pro Design Intelligence: chat, component edits, and annotator', 'Custom domain search with managed purchase and store setup', 'Conversation agents with commerce tools', 'Advanced SEO, GEO and AEO for search and AI recommendations', 'Tier 2 support with priority', 'Remove the Seltra badge', 'Opt out of internal model training at any time']
-  const creditUsage = credits ? Math.min(100, Math.round((credits.used / Math.max(credits.limit, 1)) * 100)) : 0
+  const creditUsage = credits ? Math.min(100, Math.round((creditsUsed(credits) / Math.max(credits.limit, 1)) * 100)) : 0
 
   // Same approved Pro benefits as desktop; no rollover, top-up or other unapproved promises.
   const mobileUnlocks = proFeatures
@@ -7571,7 +7572,7 @@ function BillingPlansModal({ plan, credits, onClose }: {
           <div className="mt-4 flex justify-center"><div className="inline-flex items-center rounded-full border border-slate-200 bg-white p-1 shadow-sm" aria-label="Billing period"><button type="button" onClick={() => setPeriod('monthly')} aria-pressed={period === 'monthly'} className={cn('rounded-full px-4 py-2 text-sm font-medium transition', period === 'monthly' ? 'bg-slate-100 text-slate-950 shadow-sm' : 'text-slate-500 hover:text-slate-800')}>Monthly</button><button type="button" onClick={() => setPeriod('yearly')} aria-pressed={period === 'yearly'} className={cn('rounded-full px-4 py-2 text-sm font-medium transition', period === 'yearly' ? 'bg-slate-100 text-slate-950 shadow-sm' : 'text-slate-500 hover:text-slate-800')}>Yearly <span className="ml-1 text-emerald-700">Save 20%</span></button></div></div>
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-7"><div className="mx-auto grid max-w-[1040px] items-stretch gap-4 lg:grid-cols-2 lg:gap-6">
-          <article className="flex flex-col rounded-[22px] border border-slate-200 bg-white p-5 shadow-[0_8px_24px_rgba(15,23,42,.045)] sm:p-6"><div className="flex items-start justify-between gap-3"><div><p className="text-[11px] font-semibold tracking-[0.16em] text-slate-500">FREE</p><h3 className="mt-2 text-xl font-semibold">Start building</h3><p className="mt-1 text-sm leading-5 text-slate-500">For your first store or project.</p></div>{plan === 'free' && <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-600">Current plan</span>}</div><p className="mt-5 text-[34px] font-semibold tracking-[-0.05em]">$0<span className="ml-1 text-sm font-normal tracking-normal text-slate-500">/ month</span></p>{credits && plan === 'free' && <div className="mt-1"><div className="flex justify-between text-xs text-slate-500"><span>AI credit usage</span><span>{credits.used.toLocaleString()} / {credits.limit.toLocaleString()}</span></div><div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-emerald-500" style={{ width: `${creditUsage}%` }}/></div></div>}<div className="mt-4 space-y-2.5 border-t border-slate-100 pt-4 text-[13px] leading-5 text-slate-700">{freeFeatures.map((item) => <p key={item} className="flex gap-2.5"><CheckCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700"/><span>{item}</span></p>)}</div><div className="mt-auto pt-5"><div className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-center text-sm font-medium text-slate-500">{plan === 'free' ? 'You’re on Free' : 'Free plan'}</div></div></article>
+          <article className="flex flex-col rounded-[22px] border border-slate-200 bg-white p-5 shadow-[0_8px_24px_rgba(15,23,42,.045)] sm:p-6"><div className="flex items-start justify-between gap-3"><div><p className="text-[11px] font-semibold tracking-[0.16em] text-slate-500">FREE</p><h3 className="mt-2 text-xl font-semibold">Start building</h3><p className="mt-1 text-sm leading-5 text-slate-500">For your first store or project.</p></div>{plan === 'free' && <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-600">Current plan</span>}</div><p className="mt-5 text-[34px] font-semibold tracking-[-0.05em]">$0<span className="ml-1 text-sm font-normal tracking-normal text-slate-500">/ month</span></p>{credits && plan === 'free' && <div className="mt-1"><div className="flex justify-between text-xs text-slate-500"><span>AI credit usage</span><span>{creditsUsed(credits).toLocaleString()} / {credits.limit.toLocaleString()}</span></div><div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-emerald-500" style={{ width: `${creditUsage}%` }}/></div></div>}<div className="mt-4 space-y-2.5 border-t border-slate-100 pt-4 text-[13px] leading-5 text-slate-700">{freeFeatures.map((item) => <p key={item} className="flex gap-2.5"><CheckCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700"/><span>{item}</span></p>)}</div><div className="mt-auto pt-5"><div className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-center text-sm font-medium text-slate-500">{plan === 'free' ? 'You’re on Free' : 'Free plan'}</div></div></article>
           <article className="relative flex flex-col overflow-hidden rounded-[22px] border border-emerald-700/35 bg-white p-5 pt-0 shadow-[0_12px_34px_rgba(16,185,129,.12)] sm:p-6 sm:pt-0"><div className="-mx-5 mb-5 flex h-14 items-center justify-center rounded-t-[22px] bg-gradient-to-r from-emerald-800 via-emerald-600 to-teal-700 shadow-[inset_0_-1px_0_rgba(255,255,255,.2)] sm:-mx-6"><span className="text-xs font-bold uppercase tracking-[0.24em] text-white drop-shadow-sm">Most Popular</span></div><div className="flex items-start justify-between gap-3"><div><p className="text-[11px] font-semibold tracking-[0.16em] text-emerald-800">SELTRA PRO</p><h3 className="mt-2 text-xl font-semibold">For ambitious brands</h3><p className="mt-1 text-sm leading-5 text-slate-500">More reach, control, and room to grow.</p></div></div><p className="mt-5 text-[34px] font-semibold tracking-[-0.05em]">{period === 'monthly' ? '$15' : '$144'}<span className="ml-1 text-sm font-normal tracking-normal text-slate-500">/ {period === 'monthly' ? 'month' : 'year'}</span></p><p className="-mt-1 text-xs text-slate-500">{period === 'yearly' ? 'Billed annually, 20% savings' : 'Billed monthly'}</p><div className="mt-4 space-y-2.5 border-t border-slate-100 pt-4 text-[13px] leading-5 text-slate-700">{proFeatures.map((item) => <p key={item} className="flex gap-2.5"><CheckCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700"/><span>{item}</span></p>)}</div><div className="mt-auto pt-5"><button type="button" onClick={() => setReview(period)} disabled={plan === 'premium'} className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-3.5 text-sm font-semibold text-white shadow-sm shadow-emerald-900/10 transition-colors hover:bg-emerald-700 active:bg-emerald-800 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-emerald-500/30 disabled:cursor-default disabled:bg-emerald-100 disabled:text-emerald-800 disabled:shadow-none disabled:hover:bg-emerald-100">{plan === 'premium' ? 'Current plan' : 'Upgrade'}{plan !== 'premium' && <ArrowRight className="h-4 w-4"/>}</button>{plan !== 'premium' && <p className="mt-2 text-center text-xs text-slate-500">You review the price before paying.</p>}</div></article>
         </div></div>
       </motion.section>
@@ -7899,7 +7900,7 @@ function SidebarDesktop({
       .then(({ error }) => { if (!error) localStorage.setItem(communityKey, '1') }).catch(() => undefined)
   }
   // Credits set aside by a running build are still the merchant's: they do not count towards "running low".
-  const creditBalance = (credits?.balance ?? Math.max(0, (credits?.limit ?? 0) - (credits?.used ?? 0))) + (credits?.held ?? 0)
+  const creditBalance = credits ? creditsLeft(credits) : 0
   const creditsLow = Boolean(credits && creditBalance <= credits.limit * 0.2)
   const isPro = user?.plan === 'premium'
   // Account, Billing and Domains live inside Settings; Get Help keeps its own page.
@@ -12875,9 +12876,9 @@ function ProfileCenterTab({ mode, activeStore: activeStoreProp, user, stores, cr
               </div>
               <div className="mt-4 grid grid-cols-2 gap-2.5 lg:grid-cols-3">
                 {([
-                  ['Used', credits ? credits.used.toLocaleString() : '—'],
+                  ['Used', credits ? creditsUsed(credits).toLocaleString() : '—'],
                   // What can still be spent (a top-up can lift it above the daily or monthly limit shown above).
-                  ['Left', credits ? Number(((credits.balance ?? Math.max(0, credits.limit - credits.used)) + (credits.held ?? 0)).toFixed(1)).toLocaleString() : '—'],
+                  ['Left', credits ? creditsLeft(credits).toLocaleString() : '—'],
                   ['Resets', credits ? new Date(credits.resetsAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '—'],
                 ] as const).map(([label, value]) => (
                   <div key={label} className={cn('settings-billing-card rounded-lg border border-white/10 bg-[#202120] px-3.5 py-3', label === 'Resets' && 'col-span-2 lg:col-span-1')}>

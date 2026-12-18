@@ -1,5 +1,7 @@
+import { creditsLeft } from '../credits-view'
+
 export type CreditsForNotice = {
-  used: number; limit: number; balance?: number; held?: number
+  used: number; limit: number; balance?: number; held?: number; left?: number
   monthlyCap?: number; monthlyRemaining?: number; estimates?: { edit: number }
 }
 
@@ -10,7 +12,7 @@ export type CreditsForNotice = {
 export function creditsNotice(credits: CreditsForNotice | null | undefined): { kind: 'empty' | 'low'; left: number; monthSpent: boolean } | null {
   if (!credits) return null
   // What a running build has set aside is not spent yet.
-  const left = Math.round(((credits.balance ?? Math.max(0, credits.limit - credits.used)) + (credits.held ?? 0)) * 10) / 10
+  const left = creditsLeft(credits)
   const empty = left <= 0 || left < (credits.estimates?.edit ?? 0)
   if (!empty && left > credits.limit * 0.2) return null
   return { kind: empty ? 'empty' : 'low', left, monthSpent: empty && credits.monthlyCap !== undefined && credits.monthlyRemaining === 0 }

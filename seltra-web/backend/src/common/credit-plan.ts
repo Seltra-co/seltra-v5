@@ -104,6 +104,9 @@ export function creditSummary(account: { balance: number; windowAllowance: numbe
     used: toUserCredits(usedUnits),
     limit: toUserCredits(account.windowAllowance),
     balance: toUserCredits(account.balance),
+    // What the merchant can still use: spendable now plus what a running build has set aside and will give back.
+    // Every screen shows this one number as "left", so the sidebar, billing and plans always agree.
+    left: toUserCredits(Math.max(0, account.balance) + Math.max(0, heldUnits)),
     // Set aside by work still running: not spent, and what is not used comes back.
     held: toUserCredits(Math.max(0, heldUnits)),
     resetsAt: nextUtcCreditReset(new Date(), policy.period).toISOString(),
