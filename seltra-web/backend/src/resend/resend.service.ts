@@ -330,7 +330,7 @@ export class ResendService {
           <p style="margin:0 0 20px;font-size:13px;color:#71717a;line-height:1.7">Enter this code to choose a new password. It expires in 10 minutes.</p>
           <p style="margin:0;font-size:28px;font-weight:700;letter-spacing:0.35em;color:#16803c">${escapeHtml(input.code)}</p>
         </td></tr>
-      `, true),
+      `, true, otpPreheader(input.code, 'password reset')),
     })
   }
 
@@ -339,7 +339,7 @@ export class ResendService {
     const result = await resend.emails.send({
       from: FROM,
       to: input.to,
-      subject: `${input.code} confirms your Seltra email`,
+      subject: `${input.code} is your Seltra email confirmation code`,
       headers: { 'OTP-Token': otpTokenHeader(input.code) },
       text: otpText(input.code, 'email confirmation'),
       html: emailShell(`
@@ -348,7 +348,7 @@ export class ResendService {
           <p style="margin:0 0 16px;font-size:34px;font-weight:750;letter-spacing:0.22em;color:#111827">${escapeHtml(input.code)}</p>
           <p style="margin:0;font-size:14px;color:#52525b;line-height:1.7">Enter this code to finish creating your Seltra account. It expires in 10 minutes. If you don’t see it, this inbox can’t receive mail and the account will not be created.</p>
         </td></tr>
-      `, true),
+      `, true, otpPreheader(input.code, 'email confirmation')),
     })
     if (result.error) throw result.error
   }
@@ -367,7 +367,7 @@ export class ResendService {
           <p style="margin:0 0 16px;font-size:34px;font-weight:750;letter-spacing:0.22em;color:#111827">${escapeHtml(input.code)}</p>
           <p style="margin:0;font-size:14px;color:#52525b;line-height:1.7">Enter this code in Seltra to finish signing in. It works once and expires in 10 minutes. If you didn’t request it, you can ignore this email.</p>
         </td></tr>
-      `, true),
+      `, true, otpPreheader(input.code, 'sign-in')),
     })
     if (result.error) throw result.error
   }
@@ -551,12 +551,19 @@ function badge(value: boolean | null | undefined) {
     : '<span style="background:#fffbeb;border:1px solid #fde68a;color:#d97706;font-size:11px;font-weight:600;padding:2px 8px;border-radius:4px">No</span>'
 }
 
-function emailShell(content: string, brandedHeader = false): string {
+/** The line an inbox shows beside the subject, and the first thing it reads: the code, said plainly, before any branding. */
+function otpPreheader(code: string, purpose: string) {
+  const text = `${code} is your Seltra ${purpose} code. It expires in 10 minutes.`
+  return `<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;mso-hide:all">${escapeHtml(text)}${'&#8199;&#847;'.repeat(40)}</div>`
+}
+
+function emailShell(content: string, brandedHeader = false, preheader = ''): string {
   return `
 <!DOCTYPE html>
 <html>
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
 <body style="margin:0;padding:0;background:#f4f4f5;font-family:system-ui,-apple-system,sans-serif">
+${preheader}
 <table width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f5;padding:40px 16px">
   <tr><td align="center">
     <table width="100%" cellpadding="0" cellspacing="0" style="max-width:600px">
