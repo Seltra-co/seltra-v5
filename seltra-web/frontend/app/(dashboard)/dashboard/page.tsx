@@ -5879,6 +5879,74 @@ const queueIfOffline = () => {
   return true
 }
 
+// One chat turn: no sandbox, no run, no credits. The project exists only to keep the conversation (it is not a store).
+const runChatTurn = async (question: string) => {
+  const failed = (message: string) => {
+    setSending(false)
+    setAgentStreamPhase('idle')
+    setMsgs((current) => {
+      const next = [...current]
+      const last = next[next.length - 1]
+      if (last?.role === 'assistant' && !last.content.trim()) next.pop()
+      return [...next, { role: 'assistant', content: message, mode: 'chat' as const }]
+    })
+  }
+  try {
+    let store = activeStore
+    if (!store) {
+      const created = await projectCreatePromiseRef.current?.promise
+      projectCreatePromiseRef.current = null
+      store = created?.data?.store ?? null
+      if (!store) throw new Error(created?.error || 'Could not start this conversation.')
+      storeContext.setActiveStore(store)
+      setStores((current) => [store!, ...current.filter((item) => item.id !== store!.id)])
+    }
+    const history = msgs
+      .filter((message): message is Msg & { role: 'user' | 'assistant' } => (message.role === 'user' || message.role === 'assistant') && Boolean(message.content?.trim()))
+      .slice(-10)
+      .map((message) => ({ role: message.role, content: message.content.slice(0, 2000) }))
+    const answer = await apiFetch<{ reply: string }>('/api/v5/seltra/agent/chat', {
+      method: 'POST',
+      body: JSON.stringify({ message: question, history, projectId: store.id, language: assistantLanguage() }),
+    })
+    if (!answer.data?.reply) {
+      failed(answer.status === 429 ? 'You are sending messages very quickly. Give it a moment and try again.' : 'I could not answer that just now. Please try again.')
+      return
+    }
+    const reply = answer.data.reply
+    setMsgs((current) => {
+      const next = [...current]
+      const last = next[next.length - 1]
+      if (last?.role === 'assistant' && !last.content.trim()) next.pop()
+      else if (last?.role === 'assistant') return current.map((message, index) => index === current.length - 1 ? { ...message, content: reply, mode: 'chat' as const } : message)
+      return [...next, { role: 'assistant', content: reply, mode: 'chat' as const, createdAt: new Date().toISOString() }]
+    })
+    setSending(false)
+    setAgentStreamPhase('idle')
+    // Keep it in History so the chat can be resumed.
+    let conversationId = coreDashboardConversationRef.current
+    if (!conversationId) {
+      const created = await createConversation(stripFigmaContext(question) || store.name, undefined, store.id)
+      if (created.data) {
+        conversationId = created.data.id
+        coreDashboardConversationRef.current = conversationId
+        setConvId(conversationId)
+        setConversations((current) => [created.data!, ...current])
+        if (store.id) rememberConversationStore(conversationId, store.id)
+      }
+    } else if (store.id) {
+      const known = conversations.find((conversation) => conversation.id === conversationId)
+      if (!known?.store_id) linkConversationStore(conversationId, store.id)
+    }
+    if (conversationId) {
+      await saveMessage(conversationId, 'user', question, 'chat')
+      await saveMessage(conversationId, 'assistant', reply, 'chat')
+    }
+  } catch (error) {
+    failed(error instanceof Error && error.message ? 'I could not answer that just now. Please try again.' : 'I could not answer that just now. Please try again.')
+  }
+}
+
 const send = async () => {
   const text = input.trim()
   const figma = figmaImport
@@ -5947,7 +6015,8 @@ const send = async () => {
     // starts the sandbox itself if this does not reach Core.
     void createPromise.then((result) => {
       const id = result.data?.store?.id
-      if (!id || warmedProjectsRef.current.has(id)) return
+      // A chat is answered without a sandbox, so there is nothing to warm up for it.
+      if (!id || mode === 'chat' || warmedProjectsRef.current.has(id)) return
       warmedProjectsRef.current.add(id)
       logAgentTiming('sandbox_warm_requested')
       return new CoreClient(() => getCoreSession(id), () => getCoreSession(id, true)).warm()
@@ -6078,6 +6147,11 @@ const send = async () => {
         setMsgs((current) => [...current, { role: 'assistant', content: 'I created a services catalog with tiered pricing and clear contact links. I did not run a browser check; the preview is a replay placeholder.' }])
       }
     })
+    return
+  }
+  // A chat answer is free and read-only, so it never boots a sandbox or starts a run: one quick request to the Backend.
+  if (mode === 'chat' && !pendingAttachment && !figma && coreFiles.length === 0) {
+    await runChatTurn(corePrompt)
     return
   }
   // The design render goes to the builder as an image, like any attached screenshot.
