@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common'
 import { Resend } from 'resend'
+import { otpEmailHtml } from './otp-email'
 import type { ApplicationDto } from '../application/application.dto'
 import {
   invoiceEmail, newOrderEmail, orderReceiptEmail, payoutReceiptEmail,
@@ -25,6 +26,9 @@ const resend = {
   },
 }
 const FROM = process.env.RESEND_FROM ?? 'Seltra <careers@send.seltra.co>'
+// Sign-in and security codes come from a sender that says what they are, not from the careers mailbox.
+const SECURITY_FROM = process.env.RESEND_FROM_SECURITY?.trim() || 'Seltra <security@send.seltra.co>'
+const SECURITY_REPLY_TO = 'seltra.commerce@gmail.com'
 const NOTIFY_TO = process.env.SIGNUP_NOTIFY_EMAIL?.trim()
   || process.env.RESEND_NOTIFY_TO?.trim()
   || ''
@@ -45,7 +49,7 @@ function escapeHtml(value: unknown) {
  */
 function otpText(code: string, purpose: string, minutes = 10) {
   const host = new URL(process.env.SELTRA_FRONTEND_URL || 'https://seltra.co').host.replace(/^www\./, '')
-  return `Your Seltra ${purpose} code is ${code}.\n\nIt works once and expires in ${minutes} minutes. If you did not ask for it, ignore this message. Never share this code with anyone.\n\n@${host} #${code}`
+  return `Your Seltra verification code is ${code}.\n\nIt is for ${purpose}. It works once and expires in ${minutes} minutes. If you did not ask for it, ignore this message. Never share this code with anyone.\n\n@${host} #${code}`
 }
 
 function otpTokenHeader(code: string) {
@@ -319,36 +323,26 @@ export class ResendService {
 
   async sendPasswordResetOtp(input: { to: string; code: string }) {
     await resend.emails.send({
-      from: FROM,
+      from: SECURITY_FROM,
+      replyTo: SECURITY_REPLY_TO,
       to: input.to,
-      subject: `${input.code} is your Seltra password reset code`,
+      subject: `${input.code} is your Seltra verification code`,
       headers: { 'OTP-Token': otpTokenHeader(input.code) },
       text: otpText(input.code, 'password reset'),
-      html: emailShell(`
-        <tr><td style="background:#ffffff;padding:36px 40px">
-          <p style="margin:0 0 8px;font-size:15px;font-weight:600;color:#0a0a0a">Reset your password</p>
-          <p style="margin:0 0 20px;font-size:13px;color:#71717a;line-height:1.7">Enter this code to choose a new password. It expires in 10 minutes.</p>
-          <p style="margin:0;font-size:28px;font-weight:700;letter-spacing:0.35em;color:#16803c">${escapeHtml(input.code)}</p>
-        </td></tr>
-      `, true, otpPreheader(input.code, 'password reset')),
+      html: otpEmailHtml({ heading: "Reset your password", intro: "Enter this code to choose a new password.", code: input.code, ignoreNote: "Did not ask to reset your password? You can ignore this email. Your password stays as it is.", preheader: otpPreheader(input.code, 'password reset') }),
     })
   }
 
   async sendSignupEmailCode(input: { to: string; code: string }) {
     if (!getResend()) throw new Error('RESEND_API_KEY is not configured')
     const result = await resend.emails.send({
-      from: FROM,
+      from: SECURITY_FROM,
+      replyTo: SECURITY_REPLY_TO,
       to: input.to,
-      subject: `${input.code} is your Seltra email confirmation code`,
+      subject: `${input.code} is your Seltra verification code`,
       headers: { 'OTP-Token': otpTokenHeader(input.code) },
       text: otpText(input.code, 'email confirmation'),
-      html: emailShell(`
-        <tr><td style="background:#ffffff;padding:36px 40px">
-          <p style="margin:0 0 14px;font-size:15px;font-weight:600;color:#0a0a0a">Confirm this email address</p>
-          <p style="margin:0 0 16px;font-size:34px;font-weight:750;letter-spacing:0.22em;color:#111827">${escapeHtml(input.code)}</p>
-          <p style="margin:0;font-size:14px;color:#52525b;line-height:1.7">Enter this code to finish creating your Seltra account. It expires in 10 minutes. If you don’t see it, this inbox can’t receive mail and the account will not be created.</p>
-        </td></tr>
-      `, true, otpPreheader(input.code, 'email confirmation')),
+      html: otpEmailHtml({ heading: "Confirm your email address", intro: "Enter this code to finish creating your Seltra account.", code: input.code, ignoreNote: "Did not sign up for Seltra? Ignore this email and no account will be created.", preheader: otpPreheader(input.code, 'email confirmation') }),
     })
     if (result.error) throw result.error
   }
@@ -356,18 +350,13 @@ export class ResendService {
   async sendLoginOtp(input: { to: string; code: string }) {
     if (!getResend()) throw new Error('RESEND_API_KEY is not configured')
     const result = await resend.emails.send({
-      from: FROM,
+      from: SECURITY_FROM,
+      replyTo: SECURITY_REPLY_TO,
       to: input.to,
-      subject: `${input.code} is your Seltra sign-in code`,
+      subject: `${input.code} is your Seltra verification code`,
       headers: { 'OTP-Token': otpTokenHeader(input.code) },
       text: otpText(input.code, 'sign-in'),
-      html: emailShell(`
-        <tr><td style="background:#ffffff;padding:36px 40px">
-          <p style="margin:0 0 14px;font-size:15px;font-weight:600;color:#0a0a0a">Your Seltra sign-in code:</p>
-          <p style="margin:0 0 16px;font-size:34px;font-weight:750;letter-spacing:0.22em;color:#111827">${escapeHtml(input.code)}</p>
-          <p style="margin:0;font-size:14px;color:#52525b;line-height:1.7">Enter this code in Seltra to finish signing in. It works once and expires in 10 minutes. If you didn’t request it, you can ignore this email.</p>
-        </td></tr>
-      `, true, otpPreheader(input.code, 'sign-in')),
+      html: otpEmailHtml({ heading: "Your sign-in code", intro: "Enter this code in Seltra to finish signing in.", code: input.code, ignoreNote: "Did not try to sign in? You can ignore this email. No one can sign in without this code.", preheader: otpPreheader(input.code, 'sign-in') }),
     })
     if (result.error) throw result.error
   }
@@ -553,7 +542,8 @@ function badge(value: boolean | null | undefined) {
 
 /** The line an inbox shows beside the subject, and the first thing it reads: the code, said plainly, before any branding. */
 function otpPreheader(code: string, purpose: string) {
-  const text = `${code} is your Seltra ${purpose} code. It expires in 10 minutes.`
+  // "verification code" is the phrase inboxes recognise to offer their own Copy code button.
+  const text = `${code} is your Seltra verification code for ${purpose}. It expires in 10 minutes.`
   return `<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;mso-hide:all">${escapeHtml(text)}${'&#8199;&#847;'.repeat(40)}</div>`
 }
 
