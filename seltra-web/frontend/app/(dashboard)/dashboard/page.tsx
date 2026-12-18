@@ -8,7 +8,7 @@ import { routeMode } from '@/lib/prompt-intent'
 import { chosenStoreNameFrom, slugifyStoreName } from '@/lib/store-name'
 import { createPortal } from 'react-dom'
 import { flushSync } from 'react-dom'
-import { phoneTransition, usePhoneMotion } from '@/lib/phone-motion'
+import { isPhone, phoneTransition, usePhoneMotion } from '@/lib/phone-motion'
 import { installReloadDiagnostic } from '@/lib/reload-diagnostic'
 import { useRouter } from 'next/navigation'
 import { useTheme } from 'next-themes'
@@ -406,7 +406,7 @@ function usableProfileValue(value?: string | null) {
 function storeNameQuestions(registered: string): CoreQuestionnaire['questions'] {
   return [
     { id: 'store_name', type: 'radio', question: `Use “${registered}” as your store name? It also becomes your web address.`, why: 'This is the name on your site, and the address people visit.', options: [`Yes, use ${registered}`, 'No, I want a different name'], required: false },
-    { id: 'store_name_custom', type: 'text', question: 'If you want a different name, type it here', required: false, placeholder: 'Only if you chose a different name' },
+    { id: 'store_name_custom', type: 'text', question: 'If you want a different name, type it here', required: false, placeholder: 'Your store name', showWhen: { id: 'store_name', equals: 'No, I want a different name' } },
   ] as CoreQuestionnaire['questions']
 }
 
@@ -4090,7 +4090,9 @@ export default function DashboardPage() {
                 if (!chatTurn) {
                   setPreviewOpen(true)
                   // On a phone the finished app takes the screen (the chat is one tap back); desktop shows both panes already.
-                  phoneTransition(() => setMobileView('store'), 'forward')
+                  // Only on a phone: on desktop 'store' collapses the preview pane next to the chat, so the preview that
+                  // opened during the build would close the moment the build ends.
+                  if (isPhone()) phoneTransition(() => setMobileView('store'), 'forward')
                   if (previewErroredMidBuildRef.current) { previewErroredMidBuildRef.current = false; void recoverCorePreview() }
                   if (!corePreviewUrlRef.current) void recoverMissedPreview()
                   else {
@@ -6527,7 +6529,7 @@ useEffect(() => {
     if (!ended || runMeta.failure || runMeta.interrupted) return
     if (coreLastPromptRef.current?.mode !== 'build' || !coreAppSourceWrittenRef.current || !corePreviewUrl) return
     setPreviewOpen(true)
-    phoneTransition(() => setMobileView((view) => view === 'store' ? view : 'store'), 'forward')
+    if (isPhone()) phoneTransition(() => setMobileView((view) => view === 'store' ? view : 'store'), 'forward')
   }, [sending, runMeta.failure, runMeta.interrupted, corePreviewUrl])
   const [runUsage, setRunUsage] = useState<{ runId: string; credits: number; imageCredits: number } | null>(null)
   useEffect(() => {
