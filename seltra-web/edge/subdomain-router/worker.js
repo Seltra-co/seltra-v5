@@ -415,14 +415,14 @@ function applyBranding(response, branding, url) {
   if (!badge) rewriter.on('#seltra-attribution', new RemoveElement())
   if (branding.name) {
     // The store's own search identity: fill in only what the page lacks, and never the Seltra mark as its icon.
-    const seen = { icon: false, description: false, canonical: false, og: false, twitter: false, ld: false, title: '', siteName: '' }
+    const seen = { icon: false, description: false, canonical: false, og: false, twitter: false, ld: false, title: '', siteName: '', descriptionText: '' }
     let titleText = ''
     rewriter
       .on('link[rel~="icon"], link[rel="shortcut icon"], link[rel="apple-touch-icon"]', { element(el) {
         if (/seltra-mark|vite\.svg|(^|\/)favicon\.ico$/i.test(el.getAttribute('href') || '')) el.remove()
         else seen.icon = true
       } })
-      .on('meta[name="description"]', { element(el) { if ((el.getAttribute('content') || '').trim()) seen.description = true; else el.remove() } })
+      .on('meta[name="description"]', { element(el) { const text = (el.getAttribute('content') || '').replace(/\s+/g, ' ').trim(); if (text) { seen.description = true; seen.descriptionText = text.slice(0, 300) } else el.remove() } })
       .on('link[rel="canonical"]', { element() { seen.canonical = true } })
       .on('meta[property^="og:"]', { element() { seen.og = true } })
       // The store's own name for itself, when it states one, is what search and assistants should show.
