@@ -41,6 +41,13 @@ export function monogramSvg(name, color, slug) {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="15" fill="${escapeHtml(bg)}"/><text x="32" y="33" text-anchor="middle" dominant-baseline="central" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="36" font-weight="700" fill="#fff">${escapeHtml(letter)}</text></svg>`
 }
 
+/** A store's own robots.txt, with the sitemap line added when the file does not point to one. */
+export function withSitemapLine(text, origin) {
+  const body = String(text ?? '')
+  if (/^\s*sitemap\s*:/im.test(body)) return body
+  return `${body.replace(/\s+$/, '')}${body.trim() ? '\n\n' : ''}Sitemap: ${origin}/sitemap.xml\n`
+}
+
 export function robotsTxt(origin) { return `User-agent: *\nAllow: /\n\nSitemap: ${origin}/sitemap.xml\n` }
 
 export function sitemapXml(origin) {

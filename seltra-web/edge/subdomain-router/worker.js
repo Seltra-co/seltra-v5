@@ -1,4 +1,4 @@
-import { cleanBranding, isGenericTitle, llmsTxt, missingHead, monogramSvg, pageTitle, robotsTxt, sitemapXml } from './store-seo.js'
+import { cleanBranding, isGenericTitle, llmsTxt, missingHead, monogramSvg, pageTitle, robotsTxt, sitemapXml, withSitemapLine } from './store-seo.js'
 
 const ROOT_DOMAIN = 'seltra.co'
 const PREVIEW_DOMAIN = `preview.${ROOT_DOMAIN}`
@@ -503,11 +503,18 @@ async function serveSite(request, env, ctx, url, route, slug) {
     discard(file.body)
     return new Response(null, { status: 304, headers })
   }
-  if (!isHtml && typeof file.size === 'number' && Number.isFinite(file.size)) headers.set('content-length', String(file.size))
+  // robots.txt is rewritten below (a sitemap line is added when the store's own file has none), so its size is not the file's.
+  const isRobots = servedPath === 'robots.txt'
+  let robotsBody = ''
+  if (isRobots) {
+    robotsBody = withSitemapLine(await new Response(file.body).text(), url.origin)
+    headers.set('content-length', String(new TextEncoder().encode(robotsBody).length))
+  } else if (!isHtml && typeof file.size === 'number' && Number.isFinite(file.size)) headers.set('content-length', String(file.size))
   if (request.method === 'HEAD') {
     discard(file.body)
     return new Response(null, { status: 200, headers })
   }
+  if (isRobots) return new Response(robotsBody, { status: 200, headers })
   const response = new Response(file.body, { status: 200, headers })
   return isHtml ? applyBranding(response, branding, url) : response
 }
