@@ -27,3 +27,13 @@ export function rollBudgetDay<S extends DayBudget>(state: S, now: number = Date.
   for (const [id, bucket] of state.runs) if (now - bucket.startedAt > DAY_MS) state.runs.delete(id);
   return true;
 }
+
+/**
+ * The daily cap on estimated input tokens is a safety net. A merchant whose model use is already paid for from credits
+ * (and stopped when those run out) is bounded by those credits, so for them the net is much wider and only catches a
+ * runaway; everyone else (local sessions, chat) keeps the base cap.
+ */
+export const CREDIT_METERED_CAP_MULTIPLIER = 10;
+export function workspaceDailyTokenCap(baseCap: number, creditMetered: boolean): number {
+  return creditMetered ? baseCap * CREDIT_METERED_CAP_MULTIPLIER : baseCap;
+}

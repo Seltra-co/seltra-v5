@@ -27,3 +27,12 @@ describe("workspace daily budget", () => {
     expect(utcDayKey(at("2026-12-19T23:59:59Z"))).toBe("2026-12-19");
   });
 });
+
+import { workspaceDailyTokenCap } from "./budget_day.js";
+
+describe("daily token cap", () => {
+  it("is wider for merchants whose use is paid from credits, and unchanged for everyone else", () => {
+    expect(workspaceDailyTokenCap(20_000_000, true)).toBe(200_000_000);
+    expect(workspaceDailyTokenCap(20_000_000, false)).toBe(20_000_000);
+  });
+});
