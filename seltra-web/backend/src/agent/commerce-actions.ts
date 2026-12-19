@@ -161,6 +161,8 @@ async function proposeInvoice(text: string, context: ActionContext, prior: strin
   if (!picked.store) return { kind: 'ask', reply: picked.ask as string }
   const store = picked.store
   const catalog = (await context.products(store.id)).filter((p) => p.price > 0)
+  // "from Like Nike Project", "at Leather Co": naming the store is not part of the items.
+  const withoutStores = (value: string) => context.stores.reduce((acc, s) => acc.replace(new RegExp(`\\b(?:from|at|in|via|using)\\s+${s.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:'s)?`, 'ig'), ' '), value).replace(/[ \t]{2,}/g, ' ')
 
   if (!customerName) {
     const nameMatch = everything.join(' ').match(/\bto\s+([A-Za-z][A-Za-z'’.-]*(?:\s+[A-Za-z][A-Za-z'’.-]*){0,2})(?:\s+|\s*[<(,]\s*)[a-z0-9._%+-]+@/i)
@@ -168,8 +170,8 @@ async function proposeInvoice(text: string, context: ActionContext, prior: strin
   }
 
   // What: the items in this message; if none, those in an earlier message of the same request.
-  let body = itemBody(text)
-  if (!body) for (const earlier of [...prior].reverse()) { body = itemBody(earlier); if (body) break }
+  let body = itemBody(withoutStores(text))
+  if (!body) for (const earlier of [...prior].reverse()) { body = itemBody(withoutStores(earlier)); if (body) break }
   if (!body) return { kind: 'ask', reply: `${ASKS.invoiceWhat} ${catalog.length ? `Your products: ${catalogList(catalog, store.currency)}. Say “Send an invoice to ${email} for 2 ${catalog[0].name}”, or give your own items and prices.` : format}` }
 
   const pieces = body.split(/\n|;|,|\band\b|\+/i).map((piece) => piece.trim()).filter(Boolean)
