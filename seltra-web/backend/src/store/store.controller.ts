@@ -3,6 +3,7 @@ import { BadRequestException, Body, Controller, Delete, Get, Headers, HttpCode, 
 import { StoreService } from './store.service'
 import { BuildEventsService } from './build-events.service'
 import { planFromPrompt } from '../ai/agents/business-planner.agent'
+import { understandAttachments } from '../ai/agents/attachment-reader'
 import { Type } from 'class-transformer'
 import { ArrayMaxSize, IsArray, IsObject, IsNumber, IsOptional, IsString, MaxLength, ValidateIf, ValidateNested } from 'class-validator'
 
@@ -142,10 +143,12 @@ export class StoreController {
   }
 
   @Post('plan')
-  async plan(@Body() body: { prompt: string }, @Headers('authorization') authorization?: string) {
-    if (!body?.prompt?.trim()) throw new BadRequestException('Prompt is required')
+  async plan(@Body() body: { prompt: string; attachments?: unknown }, @Headers('authorization') authorization?: string) {
+    const attached = Array.isArray(body?.attachments) && body.attachments.length > 0
+    if (!body?.prompt?.trim() && !attached) throw new BadRequestException('Prompt is required')
     const context = await this.storeService.merchantPlanContext(authorization).catch(() => null)
-    return planFromPrompt(body.prompt, context)
+    const understanding = attached ? await understandAttachments(body.attachments) : null
+    return planFromPrompt(body.prompt?.trim() || 'Build what the attached files show.', context, understanding)
   }
 
   @Get('check-limit')

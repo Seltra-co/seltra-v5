@@ -73,6 +73,29 @@ export function withRegionalQuestions(questions: PlannerQuestion[], prompt: stri
   return [...kept.slice(0, 3), paymentsQuestion(ctx)]
 }
 
+/** What the merchant attached, as the planner reads it. The material is the specification; the signup profile only fills gaps. */
+export function attachmentBlock(understanding: { brief: string; unreadable: string[]; hasDesign: boolean } | null | undefined): string {
+  if (!understanding) return ''
+  const parts = ['The merchant attached files to this request. This is their own material and it is the specification:']
+  if (understanding.brief) parts.push(understanding.brief)
+  if (understanding.unreadable.length) parts.push(`These attached files could not be read here: ${understanding.unreadable.join(', ')}. Ask what they contain instead of guessing.`)
+  return parts.join('\n\n')
+}
+
+export function attachmentRules(understanding: { hasDesign: boolean; unreadable: string[] } | null | undefined): string {
+  if (!understanding) return ''
+  const lines = [
+    'Attachment rules:',
+    '- The attached material outranks the merchant profile. Never replace what the attachment shows with the profile\'s business, products or style. The profile only supplies the merchant\'s own name, place and facts the attachment does not contain.',
+    '- Write questions that are specific to the attachment: name the sections, pages, colours or wording you saw and ask what to change, keep or add. Never ask something the attachment already answers.',
+    '- inferredSummary must say, in plain words, what you understood from the attachment (for example "a landing page with a hero, a logo strip and six feature cards in a blue-grey engraving style").',
+    '- Always write "enhancedBrief": 3-6 sentences telling the build agent to build what the attachment shows (its structure, sections, wording style and look), adapted to this merchant\'s own business only where the attachment is a sample or template. Mark guesses as assumptions.',
+  ]
+  lines.push('- Keep the attachment\'s own words for navigation and headings. Use only colours and details that the attachment description gives; never invent colour codes, logos or claims. Anything you adapt to this merchant\'s business is an assumption and must be marked as one.')
+  if (understanding.hasDesign) lines.push('- The attachment is a page or screen design: reproduce its layout and visual style faithfully. Do not invent a different concept.')
+  return lines.join('\n')
+}
+
 /** A short, specific brief the build agent gets next to the merchant's own words, so a thin prompt still builds a good store. */
 export function planningRules(ctx: MerchantPlanContext | null | undefined, prompt: string): string {
   const lines = [

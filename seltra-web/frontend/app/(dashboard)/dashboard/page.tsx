@@ -3,6 +3,7 @@
 import { createContext, memo, useContext, useEffect, useRef, useState, useCallback, useMemo } from 'react'
 import { DeleteStoreDialog } from '@/components/dashboard/DeleteStoreDialog'
 import { conversationTitle, quickAnswer } from '@/lib/quick-answers'
+import { prepareAttachmentsForPlan } from '@/lib/plan-attachments'
 import { creditsLeft, creditsUsed } from '@/lib/credits-view'
 import { routeMode } from '@/lib/prompt-intent'
 import { chosenStoreNameFrom, slugifyStoreName } from '@/lib/store-name'
@@ -630,7 +631,7 @@ function getActivityStageDuration(stage: ActivityStage, phase: ActivityPhase): n
 
 // ── Business Planner Agent types (mirrors backend/src/ai/agents/business-planner.agent.ts) ──
 type PlannerQuestion = { id: string; question: string; why: string; options?: string[] }
-type PlannerResult = { readyToBuild: boolean; questions: PlannerQuestion[]; inferredSummary: string; source?: 'model' | 'fallback'; enhancedBrief?: string }
+type PlannerResult = { readyToBuild: boolean; questions: PlannerQuestion[]; inferredSummary: string; source?: 'model' | 'fallback'; enhancedBrief?: string; attachmentBrief?: string }
 
 type MessageAttachment = {
   type: 'image'
@@ -1324,6 +1325,7 @@ export default function DashboardPage() {
   const [coreWatchdogAcceptedRunId, setCoreWatchdogAcceptedRunId] = useState('')
   const [coreUnderstanding, setCoreUnderstanding] = useState('')
   const previewOpenedForRunRef = useRef('')
+  const previewShownDuringBuild = useRef('')
   // Set when a build starts, cleared when its preview has opened the pane.
   const buildAwaitingPreviewRef = useRef(false)
   const coreRunEventQueueRef = useRef<Promise<void>>(Promise.resolve())
@@ -1365,6 +1367,7 @@ export default function DashboardPage() {
   const coreAppRef = useRef<number>()
   // Dynamic questions generated from the prompt by the Backend planner while the sandbox is still booting.
   const preBriefRef = useRef('')
+  const preAttachmentBriefRef = useRef('')
   const prePlanRef = useRef<{ promise: Promise<Record<string, string> | null>; resolve: (answers: Record<string, string> | null) => void } | null>(null)
   const preAnswersRef = useRef<Record<string, string> | null>(null)
   const preAnsweredRef = useRef(false)
@@ -5278,20 +5281,24 @@ export default function DashboardPage() {
     preShownRef.current = false
     preAnswersRef.current = null
     preBriefRef.current = ''
+    preAttachmentBriefRef.current = ''
     prePlanRef.current = null
     // An imported design is the specification: no questions or blueprint step, now or on later edits.
     const fromDesign = requestedMode === 'build' && text.includes(FIGMA_CONTEXT_MARKER)
     if (fromDesign) localStorage.setItem(`seltra:core:blueprint-approved:${tenantId}`, '1')
-    const isNewProjectBuild = requestedMode === 'build' && !resumeExistingChat && !coreAppRef.current && !store.dashboardApp && localStorage.getItem(`seltra:core:blueprint-approved:${tenantId}`) !== '1' && text.trim().length > 0
+    const isNewProjectBuild = requestedMode === 'build' && !resumeExistingChat && !coreAppRef.current && !store.dashboardApp && localStorage.getItem(`seltra:core:blueprint-approved:${tenantId}`) !== '1' && (text.trim().length > 0 || files.length > 0)
     if (isNewProjectBuild) {
       let resolveAnswers: (answers: Record<string, string> | null) => void = () => undefined
       const promise = new Promise<Record<string, string> | null>((resolve) => { resolveAnswers = resolve })
       prePlanRef.current = { promise, resolve: resolveAnswers }
       void (async () => {
+        // What the merchant attached is read first (a screenshot of a design, a zip, a brief): the questions and the build follow it.
+        const planAttachments = files.length ? await prepareAttachmentsForPlan(files).catch(() => []) : []
         const plan = await Promise.race([
-          apiFetch<PlannerResult>('/api/v5/seltra/store/plan', { method: 'POST', body: JSON.stringify({ prompt: text }) }).then((result) => result.data),
-          new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 30_000)),
+          apiFetch<PlannerResult>('/api/v5/seltra/store/plan', { method: 'POST', body: JSON.stringify({ prompt: text, ...(planAttachments.length ? { attachments: planAttachments } : {}) }) }).then((result) => result.data),
+          new Promise<null>((resolve) => window.setTimeout(() => resolve(null), planAttachments.length ? 75_000 : 30_000)),
         ]).catch(() => null)
+        if (typeof plan?.attachmentBrief === 'string' && plan.attachmentBrief.trim()) preAttachmentBriefRef.current = plan.attachmentBrief.slice(0, 6000)
         // Only questions a model wrote for THIS prompt are shown; the canned fallback is never presented as a questionnaire.
         // A short or vague prompt comes back with a specific brief written from the merchant's signup profile; the build agent gets it too.
         if (plan?.source === 'model' && typeof plan.enhancedBrief === 'string') preBriefRef.current = plan.enhancedBrief.slice(0, 1200)
@@ -5595,7 +5602,8 @@ export default function DashboardPage() {
       }
       const answeredPairs = preAnswers ? Object.entries(preAnswers).filter(([id]) => id !== 'store_name_custom') : []
       const nameLine = chosenStoreName ? `\n\nThe store's name is "${chosenStoreName}". Use exactly this name for the brand, headings, page titles and web address. Do not invent a different name.` : ''
-      const briefLine = preBriefRef.current ? `\n\nExpanded brief (the request was short, so Seltra filled it in from the merchant's profile; follow it, and treat guesses as assumptions to confirm):\n${preBriefRef.current}` : ''
+      const attachmentLine = preAttachmentBriefRef.current ? `\n\nThe merchant attached files. They are the specification: build what they show (structure, sections, wording style, colours, look). The merchant's profile and any brief below never replace them. What Seltra read from the attachments:\n${preAttachmentBriefRef.current}` : ''
+      const briefLine = `${attachmentLine}${preBriefRef.current ? `\n\n${preAttachmentBriefRef.current ? 'Brief (the attached files come first; adapt to the merchant only where they are a sample)' : 'Expanded brief (the request was short, so Seltra filled it in from the merchant\'s profile; follow it, and treat guesses as assumptions to confirm)'}:\n${preBriefRef.current}` : ''}`
       const promptWithAnswers = preAnswers
         ? `${userPrompt}${briefLine}\n\nThe merchant answered these planning questions:\n${answeredPairs.map(([id, answer]) => `- ${preQuestionTextRef.current[id] ?? id}: ${answer}`).join('\n')}${nameLine}`
         : `${userPrompt}${briefLine}`
@@ -7104,7 +7112,12 @@ const handleAgentAttach = async (f: File) => {
   const visibleChips = conversationProject ? [] : canPublish ? finishedChips : finishedChips.filter((chip) => chip.kind !== 'publish')
   const publishBlockedTitle = canPublish ? undefined : 'Publish is available once your first version is built'
   const holdForFirstVersion = Boolean(sending && coreLastPromptRef.current?.mode === 'build' && projectKey && !firstVersionSeenRef.current.has(projectKey))
-  const previewPaneOpen = previewOpen && !holdForFirstVersion && !conversationProject
+  // Once the preview has been shown during a build it stays: the chat's newest message changes when the photos start
+  // (the image tiles are the latest reply for a moment), and that must never shut the pane that was just opened.
+  const previewShownDuringBuildRef = previewShownDuringBuild
+  if (!sending) previewShownDuringBuildRef.current = ''
+  if (projectKey && previewOpen && !holdForFirstVersion && !conversationProject && sending) previewShownDuringBuildRef.current = projectKey
+  const previewPaneOpen = previewOpen && !conversationProject && (!holdForFirstVersion || previewShownDuringBuildRef.current === projectKey)
   const previewRevealed = corePreviewLoaded && !firstBuildHold
   const livePreviewVisible = Boolean(corePreviewUrl && corePreviewUrl !== 'about:blank#seltra-replay' && activeStore?.id && previewShownFor === activeStore.id && previewRevealed && previewSettled && !previewRecovering)
   const showLastGoodPreview = Boolean(lastGoodPreview && lastGoodPreview.storeId === activeStore?.id && !livePreviewVisible && !firstBuildHold)

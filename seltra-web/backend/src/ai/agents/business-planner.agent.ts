@@ -1,7 +1,8 @@
 //ai/agents/business-planner.agent.ts
 import { callCloudflare, CF_MODELS, isModelAvailable } from '../../providers/cloudflare'
 import { chat } from '../client'
-import { contextBlock, isVaguePrompt, planningRules, withRegionalQuestions, type MerchantPlanContext } from './planner-context'
+import { attachmentBlock, attachmentRules, contextBlock, isVaguePrompt, planningRules, withRegionalQuestions, type MerchantPlanContext } from './planner-context'
+import type { AttachmentUnderstanding } from './attachment-reader'
 
 export interface PlannerQuestion {
   id: string
@@ -16,6 +17,8 @@ export interface PlannerResult {
   inferredSummary: string // what the planner already understood, so merchant can correct it
   /** For a short or vague prompt: a specific brief the build agent receives next to the merchant's own words. */
   enhancedBrief?: string
+  /** What was read from the merchant's attachments; the build agent receives it next to their own words. */
+  attachmentBrief?: string
   /** 'model' = written by a model for this prompt. 'fallback' = canned text; callers must not present it as a questionnaire. */
   source?: 'model' | 'fallback'
 }
@@ -95,7 +98,7 @@ function fallbackPlan(prompt: string): PlannerResult {
 /** Models tried in order. A model that is deprecated or slow must never turn into a canned questionnaire. */
 const PLANNER_MODELS = [CF_MODELS.PLANNER_FAST, CF_MODELS.CODEGEN_REASONING, CF_MODELS.CODEGEN_DEEPSEEK, CF_MODELS.PLANNER_FALLBACK]
 
-function parsePlan(content: string, prompt: string, ctx?: MerchantPlanContext | null): PlannerResult | null {
+function parsePlan(content: string, prompt: string, ctx?: MerchantPlanContext | null, attached = false): PlannerResult | null {
   try {
     const parsed = JSON.parse(cleanJSON(content)) as PlannerResult
     if (!Array.isArray(parsed.questions)) return null
@@ -108,15 +111,17 @@ function parsePlan(content: string, prompt: string, ctx?: MerchantPlanContext | 
     if (/portfolio|graphic designer|photographer|freelance|artist|personal website/i.test(prompt) &&
       questions.some((question) => /product|storefront|store|delivery|pickup|inventory|launch offer/i.test(question.question))) return null
     if (!questions.length) return null
-    const enhancedBrief = isVaguePrompt(prompt) && typeof parsed.enhancedBrief === 'string' && parsed.enhancedBrief.trim().length > 20 ? parsed.enhancedBrief.trim().slice(0, 1200) : undefined
+    const enhancedBrief = (attached || isVaguePrompt(prompt)) && typeof parsed.enhancedBrief === 'string' && parsed.enhancedBrief.trim().length > 20 ? parsed.enhancedBrief.trim().slice(0, 1200) : undefined
     return { readyToBuild: false, questions: withRegionalQuestions(questions, prompt, ctx), inferredSummary: typeof parsed.inferredSummary === 'string' ? parsed.inferredSummary : '', source: 'model', ...(enhancedBrief ? { enhancedBrief } : {}) }
   } catch {
     return null
   }
 }
 
-export async function planFromPrompt(prompt: string, ctx?: MerchantPlanContext | null): Promise<PlannerResult> {
-  const input = [SYSTEM_PROMPT, contextBlock(ctx), planningRules(ctx, prompt), `Merchant prompt:\n${prompt}`].filter(Boolean).join('\n\n')
+export async function planFromPrompt(prompt: string, ctx?: MerchantPlanContext | null, understanding?: AttachmentUnderstanding | null): Promise<PlannerResult> {
+  const attached = Boolean(understanding)
+  const withAttachments = (plan: PlannerResult): PlannerResult => (understanding?.brief ? { ...plan, attachmentBrief: understanding.brief.slice(0, 6000) } : plan)
+  const input = [SYSTEM_PROMPT, contextBlock(ctx), attachmentBlock(understanding), planningRules(ctx, prompt), attachmentRules(understanding), `Merchant prompt:\n${prompt}`].filter(Boolean).join('\n\n')
   for (const model of PLANNER_MODELS) {
     if (!isModelAvailable(model)) continue
     try {
@@ -124,20 +129,20 @@ export async function planFromPrompt(prompt: string, ctx?: MerchantPlanContext |
         [{ role: 'user', content: input }],
         { model, maxTokens: 1500, temperature: 0.3 },
       )
-      const plan = parsePlan(result.content, prompt, ctx)
-      if (plan) return plan
+      const plan = parsePlan(result.content, prompt, ctx, attached)
+      if (plan) return withAttachments(plan)
     } catch {
       // try the next model
     }
   }
   try {
     const result = await chat([{ role: 'user', content: input }], { maxTokens: 1500 })
-    const plan = parsePlan(result.content, prompt, ctx)
-    if (plan) return plan
+    const plan = parsePlan(result.content, prompt, ctx, attached)
+    if (plan) return withAttachments(plan)
   } catch {
     // fall through
   }
-  return { ...fallbackPlan(prompt), source: 'fallback' }
+  return withAttachments({ ...fallbackPlan(prompt), source: 'fallback' })
 }
 
 // Merges the merchant's answers back into a single enriched prompt string
