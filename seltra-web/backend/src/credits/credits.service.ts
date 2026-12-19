@@ -508,7 +508,7 @@ export class CreditsService {
    * the overrun up to what the account can still pay (the remainder is recorded as a shortfall, never
    * a negative balance). Repeating the same settlement changes nothing.
    */
-  async settleRunBudget(input: { reservationId: string; userId: string; projectId: string; items: RunUsageItem[] }) {
+  async settleRunBudget(input: { reservationId: string; userId: string; projectId: string; items: RunUsageItem[]; projectDeleted?: boolean }) {
     if (!Array.isArray(input.items) || input.items.length > MODEL_ROLES.length) throw new HttpException('Invalid run usage.', 400)
     for (const item of input.items) {
       const numbers = [item.calls, item.tokensIn, item.tokensOut, item.cachedTokensIn ?? 0]
@@ -521,7 +521,9 @@ export class CreditsService {
     const tokensOut = input.items.reduce((sum, item) => sum + item.tokensOut, 0)
     return prisma.$transaction(async (tx) => {
       const row = await tx.userCreditLedger.findUnique({ where: { id: input.reservationId } })
-      if (!row || row.userId !== input.userId || row.projectId !== input.projectId) throw new HttpException('Run budget was not found for this workspace.', 404)
+      // When the project was deleted mid-run the ledger row lost its project link; the user must still match.
+      const sameProject = row ? (input.projectDeleted ? row.projectId === null : row.projectId === input.projectId) : false
+      if (!row || row.userId !== input.userId || !sameProject) throw new HttpException('Run budget was not found for this workspace.', 404)
       if (row.kind !== 'core_run_budget') {
         if (row.kind === 'usage' || row.kind === 'usage_reservation_released') {
           const current = await tx.userCredit.findUniqueOrThrow({ where: { userId: input.userId }, select: { balance: true } })

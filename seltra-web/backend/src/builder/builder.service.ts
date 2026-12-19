@@ -849,6 +849,11 @@ export class BuilderService {
   }
 
   async settleRunBudget(input: { reservationId: string; tenantId: string; workspaceId: string; userId: string; items: Array<{ role: ModelRole; calls: number; tokensIn: number; tokensOut: number; cachedTokensIn?: number }> }) {
+    // A merchant can delete a project while its build is still running. The hold was taken for that user, so it
+    // is still settled (and the unused credits returned) once the project is gone, instead of failing until the
+    // hold expires on its own.
+    const stillThere = await prisma.tenant.findFirst({ where: { id: input.tenantId, ownerId: input.userId }, select: { id: true } })
+    if (!stillThere) return this.credits.settleRunBudget({ reservationId: input.reservationId, userId: input.userId, projectId: input.tenantId, items: input.items, projectDeleted: true })
     const tenant = await this.ownedCreditTenant(input)
     return this.credits.settleRunBudget({ reservationId: input.reservationId, userId: tenant.ownerId, projectId: tenant.id, items: input.items })
   }

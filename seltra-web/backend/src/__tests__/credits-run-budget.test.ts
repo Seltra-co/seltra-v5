@@ -119,6 +119,24 @@ describe('run credit budget', () => {
     await expect(credits.settleRunBudget({ ...base, items: [{ role: 'default', calls: 1, tokensIn: 10, tokensOut: 0, cachedTokensIn: 99 }] })).rejects.toMatchObject({ status: 400 })
   })
 
+  it('still settles a build whose project was deleted while it ran, and returns the unused credits', async () => {
+    const credits = new CreditsService()
+    await credits.reserveRunBudget({ ...base, requestedCredits: 400 })
+    expect(account.balance).toBe(600)
+    // Deleting the project clears the ledger row's project link.
+    ledger.get(id)!.projectId = null
+    // Without the flag the settlement is refused, as for any other mismatch.
+    await expect(credits.settleRunBudget({ ...base, items: [] })).rejects.toMatchObject({ status: 404 })
+    const settled = await credits.settleRunBudget({ ...base, projectDeleted: true, items: [{ role: 'default', calls: 1, tokensIn: 1000, tokensOut: 1000 }] })
+    expect(settled).toMatchObject({ recorded: true })
+    expect(account.balance).toBeGreaterThan(990)
+    expect(ledger.get(id)).toMatchObject({ kind: 'usage' })
+    // Another user cannot settle it, deleted project or not.
+    await credits.reserveRunBudget({ ...base, reservationId: 'b4f87309-cadc-41d9-b123-123456789abc', runId: 'run-2', requestedCredits: 100 })
+    ledger.get('b4f87309-cadc-41d9-b123-123456789abc')!.projectId = null
+    await expect(credits.settleRunBudget({ ...base, reservationId: 'b4f87309-cadc-41d9-b123-123456789abc', userId: 'user-2', projectDeleted: true, items: [] })).rejects.toMatchObject({ status: 404 })
+  })
+
   it('releases a hold that a dead gateway never settled', async () => {
     const credits = new CreditsService()
     await credits.reserveRunBudget({ ...base, requestedCredits: 300 })

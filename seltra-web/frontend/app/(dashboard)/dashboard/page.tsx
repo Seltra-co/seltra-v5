@@ -3,7 +3,7 @@
 import { createContext, memo, useContext, useEffect, useRef, useState, useCallback, useMemo } from 'react'
 import { DeleteStoreDialog } from '@/components/dashboard/DeleteStoreDialog'
 import { conversationTitle, quickAnswer } from '@/lib/quick-answers'
-import { creditsLeft, creditsUsed } from '@/lib/credits-view'
+import { creditsAvailableText, creditsLeft, creditsUsed } from '@/lib/credits-view'
 import { routeMode } from '@/lib/prompt-intent'
 import { chosenStoreNameFrom, slugifyStoreName } from '@/lib/store-name'
 import { createPortal } from 'react-dom'
@@ -5239,8 +5239,8 @@ export default function DashboardPage() {
       const resets = creditsNow?.period === 'month' ? 'on the 1st of next month' : 'at midnight UTC'
       toast.error(
         firstBuildLikely
-          ? `A complete first build needs about ${creditsNeeded} credits and you have ${creditBalanceNow}. Your credits reset ${resets}. Chat is still free in the meantime.`
-          : `This change needs at least ${creditsNeeded} credits and you have ${creditBalanceNow}. Your credits reset ${resets}.`,
+          ? `A complete first build needs about ${creditsNeeded} credits and you have ${creditsNow ? creditsAvailableText(creditsNow) : creditBalanceNow}. Your credits reset ${resets}. Chat is still free in the meantime.`
+          : `This change needs at least ${creditsNeeded} credits and you have ${creditsNow ? creditsAvailableText(creditsNow) : creditBalanceNow}. Your credits reset ${resets}.`,
         user?.plan === 'premium' ? undefined : { action: { label: 'Upgrade', onClick: () => setBillingPlansOpen(true) } },
       )
       return
@@ -5913,9 +5913,9 @@ const blockedBeforeSend = async (mode: 'build' | 'plan' | 'chat' = builderMode):
   if (!short(fresh.data)) return false
   const resets = fresh.data.period === 'month' ? 'on the 1st of next month (UTC)' : 'at midnight UTC'
   const balance = balanceOf(fresh.data)
-  toast.error(balance <= 0
+  toast.error(balance <= 0 && !(fresh.data.held && fresh.data.held > 0)
     ? `You have used ${fresh.data.period === 'month' ? 'this month’s' : 'today’s'} credits. They reset ${resets}${user?.plan === 'premium' ? '' : ', or upgrade to keep building now'}. Chat is still free.`
-    : `${firstBuild ? 'A complete first build' : 'This change'} needs about ${neededOf(fresh.data)} credits and you have ${balance}. Credits reset ${resets}.`)
+    : `${firstBuild ? 'A complete first build' : 'This change'} needs about ${neededOf(fresh.data)} credits and you have ${creditsAvailableText(fresh.data)}. Credits reset ${resets}.`)
   setBillingPlansOpen(true)
   return true
 }
