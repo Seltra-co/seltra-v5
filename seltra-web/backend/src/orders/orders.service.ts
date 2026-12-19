@@ -144,7 +144,7 @@ export class OrdersService {
     // 2. Save order to Postgres
     try {
       const existing = await prisma.order.findFirst({
-        where: { paystackRef: payload.reference },
+        where: { paymentRef: payload.reference },
       })
       if (existing) {
         return {
@@ -163,7 +163,8 @@ export class OrdersService {
         totalAmount: payload.totalAmount,
         currency: payload.currency,
         status: 'pending',
-        paystackRef: payload.reference,
+        paymentRef: payload.reference,
+          provider: 'paystack',
         items: payload.cart.map((item) => ({
           productId: item.product.id,
           productName: item.product.name,
@@ -318,7 +319,7 @@ export class OrdersService {
     reference?: string,
   ) {
     if (reference) {
-      const order = await prisma.order.findFirst({ where: { paystackRef: reference } })
+      const order = await prisma.order.findFirst({ where: { paymentRef: reference } })
       if (!order) throw new NotFoundException('Order not found')
       return { ...order, items: this.parseItems(order.items) }
     }
@@ -330,7 +331,7 @@ export class OrdersService {
   }
 
   async getOrderByReference(reference: string) {
-    const order = await prisma.order.findFirst({ where: { paystackRef: reference } })
+    const order = await prisma.order.findFirst({ where: { paymentRef: reference } })
     if (!order) throw new NotFoundException('Order not found')
     return { ...order, items: this.parseItems(order.items) }
   }

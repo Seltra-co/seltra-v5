@@ -616,7 +616,13 @@ model Order {
   totalAmount     Decimal             @db.Decimal(10, 2)
   currency        String              @default("GHS")
   status          String              @default("pending")
-  paystackRef     String?
+  /// The payment reference of whichever provider took the money (storefront checkouts: "sf_<hex>"). One order per reference.
+  paymentRef      String?             @unique
+  /// Which provider took the payment: "moolre" or "paystack". Null on old orders whose provider cannot be told from the reference.
+  provider        String?
+  /// Deprecated: the column's old name. Nothing writes it any more; a database trigger copies it into paymentRef for the
+  /// previous release while a deploy is rolling out, and a later migration drops it.
+  legacyPaystackRef String?           @map("paystackRef")
   items           Json
   disbursed       Boolean             @default(false)
   disbursedAt     DateTime?

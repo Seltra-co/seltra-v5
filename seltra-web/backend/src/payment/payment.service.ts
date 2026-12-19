@@ -165,7 +165,7 @@
 //       if (!tenant) throw new NotFoundException('Tenant for Paystack reference not found')
 
 //       const items = this.normalizeItems(payload.data.metadata?.items || payload.data.metadata?.cart || [])
-//       const existingOrder = await prisma.order.findFirst({ where: { paystackRef: reference } })
+//       const existingOrder = await prisma.order.findFirst({ where: { paymentRef: reference } })
 //       const customerEmail = payload.data.customer?.email || existingOrder?.customerEmail || ''
 //       const customerName = payload.data.metadata?.customerName || this.customerNameFromPayload(payload)
 //       const customerDetails = this.customerDetailsFromMetadata(payload.data.metadata)
@@ -227,7 +227,7 @@
 //       }
 //     }
 
-//     const existingOrder = await prisma.order.findFirst({ where: { paystackRef: reference } })
+//     const existingOrder = await prisma.order.findFirst({ where: { paymentRef: reference } })
 //     const parsed = this.parseReference(reference)
 //     const tenant = existingOrder
 //       ? await prisma.tenant.findUnique({ where: { id: existingOrder.tenantId } })
@@ -830,7 +830,8 @@ export class PaymentService implements OnModuleInit, OnModuleDestroy {
         totalAmount,
         currency: 'GHS',
         status: 'pending',
-        paystackRef: reference, // reusing paystackRef column as our universal payment reference
+        paymentRef: reference,
+        provider: 'moolre',
         items: normalizedItems as unknown as Prisma.InputJsonValue,
       },
     })
@@ -915,7 +916,8 @@ private async initializePaymentPaystack(
       totalAmount,
       currency,
       status: 'pending',
-      paystackRef: reference,
+      paymentRef: reference,
+      provider: 'paystack',
       items: normalizedItems as unknown as Prisma.InputJsonValue,
     },
   })
@@ -957,7 +959,7 @@ private async initializePaymentPaystack(
     order?: Prisma.OrderGetPayload<object>
     reason?: string
   }> {
-    const order = await prisma.order.findFirst({ where: { paystackRef: reference } })
+    const order = await prisma.order.findFirst({ where: { paymentRef: reference } })
     if (!order) return { state: 'unknown' }
     if (order.merchantAmount !== null) return { state: 'paid', order }
     const status = await this.moolreService.checkPaymentStatus(reference)
@@ -1040,7 +1042,8 @@ private async initializePaymentPaystack(
         shippingAddress: input.shippingAddress?.slice(0, 500),
         currency: input.currency,
         status: 'pending',
-        paystackRef: reference, // the column holds every provider's payment reference
+        paymentRef: reference,
+        provider: 'moolre',
         items: input.cart as unknown as Prisma.InputJsonValue,
         timeline: [{ status: 'checkout_started', at: new Date().toISOString(), by: 'storefront' }] as Prisma.InputJsonValue,
       },
@@ -1065,7 +1068,7 @@ private async initializePaymentPaystack(
   }
 
   async confirmStorefrontMoolre(reference: string, tenantId: string) {
-    const order = await prisma.order.findFirst({ where: { paystackRef: reference, tenantId }, select: { id: true } })
+    const order = await prisma.order.findFirst({ where: { paymentRef: reference, tenantId }, select: { id: true } })
     if (!order) return { success: false, status: 'unknown', message: 'Order not found for this store', reference }
     const result = await this.settleMoolreOrder(reference, 'confirm')
     if (result.state === 'paid') return { success: true, status: 'paid', message: 'Order confirmed', orderId: order.id, reference }
@@ -1089,18 +1092,18 @@ private async initializePaymentPaystack(
   async reconcileMoolreOrders(now = Date.now()) {
     const due = await prisma.order.findMany({
       where: {
-        paystackRef: { startsWith: STOREFRONT_REFERENCE_PREFIX },
+        paymentRef: { startsWith: STOREFRONT_REFERENCE_PREFIX },
         merchantAmount: null,
         createdAt: { gte: new Date(now - 48 * 3_600_000), lte: new Date(now - 60_000) },
       },
       orderBy: { createdAt: 'asc' },
       take: 25,
-      select: { paystackRef: true },
+      select: { paymentRef: true },
     })
     let paid = 0
     for (const row of due) {
-      if (!row.paystackRef) continue
-      const result = await this.settleMoolreOrder(row.paystackRef, 'reconcile').catch(() => null)
+      if (!row.paymentRef) continue
+      const result = await this.settleMoolreOrder(row.paymentRef, 'reconcile').catch(() => null)
       if (result?.state === 'paid') paid += 1
     }
     return { checked: due.length, paid }
@@ -1166,7 +1169,7 @@ private async initializePaymentPaystack(
 
       const metadata = payload.data.metadata
       const items = this.normalizeItems(metadata?.items || metadata?.cart || [])
-      const existingOrder = await prisma.order.findFirst({ where: { paystackRef: reference } })
+      const existingOrder = await prisma.order.findFirst({ where: { paymentRef: reference } })
       const customerEmail = payload.data.customer?.email || existingOrder?.customerEmail || ''
       const customerName = metadata?.customerName || this.customerNameFromPayload(payload)
       const customerDetails = this.customerDetailsFromMetadata(metadata)
@@ -1204,7 +1207,8 @@ private async initializePaymentPaystack(
               totalAmount: grossAmount,
               currency: payload.data.currency || 'GHS',
               status: 'pending',
-              paystackRef: reference,
+              paymentRef: reference,
+              provider: 'paystack',
               items: items as unknown as Prisma.InputJsonValue,
           })).order
 
@@ -1242,7 +1246,7 @@ private async initializePaymentPaystack(
   }
 
   private async verifyPaystackPayment(reference: string): Promise<PublicPaymentStatus> {
-    const existingOrder = await prisma.order.findFirst({ where: { paystackRef: reference } })
+    const existingOrder = await prisma.order.findFirst({ where: { paymentRef: reference } })
     // Already credited: nothing left to confirm, so answer without another round trip to Paystack.
     if (existingOrder && existingOrder.merchantAmount !== null) return paidStatus(reference, existingOrder, null)
 
@@ -1309,7 +1313,8 @@ private async initializePaymentPaystack(
             totalAmount: grossAmount,
             currency,
             status: 'pending',
-            paystackRef: reference,
+            paymentRef: reference,
+            provider: 'paystack',
             items: items as unknown as Prisma.InputJsonValue,
         })).order
 
@@ -1422,7 +1427,7 @@ private async initializePaymentPaystack(
         orderBy: { createdAt: 'desc' },
         skip: (page - 1) * perPage,
         take: perPage,
-        include: { order: { select: { customerName: true, customerEmail: true, paystackRef: true } } },
+        include: { order: { select: { customerName: true, customerEmail: true, paymentRef: true } } },
       }),
       prisma.ledgerTransaction.count({ where: { ledgerId: ledger.id } }),
     ])

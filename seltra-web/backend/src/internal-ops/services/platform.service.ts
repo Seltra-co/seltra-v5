@@ -59,9 +59,23 @@ export class PlatformService implements OnModuleInit, OnModuleDestroy {
       currency: o.currency,
       status: opsOrderStatus(o.status),
       raw_status: o.status,
-      paystack_ref: o.paystackRef,
+      provider: o.provider,
+      payment_ref: o.paymentRef,
       created_at: o.createdAt.toISOString(),
     }))
+  }
+
+  // Which payment providers each store has switched on. Only the names: a provider's settings (keys) never leave the server.
+  async paymentConnectors() {
+    const stores = await prisma.tenant.findMany({
+      select: { id: true, name: true, slug: true, paymentProviders: { select: { provider: true }, orderBy: { provider: 'asc' } } },
+      orderBy: { name: 'asc' },
+    })
+    return {
+      data: stores
+        .filter((store) => store.paymentProviders.length > 0)
+        .map((store) => ({ tenantId: store.id, storeName: store.name, slug: store.slug, providers: store.paymentProviders.map((p) => p.provider) })),
+    }
   }
 
   // One row per store with the last time the merchant did anything (any tenant event, else the last edit).

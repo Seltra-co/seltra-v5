@@ -22,6 +22,7 @@ type VerifiedOrder = {
   id?: string
   totalAmount?: string | number
   currency?: string
+  paymentRef?: string | null
   paystackRef?: string | null
 }
 
