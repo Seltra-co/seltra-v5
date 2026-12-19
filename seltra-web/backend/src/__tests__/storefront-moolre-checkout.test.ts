@@ -5,7 +5,7 @@ import { createHmac } from 'crypto'
 // settlements really interleave; $transaction runs one at a time, like the per-order advisory lock.
 type OrderRow = {
   id: string; tenantId: string; customerId: string | null; customerEmail: string; customerName: string | null; customerPhone: string | null
-  totalAmount: number; currency: string; status: string; paystackRef: string | null; items: unknown; timeline: unknown
+  totalAmount: number; currency: string; status: string; paymentRef: string | null; items: unknown; timeline: unknown
   merchantAmount: unknown; seltraFee: unknown; disbursed: boolean; createdAt: Date
 }
 const orders: OrderRow[] = []
@@ -16,12 +16,12 @@ let nextId = 1
 const tick = () => new Promise((resolve) => setImmediate(resolve))
 
 const orderApi = {
-  findFirst: async ({ where }: { where: { paystackRef?: string; tenantId?: string } }) => {
+  findFirst: async ({ where }: { where: { paymentRef?: string; tenantId?: string } }) => {
     await tick()
-    return orders.find((o) => o.paystackRef === where.paystackRef && (!where.tenantId || o.tenantId === where.tenantId)) ?? null
+    return orders.find((o) => o.paymentRef === where.paymentRef && (!where.tenantId || o.tenantId === where.tenantId)) ?? null
   },
   findUnique: async ({ where }: { where: { id: string } }) => { await tick(); return orders.find((o) => o.id === where.id) ?? null },
-  findMany: async () => { await tick(); return orders.filter((o) => o.paystackRef?.startsWith('sf_') && o.merchantAmount === null).map((o) => ({ paystackRef: o.paystackRef })) },
+  findMany: async () => { await tick(); return orders.filter((o) => o.paymentRef?.startsWith('sf_') && o.merchantAmount === null).map((o) => ({ paymentRef: o.paymentRef })) },
   create: async ({ data }: { data: Partial<OrderRow> }) => {
     await tick()
     const row = { id: `order-${nextId++}`, customerId: null, customerName: null, customerPhone: null, merchantAmount: null, seltraFee: null, disbursed: false, createdAt: new Date(), timeline: null, ...data } as OrderRow
@@ -181,7 +181,7 @@ describe('generated-app checkout through Moolre', () => {
     expect(back.searchParams.get('reference')).toBe(result.reference)
     expect(result.reference).toMatch(/^sf_[a-f0-9]{32}$/)
     expect(orders).toHaveLength(1)
-    expect(orders[0]).toMatchObject({ status: 'pending', merchantAmount: null, totalAmount: 240, paystackRef: result.reference })
+    expect(orders[0]).toMatchObject({ status: 'pending', merchantAmount: null, totalAmount: 240, paymentRef: result.reference, provider: 'moolre' })
     expect(stockCalls).toHaveLength(0) // stock moves only once the money has arrived
   })
 
@@ -207,7 +207,7 @@ describe('generated-app checkout through Moolre', () => {
 
 describe('settling a Moolre payment', () => {
   const pendingOrder = async (total = 240) => {
-    const order = await orderApi.create({ data: { tenantId: 'tenant-1', customerEmail: 'ama@example.com', totalAmount: total, currency: 'GHS', status: 'pending', paystackRef: 'sf_ref1', items: [{ productId: 'p1', productName: 'Kente scarf', quantity: 2, price: '120.00' }] } })
+    const order = await orderApi.create({ data: { tenantId: 'tenant-1', customerEmail: 'ama@example.com', totalAmount: total, currency: 'GHS', status: 'pending', paymentRef: 'sf_ref1', items: [{ productId: 'p1', productName: 'Kente scarf', quantity: 2, price: '120.00' }] } })
     return order
   }
 

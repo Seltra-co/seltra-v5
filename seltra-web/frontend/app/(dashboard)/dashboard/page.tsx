@@ -1123,7 +1123,7 @@ type OrderRecord = {
   shippingFee?: string | number | null
   id: string; customerEmail: string; customerName?: string; customerPhone?: string | null
   shippingAddress?: string | null; shippingCity?: string | null; shippingCountry?: string | null
-  totalAmount: string | number; currency: string; status: string; paystackRef?: string
+  totalAmount: string | number; currency: string; status: string; paymentRef?: string; paystackRef?: string
   items: Array<{ productId?: string; productName?: string; quantity: number; price: string | number }>
   merchantAmount?: string | number | null; seltraFee?: string | number | null; createdAt: string
 }
@@ -9707,7 +9707,7 @@ function OrderList({ rows, amountField }: { rows: OrderRecord[]; amountField?: '
       </div>
       <div className="divide-y divide-border">
         {rows.map((order) => {
-          const ref = order.paystackRef ?? order.id
+          const ref = (order.paymentRef ?? order.paystackRef) ?? order.id
           const amount = money(amountField === 'merchant' ? order.merchantAmount ?? order.totalAmount : order.totalAmount, order.currency)
           return (
             <div key={order.id} className="px-4 py-3 text-[13px] md:grid md:grid-cols-[.8fr_1.4fr_.7fr_.8fr_.8fr] md:items-center md:gap-3 md:px-5 md:py-2.5 md:[&>*]:min-w-0">
@@ -10175,7 +10175,7 @@ function OrderDetailModal({ order, productImages, updating, onStatusChange, onCl
         <div className="my-4 w-full max-w-2xl overflow-hidden rounded-2xl border border-border bg-card shadow-2xl sm:my-8">
           <div className="flex items-start justify-between gap-4 border-b border-border px-5 py-4">
             <div className="min-w-0">
-              <h2 className="truncate text-base font-semibold">Order {order.paystackRef ?? order.id}</h2>
+              <h2 className="truncate text-base font-semibold">Order {(order.paymentRef ?? order.paystackRef) ?? order.id}</h2>
               <p className="mt-0.5 text-xs text-muted-foreground">{new Date(order.createdAt).toLocaleString()}</p>
             </div>
             <button type="button" onClick={onClose} className="flex-shrink-0 rounded-xl p-1 text-muted-foreground hover:bg-muted hover:text-foreground max-lg:p-2.5">
@@ -10208,7 +10208,7 @@ function OrderDetailModal({ order, productImages, updating, onStatusChange, onCl
                 {!ORDER_STATUSES.includes(order.status) && <option value={order.status}>{order.status}</option>}
                 {ORDER_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
               </select>
-              <span className="font-mono text-[11px] text-muted-foreground">Ref: {order.paystackRef ?? order.id}</span>
+              <span className="font-mono text-[11px] text-muted-foreground">Ref: {(order.paymentRef ?? order.paystackRef) ?? order.id}</span>
             </div>
 
             <div className="mt-5">
@@ -10334,7 +10334,7 @@ function OrdersTab({ activeStore, onCreateStore }: { activeStore: StoreData | nu
           ) : (
             <div className="divide-y divide-border">
               {visibleRows.map((order) => {
-                const ref = order.paystackRef ?? order.id
+                const ref = (order.paymentRef ?? order.paystackRef) ?? order.id
                 return (
                   <div key={order.id} className="px-4 py-4 text-sm md:grid md:grid-cols-[.9fr_1.3fr_.6fr_.8fr_1.1fr_.7fr] md:items-center md:gap-3 md:px-5 md:[&>*]:min-w-0">
                     {/* ── Mobile card layout ── */}

@@ -11,7 +11,7 @@ export type Transaction = {
   currency: string
   createdAt: string
   balanceAfter?: string | number | null
-  order?: { customerName?: string | null; customerEmail?: string | null; paystackRef?: string | null } | null
+  order?: { customerName?: string | null; customerEmail?: string | null; paymentRef?: string | null; paystackRef?: string | null } | null
   orderId?: string | null
   meta?: { provider?: string; account?: string; accountName?: string; [key: string]: unknown } | null
 }
@@ -33,7 +33,7 @@ export function TransactionRow({ tx, money, orderRef }: { tx: Transaction; money
   const account = String(tx.meta?.account ?? '')
   const detail = payout
     ? [tx.meta?.provider, account ? `••${account.slice(-4)}` : ''].filter(Boolean).join(' ')
-    : tx.orderId ? `Order ${orderRef(tx.order?.paystackRef || tx.orderId)}` : ''
+    : tx.orderId ? `Order ${orderRef(tx.order?.paymentRef || tx.order?.paystackRef || tx.orderId)}` : ''
   const at = new Date(tx.createdAt)
   const date = at.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
   const time = at.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })

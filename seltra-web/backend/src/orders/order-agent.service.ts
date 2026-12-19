@@ -18,7 +18,7 @@ type OrderForAgent = {
   totalAmount: Prisma.Decimal
   currency: string
   status: string
-  paystackRef?: string | null
+  paymentRef?: string | null
   items?: unknown
   shippingFee?: Prisma.Decimal | number | null
   shippingAddress?: string | null
@@ -46,7 +46,7 @@ export class OrderAgentService {
     const amount = `${order.currency} ${Number(order.totalAmount).toFixed(2)}`
     const customer = order.customerName || order.customerEmail
     const storeName = tenant?.name || 'this store'
-    const shortRef = order.paystackRef ? ` Ref ${order.paystackRef.slice(-8).toUpperCase()}.` : ''
+    const shortRef = order.paymentRef ? ` Ref ${order.paymentRef.slice(-8).toUpperCase()}.` : ''
     const merchantMessage = `New paid order on ${storeName}: ${amount} from ${customer}.${shortRef} Open Seltra to fulfil it.`
     const customerMessage = `Payment received: ${amount}. Your order from ${storeName} is confirmed and being prepared.${shortRef} Powered by Seltra.`
     const merchantPhone = tenant?.owner?.application?.phone || tenant?.contactPhone
@@ -159,7 +159,7 @@ export class OrderAgentService {
       customerName: order.customerName,
       amount: Number(order.totalAmount).toFixed(2),
       currency: order.currency,
-      reference: order.paystackRef,
+      reference: order.paymentRef,
       items,
       deliveryFee,
       paidAt: new Date(),
