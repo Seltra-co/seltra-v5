@@ -4671,6 +4671,9 @@ export default function DashboardPage() {
         setResumeProjectAvailable(true)
       } else if (data.state === 'completed') {
         setCoreTodoOutcomeState({ runId: data.id, chatId: coreChatRef.current ?? -1, outcome: eventOutcome ?? 'ready' })
+        // The latest run finished, so an error left on screen by an earlier failed run no longer applies.
+        dispatchWorkbench({ type: 'recovered' })
+        setAgentStreamPhase((phase) => phase === 'error' ? 'idle' : phase)
         coreRunRef.current = undefined
         setSending(false)
         setCoreStartupStatus('')
@@ -6556,6 +6559,26 @@ useEffect(() => {
     setPreviewOpen(true)
     if (isPhone()) phoneTransition(() => setMobileView((view) => view === 'store' ? view : 'store'), 'forward')
   }, [sending, runMeta.failure, runMeta.interrupted, corePreviewUrl])
+  // A failure restored from an earlier session is only worth showing while the app is actually broken. When the saved
+  // app opens and draws something, the old "build stopped" card is noise: it stays only for a run started on this screen.
+  const [verifiedPreviewUrl, setVerifiedPreviewUrl] = useState('')
+  const verifyAttemptRef = useRef('')
+  const restoredFailureShown = Boolean(runMeta.failure || runMeta.previewFailure) && Boolean(runMeta.runId) && localRunProjectRef.current?.runId !== runMeta.runId
+  useEffect(() => {
+    if (!restoredFailureShown || sending || !corePreviewLoaded || !corePreviewUrl || verifiedPreviewUrl === corePreviewUrl || verifyAttemptRef.current === corePreviewUrl) return
+    const url = corePreviewUrl
+    verifyAttemptRef.current = url
+    let done = false
+    const cancel = captureHeroAtDesktopWidth(url, (dataUrl) => {
+      void isBlankCapture(dataUrl).then((blank) => {
+        done = true
+        if (!blank) setVerifiedPreviewUrl(url)
+      })
+    })
+    return () => { cancel(); if (!done) verifyAttemptRef.current = '' }
+  }, [restoredFailureShown, sending, corePreviewLoaded, corePreviewUrl, verifiedPreviewUrl])
+  const appDrawsFine = restoredFailureShown && !sending && Boolean(corePreviewUrl) && verifiedPreviewUrl === corePreviewUrl
+  const noticeMeta = appDrawsFine ? { ...runMeta, failure: undefined, previewFailure: undefined } : runMeta
   const [runUsage, setRunUsage] = useState<{ runId: string; credits: number; imageCredits: number } | null>(null)
   useEffect(() => {
     if (!workflowRunId || sending) return
@@ -7408,10 +7431,10 @@ const handleAgentAttach = async (f: File) => {
                       </p>
                     </section>
                   )}
-                  <RunNotices meta={runMeta} active={sending} onRetry={retryCoreTodoRun} onContinue={() => { const last = lastPromptToRetry(); if (last) void runCorePrompt(last.text, last.mode, last.store, [], true, true) }} />
+                  <RunNotices meta={noticeMeta} active={sending} onRetry={retryCoreTodoRun} onContinue={() => { const last = lastPromptToRetry(); if (last) void runCorePrompt(last.text, last.mode, last.store, [], true, true) }} />
                   {coreQuestionnaire && coreQuestionnaire.questions.length > 0 && <button type="button" onClick={() => document.querySelector("[aria-label='Build questionnaire']")?.scrollIntoView({ block: "nearest", behavior: "smooth" })} className="flex w-fit items-center gap-1 rounded-md px-1 py-0.5 text-[13px] text-white/55 hover:text-white/85" aria-label="Waiting for answers">Waiting for answers<ChevronRight className="h-3.5 w-3.5" /></button>}
                   
-        {workbench.phase === 'error' && !runMeta.failure && !attachmentRefusalText(workbench.error) && <section className="w-full max-w-[680px] rounded-xl border border-rose-300/15 bg-[#171b19] p-3" role="alert"><p className="text-sm text-white/75">{workbench.error ? plainFailureMessage({ error: workbench.error }) : 'Seltra couldn’t finish this request. Retry to continue.'}</p><button type="button" className="mt-2 rounded-lg bg-emerald-400 px-3 py-1.5 text-sm font-semibold text-[#082012]" onClick={() => { const last = coreLastPromptRef.current; if (last?.store) { dispatchWorkbench({ type: 'send', keepSplit: Boolean(corePreviewUrl) }); void runCorePrompt(last.text, last.mode, last.store, [], false, true) } }}>Retry</button></section>}
+        {workbench.phase === 'error' && !runMeta.failure && !appDrawsFine && !attachmentRefusalText(workbench.error) && <section className="w-full max-w-[680px] rounded-xl border border-rose-300/15 bg-[#171b19] p-3" role="alert"><p className="text-sm text-white/75">{workbench.error ? plainFailureMessage({ error: workbench.error }) : 'Seltra couldn’t finish this request. Retry to continue.'}</p><button type="button" className="mt-2 rounded-lg bg-emerald-400 px-3 py-1.5 text-sm font-semibold text-[#082012]" onClick={() => { const last = coreLastPromptRef.current; if (last?.store) { dispatchWorkbench({ type: 'send', keepSplit: Boolean(corePreviewUrl) }); void runCorePrompt(last.text, last.mode, last.store, [], false, true) } }}>Retry</button></section>}
                   {!structuredWorkflow && workbench.phase === 'planReady' && !coreBlueprint && <section className="w-full max-w-[680px] rounded-2xl border border-emerald-400/20 bg-[#171b19] p-4" aria-label="App plan"><p className="font-semibold text-white">Your app plan is ready</p><p className="mt-1 text-sm text-white/55">A focused services catalog with clear tiers and contact details.</p><button type="button" onClick={() => { setAgentStreamPhase('building'); setPreviewOpen(true); setSidebarOpen(false); replayApprovalResolveRef.current?.(); replayApprovalResolveRef.current = null }} className="mt-3 rounded-xl bg-emerald-400 px-4 py-2.5 text-sm font-semibold text-[#082012]">Approve and build</button></section>}
                   {!structuredWorkflow && (buildProgress && (buildId || buildProgress.phase === 'ready' || buildProgress.phase === 'error')) && (
                     <BuildFlow

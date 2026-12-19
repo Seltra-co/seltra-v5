@@ -45,6 +45,7 @@ export type WorkbenchEvent =
   | { type: 'preview-ready'; url: string }
   | { type: 'failed'; friendlyMessage: string }
   | { type: 'finish' }
+  | { type: 'recovered' }
   | { type: 'dismiss-tip' }
 
 export function transitionWorkbench(current: WorkbenchState, event: WorkbenchEvent): WorkbenchState {
@@ -61,6 +62,8 @@ export function transitionWorkbench(current: WorkbenchState, event: WorkbenchEve
     case 'step-finished': return { ...current, currentStep: '', steps: [...current.steps.filter((step) => step.id !== event.id), { id: event.id, title: event.title, detail: event.detail, status: 'done' }] }
     case 'preview-ready': return { ...current, layout: 'live', phase: 'ready', previewUrl: event.url, error: '' }
     case 'failed': return { ...current, phase: 'error', error: event.friendlyMessage }
+    // A failure restored from an earlier run that a later run has since fixed: drop the error, keep the layout.
+    case 'recovered': return current.phase === 'error' ? { ...current, phase: current.layout === 'live' ? 'ready' : 'planReady', error: '' } : current
     case 'finish': return { ...current, phase: current.layout === 'live' ? 'ready' : 'planReady', currentStep: '' }
     case 'dismiss-tip': return { ...current, tipDismissed: true }
   }
