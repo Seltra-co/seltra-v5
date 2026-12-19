@@ -190,6 +190,16 @@ describe('what merchants actually type (from real conversations)', () => {
     }
   })
 
+  it('a product whose name ends in a number is not read as a quantity or a price', async () => {
+    const shoes = ctx({ products: async () => [{ name: 'Air Stride 2', price: 950 }, { name: 'Osu Wallet', price: 120 }] })
+    const read = async (text: string) => { const r = await proposeAction(text, shoes); return r.kind === 'proposal' && r.proposal.type === 'send_invoice' ? r.proposal.items : null }
+    expect(await read('send an invoice to a@b.co for 2 Air Stride 2')).toEqual([{ description: 'Air Stride 2', quantity: 2, unitPrice: 950 }])
+    expect(await read('send an invoice to a@b.co for Air Stride 2')).toEqual([{ description: 'Air Stride 2', quantity: 1, unitPrice: 950 }])
+    expect(await read('send an invoice to a@b.co for 3 x Air Stride 2 at 900')).toEqual([{ description: 'Air Stride 2', quantity: 3, unitPrice: 900 }])
+    expect(await read('send an invoice to a@b.co for Air Stride 2 x 4')).toEqual([{ description: 'Air Stride 2', quantity: 4, unitPrice: 950 }])
+    expect(await read('send an invoice to a@b.co for 2 Osu Wallet')).toEqual([{ description: 'Osu Wallet', quantity: 2, unitPrice: 120 }])
+  })
+
   it('takes a product named from the catalog, with its quantity and its own price', async () => {
     const result = await proposeAction('send an invoice to a@b.co for 2 Accra Tote and 1 osu wallet', ctx())
     const p = result.kind === 'proposal' ? (result.proposal as InvoiceProposal) : null
