@@ -195,6 +195,17 @@ export class InvoicesService {
     return { ...(updated ?? { ...record, sentAt: claimedAt, status: sentStatus }), alreadySent: false }
   }
 
+  /** Removes an invoice whatever its state: unsent, sent or paid. Its number is not handed out again. */
+  async remove(authorization: string | undefined, invoiceId: string, tenantId?: string) {
+    const resolvedTenantId = await this.resolveTenantId(authorization, tenantId)
+    const invoice = await prisma.invoice.findFirst({ where: { OR: [{ id: invoiceId }, { number: invoiceId }], tenantId: resolvedTenantId }, select: { id: true, number: true, status: true, total: true, customerEmail: true } })
+    // Deleting twice is fine: the second finds nothing to delete and says so the same way.
+    if (!invoice) throw new NotFoundException('Invoice not found')
+    await prisma.invoice.deleteMany({ where: { id: invoice.id, tenantId: resolvedTenantId } })
+    void this.agentEvents.emit({ tenantId: resolvedTenantId, agent: 'InvoiceAgent', type: 'invoice.deleted', action: 'DELETE_INVOICE', payload: { invoiceId: invoice.id, number: invoice.number, status: invoice.status, total: invoice.total.toString() } as object }).catch(() => null)
+    return { deleted: true, id: invoice.id, number: invoice.number }
+  }
+
   async markPaid(authorization: string | undefined, invoiceId: string, tenantId?: string) {
     const resolvedTenantId = await this.resolveTenantId(authorization, tenantId)
     const invoice = await prisma.invoice.findFirst({ where: { OR: [{ id: invoiceId }, { number: invoiceId }], tenantId: resolvedTenantId } })

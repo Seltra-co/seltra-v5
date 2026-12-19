@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Headers, HttpCode, Param, Patch, Post, Query, Res } from '@nestjs/common'
+import { Body, Controller, Delete, Get, Headers, HttpCode, Param, Patch, Post, Query, Res } from '@nestjs/common'
 import type { Response } from 'express'
 import { randomBytes } from 'crypto'
 import { InvoicesService } from './invoices.service'
@@ -31,6 +31,11 @@ export class InvoicesController {
   @Patch(':id/paid')
   markPaid(@Param('id') id: string, @Headers('authorization') authorization?: string, @Body() body?: { tenantId?: string }) {
     return this.invoices.markPaid(authorization, id, body?.tenantId)
+  }
+
+  @Delete(':id')
+  remove(@Param('id') id: string, @Headers('authorization') authorization?: string, @Query('tenantId') tenantId?: string) {
+    return this.invoices.remove(authorization, id, tenantId)
   }
 
   @Get(':id/pdf')

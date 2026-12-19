@@ -1,15 +1,21 @@
-import { ConflictException } from '@nestjs/common'
+import { ConflictException, NotFoundException } from '@nestjs/common'
 import { Prisma } from '@prisma/client'
 import { prisma } from '../db'
 
-/** The next free invoice number for a store: one more than the highest used, so a deleted invoice never makes a repeat. */
+/**
+ * The next invoice number for a store. The store's counter only goes up, so deleting an invoice never hands its number
+ * to the next one, and the single UPDATE takes the store's row lock, so two invoices made at once get different numbers.
+ * The counter starts from whatever the store already has, in case invoices exist from before the counter did.
+ */
 export async function nextInvoiceNumber(tenantId: string, skip = 0) {
   const [latest, count] = await Promise.all([
     prisma.invoice.findMany({ where: { tenantId }, select: { number: true }, orderBy: { createdAt: 'desc' }, take: 25 }),
     prisma.invoice.count({ where: { tenantId } }),
   ])
-  const highest = latest.reduce((max, row) => Math.max(max, Number(row.number.match(/(\d+)$/)?.[1] ?? 0)), 0)
-  return `INV-${String(Math.max(highest, count) + 1 + skip).padStart(5, '0')}`
+  const floor = latest.reduce((max, row) => Math.max(max, Number(row.number.match(/(\d+)$/)?.[1] ?? 0)), Math.max(0, count))
+  const rows = await prisma.$queryRaw<Array<{ invoiceCounter: number }>>`UPDATE "Tenant" SET "invoiceCounter" = GREATEST("invoiceCounter", ${floor}) + 1 + ${skip} WHERE "id" = ${tenantId} RETURNING "invoiceCounter"`
+  if (!rows[0]) throw new NotFoundException('Store not found')
+  return `INV-${String(rows[0].invoiceCounter).padStart(5, '0')}`
 }
 
 /**

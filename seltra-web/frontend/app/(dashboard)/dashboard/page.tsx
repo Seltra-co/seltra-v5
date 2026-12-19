@@ -39,6 +39,7 @@ import { Button } from '@/components/ui/button'
 import { CreditsLimitCard } from '@/components/dashboard/CreditsLimitCard'
 import { ModelQueueNotice } from '@/components/dashboard/ModelQueueNotice'
 import { InvoiceSentNotice, type InvoiceSentNoticeData } from '@/components/dashboard/InvoiceSentNotice'
+import { DeleteInvoiceDialog } from '@/components/dashboard/DeleteInvoiceDialog'
 import { shrinkImage } from '@/lib/builder/image-resize'
 import { voiceErrorMessage } from '@/lib/builder/voice-errors'
 import { CommunityCard, CommunityModal, PerkCard } from '@/components/dashboard/CommunityCard'
@@ -9885,6 +9886,22 @@ function InvoicesTab({ activeStore, onCreateStore }: { activeStore: StoreData | 
   const invoiceBusyRef = useRef<Set<string>>(new Set())
   const [sentNotice, setSentNotice] = useState<InvoiceSentNoticeData | null>(null)
   const closeSentNotice = useCallback(() => setSentNotice(null), [])
+  const [invoiceToDelete, setInvoiceToDelete] = useState<InvoiceRecord | null>(null)
+  const cancelInvoiceDelete = useCallback(() => setInvoiceToDelete(null), [])
+
+  // Deleting works on any invoice, sent or not. The dialog has already asked; the server also checks the store is the merchant's.
+  const deleteInvoice = async (): Promise<string | null> => {
+    const invoice = invoiceToDelete
+    if (!invoice || !tenantId) return 'Select a store first.'
+    const { error, status } = await apiFetch<{ deleted: boolean }>(`/api/v5/invoices/${encodeURIComponent(invoice.id)}?tenantId=${encodeURIComponent(tenantId)}`, { method: 'DELETE' })
+    // Already gone (deleted from another tab or device): the list just needs refreshing.
+    if (error && status !== 404) return error
+    setInvoiceToDelete(null)
+    toast.success(`Invoice ${invoice.number} deleted`)
+    if (rows.length === 1 && page > 1) setPage(page - 1)
+    void load()
+    return null
+  }
 
   const runInvoiceAction = async (invoice: InvoiceRecord, action: 'send' | 'paid') => {
     if (invoiceBusyRef.current.has(invoice.id)) return
@@ -9924,12 +9941,12 @@ function InvoicesTab({ activeStore, onCreateStore }: { activeStore: StoreData | 
           </div>
           <TableFrame>
           <div className="hidden md:block">
-            <GridHeader cols="grid-cols-[.8fr_1.3fr_.8fr_.7fr_.8fr_1fr]" items={['number', 'customer', 'total', 'status', 'due', 'actions']} />
+            <GridHeader cols="grid-cols-[.75fr_1.2fr_.75fr_.65fr_.75fr_1.5fr]" items={['number', 'customer', 'total', 'status', 'due', 'actions']} />
           </div>
           {loading ? <EmptyRows text="Loading invoices…" /> : rows.length === 0 ? <EmptyArtwork icon={DASH_ICONS.store} text={activeStore ? 'No invoices yet.' : 'Select or create a store first.'} action={!activeStore && onCreateStore ? <CreateStoreButton onClick={onCreateStore} /> : undefined} /> : (
             <div className="divide-y divide-border">
               {visibleRows.map((invoice) => (
-                <div key={invoice.id} className="grid gap-3 px-4 py-4 text-sm md:grid-cols-[.8fr_1.3fr_.8fr_.7fr_.8fr_1fr] md:items-center md:px-5 [&>*]:min-w-0">
+                <div key={invoice.id} className="grid gap-3 px-4 py-4 text-sm md:grid-cols-[.75fr_1.2fr_.75fr_.65fr_.75fr_1.5fr] md:items-center md:px-5 [&>*]:min-w-0">
                   <div className="flex items-center justify-between gap-3 md:block">
                     <span className="font-mono text-[10px] uppercase text-muted-foreground md:hidden">number</span>
                     <span className="font-mono text-xs">{invoice.number}</span>
@@ -9950,13 +9967,16 @@ function InvoicesTab({ activeStore, onCreateStore }: { activeStore: StoreData | 
                     <span className="font-mono text-[10px] uppercase md:hidden">due</span>
                     <span>{invoice.dueDate ? new Date(invoice.dueDate).toLocaleDateString() : 'On receipt'}</span>
                   </div>
-                  <div className="grid grid-cols-3 gap-1.5 sm:flex sm:flex-wrap">
+                  <div className="grid grid-cols-4 gap-1.5 sm:flex sm:flex-nowrap sm:items-center">
                     <Button size="sm" variant="outline" className="h-8 rounded-full px-2" onClick={() => window.open(`${API_BASE}/api/v5/invoices/${invoice.id}/pdf`, '_blank', 'noopener')}>PDF</Button>
                     <Button size="sm" variant="outline" className="h-8 rounded-full px-2" disabled={Boolean(invoiceBusy[invoice.id])} aria-busy={invoiceBusy[invoice.id] === 'send'} onClick={() => void runInvoiceAction(invoice, 'send')}>
                       {invoiceBusy[invoice.id] === 'send' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : invoice.sentAt ? 'Sent' : 'Send'}
                     </Button>
                     <Button size="sm" className="h-8 rounded-full px-2" disabled={Boolean(invoiceBusy[invoice.id]) || invoice.status === 'paid'} aria-busy={invoiceBusy[invoice.id] === 'paid'} onClick={() => void runInvoiceAction(invoice, 'paid')}>
                       {invoiceBusy[invoice.id] === 'paid' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'Paid'}
+                    </Button>
+                    <Button size="sm" variant="outline" className="h-8 rounded-full px-2 text-red-400 hover:text-red-300" disabled={Boolean(invoiceBusy[invoice.id])} aria-label={`Delete invoice ${invoice.number}`} title="Delete invoice" onClick={() => setInvoiceToDelete(invoice)}>
+                      <Trash2 className="h-3.5 w-3.5" />
                     </Button>
                   </div>
                 </div>
@@ -9969,6 +9989,11 @@ function InvoicesTab({ activeStore, onCreateStore }: { activeStore: StoreData | 
       </div>
 
       <InvoiceSentNotice notice={sentNotice} onClose={closeSentNotice} />
+      <DeleteInvoiceDialog
+        invoice={invoiceToDelete ? { number: invoiceToDelete.number, customerName: invoiceToDelete.customerName, customerEmail: invoiceToDelete.customerEmail, total: money(invoiceToDelete.total, invoiceToDelete.currency), status: invoiceToDelete.status, sentAt: invoiceToDelete.sentAt } : null}
+        onCancel={cancelInvoiceDelete}
+        onDelete={deleteInvoice}
+      />
 
       {modalOpen && (
         <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-sm">

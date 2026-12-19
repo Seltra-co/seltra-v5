@@ -124,6 +124,8 @@ model CoreWsTicket {
 
 model Tenant {
   id                             String                          @id @default(uuid())
+  /// The last invoice number handed out for this store. Only goes up, so a deleted invoice's number is never reused.
+  invoiceCounter                 Int                             @default(0)
   coreWorkspaceKey               String?                         @unique
   creditWorkspaceId              String?
   creditWorkspace                WorkspaceCredit?                @relation(fields: [creditWorkspaceId], references: [workspaceId], onDelete: Restrict)
