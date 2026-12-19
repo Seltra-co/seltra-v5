@@ -76,6 +76,7 @@ import { ConversationActions } from '@/components/dashboard/ConversationActions'
 import { CreditsStrip } from '@/components/dashboard/CreditsStrip'
 import { AccountMenu, AccountMenuContext } from '@/components/dashboard/AccountMenu'
 import { captureHeroAtDesktopWidth } from '@/lib/builder/hero-capture'
+import { heroCaptureNeeded, isBlankCapture } from '@/lib/builder/hero-quality'
 import { FigmaImportCard } from '@/components/dashboard/FigmaImportCard'
 import { isRunSilent, latestTurnFinishedAt } from '@/lib/builder/run-silence'
 import { decideRunCompletion } from '@/lib/core/run-completion.mjs'
@@ -4270,6 +4271,12 @@ export default function DashboardPage() {
   // The project card's thumbnail used to depend on a Playwright QA event that sandbox builds never
   // send, so finished apps showed an initials placeholder. Take it from the live preview instead.
   const heroSnapshotMissing = Boolean(activeStore?.id && !(activeStore.dashboardApp?.heroSnapshotUrl || activeStore.heroSnapshotUrl))
+  // A build that ran while this page was open: the card picture must be taken again once it has finished.
+  const heroBuildRanRef = useRef('')
+  useEffect(() => { if (sending && activeStore?.id) heroBuildRanRef.current = activeStore.id }, [sending, activeStore?.id])
+  const heroSnapshotUpdatedAt = activeStore?.dashboardApp?.heroSnapshotUpdatedAt ?? activeStore?.heroSnapshotUpdatedAt
+  const heroAppUpdatedAt = activeStore?.dashboardApp?.updatedAt
+  const heroAppVersion = activeStore?.dashboardApp?.version
   persistHeroSnapshotRef.current = (projectId: string, coreAppId: number, dataUrl: string) => {
     void apiFetch<{ url: string; updatedAt?: string }>(`/api/v5/seltra/store/${encodeURIComponent(projectId)}/hero-snapshot`, {
       method: 'POST',
@@ -4293,16 +4300,32 @@ export default function DashboardPage() {
     const projectId = activeStore?.id
     const coreAppId = coreAppRef.current
     if (!projectId || typeof coreAppId !== 'number' || previewShownFor !== projectId) return
-    if (!corePreviewLoaded || !corePreviewUrl || sending || !heroSnapshotMissing || heroCaptureAttemptedRef.current === corePreviewUrl) return
+    if (!corePreviewLoaded || !corePreviewUrl || sending || heroCaptureAttemptedRef.current === corePreviewUrl) return
+    const wanted = heroCaptureNeeded({
+      hasSnapshot: !heroSnapshotMissing,
+      snapshotUpdatedAt: heroSnapshotUpdatedAt,
+      appUpdatedAt: heroAppUpdatedAt,
+      appVersion: heroAppVersion,
+      builtThisSession: heroBuildRanRef.current === projectId && appBuiltRef.current.has(projectId),
+    })
+    if (!wanted) return
     heroCaptureAttemptedRef.current = corePreviewUrl
     let done = false
-    const cancel = captureHeroAtDesktopWidth(corePreviewUrl, (dataUrl) => { done = true; persistHeroSnapshotRef.current(projectId, coreAppId, dataUrl) })
+    const cancel = captureHeroAtDesktopWidth(corePreviewUrl, (dataUrl) => {
+      // An empty starter page, a blank or a crashed app is not a cover: keep what is there (or none) and look again later.
+      void isBlankCapture(dataUrl).then((blank) => {
+        if (blank) { heroCaptureAttemptedRef.current = ''; return }
+        done = true
+        if (heroBuildRanRef.current === projectId) heroBuildRanRef.current = ''
+        persistHeroSnapshotRef.current(projectId, coreAppId, dataUrl)
+      })
+    })
     return () => {
       cancel()
       // Interrupted before the picture arrived (another turn started): let the next settled preview try again.
       if (!done) heroCaptureAttemptedRef.current = ''
     }
-  }, [activeStore?.id, previewShownFor, corePreviewLoaded, corePreviewUrl, sending, heroSnapshotMissing])
+  }, [activeStore?.id, previewShownFor, corePreviewLoaded, corePreviewUrl, sending, heroSnapshotMissing, heroSnapshotUpdatedAt, heroAppUpdatedAt, heroAppVersion])
 
   const clearPendingAttachment = useCallback(() => {
     setPendingAttachment((current) => {
