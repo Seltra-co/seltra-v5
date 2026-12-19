@@ -40,6 +40,8 @@ import { CreditsLimitCard } from '@/components/dashboard/CreditsLimitCard'
 import { ModelQueueNotice } from '@/components/dashboard/ModelQueueNotice'
 import { InvoiceSentNotice, type InvoiceSentNoticeData } from '@/components/dashboard/InvoiceSentNotice'
 import { DeleteInvoiceDialog } from '@/components/dashboard/DeleteInvoiceDialog'
+import { ProductFormFields } from '@/components/dashboard/ProductFormFields'
+import { draftFromProduct, draftProblem, draftToPayload, emptyDraft, type ProductDraft } from '@/lib/product-draft'
 import { shrinkImage } from '@/lib/builder/image-resize'
 import { voiceErrorMessage } from '@/lib/builder/voice-errors'
 import { CommunityCard, CommunityModal, PerkCard } from '@/components/dashboard/CommunityCard'
@@ -1190,8 +1192,8 @@ type ProductRecord = {
   price: string | number
   currency: string
   category?: string | null
-  images?: { url: string; isPrimary: boolean }[]
-  variants?: { id?: string; name: string; value: string }[]
+  images?: { url: string; isPrimary: boolean; alt?: string | null }[]
+  variants?: { id?: string; name: string; value: string; sku?: string | null; price?: string | number | null; quantity?: number | null }[]
   slug?: string | null
   sku?: string | null
   compareAtPrice?: string | number | null
@@ -1202,6 +1204,9 @@ type ProductRecord = {
   status?: 'draft' | 'active' | 'archived'
   source?: 'ai_generated' | 'merchant' | 'imported' | 'synced'
   manualFields?: string[]
+  /** What Seltra writes for search results when the merchant has not written their own. */
+  seoAuto?: { seoTitle: string; seoDescription: string }
+  seoCustom?: boolean
   version?: number
   storefront?: 'live' | 'hidden'
   lowStock?: boolean
@@ -10630,11 +10635,10 @@ function PaymentsTab({ activeStore, onNavigate }: { activeStore: StoreData | nul
 
 function ProductsTab({ activeStore }: { activeStore: StoreData | null }) {
   const [editingProduct, setEditingProduct] = useState<ProductRecord | null>(null)
-  const [editBuf, setEditBuf]   = useState<Partial<ProductRecord>>({})
+  const [editDraft, setEditDraft] = useState<ProductDraft>(emptyDraft())
   const [saving, setSaving]     = useState(false)
-  const [uploading, setUploading] = useState(false)
   const [adding, setAdding]     = useState(false)
-  const [newProduct, setNewProduct] = useState({ name: '', price: '', description: '', category: '' })
+  const [newDraft, setNewDraft] = useState<ProductDraft>(emptyDraft())
   const [page, setPage] = useState(1)
   const [search, setSearch] = useState('')
   const [debouncedSearch, setDebouncedSearch] = useState('')
@@ -10660,50 +10664,18 @@ function ProductsTab({ activeStore }: { activeStore: StoreData | null }) {
   const startEdit = (p: ProductRecord) => {
     setEditingProduct(p)
     setSaveError(null)
-    setEditBuf({
-      sku: p.sku ?? '',
-      compareAtPrice: p.compareAtPrice ?? '',
-      status: p.status ?? 'active',
-      trackInventory: Boolean(p.trackInventory),
-      quantity: p.quantity ?? null,
-      seoTitle: p.seoTitle ?? '',
-      seoDescription: p.seoDescription ?? '',
-      name: p.name,
-      price: p.price,
-      description: p.description ?? '',
-      category: p.category ?? '',
-      variants: p.variants?.map((variant) => ({ id: variant.id, name: variant.name, value: variant.value })) ?? [],
-    })
+    setEditDraft(draftFromProduct(p))
   }
-  const cancelEdit = () => { setEditingProduct(null); setEditBuf({}); setSaveError(null) }
+  const cancelEdit = () => { setEditingProduct(null); setEditDraft(emptyDraft()); setSaveError(null) }
 
   const saveEdit = async () => {
     if (!storeId || !editingProduct) return
+    const problem = draftProblem(editDraft)
+    if (problem) { setSaveError(problem); return }
     setSaving(true)
     const { data, error } = await apiFetch<ProductRecord>(`/api/v5/seltra/store/${encodeURIComponent(storeId)}/products/${encodeURIComponent(editingProduct.id)}`, {
       method: 'PATCH',
-      body: JSON.stringify({
-        name: editBuf.name,
-        price: String(editBuf.price),
-        description: editBuf.description,
-        category: editBuf.category,
-        sku: editBuf.sku ? String(editBuf.sku).trim() : null,
-        compareAtPrice: editBuf.compareAtPrice === '' || editBuf.compareAtPrice == null ? null : String(editBuf.compareAtPrice),
-        status: editBuf.status,
-        trackInventory: Boolean(editBuf.trackInventory),
-        quantity: editBuf.trackInventory ? (editBuf.quantity == null || Number.isNaN(Number(editBuf.quantity)) ? null : Number(editBuf.quantity)) : null,
-        seoTitle: editBuf.seoTitle ? String(editBuf.seoTitle) : null,
-        seoDescription: editBuf.seoDescription ? String(editBuf.seoDescription) : null,
-        expectedVersion: editingProduct.version,
-        ...(editBuf.variants !== undefined && {
-          variants: editBuf.variants
-            .filter((variant) => variant.name?.trim() && variant.value?.trim())
-            .map(({ id, ...variant }) => ({
-              name: variant.name,
-              value: variant.value,
-            })),
-        }),
-      }),
+      body: JSON.stringify({ ...draftToPayload(editDraft, 'edit'), expectedVersion: editingProduct.version }),
     })
     setSaving(false)
     if (error || !data) {
@@ -10713,34 +10685,26 @@ function ProductsTab({ activeStore }: { activeStore: StoreData | null }) {
     }
     setProducts(prev => prev.map((p) => p.id === editingProduct.id ? data : p))
     setEditingProduct(null)
-    toast.success('Product updated')
+    toast.success('Product updated. Your store shows it within a few seconds.')
   }
 
-const uploadImage = async (productId: string, file: File) => {
-  if (!storeId) return
-  setUploading(true)
-  try {
-    const base64 = await compressImage(file)
-    const { data, error } = await apiFetch<{ url: string }>('/api/v5/seltra/upload/product-image', {
-      method: 'POST',
-      body: JSON.stringify({ storeId, productId, imageBase64: base64, mimeType: 'image/jpeg' }),
-    })
-    if (error || !data?.url) { toast.error(error || 'Upload failed'); return }
-    setProducts(prev => prev.map(p => p.id === productId
-      ? { ...p, images: [{ url: data.url, isPrimary: true }] }
-      : p
-    ))
-    setEditingProduct((current) => current?.id === productId
-      ? { ...current, images: [{ url: data.url, isPrimary: true }] }
-      : current
-    )
-    toast.success('Image updated')
-  } catch {
-    toast.error('Upload failed')
-  } finally {
-    setUploading(false)
+  // Stores one photo and hands back its address. It is attached to the product when the form is saved, so a photo the
+  // merchant adds and then abandons never changes the live store.
+  const uploadPhoto = async (file: File, productId?: string): Promise<string | null> => {
+    if (!storeId) return null
+    try {
+      const base64 = await compressImage(file)
+      const { data, error } = await apiFetch<{ url: string }>('/api/v5/seltra/upload/product-image', {
+        method: 'POST',
+        body: JSON.stringify({ storeId, productId: productId ?? `composer-${Date.now().toString(36)}`, imageBase64: base64, mimeType: 'image/jpeg', attach: false }),
+      })
+      if (error || !data?.url) { toast.error(error || 'That photo did not upload. Try again.'); return null }
+      return data.url
+    } catch {
+      toast.error('That photo could not be read. Try a JPG or PNG.')
+      return null
+    }
   }
-}
 
   const deleteProduct = async (id: string, name: string) => {
     if (!storeId || !confirm(`Delete "${name}"? This cannot be undone.`)) return
@@ -10751,19 +10715,23 @@ const uploadImage = async (productId: string, file: File) => {
   }
 
   const addProduct = async () => {
-    if (!storeId || !newProduct.name || !newProduct.price) { toast.error('Name and price are required'); return }
+    if (!storeId) return
+    const problem = draftProblem(newDraft)
+    if (problem) { toast.error(problem); return }
     setSaving(true)
     const { data, error } = await apiFetch<ProductRecord>(`/api/v5/seltra/store/${encodeURIComponent(storeId)}/products`, {
       method: 'POST',
-      body: JSON.stringify({ name: newProduct.name, price: newProduct.price, description: newProduct.description, category: newProduct.category, currency: 'GHS' }),
+      body: JSON.stringify(draftToPayload(newDraft, 'add')),
     })
     setSaving(false)
     if (error || !data) { toast.error(error || 'Could not add product'); return }
     setProducts(prev => [data, ...prev], 1)
-    setNewProduct({ name: '', price: '', description: '', category: '' })
+    setNewDraft(emptyDraft())
     setAdding(false)
-    toast.success('Product added')
+    toast.success('Product added. Your store shows it within a few seconds.')
   }
+
+  const categoryNames = [...new Set(products.map((p) => p.category).filter((name): name is string => Boolean(name)))]
 
   return (
     <div className="flex-1 overflow-y-auto">
@@ -10778,24 +10746,10 @@ const uploadImage = async (productId: string, file: File) => {
         {adding && (
           <div className="mb-6 rounded-2xl border border-primary/30 bg-card/50 p-5">
             <h3 className="mb-4 text-sm font-semibold">New product</h3>
-            <div className="grid gap-3 sm:grid-cols-2">
-              {[
-                { label: 'Name *', key: 'name', placeholder: 'Product name' },
-                { label: 'Price (GHS) *', key: 'price', placeholder: '0.00' },
-                { label: 'Category', key: 'category', placeholder: 'e.g. Skincare' },
-                { label: 'Description', key: 'description', placeholder: 'Short product description' },
-              ].map(({ label, key, placeholder }) => (
-                <label key={key} className="grid gap-1.5 text-sm">{label}
-                  <input value={newProduct[key as keyof typeof newProduct]}
-                    onChange={e => setNewProduct(p => ({ ...p, [key]: e.target.value }))}
-                    placeholder={placeholder}
-                    className="rounded-xl border border-border bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring" />
-                </label>
-              ))}
-            </div>
+            <ProductFormFields mode="add" draft={newDraft} onChange={setNewDraft} onUpload={(file) => uploadPhoto(file)} categories={categoryNames} />
             <div className="mt-4 flex gap-2">
               <Button size="sm" className="rounded-full" onClick={() => void addProduct()} disabled={saving}>{saving ? 'Adding…' : 'Add product'}</Button>
-              <Button size="sm" variant="outline" className="rounded-full" onClick={() => { setAdding(false); setNewProduct({ name: '', price: '', description: '', category: '' }) }}>Cancel</Button>
+              <Button size="sm" variant="outline" className="rounded-full" onClick={() => { setAdding(false); setNewDraft(emptyDraft()) }}>Cancel</Button>
             </div>
           </div>
         )}
@@ -10884,166 +10838,22 @@ const uploadImage = async (productId: string, file: File) => {
                 <div className="flex items-start justify-between gap-4">
                   <div>
                     <h2 className="text-lg font-semibold">Edit product</h2>
-                    <p className="mt-1 text-sm text-muted-foreground">Update the product details and image in one modal.</p>
+                    <p className="mt-1 text-sm text-muted-foreground">Photos, details, options and stock. Changes appear on your store within a few seconds of saving.</p>
                   </div>
                   <button type="button" onClick={cancelEdit} className="rounded-xl p-2 text-muted-foreground hover:bg-muted hover:text-foreground">
                     <X className="h-4 w-4" />
                   </button>
                 </div>
 
-                <div className="mt-6 grid gap-6 grid-cols-1 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,320px)]">
-                  <div className="min-w-0 space-y-4">
-                    <div className="overflow-hidden rounded-3xl border border-border bg-card/70">
-                      {editingProduct.images?.[0]?.url ? (
-                        <div className="relative aspect-[16/10] w-full overflow-hidden">
-                          <img src={editingProduct.images[0].url} alt={editingProduct.name} className="h-full w-full object-cover" />
-                        </div>
-                      ) : (
-                        <div className="flex aspect-[16/10] items-center justify-center bg-muted/10 text-muted-foreground">
-                          No image yet
-                        </div>
-                      )}
-                    </div>
-                    <label className="grid gap-2 rounded-2xl border border-border bg-background/80 p-4 text-sm">
-                      <span className="font-medium">Change image</span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        onChange={(e) => {
-                          const file = e.target.files?.[0]
-                          if (file && editingProduct) void uploadImage(editingProduct.id, file)
-                          e.target.value = ''
-                        }}
-                        className="w-full min-w-0 text-sm"
-                      />
-                      {uploading && <span className="text-xs text-muted-foreground">Uploading image…</span>}
-                    </label>
-                  </div>
-
-                  <div className="min-w-0 space-y-4">
-                    <label className="grid gap-2 text-sm">
-                      <span className="font-medium">Name</span>
-                      <input
-                        value={editBuf.name ?? ''}
-                        onChange={(e) => setEditBuf((b) => ({ ...b, name: e.target.value }))}
-                        className="h-11 w-full min-w-0 rounded-2xl border border-border bg-background px-4 text-sm outline-none focus:ring-2 focus:ring-ring"
-                      />
-                    </label>
-                    <label className="grid gap-2 text-sm">
-                      <span className="font-medium">Price (GHS)</span>
-                      <input
-                        type="number"
-                        step="0.01"
-                        value={editBuf.price ?? ''}
-                        onChange={(e) => setEditBuf((b) => ({ ...b, price: e.target.value }))}
-                        className="h-11 w-full min-w-0 rounded-2xl border border-border bg-background px-4 text-sm outline-none focus:ring-2 focus:ring-ring"
-                      />
-                    </label>
-                    <label className="grid gap-2 text-sm">
-                      <span className="font-medium">Category</span>
-                      <input
-                        value={editBuf.category ?? ''}
-                        onChange={(e) => setEditBuf((b) => ({ ...b, category: e.target.value }))}
-                        className="h-11 w-full min-w-0 rounded-2xl border border-border bg-background px-4 text-sm outline-none focus:ring-2 focus:ring-ring"
-                      />
-                    </label>
-                    <label className="grid gap-2 text-sm">
-                      <span className="font-medium">Description</span>
-                      <textarea
-                        rows={4}
-                        value={editBuf.description ?? ''}
-                        onChange={(e) => setEditBuf((b) => ({ ...b, description: e.target.value }))}
-                        className="min-h-[9rem] w-full min-w-0 resize-none rounded-2xl border border-border bg-background px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-ring"
-                      />
-                    </label>
-                  </div>
-                </div>
-
-                <div className="mt-6 grid gap-4 rounded-3xl border border-border bg-background/80 p-5 sm:grid-cols-2">
-                  <label className="grid gap-2 text-sm">
-                    <span className="font-medium">Status</span>
-                    <select
-                      value={editBuf.status ?? 'active'}
-                      onChange={(e) => setEditBuf((b) => ({ ...b, status: e.target.value as ProductRecord['status'] }))}
-                      className="h-11 rounded-2xl border border-border bg-background px-3 text-sm outline-none focus:ring-2 focus:ring-ring"
-                    >
-                      <option value="active">Active (visible on your store)</option>
-                      <option value="draft">Draft (hidden)</option>
-                      <option value="archived">Archived (hidden)</option>
-                    </select>
-                  </label>
-                  <label className="grid gap-2 text-sm">
-                    <span className="font-medium">SKU</span>
-                    <input value={String(editBuf.sku ?? '')} onChange={(e) => setEditBuf((b) => ({ ...b, sku: e.target.value }))} className="h-11 rounded-2xl border border-border bg-background px-4 text-sm outline-none focus:ring-2 focus:ring-ring" />
-                  </label>
-                  <label className="grid gap-2 text-sm">
-                    <span className="font-medium">Compare-at price (optional)</span>
-                    <input type="number" step="0.01" min="0" value={editBuf.compareAtPrice ?? ''} onChange={(e) => setEditBuf((b) => ({ ...b, compareAtPrice: e.target.value }))} className="h-11 rounded-2xl border border-border bg-background px-4 text-sm outline-none focus:ring-2 focus:ring-ring" />
-                  </label>
-                  <div className="grid gap-2 text-sm">
-                    <label className="flex items-center gap-2 font-medium">
-                      <input type="checkbox" checked={Boolean(editBuf.trackInventory)} onChange={(e) => setEditBuf((b) => ({ ...b, trackInventory: e.target.checked, quantity: e.target.checked ? (b.quantity ?? 0) : null }))} />
-                      Track inventory
-                    </label>
-                    <input
-                      type="number" min="0" step="1" aria-label="Stock quantity" disabled={!editBuf.trackInventory}
-                      value={editBuf.trackInventory ? (editBuf.quantity ?? '') : ''}
-                      onChange={(e) => setEditBuf((b) => ({ ...b, quantity: e.target.value === '' ? null : Number(e.target.value) }))}
-                      className="h-11 rounded-2xl border border-border bg-background px-4 text-sm outline-none focus:ring-2 focus:ring-ring disabled:opacity-50"
-                    />
-                  </div>
-                  <label className="grid gap-2 text-sm sm:col-span-2">
-                    <span className="font-medium">SEO title <span className="font-normal text-muted-foreground">({String(editBuf.seoTitle ?? '').length}/70)</span></span>
-                    <input maxLength={70} value={String(editBuf.seoTitle ?? '')} onChange={(e) => setEditBuf((b) => ({ ...b, seoTitle: e.target.value }))} className="h-11 rounded-2xl border border-border bg-background px-4 text-sm outline-none focus:ring-2 focus:ring-ring" />
-                  </label>
-                  <label className="grid gap-2 text-sm sm:col-span-2">
-                    <span className="font-medium">SEO description <span className="font-normal text-muted-foreground">({String(editBuf.seoDescription ?? '').length}/160)</span></span>
-                    <textarea rows={2} maxLength={160} value={String(editBuf.seoDescription ?? '')} onChange={(e) => setEditBuf((b) => ({ ...b, seoDescription: e.target.value }))} className="resize-none rounded-2xl border border-border bg-background px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-ring" />
-                  </label>
+                <div className="mt-5">
+                  <ProductFormFields mode="edit" draft={editDraft} onChange={setEditDraft} onUpload={(file) => uploadPhoto(file, editingProduct.id)} categories={categoryNames} seoAuto={editingProduct.seoAuto ?? null} />
                 </div>
 
                 {saveError && <p role="alert" className="mt-4 rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive">{saveError}</p>}
 
-                {editBuf.variants?.length ? (
-                  <div className="mt-6 rounded-3xl border border-border bg-background/80 p-5">
-                    <div className="mb-4">
-                      <p className="text-sm font-semibold">Variants</p>
-                      <p className="text-xs text-muted-foreground">Edit existing variant options only.</p>
-                    </div>
-                    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                      {editBuf.variants.map((variant, index) => (
-                        <div key={`${variant.id ?? variant.name}-${index}`} className="grid gap-3">
-                          <label className="grid gap-2 text-sm">
-                            <span className="font-medium">Option</span>
-                            <input
-                              value={variant.name}
-                              onChange={(e) => setEditBuf((buf) => ({
-                                ...buf,
-                                variants: (buf.variants ?? []).map((item, idx) => idx === index ? { ...item, name: e.target.value } : item),
-                              }))}
-                              className="h-11 rounded-2xl border border-border bg-background px-4 text-sm outline-none focus:ring-2 focus:ring-ring"
-                            />
-                          </label>
-                          <label className="grid gap-2 text-sm">
-                            <span className="font-medium">Value</span>
-                            <input
-                              value={variant.value}
-                              onChange={(e) => setEditBuf((buf) => ({
-                                ...buf,
-                                variants: (buf.variants ?? []).map((item, idx) => idx === index ? { ...item, value: e.target.value } : item),
-                              }))}
-                              className="h-11 w-full rounded-2xl border border-border bg-background px-4 text-sm outline-none focus:ring-2 focus:ring-ring"
-                            />
-                          </label>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                ) : null}
-
                 <div className="mt-6 flex items-center justify-end gap-3">
                   <Button size="sm" variant="outline" className="rounded-full" onClick={cancelEdit}>Cancel</Button>
-                  <Button size="sm" className="rounded-full" onClick={() => void saveEdit()} disabled={saving || uploading}>
+                  <Button size="sm" className="rounded-full" onClick={() => void saveEdit()} disabled={saving}>
                     {saving ? 'Saving…' : 'Save changes'}
                   </Button>
                 </div>

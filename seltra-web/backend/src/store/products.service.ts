@@ -5,6 +5,7 @@ import { Prisma } from '@prisma/client'
 import { prisma } from '../db'
 import { planLimits } from '../common/plan-limits'
 import { CleanProduct, ProductInput, TRACKED_FIELDS, TrackedField, slugify, validateProduct } from './product-schema'
+import { buildProductSeo } from './product-seo'
 
 const include = { images: { orderBy: { position: 'asc' as const } }, variants: true }
 
@@ -56,6 +57,12 @@ async function ownerPlan(ownerId: string | null) {
   return ownerId ? (await prisma.user.findUnique({ where: { id: ownerId }, select: { plan: true } }))?.plan : undefined
 }
 
+async function storeNameOf(tenantId: string) {
+  return (await prisma.tenant.findUnique({ where: { id: tenantId }, select: { name: true } }))?.name ?? null
+}
+
+const SEO_FIELDS = ['seoTitle', 'seoDescription'] as const
+
 async function ensureCategory(tenantId: string, name?: string | null) {
   if (name) await prisma.category.createMany({ data: [{ tenantId, name }], skipDuplicates: true })
 }
@@ -70,17 +77,18 @@ export class ProductsService {
       ...(q.category ? { category: q.category } : {}),
       ...(search ? { OR: [{ name: { contains: search, mode: 'insensitive' } }, { sku: { contains: search, mode: 'insensitive' } }, { category: { contains: search, mode: 'insensitive' } }] } : {}),
     }
-    const [data, total] = await Promise.all([
+    const [data, total, storeName] = await Promise.all([
       prisma.product.findMany({ where, include, orderBy: { createdAt: 'desc' }, skip: (q.page - 1) * q.perPage, take: q.perPage }),
       prisma.product.count({ where }),
+      storeNameOf(tenantId),
     ])
-    return { data: data.map(present), total, page: q.page, perPage: q.perPage }
+    return { data: data.map((product) => present(product, storeName)), total, page: q.page, perPage: q.perPage }
   }
 
   async get(tenantId: string, id: string) {
     const product = await prisma.product.findFirst({ where: { id, tenantId }, include })
     if (!product) throw new NotFoundException('Product not found')
-    return present(product)
+    return present(product, await storeNameOf(tenantId))
   }
 
   async create(tenant: { id: string; ownerId: string | null }, input: ProductInput) {
@@ -89,12 +97,15 @@ export class ProductsService {
     const { maxProductsPerStore } = planLimits(plan)
     if (count >= maxProductsPerStore) throw new ConflictException({ code: 'PLAN_PRODUCT_LIMIT', message: `Your plan allows up to ${maxProductsPerStore} products for this store. Upgrade to Premium for more.` })
     const slug = await this.uniqueSlug(tenant.id, slugify(clean.name!))
+    // The merchant never has to write search text: it is made from the name, description and category unless they typed their own.
+    const storeName = await storeNameOf(tenant.id)
+    const auto = buildProductSeo({ name: clean.name!, description: clean.description, category: clean.category, storeName })
     const created = await prisma.product.create({
-      data: { ...(scalarData(clean) as Prisma.ProductUncheckedCreateInput), tenantId: tenant.id, slug, source: 'merchant', status: clean.status ?? 'active', currency: clean.currency ?? 'GHS', price: clean.price!, name: clean.name!, tags: clean.tags ?? [], ...relationData(clean, 'create') as object },
+      data: { ...(scalarData(clean) as Prisma.ProductUncheckedCreateInput), seoTitle: clean.seoTitle ?? auto.seoTitle, seoDescription: clean.seoDescription ?? auto.seoDescription, tenantId: tenant.id, slug, source: 'merchant', status: clean.status ?? 'active', currency: clean.currency ?? 'GHS', price: clean.price!, name: clean.name!, tags: clean.tags ?? [], ...relationData(clean, 'create') as object },
       include,
     })
     await ensureCategory(tenant.id, created.category)
-    return present(created)
+    return present(created, storeName)
   }
 
   /** Merchant edit. Optimistic concurrency + records exactly which fields were hand-edited. */
@@ -103,12 +114,33 @@ export class ProductsService {
     if (!existing) throw new NotFoundException('Product not found')
     if (expectedVersion !== undefined && expectedVersion !== existing.version) throw this.conflict(existing.version)
     const clean = validateProduct(input, { partial: true, existing: { price: existing.price.toString(), compareAtPrice: existing.compareAtPrice?.toString() ?? null, trackInventory: existing.trackInventory, quantity: existing.quantity } })
-    const changed = changedFields(existing, clean)
-    if (!changed.length) return present(existing)
-    const manual = [...new Set([...asArray(existing.manualFields), ...changed])]
+    const storeName = await storeNameOf(tenantId)
+    // Search text stays automatic until the merchant types their own; clearing it hands it back to automatic.
+    const manualFields = new Set(asArray(existing.manualFields))
+    const autoSeo: Partial<Pick<CleanProduct, 'seoTitle' | 'seoDescription'>> = {}
+    const generated = buildProductSeo({
+      name: clean.name ?? existing.name,
+      description: 'description' in clean ? clean.description : existing.description,
+      category: 'category' in clean ? clean.category : existing.category,
+      storeName,
+    })
+    const wordsChanged = ['name', 'description', 'category'].some((key) => key in clean)
+    const typed = { ...clean }
+    for (const field of SEO_FIELDS) {
+      const cleared = field in clean && clean[field] === null
+      if (cleared) delete typed[field]
+      if (field in typed) continue
+      if (cleared || existing[field] == null || (!manualFields.has(field) && wordsChanged)) {
+        if (generated[field] !== existing[field]) autoSeo[field] = generated[field]
+        manualFields.delete(field)
+      }
+    }
+    const changed = changedFields(existing, typed)
+    if (!changed.length && !Object.keys(autoSeo).length) return present(existing, storeName)
+    const manual = [...new Set([...manualFields, ...changed])]
     const updated = await prisma.$transaction(async (tx) => {
       // Atomic compare-and-set: a concurrent writer that bumped the version makes this match zero rows.
-      const result = await tx.product.updateMany({ where: { id, tenantId, version: existing.version }, data: { ...scalarData(clean), manualFields: manual, version: { increment: 1 } } })
+      const result = await tx.product.updateMany({ where: { id, tenantId, version: existing.version }, data: { ...scalarData(typed), ...autoSeo, manualFields: manual, version: { increment: 1 } } })
       if (result.count !== 1) throw this.conflict(existing.version)
       if (clean.images !== undefined || clean.variants !== undefined) {
         await tx.product.update({ where: { id }, data: relationData(clean) })
@@ -116,7 +148,7 @@ export class ProductsService {
       return tx.product.findUniqueOrThrow({ where: { id }, include })
     })
     await ensureCategory(tenantId, updated.category)
-    return present(updated)
+    return present(updated, storeName)
   }
 
   async remove(tenantId: string, id: string) {
@@ -135,6 +167,7 @@ export class ProductsService {
     const { maxProductsPerStore } = planLimits(await ownerPlan(tenant.ownerId))
     let count = await prisma.product.count({ where: { tenantId: tenant.id } })
     const source = opts.source ?? 'ai_generated'
+    const storeName = await storeNameOf(tenant.id)
     const seen = new Set<string>()
 
     for (const [index, raw] of items.slice(0, 200).entries()) {
@@ -150,7 +183,8 @@ export class ProductsService {
       if (!existing) {
         if (count >= maxProductsPerStore) { result.rejected.push({ index, reason: 'PLAN_PRODUCT_LIMIT' }); continue }
         try {
-          await prisma.product.create({ data: { ...(scalarData(clean) as Prisma.ProductUncheckedCreateInput), tenantId: tenant.id, slug: requested, source, status: clean.status ?? 'active', currency: clean.currency ?? 'GHS', price: clean.price!, name: clean.name!, tags: clean.tags ?? [], ...relationData(clean, 'create') as object } })
+          const auto = buildProductSeo({ name: clean.name!, description: clean.description, category: clean.category, storeName })
+          await prisma.product.create({ data: { ...(scalarData(clean) as Prisma.ProductUncheckedCreateInput), seoTitle: clean.seoTitle ?? auto.seoTitle, seoDescription: clean.seoDescription ?? auto.seoDescription, tenantId: tenant.id, slug: requested, source, status: clean.status ?? 'active', currency: clean.currency ?? 'GHS', price: clean.price!, name: clean.name!, tags: clean.tags ?? [], ...relationData(clean, 'create') as object } })
           await ensureCategory(tenant.id, clean.category)
           count++; result.created++
         } catch (error) {
@@ -191,10 +225,14 @@ export class ProductsService {
 }
 
 /** API shape: raw product + derived merchant/storefront state. Decimals serialise as strings (unchanged from v4). */
-function present(product: ProductWithRelations) {
+function present(product: ProductWithRelations, storeName?: string | null) {
+  const manual = asArray(product.manualFields)
   return {
     ...product,
-    manualFields: asArray(product.manualFields),
+    manualFields: manual,
+    // What search engines will show if the merchant has not written their own, and whether they have.
+    seoAuto: buildProductSeo({ name: product.name, description: product.description, category: product.category, storeName }),
+    seoCustom: manual.includes('seoTitle') || manual.includes('seoDescription'),
     // Runtime catalog model: the storefront reads active products live, so state is derived, never "pending".
     storefront: product.status === 'active' ? 'live' : 'hidden',
     lowStock: product.trackInventory && product.quantity != null && product.quantity <= 5,

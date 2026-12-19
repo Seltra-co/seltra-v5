@@ -16,11 +16,13 @@ export class CloudinaryController {
 
   /**
    * POST /api/v5/seltra/upload/product-image
-   * Body: { storeId: string, productId: string, imageBase64: string, mimeType: string }
+   * Body: { storeId: string, productId: string, imageBase64: string, mimeType: string, attach?: boolean }
+   * `attach: false` only stores the picture and returns its address; the product form then saves it with the rest of the
+   * product, so every change goes through the same checks and the same version number.
    */
   @Post('product-image')
   async uploadProductImage(
-    @Body() body: { storeId: string; productId: string; imageBase64: string; mimeType: string },
+    @Body() body: { storeId: string; productId: string; imageBase64: string; mimeType: string; attach?: boolean },
     @Headers('authorization') auth?: string,
   ) {
     const userId = await this.getUserId(auth)
@@ -57,7 +59,7 @@ export class CloudinaryController {
     // Upsert the primary ProductImage row — only for real product IDs
 try {
   // Skip DB upsert for temporary composer IDs (used by the agent attachment flow)
-  const isComposerId = body.productId.startsWith('composer-')
+  const isComposerId = body.productId.startsWith('composer-') || body.attach === false
   
   if (!isComposerId) {
     // Verify product exists and belongs to this tenant before touching images

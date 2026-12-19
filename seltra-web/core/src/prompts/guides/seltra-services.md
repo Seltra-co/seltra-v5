@@ -301,7 +301,11 @@ Seltra serves the merchant's real catalog. Fetch it at runtime so merchant edits
 const API = import.meta.env.VITE_SELTRA_API_URL as string | undefined;
 const STORE = import.meta.env.VITE_SELTRA_STORE_SLUG as string | undefined;
 // GET `${API}/storefront/${STORE}/products` -> [{ id, name, slug, description, price, compareAtPrice, currency,
-//   category, images: [{ url, alt, isPrimary }], variants: [{ name, value, price, inStock }], inStock }]
+//   category, images: [{ url, alt, isPrimary }], variants: [{ name, value, price, inStock }], inStock,
+//   seoTitle, seoDescription }]
+//   images[0] is the main photo (the merchant can reorder). Show every image on the product page, not just the first.
+//   variants are option values grouped by `name` (e.g. Size: S, M, L): render one picker per name. On a product page set document.title to seoTitle and the meta description to
+//   seoDescription (both are always filled in; fall back to name/description only if one is missing).
 // POST `${API}/storefront/${STORE}/checkout` with { customerEmail, customerName?, customerPhone?, items: [{ productId, quantity }], callbackUrl }
 //   -> { url, reference, orderId, totalAmount, currency, items }
 //   Send the customer to `url` with window.location.assign(url): it is Seltra Payments' secure page (mobile money).

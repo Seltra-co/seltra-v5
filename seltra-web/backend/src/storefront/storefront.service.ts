@@ -5,6 +5,7 @@ import { OrdersService } from '../orders/orders.service'
 import { activeProvider, isStorefrontReference, PaymentService } from '../payment/payment.service'
 import { StorefrontCheckoutDto } from './storefront.dto'
 import { currentDeliveryRules } from './delivery-rules-store'
+import { buildProductSeo } from '../store/product-seo'
 import { describeDeliveryRules, quoteDelivery, type DeliveryRules } from './delivery-rules'
 
 type RateBucket = { count: number; resetAt: number }
@@ -136,6 +137,8 @@ export class StorefrontService {
     })
     return rows.map(({ trackInventory, quantity, compareAtPrice, variants, ...product }) => ({
       ...product,
+      // Products made before search text was written automatically still get it here.
+      ...(product.seoTitle && product.seoDescription ? {} : (() => { const auto = buildProductSeo({ name: product.name, description: product.description, category: product.category, storeName: tenant.name }); return { seoTitle: product.seoTitle ?? auto.seoTitle, seoDescription: product.seoDescription ?? auto.seoDescription } })()),
       price: product.price.toString(),
       compareAtPrice: compareAtPrice?.toString() ?? null,
       // Stock is exposed as availability, not as the merchant's exact inventory count.
