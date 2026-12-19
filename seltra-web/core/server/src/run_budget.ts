@@ -77,7 +77,7 @@ const DEFAULT_RATES: MeteringRates = {
   cachedRate: 0.1,
   weights: { reasoning: 1, default: 1, fast: 1, vision: 1, image: 1 },
 };
-const MAX_SETTLE_ATTEMPTS = 6;
+const MAX_SETTLE_ATTEMPTS = 30;
 
 /** Same rule as the Backend's creditCost/billableInputTokens, per call. */
 export function callCost(

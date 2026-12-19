@@ -15,8 +15,21 @@ const CREDIT_TRANSACTION_OPTIONS = { maxWait: 10_000, timeout: 20_000 }
 
 /** Units a run budget must still be able to hold to continue a run that already started. */
 const MIN_RUN_HOLD = 20
-/** A run budget still held after this long belongs to a gateway that died mid-run; it is released. */
-const STALE_RUN_BUDGET_MS = 45 * 60_000
+/**
+ * A run budget still held after this long belongs to a gateway that died mid-run; it is released. A live run settles
+ * its hold within minutes of going quiet, so waiting longer only keeps a merchant from building.
+ */
+const STALE_RUN_BUDGET_MS = positiveIntegerEnv('CREDIT_HOLD_STALE_MINUTES', 20) * 60_000
+/** A hold whose project was deleted cannot be matched to a live build any more; Core settles it at once, so only a short grace period applies. */
+const ORPHAN_RUN_BUDGET_MS = 3 * 60_000
+const HOLD_KINDS = ['core_run_budget', 'core_usage_reservation']
+/** Holds that no longer belong to running work: too old, or left behind by a project that was deleted. */
+function staleHoldFilter(now = Date.now()) {
+  return [
+    { createdAt: { lt: new Date(now - STALE_RUN_BUDGET_MS) } },
+    { projectId: null, createdAt: { lt: new Date(now - ORPHAN_RUN_BUDGET_MS) } },
+  ]
+}
 const MODEL_ROLES: ModelRole[] = ['reasoning', 'default', 'fast', 'vision', 'image']
 
 function positiveIntegerEnv(name: string, fallback: number) {
@@ -173,8 +186,9 @@ export class CreditsService {
     const holds = await prisma.userCreditLedger.aggregate({
       where: {
         userId,
-        kind: { in: ['core_run_budget', 'core_usage_reservation'] },
+        kind: { in: HOLD_KINDS },
         createdAt: { gte: new Date(Date.now() - STALE_RUN_BUDGET_MS) },
+        NOT: { projectId: null, createdAt: { lt: new Date(Date.now() - ORPHAN_RUN_BUDGET_MS) } },
       },
       _sum: { delta: true },
     })
@@ -478,9 +492,8 @@ export class CreditsService {
   /** Every few minutes, so credits held by a run that died come back without waiting for the merchant to open the page. */
   @Cron('*/5 * * * *')
   async releaseAllStaleHolds() {
-    const cutoff = new Date(Date.now() - STALE_RUN_BUDGET_MS)
     const owners = await prisma.userCreditLedger.findMany({
-      where: { kind: { in: ['core_run_budget', 'core_usage_reservation'] }, createdAt: { lt: cutoff } },
+      where: { kind: { in: HOLD_KINDS }, OR: staleHoldFilter() },
       distinct: ['userId'],
       select: { userId: true },
       take: 200,
@@ -491,7 +504,7 @@ export class CreditsService {
   /** Releases holds left behind by a gateway that stopped before it could settle. */
   private async releaseStaleRunBudgets(tx: any, userId: string) {
     const stale = await tx.userCreditLedger.findMany({
-      where: { userId, kind: { in: ['core_run_budget', 'core_usage_reservation'] }, createdAt: { lt: new Date(Date.now() - STALE_RUN_BUDGET_MS) } },
+      where: { userId, kind: { in: HOLD_KINDS }, OR: staleHoldFilter() },
     })
     for (const row of stale as Array<{ id: string; delta: number; meta: Record<string, unknown> | null }>) {
       const held = -row.delta

@@ -20,7 +20,7 @@ const transactionClient = {
   userCreditLedger: {
     findUnique: jest.fn(async ({ where }: any) => ledger.get(where.id) ?? null),
     findFirst: jest.fn(async ({ where }: any) => [...ledger.values()].find((row) => Object.entries(where).every(([key, value]) => row[key] === value)) ?? null),
-    findMany: jest.fn(async ({ where }: any) => [...ledger.values()].filter((row) => kindMatches(row.kind, where.kind) && row.userId === where.userId && row.createdAt < where.createdAt.lt)),
+    findMany: jest.fn(async ({ where }: any) => [...ledger.values()].filter((row) => kindMatches(row.kind, where.kind) && (where.userId === undefined || row.userId === where.userId) && where.OR.some((clause: any) => row.createdAt < clause.createdAt.lt && (!('projectId' in clause) || row.projectId === clause.projectId)))),
     aggregate: jest.fn(async ({ where }: any) => ({ _sum: { delta: [...ledger.values()].filter((row) => kindMatches(row.kind, where.kind) && row.userId === where.userId).reduce((sum, row) => sum + row.delta, 0) || null } })),
     create: jest.fn(async ({ data }: any) => {
       if (ledger.has(data.id)) throw Object.assign(new Error('duplicate key'), { code: 'P2002' })
@@ -135,6 +135,29 @@ describe('run credit budget', () => {
     await credits.reserveRunBudget({ ...base, reservationId: 'b4f87309-cadc-41d9-b123-123456789abc', runId: 'run-2', requestedCredits: 100 })
     ledger.get('b4f87309-cadc-41d9-b123-123456789abc')!.projectId = null
     await expect(credits.settleRunBudget({ ...base, reservationId: 'b4f87309-cadc-41d9-b123-123456789abc', userId: 'user-2', projectDeleted: true, items: [] })).rejects.toMatchObject({ status: 404 })
+  })
+
+  it('releases a hold left by a deleted project after a few minutes, not after the long safety window', async () => {
+    const credits = new CreditsService()
+    await credits.reserveRunBudget({ ...base, requestedCredits: 300 })
+    ledger.get(id)!.projectId = null
+    ledger.get(id)!.createdAt = new Date(Date.now() - 60_000)
+    await credits.releaseStaleHolds('user-1')
+    expect(ledger.get(id)).toMatchObject({ kind: 'core_run_budget' })
+    expect(account.balance).toBe(700)
+    ledger.get(id)!.createdAt = new Date(Date.now() - 5 * 60_000)
+    await credits.releaseStaleHolds('user-1')
+    expect(ledger.get(id)).toMatchObject({ kind: 'usage_reservation_released' })
+    expect(account.balance).toBe(1000)
+  })
+
+  it('does not release a live project hold early', async () => {
+    const credits = new CreditsService()
+    await credits.reserveRunBudget({ ...base, requestedCredits: 300 })
+    ledger.get(id)!.createdAt = new Date(Date.now() - 10 * 60_000)
+    await credits.releaseStaleHolds('user-1')
+    expect(ledger.get(id)).toMatchObject({ kind: 'core_run_budget' })
+    expect(account.balance).toBe(700)
   })
 
   it('releases a hold that a dead gateway never settled', async () => {
