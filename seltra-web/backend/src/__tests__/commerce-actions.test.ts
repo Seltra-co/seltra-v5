@@ -1,9 +1,10 @@
-import { idempotentUuid, looksLikeAction, openProposal, parseInvoiceLine, proposeAction, signProposal, type ActionContext, type InvoiceProposal } from '../agent/commerce-actions'
+import { pendingRequest, idempotentUuid, looksLikeAction, openProposal, parseInvoiceLine, proposeAction, signProposal, type ActionContext, type InvoiceProposal } from '../agent/commerce-actions'
 
 process.env.JWT_SECRET = 'test-secret'
 
 const store = { id: 't1', name: 'Leather Co', storeUrl: 'https://leather.seltra.co', currency: 'GHS' }
-const ctx = (over: Partial<ActionContext> = {}): ActionContext => ({ stores: [store], audience: async () => ({ email: 12, sms: 7 }), ...over })
+const catalog = [{ name: 'Accra Tote', price: 450 }, { name: 'Osu Wallet', price: 120 }, { name: 'Jamestown Belt', price: 85.5 }]
+const ctx = (over: Partial<ActionContext> = {}): ActionContext => ({ stores: [store], audience: async () => ({ email: 12, sms: 7 }), products: async () => catalog, owner: { email: 'owner@example.com', name: 'Kwame Owner' }, ...over })
 
 describe('invoice lines', () => {
   it.each([
@@ -146,5 +147,87 @@ describe('the signed confirm token', () => {
     expect(idempotentUuid('p1', 'invoice')).not.toBe(idempotentUuid('p2', 'invoice'))
     expect(idempotentUuid('p1', 'message:sms')).not.toBe(idempotentUuid('p1', 'message:email'))
     expect(idempotentUuid('p1', 'invoice')).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-a[0-9a-f]{3}-[0-9a-f]{12}$/)
+  })
+})
+
+describe('what merchants actually type (from real conversations)', () => {
+  const asks = (content: string) => ({ role: 'assistant' as const, content })
+  const says = (content: string) => ({ role: 'user' as const, content })
+
+  it('"send me an invoice" goes to the merchant and asks what it is for, listing the catalog', async () => {
+    const result = await proposeAction('Can you send me an invoice', ctx())
+    expect(result.kind).toBe('ask')
+    expect(result.kind === 'ask' && result.reply).toContain('What is the invoice for?')
+    expect(result.kind === 'ask' && result.reply).toContain('Accra Tote (GHS 450)')
+  })
+
+  it('"on a sample product" uses a real product and its real price, and says so', async () => {
+    const result = await proposeAction('Send an invoice to williamofosu677@gmail.com on a sample product', ctx())
+    expect(result.kind).toBe('proposal')
+    if (result.kind !== 'proposal') return
+    const p = result.proposal as InvoiceProposal
+    expect(p.items).toEqual([{ description: 'Accra Tote', quantity: 1, unitPrice: 450 }])
+    expect(result.reply).toContain('as the sample')
+    expect(result.reply).toContain('Cancel if that isn’t what you meant')
+  })
+
+  it('continues the request when the merchant answers our question, and "him" is the earlier address', async () => {
+    const history = [says('Send an invoice to kofi@example.com'), asks('What is the invoice for? Your products: Accra Tote (GHS 450)')]
+    const result = await proposeAction('See my store and send him the products example', ctx(), history)
+    expect(result.kind).toBe('proposal')
+    if (result.kind !== 'proposal') return
+    const p = result.proposal as InvoiceProposal
+    expect(p.customerEmail).toBe('kofi@example.com')
+    expect(p.items.map((i) => i.description)).toEqual(['Accra Tote', 'Osu Wallet', 'Jamestown Belt'])
+  })
+
+  it('takes a product named from the catalog, with its quantity and its own price', async () => {
+    const result = await proposeAction('send an invoice to a@b.co for 2 Accra Tote and 1 osu wallet', ctx())
+    const p = result.kind === 'proposal' ? (result.proposal as InvoiceProposal) : null
+    expect(p?.items).toEqual([{ description: 'Accra Tote', quantity: 2, unitPrice: 450 }, { description: 'Osu Wallet', quantity: 1, unitPrice: 120 }])
+    expect(p?.total).toBe(1020)
+  })
+
+  it('a price the merchant types beats the catalog price', async () => {
+    const result = await proposeAction('send an invoice to a@b.co for Accra Tote at 400', ctx())
+    expect(result.kind === 'proposal' && (result.proposal as InvoiceProposal).items[0].unitPrice).toBe(400)
+  })
+
+  it('an item that is not in the catalog and has no price gets a question that lists the catalog', async () => {
+    const result = await proposeAction('send an invoice to a@b.co for a golden crown', ctx())
+    expect(result.kind === 'ask' && result.reply).toContain('Which product(s)?')
+    expect(result.kind === 'ask' && result.reply).toContain('Osu Wallet')
+  })
+
+  it('remembers the address across several answers', async () => {
+    const first = await proposeAction('send an invoice to ama@example.com', ctx())
+    expect(first.kind === 'ask' && first.reply).toContain('What is the invoice for?')
+    const history = [says('send an invoice to ama@example.com'), asks((first as { reply: string }).reply)]
+    const second = await proposeAction('2 Osu Wallet', ctx(), history)
+    expect(second.kind === 'proposal' && (second.proposal as InvoiceProposal).customerEmail).toBe('ama@example.com')
+  })
+
+  it('"cancel" or "never mind" stops the request politely', async () => {
+    const history = [says('send an invoice to ama@example.com'), asks('What is the invoice for?')]
+    const result = await proposeAction('never mind', ctx(), history)
+    expect(result.kind === 'ask' && result.reply).toContain('won’t send anything')
+  })
+
+  it('a different question while a request is open is answered, not swallowed', async () => {
+    const history = [says('send an invoice to ama@example.com'), asks('What is the invoice for?')]
+    expect((await proposeAction('how much did I make today', ctx(), history)).kind).toBe('none')
+    expect((await proposeAction('what is a good return policy?', ctx(), history)).kind).toBe('none')
+  })
+
+  it('the words for a customer message continue the request', async () => {
+    const history = [says('message all my customers'), asks('What should the message say? Write it after a colon')]
+    expect(pendingRequest(history)?.kind).toBe('message')
+    const result = await proposeAction('Black Friday is here, everything is 20% off', ctx(), history)
+    expect(result.kind === 'proposal' && result.proposal.type === 'message_customers' && result.proposal.message).toBe('Black Friday is here, everything is 20% off')
+  })
+
+  it('a stale ask from long ago is not continued', () => {
+    expect(pendingRequest([says('hello'), asks('Hi!')])).toBeNull()
+    expect(pendingRequest([says('send an invoice to a@b.co'), asks('What is the invoice for?'), says('2 Osu Wallet'), asks('Ready to email an invoice')])).toBeNull()
   })
 })

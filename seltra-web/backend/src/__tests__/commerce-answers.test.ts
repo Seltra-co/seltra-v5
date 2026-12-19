@@ -1,4 +1,4 @@
-import { answerCommerce, detectCommerceIntent, type CommerceLoader, type OrderRow, type ProductRow } from '../agent/commerce-answers'
+import { answerCommerce, commerceSnapshot, detectCommerceIntent, type CommerceLoader, type OrderRow, type ProductRow } from '../agent/commerce-answers'
 
 const NOW = new Date('2026-12-18T15:00:00Z')
 const product = (name: string, price: number, extra: Partial<ProductRow> = {}): ProductRow => ({ name, price, currency: 'GHS', quantity: null, trackInventory: false, status: 'active', ...extra })
@@ -62,6 +62,13 @@ describe('commerce questions are recognised', () => {
     }
   })
 
+  it('a question about two different things goes to the assistant, which is given the real figures', () => {
+    expect(detectCommerceIntent('which of my products is the most expensive and how much stock is left')).toBeNull()
+    expect(detectCommerceIntent('how many orders and how much did I make')).toBeNull()
+    // ...but one topic with "and" in it is still a fixed lookup.
+    expect(detectCommerceIntent('show my products and prices')?.kind).toBeDefined()
+  })
+
   it('ignores long or multi-line messages', () => {
     expect(detectCommerceIntent('how many orders today\nand also write me a story')).toBeNull()
     expect(detectCommerceIntent(`what are my sales ${'x'.repeat(300)}`)).toBeNull()
@@ -123,5 +130,74 @@ describe('answers come from the merchant data', () => {
     const data = loader({ products: [product('x', 1)] })
     await answerCommerce(detectCommerceIntent('what are my product prices')!, data, NOW)
     expect(data.calls).toEqual(['products'])
+  })
+})
+
+describe('billing, invoices, wallet, buying days, store status (from real conversations)', () => {
+  it.each([
+    ['whats mu current billing and token usage', 'billing'],
+    ['how many credits do I have left', 'billing'],
+    ['which days do they normally buy from me', 'buying_days'],
+    ['when do my customers buy?', 'buying_days'],
+    ['what is my busiest day', 'buying_days'],
+    ['how many invoices have I sent', 'invoices'],
+    ['which invoices are unpaid', 'invoices'],
+    ['how much can I withdraw', 'wallet'],
+    ['what is my store link', 'store_status'],
+    ['is my store live?', 'store_status'],
+    ['who are my customers now', 'top_customers'],
+  ])('%s -> %s', (text, kind) => expect(detectCommerceIntent(text)?.kind).toBe(kind))
+
+  it('billing never claims token counts, and shows plan, credits, reset and store limit', async () => {
+    const data = loader({})
+    data.account = async () => ({ plan: 'free', maxStores: 1, storeCount: 1, credits: { used: 2.3, limit: 5, left: 2.7, period: 'day', resetsAt: '2026-12-19T00:00:00.000Z', monthlyCap: 30, monthlyRemaining: 10 } })
+    const reply = await answerCommerce(detectCommerceIntent('whats my current billing and token usage')!, data, NOW)
+    expect(reply).toContain('Free plan')
+    expect(reply).toContain('2.3 used of 5 today, 2.7 left')
+    expect(reply).toContain('00:00 UTC')
+    expect(reply).toContain('1 of 1')
+    expect(reply).toContain('credits, not tokens')
+  })
+
+  it('finds the busiest days and warns when the sample is small', async () => {
+    const mon = (h: number) => new Date(`2026-12-14T${String(h).padStart(2, '0')}:00:00Z`)
+    const reply = await ask('which days do they normally buy from me', { orders: [order('a@x.com', 10, { createdAt: mon(14) }), order('b@x.com', 10, { createdAt: mon(14) }), order('c@x.com', 10, { createdAt: new Date('2026-12-17T10:00:00Z') })] })
+    expect(reply).toContain('Mondays (2 orders)')
+    expect(reply).toContain('Thursdays (1 order)')
+    expect(reply).toContain('2pm')
+    expect(reply).toContain('only 3 paid orders')
+  })
+
+  it('summarises invoices: what is owed and what is overdue', async () => {
+    const data = loader({})
+    data.invoices = async () => [
+      { number: 'INV-1', total: 930, currency: 'GHS', status: 'sent', dueDate: new Date('2026-12-01'), customerName: 'Ama', createdAt: new Date('2026-11-20') },
+      { number: 'INV-2', total: 100, currency: 'GHS', status: 'paid', dueDate: null, customerName: 'Kofi', createdAt: new Date('2026-11-21') },
+    ]
+    const reply = await answerCommerce(detectCommerceIntent('which invoices are unpaid')!, data, NOW)
+    expect(reply).toContain('2 invoices')
+    expect(reply).toContain('GHS 930')
+    expect(reply).toContain('1 overdue')
+  })
+
+  it('wallet and store link', async () => {
+    const data = loader({})
+    data.wallet = async () => [{ balance: 441, currency: 'GHS' }]
+    data.storeInfo = [{ name: 'Leather Co', url: 'https://leather.seltra.co', live: true }]
+    expect(await answerCommerce(detectCommerceIntent('how much can I withdraw')!, data, NOW)).toContain('GHS 441')
+    expect(await answerCommerce(detectCommerceIntent('what is my store link')!, data, NOW)).toContain('live at https://leather.seltra.co')
+  })
+
+  it('returns null, so the assistant answers, when a source is not available', async () => {
+    expect(await answerCommerce(detectCommerceIntent('whats my billing')!, loader({}), NOW)).toBeNull()
+  })
+
+  it('the snapshot for the model carries real product, order and customer figures', async () => {
+    const data = loader({ products: [product('Tote', 450, { trackInventory: true, quantity: 3 })], orders: [order('a@x.com', 100, { customerName: 'Ama' })], customers: [{ email: 'a@x.com', name: 'Ama', createdAt: NOW }] })
+    const text = await commerceSnapshot(data, NOW)
+    expect(text).toContain('Tote - GHS 450, 3 in stock')
+    expect(text).toContain('1 in total, 1 paid')
+    expect(text).toContain('Customers: 1')
+    expect(text).toContain('Ama')
   })
 })
