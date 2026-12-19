@@ -153,6 +153,7 @@ import {
   hardTokensForContextWindow,
   slimOptionsFromEnv,
 } from "./context_slimming";
+import { findPlaceholderFiles, placeholderFilesNote } from "./placeholder_files";
 import { stepNote } from "./step_budget";
 import {
   currentProjectState,
@@ -1510,6 +1511,10 @@ ${buildSizing.prompt}`;
     if (projectContext) appendToLatestUserMessage(messageHistory, `
 
 ${projectContext}`);
+    if (seltraBuild && !messageOverride && !readOnly) {
+      const brokenNote = placeholderFilesNote(findPlaceholderFiles(appPath));
+      if (brokenNote) appendToLatestUserMessage(messageHistory, `\n\n${brokenNote}`);
+    }
 
     // Seltra builds are held to their step budget with a note at fixed points (see step_budget.ts).
     const stepBudgetKind =
