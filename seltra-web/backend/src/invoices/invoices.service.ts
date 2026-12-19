@@ -4,6 +4,7 @@ import { JwtService } from '@nestjs/jwt'
 import { randomUUID } from 'crypto'
 import { Prisma } from '@prisma/client'
 import { prisma } from '../db'
+import { createWithFreeNumber } from './invoice-number'
 import { ResendService } from '../resend/resend.service'
 import { TenantEventsService } from '../internal-ops/events/tenant-events.service'
 import { AgentEventsService } from '../agent/agent-events.service'
@@ -95,15 +96,12 @@ export class InvoicesService {
     }
     if (!body.customerName?.trim()) throw new BadRequestException('Customer name is required')
     if (!body.customerEmail?.trim()) throw new BadRequestException('Customer email is required')
-    const invoiceCount = await prisma.invoice.count({ where: { tenantId } })
-    const number = `INV-${String(invoiceCount + 1).padStart(5, '0')}`
     const items = (body.items || []).filter((item) => item.description && Number(item.quantity) > 0)
     if (items.length === 0) throw new BadRequestException('At least one invoice item is required')
     const { subtotal, tax, discount, total } = invoiceTotals(items, body.tax, body.discount)
 
     const id = options?.id ?? randomUUID()
-    const invoice = await prisma.invoice.create({
-      data: {
+    const data = (number: string): Prisma.InvoiceUncheckedCreateInput => ({
         id,
         tenantId,
         number,
@@ -123,9 +121,18 @@ export class InvoicesService {
             total: new Prisma.Decimal(Number(item.unitPrice) * Number(item.quantity)),
           })),
         },
-      },
-      include: { items: true },
     })
+
+    let number = ''
+    const invoice = await createWithFreeNumber(
+      tenantId,
+      (free) => { number = free; return prisma.invoice.create({ data: data(free), include: { items: true } }) },
+      async () => {
+        const first = await prisma.invoice.findUnique({ where: { id }, include: { items: true } })
+        if (first && first.tenantId !== tenantId) throw new NotFoundException('Invoice not found')
+        return first
+      },
+    )
 
     void this.tenantEvents.recordForTenant(tenantId, 'invoice_created', { invoiceId: invoice.id, number, total: total.toFixed(2), customerEmail: body.customerEmail })
     void this.agentEvents.emit({ tenantId, agent: 'InvoiceAgent', type: 'invoice.created', action: 'CREATE_INVOICE', payload: { invoiceId: invoice.id, number } as object }).catch(() => null)

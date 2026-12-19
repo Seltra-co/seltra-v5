@@ -1,9 +1,12 @@
-const mockDb = {
+const mockDb: Record<string, any> = {
   product: { findMany: jest.fn() },
   order: { findFirst: jest.fn(), create: jest.fn() },
+  $executeRaw: jest.fn(),
+  $transaction: jest.fn((fn: (tx: unknown) => unknown) => fn(mockDb)),
 }
 jest.mock('../db', () => ({ get prisma() { return mockDb } }))
 jest.mock('../store/products.service', () => ({ decrementStock: jest.fn(async () => undefined) }))
+import { decrementStock } from '../store/products.service'
 
 import { OrdersService } from '../orders/orders.service'
 
@@ -80,5 +83,14 @@ describe('storefront order payment integrity', () => {
     const saved = mockDb.order.create.mock.calls[0][0].data
     expect(saved.totalAmount).toBe(300)
     expect(saved.items[0]).toMatchObject({ productId: 'p1', price: '150', quantity: 2 })
+  })
+
+  it('when the browser and the provider confirm the same payment at once, one order is made and stock moves once', async () => {
+    global.fetch = paystackSays({ status: 'success', reference: 'ref_1', amount: 30000, currency: 'GHS', metadata: { tenantId: 't1' } }) as unknown as typeof fetch
+    // Nothing there when this arrival first looks; by the time it holds the lock, the other arrival has made the order.
+    mockDb.order.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 'first' })
+    await expect(service().verifyAndSave(payload)).resolves.toMatchObject({ success: true, orderId: 'first', message: 'Order already confirmed' })
+    expect(mockDb.order.create).not.toHaveBeenCalled()
+    expect(decrementStock).not.toHaveBeenCalled()
   })
 })

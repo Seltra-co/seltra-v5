@@ -585,6 +585,7 @@ import { prisma } from '../db'
 import { PaystackService } from './paystack.service'
 import { MoolreService, verifyMoolreSignature, type MoolreWebhookBody } from './moolre.service'
 import { decrementStock } from '../store/products.service'
+import { createOrderOnce } from '../orders/order-once'
 import { TenantEventsService } from '../internal-ops/events/tenant-events.service'
 import { OrderAgentService } from '../orders/order-agent.service'
 import { ResendService } from '../resend/resend.service'
@@ -1190,8 +1191,7 @@ private async initializePaymentPaystack(
               items: items as unknown as Prisma.InputJsonValue,
             },
           })
-        : await prisma.order.create({
-            data: {
+        : (await createOrderOnce(reference, {
               tenantId: tenant.id,
               customerId: customer?.id,
               customerEmail,
@@ -1206,8 +1206,7 @@ private async initializePaymentPaystack(
               status: 'pending',
               paystackRef: reference,
               items: items as unknown as Prisma.InputJsonValue,
-            },
-          })
+          })).order
 
       await prisma.$transaction((db) => this.creditMerchantLedger(tenant.id, order.id, grossAmount, reference, db), LEDGER_TRANSACTION_OPTIONS)
       void this.tenantEvents.recordForTenant(tenant.id, 'payment_received', {
@@ -1297,8 +1296,7 @@ private async initializePaymentPaystack(
             items: items as unknown as Prisma.InputJsonValue,
           },
         })
-      : await prisma.order.create({
-          data: {
+      : (await createOrderOnce(reference, {
             tenantId: tenant.id,
             customerId: customer.id,
             customerEmail,
@@ -1313,8 +1311,7 @@ private async initializePaymentPaystack(
             status: 'pending',
             paystackRef: reference,
             items: items as unknown as Prisma.InputJsonValue,
-          },
-        })
+        })).order
 
     await prisma.paystackEvent.upsert({
       where: { reference },
