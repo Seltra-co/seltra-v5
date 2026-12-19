@@ -6766,9 +6766,17 @@ const handleAgentAttach = async (f: File) => {
   const activeTodoOutcome = coreTodoOutcomeState && coreTodoOutcomeState.chatId === coreChatRef.current
     ? coreTodoOutcomeState.outcome
     : 'running'
-  const retryCoreTodoRun = () => {
+  // After a reload the in-memory last prompt is gone, so Retry and Continue used to do nothing. Fall back to the last thing the merchant asked for in this conversation.
+  const lastPromptToRetry = (): { text: string; mode: 'build' | 'plan' | 'chat'; store: StoreData } | null => {
     const last = coreLastPromptRef.current
-    if (last?.store) void runCorePrompt(last.text, last.mode, last.store, [], false, true)
+    if (last?.store) return { text: last.text, mode: last.mode, store: last.store }
+    const text = msgs.findLast((message) => message.role === 'user')?.content
+    if (!activeStore || typeof text !== 'string' || !text.trim()) return null
+    return { text, mode: 'build', store: activeStore }
+  }
+  const retryCoreTodoRun = () => {
+    const last = lastPromptToRetry()
+    if (last) void runCorePrompt(last.text, last.mode, last.store, [], false, true)
   }
   const storeHref = corePreviewUrl
 
@@ -7377,7 +7385,7 @@ const handleAgentAttach = async (f: File) => {
                       </p>
                     </section>
                   )}
-                  <RunNotices meta={runMeta} active={sending} onRetry={retryCoreTodoRun} onContinue={() => { const last = coreLastPromptRef.current; if (last?.store) void runCorePrompt(last.text, last.mode, last.store, [], true, true) }} />
+                  <RunNotices meta={runMeta} active={sending} onRetry={retryCoreTodoRun} onContinue={() => { const last = lastPromptToRetry(); if (last) void runCorePrompt(last.text, last.mode, last.store, [], true, true) }} />
                   {coreQuestionnaire && coreQuestionnaire.questions.length > 0 && <button type="button" onClick={() => document.querySelector("[aria-label='Build questionnaire']")?.scrollIntoView({ block: "nearest", behavior: "smooth" })} className="flex w-fit items-center gap-1 rounded-md px-1 py-0.5 text-[13px] text-white/55 hover:text-white/85" aria-label="Waiting for answers">Waiting for answers<ChevronRight className="h-3.5 w-3.5" /></button>}
                   
         {workbench.phase === 'error' && !runMeta.failure && !attachmentRefusalText(workbench.error) && <section className="w-full max-w-[680px] rounded-xl border border-rose-300/15 bg-[#171b19] p-3" role="alert"><p className="text-sm text-white/75">{workbench.error ? plainFailureMessage({ error: workbench.error }) : 'Seltra couldn’t finish this request. Retry to continue.'}</p><button type="button" className="mt-2 rounded-lg bg-emerald-400 px-3 py-1.5 text-sm font-semibold text-[#082012]" onClick={() => { const last = coreLastPromptRef.current; if (last?.store) { dispatchWorkbench({ type: 'send', keepSplit: Boolean(corePreviewUrl) }); void runCorePrompt(last.text, last.mode, last.store, [], false, true) } }}>Retry</button></section>}
@@ -7397,8 +7405,8 @@ const handleAgentAttach = async (f: File) => {
                 <div className="workbench-composer mx-auto w-full min-w-0 shrink-0 px-2 pb-2 pt-1">
                   <ModelQueueNotice active={sending && Boolean(activeStore)} check={checkModelQueue} />
                   {coreQuestionnaire && <div className="mb-3" aria-label="Questionnaire"><CoreQuestionnaireCard questionnaire={coreQuestionnaire} onSubmit={respondToCoreQuestionnaire} onRetry={() => {
-                    const last = coreLastPromptRef.current
-                    if (last?.store) {
+                    const last = lastPromptToRetry()
+                    if (last) {
                       setCoreQuestionnaire(null)
                       void runCorePrompt(last.text, last.mode, last.store, [], false, true)
                     }
