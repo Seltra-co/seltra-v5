@@ -50,6 +50,7 @@ import {
 } from "./model_catalog.js";
 import { ModelBalancer, parsePool, type PoolMember } from "./model_balancer.js";
 import { ModelQueue, QueueTimeoutError } from "./model_queue.js";
+import { rollBudgetDay } from "./budget_day.js";
 import { usageReport, usageReportHtml } from "./usage_report.js";
 import { UploadQuota, measureAttachments } from "./upload_quota.js";
 import { CHAT_MESSAGE_MAX_CHARS, latestUserText, prepareMessages } from "./prompt_hygiene.js";
@@ -128,6 +129,7 @@ type BudgetState = {
   inFlight: number;
   runs: Map<string, UsageBucket>;
   day: UsageBucket;
+  dayKey?: string;
 };
 type EventSession = {
   userId: string;
@@ -1429,6 +1431,7 @@ async function main(): Promise<void> {
       };
       budgetStates.set(workspaceId, state);
     }
+    rollBudgetDay(state);
     return state;
   }
 
