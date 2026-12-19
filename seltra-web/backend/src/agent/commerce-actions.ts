@@ -129,6 +129,20 @@ function catalogMatch(piece: string, catalog: ActionProduct[]): ActionProduct | 
   return hits.sort((a, b) => b.name.length - a.name.length)[0] ?? null
 }
 
+/**
+ * A catalog product named in a line, with the quantity and price around it. The product's own name is taken out first,
+ * so a name that ends in a number ("Air Stride 2") is not read as a quantity or a price.
+ */
+function catalogLine(piece: string, product: ActionProduct): InvoiceLine {
+  const escaped = product.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+')
+  const rest = clean(piece.replace(new RegExp(escaped, 'ig'), ' '))
+  const priced = rest.match(/(?:@|\bat\b|\bfor\b|\beach\b|=)\s*(?:ghs|usd|gh₵|₵|\$)?\s*(\d+(?:\.\d{1,2})?)/i)
+  const unitPrice = priced ? Number(priced[1]) : product.price
+  const left = priced ? rest.replace(priced[0], ' ') : rest
+  const quantity = Number(left.match(/(?:^|\s)(\d{1,4})\s*(?:x|×|pcs|pieces|units)?(?:\s|$)/i)?.[1] ?? left.match(/(?:x|×)\s*(\d{1,4})\b/i)?.[1] ?? 1) || 1
+  return { description: product.name, quantity, unitPrice }
+}
+
 function catalogList(catalog: ActionProduct[], currency: string) {
   return catalog.slice(0, 6).map((p) => `${p.name} (${money(p.price, currency)})`).join(', ')
 }
@@ -178,15 +192,12 @@ async function proposeInvoice(text: string, context: ActionContext, prior: strin
   const items: InvoiceLine[] = []
   const notes: string[] = []
   for (const piece of pieces) {
+    // A product named from the catalog comes first, so a name ending in a number is not split into a quantity or a price.
+    // A price typed next to it ("Accra Tote at 90") still wins over the catalog price.
+    const named = catalogMatch(piece, catalog)
+    if (named) { items.push(catalogLine(piece, named)); continue }
     const explicit = parseInvoiceLine(piece)
-    // A price the merchant typed wins. Otherwise the piece may name a product in the catalog, with its own price.
-    const named = explicit ? null : catalogMatch(piece, catalog)
     if (explicit) { items.push(explicit); continue }
-    if (named) {
-      const quantity = Number(piece.match(/(?:^|\s)(\d{1,4})\s*(?:x|×)?\s/)?.[1] ?? 1) || 1
-      items.push({ description: named.name, quantity, unitPrice: named.price })
-      continue
-    }
     if (SAMPLE.test(piece) && catalog.length) {
       const many = /\bproducts\b/i.test(piece)
       const chosen = catalog.slice(0, many ? 3 : 1)
