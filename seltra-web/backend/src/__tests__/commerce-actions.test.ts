@@ -181,6 +181,15 @@ describe('what merchants actually type (from real conversations)', () => {
     expect(p.items.map((i) => i.description)).toEqual(['Accra Tote', 'Osu Wallet', 'Jamestown Belt'])
   })
 
+  it('naming the store ("from Like Nike Project") is not read as an item', async () => {
+    const two = ctx({ stores: [{ ...store, id: 't9', name: 'Like Nike Project' }, store] })
+    for (const text of ['send an invoice from Like Nike Project to delivered+x@resend.dev on a sample product', 'send an invoice to a@b.co for 2 Accra Tote from Like Nike Project', 'Send an invoice to a@b.co at Like Nike Project for Osu Wallet']) {
+      const result = await proposeAction(text, two)
+      expect(result.kind).toBe('proposal')
+      expect(result.kind === 'proposal' && result.proposal.tenantId).toBe('t9')
+    }
+  })
+
   it('takes a product named from the catalog, with its quantity and its own price', async () => {
     const result = await proposeAction('send an invoice to a@b.co for 2 Accra Tote and 1 osu wallet', ctx())
     const p = result.kind === 'proposal' ? (result.proposal as InvoiceProposal) : null

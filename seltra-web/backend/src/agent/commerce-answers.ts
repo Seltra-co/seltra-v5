@@ -274,7 +274,7 @@ export async function answerCommerce(intent: CommerceIntent, loader: CommerceLoa
         const c = info.credits
         const left = Math.round(c.left * 10) / 10
         const used = Math.round(c.used * 10) / 10
-        lines.push(`AI credits: ${used} used of ${c.limit} ${c.period === 'month' ? 'this month' : 'today'}, ${left} left. They reset at ${new Date(c.resetsAt).toISOString().slice(11, 16)} UTC.${c.monthlyRemaining !== undefined && c.monthlyCap !== undefined ? ` The Free plan has a monthly cap of ${c.monthlyCap} credits, and ${Math.round(c.monthlyRemaining * 10) / 10} of them are still to be given out this month.` : ''}`)
+        lines.push(`AI credits: ${used} used of ${c.limit} ${c.period === 'month' ? 'this month' : 'today'}, ${left} left. ${c.period === 'month' ? `They reset on ${new Date(c.resetsAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', timeZone: 'UTC' })}.` : `They reset at ${new Date(c.resetsAt).toISOString().slice(11, 16)} UTC.`}${c.monthlyRemaining !== undefined && c.monthlyCap !== undefined ? ` The Free plan has a monthly cap of ${c.monthlyCap} credits, and ${Math.round(c.monthlyRemaining * 10) / 10} of them are still to be given out this month.` : ''}`)
       }
       lines.push(`Stores: ${info.storeCount} of ${info.maxStores} on your plan. Seltra counts usage in credits, not tokens, and chatting with me is free.`)
       return lines.join(' ')
