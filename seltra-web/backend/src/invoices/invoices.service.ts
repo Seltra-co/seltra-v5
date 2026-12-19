@@ -83,8 +83,16 @@ export class InvoicesService {
     tax?: string | number
     discount?: string | number
     items: InvoiceItemInput[]
-  }) {
+  }, options?: { id?: string }) {
     const tenantId = await this.resolveTenantId(authorization, body.tenantId)
+    // Only the server passes an id (the confirm step of an assistant request), so confirming twice finds the first invoice.
+    if (options?.id) {
+      const existing = await prisma.invoice.findUnique({ where: { id: options.id }, include: { items: true } })
+      if (existing) {
+        if (existing.tenantId !== tenantId) throw new NotFoundException('Invoice not found')
+        return existing
+      }
+    }
     if (!body.customerName?.trim()) throw new BadRequestException('Customer name is required')
     if (!body.customerEmail?.trim()) throw new BadRequestException('Customer email is required')
     const invoiceCount = await prisma.invoice.count({ where: { tenantId } })
@@ -93,7 +101,7 @@ export class InvoicesService {
     if (items.length === 0) throw new BadRequestException('At least one invoice item is required')
     const { subtotal, tax, discount, total } = invoiceTotals(items, body.tax, body.discount)
 
-    const id = randomUUID()
+    const id = options?.id ?? randomUUID()
     const invoice = await prisma.invoice.create({
       data: {
         id,

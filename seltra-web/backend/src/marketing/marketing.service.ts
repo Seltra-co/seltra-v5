@@ -62,15 +62,23 @@ export class MarketingService {
     marketingOnly?: boolean
     saveAsTemplate?: boolean
     templateName?: string
-  }) {
+  }, options?: { messageId?: string }) {
     const tenantId = await this.resolveTenantId(authorization, body.tenantId)
+    // Only the server passes an id (the confirm step of an assistant request): confirming twice never messages anyone twice.
+    if (options?.messageId) {
+      const earlier = await prisma.marketingMessage.findUnique({ where: { id: options.messageId } })
+      if (earlier) {
+        if (earlier.tenantId !== tenantId) throw new NotFoundException('Message not found')
+        return { success: true, alreadySent: true, channel: earlier.channel, audience: earlier.audience, recipientCount: earlier.recipientCount, sent: earlier.sent, failed: earlier.failed, message: earlier }
+      }
+    }
     const channel = body.channel === 'sms' ? 'sms' : 'email'
     const audience = body.audience === 'bulk' ? 'bulk' : 'single'
     const message = body.message?.trim()
     if (!message) throw new BadRequestException('Message is required')
     if (channel === 'email' && !body.subject?.trim()) throw new BadRequestException('Email subject is required')
 
-    const tenant = await prisma.tenant.findUnique({ where: { id: tenantId }, select: { name: true } })
+    const tenant = await prisma.tenant.findUnique({ where: { id: tenantId }, select: { name: true, owner: { select: { email: true } } } })
     const where: Prisma.CustomerWhereInput = audience === 'bulk'
       ? { tenantId, ...(body.marketingOnly === false ? {} : { marketingOptIn: true }) }
       : { tenantId, id: body.customerId || '' }
@@ -86,19 +94,23 @@ export class MarketingService {
           subject: body.subject || `Update from ${tenant?.name || 'Seltra merchant'}`,
           message,
           storeName: tenant?.name,
+          replyTo: tenant?.owner?.email,
         })
       : this.moolre.sendSms({
           to: customer.phone,
           message: `${message}\n\nSent via Seltra`,
         })
     ))
-    const sent = results.filter((item) => item.status === 'fulfilled').length
+    // A provider that answers "no" has not delivered the message, even though the request itself did not throw.
+    const delivered = (item: PromiseSettledResult<unknown>) => item.status === 'fulfilled' && (item.value as { success?: boolean } | null)?.success !== false
+    const sent = results.filter(delivered).length
     const failed = results.length - sent
     const singleCustomer = audience === 'single' ? recipients[0] : undefined
     const status = failed === recipients.length ? 'failed' : failed ? 'partial' : 'sent'
 
     const saved = await prisma.marketingMessage.create({
       data: {
+        ...(options?.messageId ? { id: options.messageId } : {}),
         tenantId,
         channel,
         audience,
