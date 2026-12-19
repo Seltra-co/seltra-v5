@@ -121,6 +121,21 @@ function stripImages<T extends ModelMessage>(message: T): T {
   return changed ? ({ ...message, content: parts } as unknown as T) : message;
 }
 
+/**
+ * True when text is one of the placeholders this module puts in the history in place of a file body or tool output.
+ * They only ever exist in what the model is shown. A model that has seen many of them can copy one as the content
+ * of a file it writes, which leaves the app with a file that is a placeholder and no longer compiles, so the file tools
+ * refuse them.
+ */
+export function isSlimStub(text: unknown): boolean {
+  if (typeof text !== "string" || text.length > 400) return false;
+  const value = text.trim();
+  return /^\[[\d,]+ chars written(?: to [^\]]*)?; trimmed to save tokens\./.test(value) || /^\[Earlier [\w-]+ output \([\d,]+ chars\) was trimmed to save tokens\./.test(value);
+}
+
+export const SLIM_STUB_REFUSAL =
+  "That text is a placeholder shown in earlier history, not the real file content, so nothing was written. Write the complete content of the file itself.";
+
 function stubForResult(toolName: string, chars: number): string {
   return `[Earlier ${toolName} output (${chars} chars) was trimmed to save tokens. Call ${toolName} again if you need it.]`;
 }

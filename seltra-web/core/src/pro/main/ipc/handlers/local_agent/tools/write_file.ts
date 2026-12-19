@@ -16,6 +16,8 @@ import {
   isSharedServerModule,
 } from "../../../../../../supabase_admin/supabase_utils";
 import { queueCloudSandboxSnapshotSync } from "@/ipc/utils/cloud_sandbox_provider";
+import { isSlimStub, SLIM_STUB_REFUSAL } from "../context_slimming";
+import { DyadError, DyadErrorKind } from "@/errors/dyad_error";
 import { withLock, getFileWriteKey } from "@/ipc/utils/lock_utils";
 import { isSupabaseFunctionSyncDeferred } from "@/supabase_admin/supabase_recording_deferred_sync";
 const logger = log.scope("write_file");
@@ -50,6 +52,7 @@ export const writeFileTool: ToolDefinition<z.infer<typeof writeFileSchema>> = {
   },
 
   execute: async (args, ctx: AgentContext) => {
+    if (isSlimStub(args.content)) throw new DyadError(SLIM_STUB_REFUSAL, DyadErrorKind.Validation);
     const operationPath = await assertMutationPathAllowed({
       appPath: ctx.appPath,
       relativePath: args.path,

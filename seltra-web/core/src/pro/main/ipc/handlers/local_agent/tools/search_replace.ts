@@ -18,6 +18,7 @@ import {
 } from "@/supabase_admin/supabase_utils";
 import { sendTelemetryEvent } from "@/ipc/utils/telemetry";
 import { DyadError, DyadErrorKind } from "@/errors/dyad_error";
+import { isSlimStub, SLIM_STUB_REFUSAL } from "../context_slimming";
 import { queueCloudSandboxSnapshotSync } from "@/ipc/utils/cloud_sandbox_provider";
 import { withLock, getFileWriteKey } from "@/ipc/utils/lock_utils";
 import { isSupabaseFunctionSyncDeferred } from "@/supabase_admin/supabase_recording_deferred_sync";
@@ -94,6 +95,9 @@ CRITICAL REQUIREMENTS FOR USING THIS TOOL:
   },
 
   execute: async (args, ctx: AgentContext) => {
+    if (isSlimStub(args.new_string) || isSlimStub(args.old_string)) {
+      throw new DyadError(SLIM_STUB_REFUSAL, DyadErrorKind.Validation);
+    }
     // Validate old_string !== new_string
     if (args.old_string === args.new_string) {
       throw new DyadError(

@@ -4,6 +4,7 @@ import {
   ContextSlimmer,
   IMAGE_PART_TOKENS,
   estimateTokens,
+  isSlimStub,
   hardTokensForContextWindow,
   slimMessage,
   slimOptionsFromEnv,
@@ -280,5 +281,20 @@ describe("hard context ceiling", () => {
     const slimmer = new ContextSlimmer({ ...OPTIONS, highTokens: 1_000_000, hardTokens: 1_000_000 });
     const messages = history(3);
     expect(slimmer.apply(messages)).toBe(messages);
+  });
+});
+
+describe("placeholders are never accepted as file content", () => {
+  it("recognises the stubs this module writes into the history", () => {
+    const written = (slimMessage({ role: "assistant", content: [{ type: "tool-call", toolCallId: "1", toolName: "write_file", input: { path: "src/pages/About.tsx", content: BIG } }] } as ModelMessage, 600).content as any)[0].input.content;
+    expect(isSlimStub(written)).toBe(true);
+    expect(isSlimStub("[13,261 chars written to src/pages/About.tsx; trimmed to save tokens. Use read_file if you need the current content.]")).toBe(true);
+    expect(isSlimStub("[Earlier read_file output (9000 chars) was trimmed to save tokens. Call read_file again if you need it.]")).toBe(true);
+  });
+
+  it("leaves real code alone", () => {
+    expect(isSlimStub("export default function About() { return <main /> }")).toBe(false);
+    expect(isSlimStub("// [12 chars written] is how we log\n" + "x".repeat(500))).toBe(false);
+    expect(isSlimStub(undefined)).toBe(false);
   });
 });
