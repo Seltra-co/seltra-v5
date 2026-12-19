@@ -50,6 +50,7 @@ import {
 } from "./model_catalog.js";
 import { ModelBalancer, parsePool, type PoolMember } from "./model_balancer.js";
 import { ModelQueue, QueueTimeoutError } from "./model_queue.js";
+import { rollBudgetDay, workspaceDailyTokenCap } from "./budget_day.js";
 import { usageReport, usageReportHtml } from "./usage_report.js";
 import { UploadQuota, measureAttachments } from "./upload_quota.js";
 import { CHAT_MESSAGE_MAX_CHARS, latestUserText, prepareMessages } from "./prompt_hygiene.js";
@@ -128,6 +129,7 @@ type BudgetState = {
   inFlight: number;
   runs: Map<string, UsageBucket>;
   day: UsageBucket;
+  dayKey?: string;
 };
 type EventSession = {
   userId: string;
@@ -1429,6 +1431,7 @@ async function main(): Promise<void> {
       };
       budgetStates.set(workspaceId, state);
     }
+    rollBudgetDay(state);
     return state;
   }
 
@@ -1784,15 +1787,17 @@ async function main(): Promise<void> {
       );
       return;
     }
+    const creditMetered = !isChat && modelClaims.authType === "seltra" && Boolean(seltraBackend && runBudgets);
+    const workspaceTokenCap = workspaceDailyTokenCap(config.MODEL_MAX_TOKENS_PER_WORKSPACE, creditMetered);
     if (
       state.day.tokens + requestTokens >
-      config.MODEL_MAX_TOKENS_PER_WORKSPACE
+      workspaceTokenCap
     ) {
       openAiError(
         response,
         429,
         "budget_exceeded",
-        `Seltra workspace token budget exceeded (${state.day.tokens.toLocaleString()} estimated input tokens used; daily limit ${config.MODEL_MAX_TOKENS_PER_WORKSPACE.toLocaleString()}). Try again after the workspace budget resets.`,
+        `Seltra workspace token budget exceeded (${state.day.tokens.toLocaleString()} estimated input tokens used; daily limit ${workspaceTokenCap.toLocaleString()}). Try again after the workspace budget resets.`,
       );
       return;
     }

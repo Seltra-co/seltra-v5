@@ -47,3 +47,10 @@ test('a failed build never shows internal error text', () => {
   const plain = 'The build stopped before any app code was written. Nothing was built, so please try again.'
   assert.equal(plainFailureMessage({ error: plain }), plain)
 })
+
+test('a gateway usage limit is called a usage limit, never a busy AI service', () => {
+  const raw = 'Error: AI_RetryError: Failed after 3 attempts. Last error: Seltra workspace token budget exceeded (20,012,188 estimated input tokens used; daily limit 20,000,000). Try again after the workspace budget resets.'
+  const message = plainFailureMessage({ error: raw })
+  assert.match(message, /usage limit/)
+  assert.doesNotMatch(message, /busy/i)
+})

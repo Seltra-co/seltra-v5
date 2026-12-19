@@ -88,6 +88,9 @@ export function humanErrorMessage(payload) {
 
 const CONNECTION = /could not be reached|fetch failed|ECONN|ETIMEDOUT|EAI_AGAIN|socket hang up|network error|\b50[234]\b/i
 const OUT_OF_CREDITS = /OUT_OF_CREDITS|insufficient credits|out of credits|credit.?limit|\b402\b/i
+// The gateway's own safety limits (tokens or requests in a day, wall-clock per run). Reported as a 429 inside an AI_RetryError,
+// so it has to be recognised before the "busy" rule below or a limit reads as a passing busy spell.
+const USAGE_LIMIT = /budget exceeded|budget_exceeded|request limit reached|wall-clock limit/i
 const BUSY = /rate.?limit|\b429\b|overloaded|capacity|AI_(?:RetryError|APICallError)/i
 const INTERNAL = /(?:^|\s)(?:[A-Za-z_]*Error|DyadError)\s*(?:\[[^\]]*\])?:|\bAI_[A-Za-z]+|\bE[A-Z]{4,}\b|\bHTTP \d{3}\b|\n\s+at |^\s*[{[]/
 
@@ -115,6 +118,7 @@ export function plainFailureMessage(payload) {
     .find((value) => typeof value === 'string' && value.trim())?.trim() ?? ''
   if (!raw) return 'Something went wrong on our side. Press Retry.'
   if (OUT_OF_CREDITS.test(raw)) return OUT_OF_CREDITS_MESSAGE
+  if (USAGE_LIMIT.test(raw)) return 'Seltra reached its usage limit for your workspace, so the build stopped. Your work is saved. Press Retry. If it stops again, the limit resets at midnight UTC, or contact support and we will lift it.'
   if (CONNECTION.test(raw)) return 'Seltra lost its connection for a moment, so the build stopped. Press Retry.'
   if (BUSY.test(raw)) return 'Our AI service is busy right now. Wait a minute, then press Retry.'
   if (INTERNAL.test(raw)) return 'Something went wrong on our side. Press Retry.'
