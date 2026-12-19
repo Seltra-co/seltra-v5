@@ -20,6 +20,7 @@ import { patchHeroSourceText } from '../ai/agents/hero-source-patcher'
 import { getRecentAgentTurns } from '../ai/agent-memory'
 import { deleteProductKnowledgeChunks, retrieveKnowledgeChunks, storeKnowledgeChunk } from '../ai/retrieval/store-knowledge.service'
 import { logStructuredError } from '../common/structured-logger'
+import { createWithFreeNumber } from '../invoices/invoice-number'
 
 export type ActionError = { action: string; message: string }
 type PendingAgentAction = { kind: string; payload: unknown; expiresAt: Date }
@@ -1820,15 +1821,15 @@ export class AgentService {
   ) {
     const items = (payload.items || []).filter((item) => item.description && Number(item.quantity) > 0)
     const subtotal = items.reduce((sum, item) => sum + Number(item.unitPrice) * Number(item.quantity), 0)
-    const invoiceCount = await prisma.invoice.count({ where: { tenantId } })
-    const number = 'INV-' + String(invoiceCount + 1).padStart(5, '0')
-
     const id = randomUUID()
-    const invoice = await prisma.invoice.create({
+    let number = ''
+    const invoice = await createWithFreeNumber(tenantId, (free) => {
+      number = free
+      return prisma.invoice.create({
       data: {
         id,
         tenantId,
-        number,
+        number: free,
         customerName: payload.customerName,
         customerEmail: payload.customerEmail,
         subtotal: new Prisma.Decimal(subtotal),
@@ -1843,6 +1844,7 @@ export class AgentService {
           })),
         },
       },
+    })
     })
 
     await this.agentEvents.emit({

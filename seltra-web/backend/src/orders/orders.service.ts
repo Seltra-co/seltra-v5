@@ -6,6 +6,7 @@ import { prisma } from '../db'
 import { TenantEventsService } from '../internal-ops/events/tenant-events.service'
 import { OrderAgentService } from './order-agent.service'
 import { decrementStock } from '../store/products.service'
+import { createOrderOnce } from './order-once'
 
 /**
  * Prices a cart from the store's own catalogue. The browser only names products and quantities: whatever price or
@@ -154,24 +155,24 @@ export class OrdersService {
         }
       }
 
-      const order = await prisma.order.create({
-        data: {
-          tenantId: payload.tenantId,
-          customerEmail: payload.customerEmail,
-          customerName: payload.customerName || '',
-          customerPhone: payload.customerPhone,
-          totalAmount: payload.totalAmount,
-          currency: payload.currency,
-          status: 'pending',
-          paystackRef: payload.reference,
-          items: payload.cart.map((item) => ({
-            productId: item.product.id,
-            productName: item.product.name,
-            quantity: item.quantity,
-            price: item.product.price,
-          })) as object,
-        },
+      const { order, created } = await createOrderOnce(payload.reference, {
+        tenantId: payload.tenantId,
+        customerEmail: payload.customerEmail,
+        customerName: payload.customerName || '',
+        customerPhone: payload.customerPhone,
+        totalAmount: payload.totalAmount,
+        currency: payload.currency,
+        status: 'pending',
+        paystackRef: payload.reference,
+        items: payload.cart.map((item) => ({
+          productId: item.product.id,
+          productName: item.product.name,
+          quantity: item.quantity,
+          price: item.product.price,
+        })) as object,
       })
+      // The other arrival of the same payment (the browser and the provider's notice) made it first: nothing more to do.
+      if (!created) return { success: true, message: 'Order already confirmed', orderId: order.id, reference: payload.reference }
       await decrementStock(order.tenantId, payload.cart.map((item) => ({ productId: item.product.id, quantity: item.quantity })))
       void this.tenantEvents.recordForTenant(order.tenantId, 'order_placed', {
         orderId: order.id,
