@@ -5,6 +5,7 @@ import type { MessageEvent } from '@nestjs/common'
 import { JwtService } from '@nestjs/jwt'
 import { prisma } from '../db'
 import { resolveUserIdFromAuthorization } from '../auth/resolve-user'
+import { attachGeneratedProductPhoto } from '../store/product-images'
 import { Prisma } from '@prisma/client'
 import { Observable } from 'rxjs'
 import { EventEmitter } from 'node:events'
@@ -635,6 +636,10 @@ export class RunService implements OnModuleInit, OnModuleDestroy {
         const asset = await tx.projectAsset.findFirst({ where: { projectId: run.projectId, storageRef }, select: { id: true } })
         if (asset) await tx.projectAsset.update({ where: { id: asset.id }, data: assetData })
         else await tx.projectAsset.create({ data: { projectId: run.projectId, ...assetData } })
+        // The product's own photo, already stored by the browser: put it on the product so the Products tab shows it.
+        if (event.type === 'asset.generated' && typeof event.payload.photoUrl === 'string') {
+          void attachGeneratedProductPhoto(run.projectId, slot, event.payload.photoUrl).catch(() => false)
+        }
       }
       if (storedType === 'run.failed' || event.type === 'preview.failed') {
         await tx.tenantApp.updateMany({

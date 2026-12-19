@@ -1889,7 +1889,26 @@ export default function DashboardPage() {
         const failureMessage = safeError?.replace(/^(?:OUT_OF_CREDITS|CREDIT_IDENTITY_[A-Z_]+|RATE_LIMITED|image_providers_failed|UPSTREAM_TIMEOUT|IMAGE_HTTP_\d+):\s*/i, '')
         const eventPayload = { appId: coreAppRef.current, slot: slot.slot, prompt: slot.prompt, state, url: path ?? null, ...(safeError ? { error: safeError, ...(failureCode ? { code: failureCode } : {}), ...(failureMessage ? { message: failureMessage } : {}) } : {}), ...(source ? { source: source.provider, attribution: source.attribution } : {}) }
         const eventType = state === 'generated' ? 'asset.generated' : state === 'failed' || state === 'skipped' ? 'asset.failed' : 'asset.updated'
-        void persistRunEventRef.current(eventType, 'preparing', 'running', eventPayload)
+        // A product's photo also goes to the store's own storage, so the Products tab shows it before anything is published.
+        void (async () => {
+          let photoUrl: string | undefined
+          if (state === 'generated' && path && /^product-photo/i.test(slot.slot) && activeStore?.id) {
+            try {
+              const file = await loadCoreGeneratedAsset(path)
+              const match = file.match(/^data:([^;]+);base64,(.*)$/)
+              if (match) {
+                const stored = await apiFetch<{ url: string }>('/api/v5/seltra/upload/product-image', {
+                  method: 'POST',
+                  body: JSON.stringify({ storeId: activeStore.id, productId: `photo-${slot.slot}`, imageBase64: match[2], mimeType: match[1], attach: false }),
+                })
+                if (stored.data?.url) photoUrl = stored.data.url
+              }
+            } catch (photoError) {
+              console.warn('[asset] product photo was not stored for the Products tab', { slot: slot.slot, photoError })
+            }
+          }
+          await persistRunEventRef.current(eventType, 'preparing', 'running', photoUrl ? { ...eventPayload, photoUrl } : eventPayload)
+        })()
         if (assetMessageIndex >= 0) setMsgs((current) => current.map((message, index) => index === assetMessageIndex ? { ...message, content: [...assetMarkup.values()].join('\n') } : message))
       }
       // One subscription for the whole image step. Every subscribe answers with the full job list, and that list

@@ -19,8 +19,11 @@ export function matchProductImage(product: { name: string; slug?: string | null 
   let best: { file: string; score: number } | null = null
   for (const file of files) {
     const stem = file.replace(/^.*\//, '').replace(/\.[a-z0-9]+$/i, '').toLowerCase()
+    // A photo made for "Red Velvet Cupcakes" belongs to "Red Velvet Cupcakes (Box of 6)": the product name may carry
+    // more words than the photo's name, as long as it starts with all of them.
+    const named = stem.match(/^product-photo-for-(.{4,})$/)?.[1]
     for (const key of keys) {
-      if (!stem.includes(key)) continue
+      if (!stem.includes(key) && !(named && (key === named || key.startsWith(`${named}-`)))) continue
       const score = (stem === `product-photo-${key}` ? 3 : stem.startsWith('product') ? 2 : 1) * 1000 - stem.length
       if (!best || score > best.score) best = { file, score }
     }
@@ -38,6 +41,22 @@ async function appImageFiles(baseUrl: string, fetchImpl: typeof fetch): Promise<
     for (const file of code.match(IMAGE) ?? []) files.add(file)
   }
   return [...files]
+}
+
+/**
+ * A photo that was just made for a product while the app is still being built (so there is no published app to read it
+ * from yet). The browser has already stored it and sends its address; it goes to the product the photo was made for,
+ * unless that product already has photos (a merchant's own are never replaced).
+ */
+export async function attachGeneratedProductPhoto(tenantId: string, slot: string, url: string): Promise<boolean> {
+  if (!/^https:\/\//i.test(url) || url.length > 500 || !/^product-photo/i.test(slot)) return false
+  const products = await prisma.product.findMany({ where: { tenantId, images: { none: {} } }, select: { id: true, name: true, slug: true }, take: 200 })
+  const target = products.filter((product) => matchProductImage(product, [slot]))
+  // Two products can share a prefix ("Cake" and "Cake Pops"): take the one whose name fits best, never both.
+  const product = target.sort((a, b) => a.name.length - b.name.length)[0]
+  if (!product) return false
+  await prisma.productImage.create({ data: { productId: product.id, url, isPrimary: true, alt: product.name } })
+  return true
 }
 
 /** Attaches the published app's product photos to products that have none. Returns how many were linked. */
